@@ -457,18 +457,18 @@
     </div>
 
     <!-- FLOATING WINDOW: Character Status (U) -->
-    <div id="win-char" class="el-window" style="width: 400px;">
+    <div id="win-char" class="el-window el-win-char" role="dialog" aria-modal="true" aria-label="Character Status">
       <div class="el-win-head">
         <span>Character Status — Elsword (U)</span>
-        <button class="el-win-close" data-close="win-char">×</button>
+        <button class="el-win-close" data-close="win-char" aria-label="Close Character Status">×</button>
       </div>
       <div class="el-win-body">
-        <div style="display:flex;gap:12px;align-items:center;margin-bottom:8px;">
-          <img src="/staging/assets/ui/standing_elsword.png" alt="Elsword" style="width:76px;height:86px;object-fit:contain;" />
-          <div>
-            <div id="char-line" style="font-size:14px;font-weight:800;color:#fef08a;">Elsword (Swordman · Lv.1)</div>
-            <div style="font-size:11px;color:#cbd5e1;">Ruben Village · 68-Bone KSM + 31 KAC Clips</div>
-            <div id="char-pos-detail" style="font-size:11px;color:#93c5fd;">Pos: (2700, 68, 0) · Line #6</div>
+        <div class="el-char-hero">
+          <img class="el-char-portrait" src="/staging/assets/ui/standing_elsword.png" alt="Elsword" />
+          <div class="el-char-meta">
+            <div id="char-line" class="el-char-title">Elsword (Swordman · Lv.1)</div>
+            <div class="el-char-sub">Ruben Village · 68-Bone KSM + 31 KAC Clips</div>
+            <div id="char-pos-detail" class="el-char-pos">Pos: (2700, 68, 0) · Line #6</div>
           </div>
         </div>
         <div class="el-combo-row"><span>Max HP / Max MP</span><b><span id="char-hp-stat">11,250</span> / 300</b></div>
@@ -481,54 +481,54 @@
     </div>
 
     <!-- FLOATING WINDOW: Authentic KOG Season-2 New Skill Tree (DLG_UI_Skill_Tree_New + DLG_UI_Skill_Desc) (K) -->
-    <div id="win-skill" class="el-window kst-window">
+    <div id="win-skill" class="el-window kst-window" role="dialog" aria-modal="true" aria-label="Skill Tree">
       <div class="el-win-head">
         <span>Skill Tree — Elsword (K)</span>
-        <button class="el-win-close" data-close="win-skill">×</button>
+        <button class="el-win-close" data-close="win-skill" aria-label="Close Skill Tree">×</button>
       </div>
       <div id="skill-tree-mount" class="kst-mount"></div>
     </div>
 
     <!-- FLOATING WINDOW: Factory-Pattern Elsword Cash Shop (M) -->
-    <div id="win-shop" class="el-window cs-window">
+    <div id="win-shop" class="el-window cs-window" role="dialog" aria-modal="true" aria-label="Cash Shop">
       <div id="cashshop-mount" class="cs-mount"></div>
     </div>
 
     <!-- FLOATING WINDOW: Authentic Quest Log (L) -->
-    <div id="win-quest" class="el-window" style="width: 410px;">
+    <div id="win-quest" class="el-window el-win-quest" role="dialog" aria-modal="true" aria-label="Ruben Village Quest Log">
       <div class="el-win-head">
         <span>Ruben Village Quest Log (L)</span>
-        <button class="el-win-close" data-close="win-quest">×</button>
+        <button class="el-win-close" data-close="win-quest" aria-label="Close Quest Log">×</button>
       </div>
       <div class="el-win-body" id="quest-list"></div>
     </div>
 
     <!-- FLOATING WINDOW: Community & Production Server Connection (O / N) -->
-    <div id="win-server" class="el-window">
+    <div id="win-server" class="el-window el-win-server" role="dialog" aria-modal="true" aria-label="Production Rust Server">
       <div class="el-win-head">
         <span>Production Rust Server (127.0.0.1:8080)</span>
-        <button class="el-win-close" data-close="win-server">×</button>
+        <button class="el-win-close" data-close="win-server" aria-label="Close Server Connection">×</button>
       </div>
       <div class="el-win-body">
-        <div style="font-size:11px;color:#cbd5e1;">Live KNC DES-CBC + HMAC-MD5-80 + CKTDNUDP WebSocket bridge</div>
+        <div class="el-win-note">Live KNC DES-CBC + HMAC-MD5-80 + CKTDNUDP WebSocket bridge</div>
         <div class="el-win-row">
-          <input id="inp-user" value="heav3ns_browser_p1" placeholder="username" />
-          <input id="inp-pass" type="password" value="Phase1Proof!2026" placeholder="password" />
+          <input id="inp-user" value="heav3ns_browser_p1" placeholder="username" aria-label="Username" />
+          <input id="inp-pass" type="password" value="Phase1Proof!2026" placeholder="password" aria-label="Password" />
         </div>
         <div class="el-win-row">
           <button id="btn-connect" class="el-btn">Connect &amp; Login</button>
           <button id="btn-bf" class="el-btn sec">Join BattleField</button>
           <button id="btn-udp" class="el-btn sec">UDP Sync</button>
         </div>
-        <div id="net-stats" style="margin-top:8px;font-size:11px;color:#cbd5e1;">TX: <b>0</b> | RX: <b>0</b> | UDP: <b>0</b></div>
+        <div id="net-stats" class="el-win-note" style="margin-top:10px;">TX: <b>0</b> | RX: <b>0</b> | UDP: <b>0</b></div>
       </div>
     </div>
 
     <!-- FLOATING WINDOW: Authentic Key Config & Options (H / F1) -->
-    <div id="win-help" class="el-window" style="width: 420px;">
+    <div id="win-help" class="el-window el-win-help" role="dialog" aria-modal="true" aria-label="Key Config and Options">
       <div class="el-win-head">
         <span>Elsword Key Config &amp; Options (H / F1)</span>
-        <button class="el-win-close" data-close="win-help">×</button>
+        <button class="el-win-close" data-close="win-help" aria-label="Close Key Config">×</button>
       </div>
       <div class="el-win-body">
         <div class="el-combo-row"><span>Walk / Double-Tap Dash / Jump</span><b>← · → · ←←/→→ (or Shift) · ↑</b></div>
@@ -537,11 +537,11 @@
         <div class="el-combo-row"><span>Skill Slot B / Swap A↔B</span><b>Q · W · E · R · Space</b></div>
         <div class="el-combo-row"><span>Awakening (Boost)</span><b>Left Ctrl</b></div>
         <div class="el-combo-row"><span>Consumable QuickSlots</span><b>1 · 2 · 3 · 4 · 5 · 6</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>U Char · I Bag · K Skill · L Quest · O Net · Esc</b></div>
-        <div class="el-win-row" style="margin-top:8px;">
+        <div class="el-combo-row"><span>Interfaces</span><b>U Char · I Bag · K Skill · M Shop · L Quest · O Net · Esc</b></div>
+        <div class="el-win-row" style="margin-top:12px;">
           <button id="btn-toggle-rail" class="el-btn sec">Toggle 2.5D LineMap Rail (`)</button>
         </div>
-        <div style="margin-top:8px;font-size:11px;color:#fde047;font-weight:700;">Field KAC Clip Preview</div>
+        <div class="el-win-section-title">Field KAC Clip Preview</div>
         <div id="clip-bar" class="el-win-row" style="flex-wrap:wrap;"></div>
       </div>
     </div>

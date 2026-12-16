@@ -30,6 +30,8 @@ export class InventoryController {
   private ui: InventoryUiState = {
     portraitPane: "bag",
     gearLayer: "equip",
+    viewMode: "grid",
+    searchQuery: "",
     sheetOpen: false,
     toastMessage: "",
     toastKind: "info",
@@ -87,6 +89,14 @@ export class InventoryController {
       },
       onSelectGearLayer: (layer) => {
         this.ui.gearLayer = layer;
+        this.render();
+      },
+      onSetViewMode: (mode) => {
+        this.ui.viewMode = mode;
+        this.render();
+      },
+      onSetSearchQuery: (query) => {
+        this.ui.searchQuery = query;
         this.render();
       },
       onSelectBagItem: (id) => {

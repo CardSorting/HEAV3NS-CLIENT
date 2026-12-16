@@ -11,6 +11,7 @@ import path from "node:path";
 import test from "node:test";
 import { createDefaultCashShopFactory } from "../src/cashshop/cashShopFactory.ts";
 import { CashShopState } from "../src/cashshop/cashShopState.ts";
+import { filterBagItemsByQuery } from "../src/inventory/inventoryRenderer.ts";
 import { InventoryState } from "../src/inventory/inventoryState.ts";
 import { resolveEquipSlot } from "../src/inventory/slotResolver.ts";
 
@@ -92,4 +93,21 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   assert.equal(inv.getEquipped("costume_weapon"), null);
   assert.equal(inv.getEquipped("weapon")?.id, "backup_sword");
   assert.ok(inv.getBagItem(added[0].id));
+});
+
+test("filterBagItemsByQuery matches item names, slot labels, and stat chips case-insensitively", () => {
+  const inv = new InventoryState();
+  const all = inv.getAllBagItems();
+  assert.equal(filterBagItemsByQuery(all, "").length, all.length);
+
+  const swords = filterBagItemsByQuery(all, "broadsword");
+  assert.equal(swords.length, 1);
+  assert.equal(swords[0].id, "backup_sword");
+
+  const ringMatches = filterBagItemsByQuery(all, "ring/neck");
+  assert.equal(ringMatches.length, 1);
+  assert.equal(ringMatches[0].id, "backup_ring");
+
+  const critMatches = filterBagItemsByQuery(all, "crit");
+  assert.ok(critMatches.length >= 2);
 });

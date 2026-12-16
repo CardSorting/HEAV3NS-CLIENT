@@ -1,15 +1,15 @@
 /**
- * Adaptive Mobile-First + Desktop Item Bag & Equipment DOM Renderer (`renderInventoryDom`).
+ * Adaptive Mobile-First + Desktop High-Legibility Item Bag & Equipment DOM Renderer (`renderInventoryDom`).
  *
- * Designed from the ground up for 1-tap mobile Equip / Unequip / Swap ergonomics:
- *   - Landscape (>= 620px) & Desktop: Interactive Equipped Gear Panel + Filterable Bag Grid + Live Action Inspector.
+ * Engineered for effortless visual identification and WCAG-accessible interaction on both Desktop & Mobile:
+ *   - Desktop & Landscape (>= 620px): Generous 3-column layout (Dual-Layer Equipped Paperdoll |
+ *     Searchable Grid/List Bag with large 54px sprites & 12.5px labels | Magnified 72px Inspector).
  *   - Portrait (< 620px): Full-width `[Bag | Gear]` segmented switcher + frosted Slide-Up Action Sheet.
- *   - Direct 1-tap Equip (with automatic previous-item swap back into Bag), direct 1-tap Unequip on every slot,
- *     and live stat delta comparison against currently equipped gear.
- *   - Preserves exact scroll positions across every mutation; zero horizontal overflow.
+ *   - Direct 1-click/1-tap Equip & Unequip, Desktop Double-Click quick Equip/Use/Unequip,
+ *     Grid ↔ Detailed List switcher, live Search filter, keyboard Enter/Space support, and scroll preservation.
  */
-import type { InventoryState } from "./inventoryState";
-import { formatStatsChips } from "./slotResolver";
+import type { InventoryState } from "./inventoryState.ts";
+import { formatStatsChips } from "./slotResolver.ts";
 import {
   EQUIP_SLOT_DEFS,
   getSlotLayer,
@@ -17,11 +17,15 @@ import {
   type EquipSlotId,
   type InventoryItem,
   type InventoryTab,
-} from "./types";
+} from "./types.ts";
+
+export type InventoryViewMode = "grid" | "list";
 
 export interface InventoryUiState {
   portraitPane: "bag" | "gear";
   gearLayer: EquipLayer;
+  viewMode: InventoryViewMode;
+  searchQuery: string;
   sheetOpen: boolean;
   toastMessage: string;
   toastKind: "ok" | "err" | "info";
@@ -31,6 +35,8 @@ export interface InventoryDomActions {
   onSelectTab: (tab: InventoryTab) => void;
   onSelectPortraitPane: (pane: "bag" | "gear") => void;
   onSelectGearLayer: (layer: EquipLayer) => void;
+  onSetViewMode: (mode: InventoryViewMode) => void;
+  onSetSearchQuery: (query: string) => void;
   onSelectBagItem: (id: string) => void;
   onSelectEquippedSlot: (slot: EquipSlotId) => void;
   onEquipItem: (id: string) => void;
@@ -62,6 +68,23 @@ function escapeHtml(s: string): string {
 function slotLabel(slot?: EquipSlotId): string {
   if (!slot) return "";
   return EQUIP_SLOT_DEFS.find((d) => d.id === slot)?.label ?? slot;
+}
+
+/** Pure, case-insensitive multi-field filter for live Item Bag search (matches name, desc, slot, or tab). */
+export function filterBagItemsByQuery(items: InventoryItem[], query: string): InventoryItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return items;
+  return items.filter((item) => {
+    const slotText = slotLabel(item.equipSlot).toLowerCase();
+    const statsText = formatStatsChips(item.stats).join(" ").toLowerCase();
+    return (
+      item.name.toLowerCase().includes(q) ||
+      item.desc.toLowerCase().includes(q) ||
+      item.tab.toLowerCase().includes(q) ||
+      slotText.includes(q) ||
+      statsText.includes(q)
+    );
+  });
 }
 
 function renderDeltaComparison(bagItem: InventoryItem, currentEquipped: InventoryItem | null): string {
@@ -102,9 +125,19 @@ export function renderInventoryDom(
   const prevBagScroll = mountEl.querySelector<HTMLElement>(".inv-grid-scroll")?.scrollTop ?? 0;
   const prevInspScroll = mountEl.querySelector<HTMLElement>(".inv-insp-scroll")?.scrollTop ?? 0;
 
+  // Preserve search input focus & cursor position while typing live
+  const activeSearch = document.activeElement?.id === "inv-search-input";
+  const prevCaretStart = activeSearch
+    ? (document.activeElement as HTMLInputElement).selectionStart
+    : null;
+  const prevCaretEnd = activeSearch
+    ? (document.activeElement as HTMLInputElement).selectionEnd
+    : null;
+
   const stats = state.computeStats();
   const allItems = state.getAllBagItems();
-  const visibleItems = state.getBagItems();
+  const tabItems = state.getBagItems();
+  const visibleItems = filterBagItemsByQuery(tabItems, ui.searchQuery);
   const sel = state.getSelectedItem();
 
   const renderSlotGroup = (group: "gear" | "accessory" | "companion" | "costume", title: string): string => {
@@ -117,15 +150,15 @@ export function renderInventoryDom(
             const eq = state.getEquipped(def.id);
             const isSel = sel.source === "equipped" && sel.slot === def.id;
             if (!eq) {
-              return `<div class="inv-eq-card empty" data-eq-slot="${def.id}">
-                <div class="inv-eq-ico empty">${def.emptyIcon}</div>
+              return `<div class="inv-eq-card empty" data-eq-slot="${def.id}" aria-label="${def.label}: Empty">
+                <div class="inv-eq-ico empty" aria-hidden="true">${def.emptyIcon}</div>
                 <div class="inv-eq-meta">
                   <div class="inv-eq-slot-lbl">${def.label}</div>
-                  <div class="inv-eq-item-name dim">Empty</div>
+                  <div class="inv-eq-item-name dim">Empty Slot</div>
                 </div>
               </div>`;
             }
-            return `<div class="inv-eq-card filled${isSel ? " selected" : ""}${eq.isCashAvatar ? " avatar" : ""}" data-eq-slot="${def.id}" role="button" tabindex="0">
+            return `<div class="inv-eq-card filled${isSel ? " selected" : ""}${eq.isCashAvatar ? " avatar" : ""}" data-eq-slot="${def.id}" role="button" tabindex="0" aria-pressed="${isSel}" title="${escapeHtml(eq.name)} (${def.label}) — Double-click to Unequip">
               <div class="inv-eq-ico">
                 <img src="${eq.icon}" alt="${escapeHtml(eq.name)}" />
               </div>
@@ -143,47 +176,106 @@ export function renderInventoryDom(
 
   const tabsHtml = BAG_TABS.map((t) => {
     const count = t.id === "all" ? allItems.length : allItems.filter((it) => it.tab === t.id).length;
-    const active = state.activeTab === t.id ? " active" : "";
-    return `<button type="button" class="inv-tab-pill${active}" data-inv-tab="${t.id}">
+    const active = state.activeTab === t.id;
+    return `<button type="button" role="tab" aria-selected="${active}" class="inv-tab-pill${active ? " active" : ""}" data-inv-tab="${t.id}">
       ${t.label}${count > 0 ? `<span class="inv-tab-cnt">${count}</span>` : ""}
     </button>`;
   }).join("");
 
-  const bagGridHtml =
-    visibleItems.length === 0
+  const renderBagItemTag = (item: InventoryItem): string => {
+    if (item.equipSlot) {
+      return item.isCashAvatar
+        ? `<span class="inv-cell-tag avatar">${slotLabel(item.equipSlot)}</span>`
+        : `<span class="inv-cell-tag eq">${slotLabel(item.equipSlot)}</span>`;
+    }
+    if (item.quickSlot) {
+      return `<span class="inv-cell-tag qs">QS ${item.quickSlot}</span>`;
+    }
+    const shortTab: Record<InventoryTab, string> = {
+      all: "ITEM",
+      equip: "EQUIP",
+      costume: "COSTUME",
+      consume: "USE",
+      special: "SPEC",
+      material: "MAT",
+      quest: "QUEST",
+    };
+    return `<span class="inv-cell-tag misc">${shortTab[item.tab] ?? item.tab.toUpperCase()}</span>`;
+  };
+
+  let bagContentHtml = "";
+  if (visibleItems.length === 0) {
+    bagContentHtml = ui.searchQuery.trim()
       ? `<div class="inv-empty-box">
+          <div class="inv-empty-ico">🔍</div>
+          <div class="inv-empty-title">No Matching Items</div>
+          <div class="inv-empty-sub">No items matched "${escapeHtml(ui.searchQuery.trim())}" in this tab.</div>
+          <button type="button" class="inv-btn-gold sm" data-action="clear-search">Clear Search</button>
+        </div>`
+      : `<div class="inv-empty-box">
           <div class="inv-empty-ico">🎒</div>
           <div class="inv-empty-title">No Items in This Tab</div>
           <div class="inv-empty-sub">Visit the Cash Shop (M) to buy Costumes, Weapons, Accessories, and Pets!</div>
           <button type="button" class="inv-btn-gold sm" data-action="open-shop">Open Cash Shop (M)</button>
-        </div>`
-      : `<div class="inv-grid">
-          ${visibleItems
-            .map((item) => {
-              const isSel = sel.source === "bag" && sel.item?.id === item.id;
-              const badge = item.equipSlot
-                ? item.isCashAvatar
-                  ? `<span class="inv-cell-tag avatar">${slotLabel(item.equipSlot)}</span>`
-                  : `<span class="inv-cell-tag eq">${slotLabel(item.equipSlot)}</span>`
-                : item.quickSlot
-                  ? `<span class="inv-cell-tag qs">[${item.quickSlot}]</span>`
-                  : "";
-              return `<button
-                type="button"
-                class="inv-item-tile${isSel ? " selected" : ""}${item.equipSlot ? " equippable" : ""}"
-                data-bag-id="${item.id}"
-                title="${escapeHtml(item.name)}"
-              >
-                <div class="inv-tile-ico">
-                  <img src="${item.icon}" alt="${escapeHtml(item.name)}" />
-                  ${badge}
-                  ${item.qty > 1 ? `<span class="inv-tile-qty">×${item.qty}</span>` : ""}
-                </div>
-                <span class="inv-tile-name">${escapeHtml(item.name)}</span>
-              </button>`;
-            })
-            .join("")}
         </div>`;
+  } else if (ui.viewMode === "list") {
+    bagContentHtml = `<div class="inv-list" role="listbox" aria-label="Bag items list">
+      ${visibleItems
+        .map((item) => {
+          const isSel = sel.source === "bag" && sel.item?.id === item.id;
+          const isConsumable = Boolean(item.fullRecovery || item.hpRestore || item.mpRestore);
+          const statSummary = formatStatsChips(item.stats).slice(0, 3).join(" · ");
+          const quickAction = item.equipSlot
+            ? `<button type="button" class="inv-row-cta equip${item.isCashAvatar ? " avatar" : ""}" data-equip-id="${item.id}">Equip</button>`
+            : isConsumable
+              ? `<button type="button" class="inv-row-cta use" data-use-id="${item.id}" ${item.qty <= 0 ? "disabled" : ""}>Use</button>`
+              : "";
+          return `<div class="inv-list-row${isSel ? " selected" : ""}${item.equipSlot ? " equippable" : ""}" data-bag-id="${item.id}" role="option" aria-selected="${isSel}" tabindex="0">
+            <div class="inv-list-ico">
+              <img src="${item.icon}" alt="${escapeHtml(item.name)}" />
+              ${item.qty > 1 ? `<span class="inv-tile-qty">×${item.qty}</span>` : ""}
+            </div>
+            <div class="inv-list-meta">
+              <div class="inv-list-top">
+                <span class="inv-list-name">${escapeHtml(item.name)}</span>
+                ${renderBagItemTag(item)}
+              </div>
+              <div class="inv-list-sub">${escapeHtml(statSummary || item.desc)}</div>
+            </div>
+            ${quickAction}
+          </div>`;
+        })
+        .join("")}
+    </div>`;
+  } else {
+    bagContentHtml = `<div class="inv-grid" role="listbox" aria-label="Bag items grid">
+      ${visibleItems
+        .map((item) => {
+          const isSel = sel.source === "bag" && sel.item?.id === item.id;
+          const hint = item.equipSlot
+            ? `${item.name} (${slotLabel(item.equipSlot)}) — Click to inspect, Double-click to Equip`
+            : `${item.name} — Click to inspect`;
+          return `<button
+            type="button"
+            role="option"
+            aria-selected="${isSel}"
+            class="inv-item-tile${isSel ? " selected" : ""}${item.equipSlot ? " equippable" : ""}${item.isCashAvatar ? " avatar" : ""}"
+            data-bag-id="${item.id}"
+            title="${escapeHtml(hint)}"
+          >
+            <div class="inv-tile-head">
+              ${renderBagItemTag(item)}
+              ${item.qty > 1 ? `<span class="inv-tile-qty-pill">×${item.qty}</span>` : ""}
+            </div>
+            <div class="inv-tile-ico">
+              <img src="${item.icon}" alt="${escapeHtml(item.name)}" />
+            </div>
+            <span class="inv-tile-name">${escapeHtml(item.name)}</span>
+          </button>`;
+        })
+        .join("")}
+    </div>`;
+  }
 
   let inspectorHtml = "";
   if (sel.item) {
@@ -223,6 +315,7 @@ export function renderInventoryDom(
             <span class="inv-badge ${isEquippedView ? "equipped" : "bag"}">${isEquippedView ? "EQUIPPED" : "IN BAG"}</span>
             ${it.equipSlot ? `<span class="inv-badge slot">${slotLabel(it.equipSlot)}</span>` : ""}
             ${it.isCashAvatar ? `<span class="inv-badge cash">CASH ITEM</span>` : ""}
+            ${it.qty > 1 ? `<span class="inv-badge qty">QTY ×${it.qty}</span>` : ""}
           </div>
         </div>
         <button type="button" class="inv-sheet-close" data-action="close-sheet" aria-label="Close item inspector">✕</button>
@@ -236,15 +329,16 @@ export function renderInventoryDom(
             : ""
         }
         <div class="inv-desc-box">${escapeHtml(it.desc)}</div>
+        <div class="inv-kbd-tip">Tip: Double-click any item to Equip / Use / Unequip immediately.</div>
       </div>
     `;
   }
 
   const toastHtml = ui.toastMessage
-    ? `<div class="inv-toast ${ui.toastKind}">${escapeHtml(ui.toastMessage)}</div>`
+    ? `<div class="inv-toast ${ui.toastKind}" role="status" aria-live="polite">${escapeHtml(ui.toastMessage)}</div>`
     : "";
 
-  mountEl.innerHTML = `<div class="inv-shell pane-${ui.portraitPane}${ui.sheetOpen ? " sheet-open" : ""}">
+  mountEl.innerHTML = `<div class="inv-shell pane-${ui.portraitPane}${ui.sheetOpen ? " sheet-open" : ""}" role="dialog" aria-modal="true" aria-label="Item Bag and Equipment">
     <header class="inv-header">
       <div class="inv-brand">
         <img src="/staging/assets/ui/icon_eq_weapon.png" alt="Bag" />
@@ -264,7 +358,7 @@ export function renderInventoryDom(
           <span>⚔ <b>${stats.physAtk.toLocaleString()}</b></span>
           <span>❤ <b>${stats.maxHp.toLocaleString()}</b></span>
         </div>
-        <button type="button" class="inv-shop-shortcut" data-action="open-shop" title="Open Cash Shop (M)">🛒</button>
+        <button type="button" class="inv-shop-shortcut" data-action="open-shop" title="Open Cash Shop (M)" aria-label="Open Cash Shop">🛒</button>
         <button type="button" class="inv-close-btn" data-action="close" aria-label="Close Item Bag">✕</button>
       </div>
     </header>
@@ -283,10 +377,10 @@ export function renderInventoryDom(
           </div>
         </div>
         <div class="inv-layer-switch" role="tablist" aria-label="Equipment or Costume slots">
-          <button type="button" class="inv-layer-pill${ui.gearLayer === "equip" ? " active" : ""}" data-gear-layer="equip">
+          <button type="button" role="tab" aria-selected="${ui.gearLayer === "equip"}" class="inv-layer-pill${ui.gearLayer === "equip" ? " active" : ""}" data-gear-layer="equip">
             ⚔ Equipment (${stats.equipLayerCount})
           </button>
-          <button type="button" class="inv-layer-pill costume${ui.gearLayer === "costume" ? " active" : ""}" data-gear-layer="costume">
+          <button type="button" role="tab" aria-selected="${ui.gearLayer === "costume"}" class="inv-layer-pill costume${ui.gearLayer === "costume" ? " active" : ""}" data-gear-layer="costume">
             ✨ Costume (${stats.costumeLayerCount})
           </button>
         </div>
@@ -302,8 +396,26 @@ export function renderInventoryDom(
       </section>
 
       <section class="inv-bag-col" aria-label="Item Bag Grid">
-        <div class="inv-tabs-bar">${tabsHtml}</div>
-        <div class="inv-grid-scroll">${bagGridHtml}</div>
+        <div class="inv-tabs-bar" role="tablist" aria-label="Bag categories">${tabsHtml}</div>
+        <div class="inv-toolbar">
+          <div class="inv-search-wrap">
+            <span class="inv-search-ico" aria-hidden="true">🔍</span>
+            <input
+              id="inv-search-input"
+              type="search"
+              class="inv-search-input"
+              value="${escapeHtml(ui.searchQuery)}"
+              placeholder="Search items, slots, or stats..."
+              aria-label="Search bag items"
+            />
+            ${ui.searchQuery ? `<button type="button" class="inv-search-clear" data-action="clear-search" aria-label="Clear search">✕</button>` : ""}
+          </div>
+          <div class="inv-view-toggle" role="group" aria-label="Bag view mode">
+            <button type="button" class="inv-view-btn${ui.viewMode === "grid" ? " active" : ""}" data-view-mode="grid" aria-pressed="${ui.viewMode === "grid"}" title="Large Icon Grid View">⊞ Grid</button>
+            <button type="button" class="inv-view-btn${ui.viewMode === "list" ? " active" : ""}" data-view-mode="list" aria-pressed="${ui.viewMode === "list"}" title="Detailed List View">☰ List</button>
+          </div>
+        </div>
+        <div class="inv-grid-scroll">${bagContentHtml}</div>
       </section>
 
       <div class="inv-sheet-backdrop" data-action="close-sheet"></div>
@@ -311,13 +423,24 @@ export function renderInventoryDom(
     </div>
   </div>`;
 
-  // Restore exact scroll positions synchronously
+  // Restore exact scroll positions & search caret synchronously
   const gEl = mountEl.querySelector<HTMLElement>(".inv-gear-scroll");
   if (gEl) gEl.scrollTop = prevGearScroll;
   const bEl = mountEl.querySelector<HTMLElement>(".inv-grid-scroll");
   if (bEl) bEl.scrollTop = prevBagScroll;
   const iEl = mountEl.querySelector<HTMLElement>(".inv-insp-scroll");
   if (iEl) iEl.scrollTop = prevInspScroll;
+
+  const searchInput = mountEl.querySelector<HTMLInputElement>("#inv-search-input");
+  if (searchInput) {
+    if (activeSearch) {
+      searchInput.focus();
+      if (prevCaretStart !== null && prevCaretEnd !== null) {
+        searchInput.setSelectionRange(prevCaretStart, prevCaretEnd);
+      }
+    }
+    searchInput.oninput = () => actions.onSetSearchQuery(searchInput.value);
+  }
 
   // Bind declarative event handlers
   mountEl.querySelectorAll<HTMLButtonElement>("[data-inv-tab]").forEach((btn) => {
@@ -332,17 +455,56 @@ export function renderInventoryDom(
   mountEl.querySelectorAll<HTMLButtonElement>("[data-gear-layer]").forEach((btn) => {
     btn.onclick = () => actions.onSelectGearLayer((btn.dataset.gearLayer as EquipLayer) ?? "equip");
   });
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-bag-id]").forEach((btn) => {
-    btn.onclick = () => actions.onSelectBagItem(btn.dataset.bagId ?? "");
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-view-mode]").forEach((btn) => {
+    btn.onclick = () => actions.onSetViewMode((btn.dataset.viewMode as InventoryViewMode) ?? "grid");
+  });
+  mountEl.querySelectorAll<HTMLElement>("[data-bag-id]").forEach((el) => {
+    const id = el.dataset.bagId ?? "";
+    const item = allItems.find((it) => it.id === id);
+    el.onclick = (e) => {
+      if ((e.target as HTMLElement).closest(".inv-row-cta")) return;
+      actions.onSelectBagItem(id);
+    };
+    el.ondblclick = (e) => {
+      if ((e.target as HTMLElement).closest(".inv-row-cta")) return;
+      if (!item) return;
+      if (item.equipSlot) {
+        actions.onEquipItem(id);
+      } else if (item.fullRecovery || item.hpRestore || item.mpRestore) {
+        actions.onUseItem(id);
+      }
+    };
+    el.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        actions.onSelectBagItem(id);
+      }
+    };
   });
   mountEl.querySelectorAll<HTMLElement>("[data-eq-slot]").forEach((card) => {
+    const slot = card.dataset.eqSlot as EquipSlotId;
     card.onclick = (e) => {
       if ((e.target as HTMLElement).closest("button")) return;
-      actions.onSelectEquippedSlot(card.dataset.eqSlot as EquipSlotId);
+      actions.onSelectEquippedSlot(slot);
+    };
+    card.ondblclick = (e) => {
+      if ((e.target as HTMLElement).closest("button")) return;
+      if (state.getEquipped(slot)) {
+        actions.onUnequipSlot(slot);
+      }
+    };
+    card.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        actions.onSelectEquippedSlot(slot);
+      }
     };
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-equip-id]").forEach((btn) => {
-    btn.onclick = () => actions.onEquipItem(btn.dataset.equipId ?? "");
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      actions.onEquipItem(btn.dataset.equipId ?? "");
+    };
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-unequip-slot]").forEach((btn) => {
     btn.onclick = (e) => {
@@ -351,7 +513,13 @@ export function renderInventoryDom(
     };
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-use-id]").forEach((btn) => {
-    btn.onclick = () => actions.onUseItem(btn.dataset.useId ?? "");
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      actions.onUseItem(btn.dataset.useId ?? "");
+    };
+  });
+  mountEl.querySelectorAll<HTMLElement>('[data-action="clear-search"]').forEach((btn) => {
+    btn.onclick = () => actions.onSetSearchQuery("");
   });
   mountEl.querySelectorAll<HTMLElement>('[data-action="open-shop"]').forEach((btn) => {
     btn.onclick = () => actions.onOpenShop();
