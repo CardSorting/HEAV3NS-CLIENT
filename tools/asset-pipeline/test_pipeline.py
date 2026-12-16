@@ -124,6 +124,31 @@ class TestKacAndPipeline(unittest.TestCase):
             fp = STAGING_DIR / fx_manifest["fx"][req_fx]["path"]
             self.assertTrue(fp.is_file(), f"Missing extracted 3D skill effect GLB {fp}")
 
+        # Regression checks: animated 3D skill FX have real glTF animations, real UVs, and ZERO hitbox dummy cubes
+        def load_fx_gltf(fx_key: str) -> dict:
+            data = (STAGING_DIR / fx_manifest["fx"][fx_key]["path"]).read_bytes()
+            jlen = struct.unpack_from("<I", data, 12)[0]
+            return json.loads(data[20 : 20 + jlen].decode("utf-8"))
+
+        arm = load_fx_gltf("armageddon_blade")
+        self.assertEqual(len(arm["meshes"]), 1, "ArmageddonBlade must strip ATTACK_LINE hitbox cubes")
+        self.assertGreaterEqual(len(arm.get("animations", [])), 1)
+        rsb = load_fx_gltf("rising_slash_blades")
+        self.assertEqual(len(rsb["meshes"]), 4, "RisingSlash_Blade01 must keep 4 swords and strip 8 hitbox cubes")
+        self.assertGreaterEqual(len(rsb.get("animations", [])), 1)
+        fg = load_fx_gltf("flame_geyser")
+        self.assertEqual(len(fg["meshes"]), 5, "FlameGager must keep 5 flame cylinders and strip 2 hitbox cubes")
+        self.assertGreaterEqual(len(fg.get("animations", [])), 1)
+        for m in fg["meshes"]:
+            for p in m["primitives"]:
+                self.assertIn("TEXCOORD_0", p["attributes"], "FlameGager must preserve real UVs")
+        ms = load_fx_gltf("mega_slash")
+        self.assertEqual(len(ms["meshes"]), 3)
+        self.assertGreaterEqual(len(ms.get("animations", [])), 1)
+        for m in ms["meshes"]:
+            for p in m["primitives"]:
+                self.assertIn("TEXCOORD_0", p["attributes"], "MegaSlash must preserve real UVs")
+
 
 if __name__ == "__main__":
     unittest.main()

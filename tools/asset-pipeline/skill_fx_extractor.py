@@ -11,8 +11,8 @@ import json
 import pathlib
 from typing import Callable
 
-from directx_x import XMaterial, parse_directx_x
-from glb_writer import export_static_world_glb
+from directx_x import parse_directx_scene
+from glb_writer import export_animated_effect_glb
 from kom import KomIndex
 
 # (fx_key, source_x_mesh, fallback_texture_if_xof_material_omits_it, scale_factor)
@@ -78,25 +78,14 @@ def extract_skill_fx_and_sfx(
         raw = load_once(x_name)
         if not raw or not raw.startswith(b"xof "):
             raise RuntimeError(f"Missing or non-xof skill effect mesh: {x_name}")
-        meshes = parse_directx_x(raw)
-        if not meshes:
-            raise RuntimeError(f"Zero meshes parsed from skill effect: {x_name}")
-
-        # Attach fallback texture if the DirectX .X file left TextureFilename empty (e.g. XMeshPlayer .xet override)
-        if fallback_tex:
-            for xm in meshes:
-                if not xm.materials:
-                    xm.materials.append(XMaterial(diffuse=(1.0, 1.0, 1.0, 1.0), texture=fallback_tex))
-                else:
-                    for mat in xm.materials:
-                        if not mat.texture:
-                            mat.texture = fallback_tex
-
-        glb_bytes = export_static_world_glb(
-            entries=[(key, meshes, True)],
+        xscene = parse_directx_scene(raw)
+        glb_bytes, exported_meshes, anim_clips = export_animated_effect_glb(
+            xscene=xscene,
             tex_loader=load_once,
             scale_factor=scale,
         )
+        if exported_meshes <= 0:
+            raise RuntimeError(f"Zero visible textured meshes exported from skill effect: {x_name}")
         rel_path = f"fx/{key}.glb"
         (out_dir / rel_path).write_bytes(glb_bytes)
         fx_entries[key] = {
@@ -105,8 +94,8 @@ def extract_skill_fx_and_sfx(
             "sha256": hashlib.sha256(glb_bytes).hexdigest(),
             "source_mesh": x_name,
             "fallback_texture": fallback_tex,
-            "submeshes": len(meshes),
-            "verts": sum(len(m.positions) for m in meshes),
+            "submeshes": exported_meshes,
+            "anim_clips": anim_clips,
         }
 
     sfx_entries: dict[str, dict] = {}

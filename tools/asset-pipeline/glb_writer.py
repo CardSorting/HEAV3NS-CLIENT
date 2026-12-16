@@ -20,8 +20,71 @@ from typing import Callable
 
 from PIL import Image
 
-from directx_x import XMesh
+from directx_x import XFrame, XMesh, XScene
 from ksm import KsmFile
+
+
+def decompose_gltf_mat4(m: list[float]) -> tuple[tuple[float, float, float], tuple[float, float, float, float], tuple[float, float, float]]:
+    """Decomposes a column-major RH 4x4 glTF matrix into (translation, unit_quat_xyzw, scale)."""
+    tx, ty, tz = m[12], m[13], m[14]
+    c0x, c0y, c0z = m[0], m[1], m[2]
+    c1x, c1y, c1z = m[4], m[5], m[6]
+    c2x, c2y, c2z = m[8], m[9], m[10]
+
+    sx = math.sqrt(c0x * c0x + c0y * c0y + c0z * c0z)
+    sy = math.sqrt(c1x * c1x + c1y * c1y + c1z * c1z)
+    sz = math.sqrt(c2x * c2x + c2y * c2y + c2z * c2z)
+
+    if sx < 1e-6 or sy < 1e-6 or sz < 1e-6:
+        return ((tx, ty, tz), (0.0, 0.0, 0.0, 1.0), (sx, sy, sz))
+
+    r00, r10, r20 = c0x / sx, c0y / sx, c0z / sx
+    r01, r11, r21 = c1x / sy, c1y / sy, c1z / sy
+    r02, r12, r22 = c2x / sz, c2y / sz, c2z / sz
+
+    # Ensure det(R) > 0 (handle mirrored frames by flipping sz)
+    det = (
+        r00 * (r11 * r22 - r12 * r21)
+        - r01 * (r10 * r22 - r12 * r20)
+        + r02 * (r10 * r21 - r11 * r20)
+    )
+    if det < 0.0:
+        sz = -sz
+        r02, r12, r22 = -r02, -r12, -r22
+
+    # Shepperd's method for robust SO(3) -> quaternion (x, y, z, w)
+    trace = r00 + r11 + r22
+    if trace > 0.0:
+        s = math.sqrt(trace + 1.0) * 2.0
+        qw = 0.25 * s
+        qx = (r21 - r12) / s
+        qy = (r02 - r20) / s
+        qz = (r10 - r01) / s
+    elif r00 > r11 and r00 > r22:
+        s = math.sqrt(1.0 + r00 - r11 - r22) * 2.0
+        qw = (r21 - r12) / s
+        qx = 0.25 * s
+        qy = (r01 + r10) / s
+        qz = (r02 + r20) / s
+    elif r11 > r22:
+        s = math.sqrt(1.0 + r11 - r00 - r22) * 2.0
+        qw = (r02 - r20) / s
+        qx = (r01 + r10) / s
+        qy = 0.25 * s
+        qz = (r12 + r21) / s
+    else:
+        s = math.sqrt(1.0 + r22 - r00 - r11) * 2.0
+        qw = (r10 - r01) / s
+        qx = (r02 + r20) / s
+        qy = (r12 + r21) / s
+        qz = 0.25 * s
+
+    n = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+    if n < 1e-8:
+        q = (0.0, 0.0, 0.0, 1.0)
+    else:
+        q = (qx / n, qy / n, qz / n, qw / n)
+    return ((tx, ty, tz), q, (sx, sy, sz))
 
 
 def d3dx_mat_to_gltf_col_major(m_row: tuple[float, ...]) -> list[float]:
@@ -125,15 +188,19 @@ class _GlbBuilder:
         self.accessors.append(acc)
         return idx
 
-    def add_png_texture(self, key: str, raw_tex_bytes: bytes | None) -> int | None:
+    def add_png_texture(self, key: str, raw_tex_bytes: bytes | None, premultiply_alpha: bool = False) -> int | None:
         if not raw_tex_bytes:
             return None
-        lk = key.lower()
+        lk = f"{key.lower()}:{'pm' if premultiply_alpha else 'std'}"
         if lk in self._tex_cache:
             return self._tex_cache[lk]
         try:
             img = Image.open(io.BytesIO(raw_tex_bytes))
-            if img.mode not in ("RGB", "RGBA"):
+            if premultiply_alpha:
+                img = img.convert("RGBA")
+                px = list(img.getdata())
+                img.putdata([((r * a) // 255, (g * a) // 255, (b * a) // 255, a) for r, g, b, a in px])
+            elif img.mode not in ("RGB", "RGBA"):
                 img = img.convert("RGBA")
             buf = io.BytesIO()
             img.save(buf, format="PNG", optimize=True)
@@ -223,6 +290,7 @@ def _mesh_to_primitives(
     alpha_blend: bool,
     bone_name_to_joint: dict[str, int] | None = None,
     scale_factor: float = 1.0,
+    premultiply_alpha: bool = False,
 ) -> list[dict]:
     if not xmesh.positions or not xmesh.faces:
         return []
@@ -337,7 +405,7 @@ def _mesh_to_primitives(
         if xmat is not None:
             diffuse = xmat.diffuse
             if xmat.texture:
-                tex_idx = gb.add_png_texture(xmat.texture, tex_loader(xmat.texture))
+                tex_idx = gb.add_png_texture(xmat.texture, tex_loader(xmat.texture), premultiply_alpha=premultiply_alpha)
                 mname = xmat.texture
         mat_idx = gb.add_material(mname, diffuse, tex_idx, alpha_blend=alpha_blend)
         primitives.append({"attributes": attrs, "indices": idx_acc, "material": mat_idx})
@@ -563,3 +631,190 @@ def export_skinned_character_glb(
             gb.animations.append({"name": clip.name, "channels": channels, "samplers": samplers})
 
     return gb.finish_glb([root_idx])
+
+
+_HIDDEN_FX_FRAME_TOKENS = ("attack_line", "trace_start", "trace_end", "collision", "hitbox")
+
+
+def _is_hidden_fx_frame(name: str) -> bool:
+    nl = name.lower()
+    return any(tok in nl for tok in _HIDDEN_FX_FRAME_TOKENS)
+
+
+def export_animated_effect_glb(
+    xscene: XScene,
+    tex_loader: Callable[[str], bytes | None],
+    scale_factor: float = 0.01,
+) -> tuple[bytes, int, int]:
+    """Exports an animated DirectX .X skill effect scene (Frame tree + AnimationSet) to glTF 2.0 GLB.
+
+    Filters out untextured 3ds Max dummy/hitbox cubes (`ATTACK_LINE_*`, `TRACE_*`, `tex=[None]`),
+    preserves exact Frame hierarchy and decomposes rest + keyframed AnimationKey transforms
+    into clean RH glTF TRS animations. Returns `(glb_bytes, exported_mesh_count, anim_clip_count)`.
+    """
+    gb = _GlbBuilder()
+    root_idx = len(gb.nodes)
+    gb.nodes.append({"name": "FX_Root", "scale": [scale_factor, scale_factor, scale_factor], "children": []})
+
+    frame_name_to_node: dict[str, int] = {}
+    exported_meshes = [0]
+
+    def build_frame(fr: XFrame, parent_node: int, hidden_ancestor: bool) -> None:
+        is_hidden = hidden_ancestor or _is_hidden_fx_frame(fr.name)
+        mat_col = d3dx_mat_to_gltf_col_major(fr.local_matrix)
+        t, q, s = decompose_gltf_mat4(mat_col)
+
+        node: dict = {
+            "name": fr.name or f"frame_{len(gb.nodes)}",
+            "translation": [t[0], t[1], t[2]],
+            "rotation": [q[0], q[1], q[2], q[3]],
+            "scale": [s[0], s[1], s[2]],
+        }
+        prims: list[dict] = []
+        if not is_hidden:
+            for xm in fr.meshes:
+                # Filter out untextured 3ds Max dummy/hitbox boxes
+                if not any(mat.texture for mat in xm.materials):
+                    continue
+                prims.extend(
+                    _mesh_to_primitives(
+                        gb,
+                        xm,
+                        tex_loader,
+                        bake_world=False,
+                        alpha_blend=True,
+                        scale_factor=1.0,
+                        premultiply_alpha=True,
+                    )
+                )
+        if prims:
+            midx = len(gb.meshes)
+            gb.meshes.append({"name": fr.name or f"fx_mesh_{midx}", "primitives": prims})
+            node["mesh"] = midx
+            exported_meshes[0] += 1
+
+        nidx = len(gb.nodes)
+        gb.nodes.append(node)
+        gb.nodes[parent_node].setdefault("children", []).append(nidx)
+        if fr.name:
+            frame_name_to_node[fr.name] = nidx
+            frame_name_to_node.setdefault(fr.name.lower(), nidx)
+
+        for ch in fr.children:
+            build_frame(ch, nidx, is_hidden)
+
+    for rf in xscene.frames:
+        build_frame(rf, root_idx, False)
+
+    for xm in xscene.loose_meshes:
+        if not any(mat.texture for mat in xm.materials):
+            continue
+        prims = _mesh_to_primitives(
+            gb, xm, tex_loader, bake_world=False, alpha_blend=True, scale_factor=1.0, premultiply_alpha=True
+        )
+        if prims:
+            midx = len(gb.meshes)
+            gb.meshes.append({"name": xm.name or f"fx_loose_{midx}", "primitives": prims})
+            nidx = len(gb.nodes)
+            gb.nodes.append({"name": xm.name or f"fx_loose_{midx}", "mesh": midx})
+            gb.nodes[root_idx]["children"].append(nidx)
+            exported_meshes[0] += 1
+
+    # Export DirectX AnimationSets -> real glTF 2.0 TRS animation clips!
+    for aset in xscene.anim_sets:
+        tps = aset.ticks_per_second if aset.ticks_per_second > 0 else 4800.0
+        channels: list[dict] = []
+        samplers: list[dict] = []
+
+        for trk in aset.tracks:
+            if _is_hidden_fx_frame(trk.frame_name):
+                continue
+            target_node = frame_name_to_node.get(trk.frame_name)
+            if target_node is None:
+                target_node = frame_name_to_node.get(trk.frame_name.lower())
+            if target_node is None:
+                continue
+
+            if trk.mat_keys:
+                times = [tk / tps for tk, _ in trk.mat_keys]
+                t_acc = gb.add_accessor(
+                    struct.pack(f"<{len(times)}f", *times),
+                    5126, len(times), "SCALAR",
+                    min_vals=[min(times)], max_vals=[max(times)],
+                )
+                pos_b, rot_b, scl_b = bytearray(), bytearray(), bytearray()
+                prev_q = None
+                for _, m_row in trk.mat_keys:
+                    t, q, s = decompose_gltf_mat4(d3dx_mat_to_gltf_col_major(m_row))
+                    if prev_q is not None:
+                        if prev_q[0]*q[0] + prev_q[1]*q[1] + prev_q[2]*q[2] + prev_q[3]*q[3] < 0.0:
+                            q = (-q[0], -q[1], -q[2], -q[3])
+                    prev_q = q
+                    pos_b.extend(struct.pack("<3f", *t))
+                    rot_b.extend(struct.pack("<4f", *q))
+                    scl_b.extend(struct.pack("<3f", *s))
+                for path_name, data_b, acc_type in (
+                    ("translation", pos_b, "VEC3"),
+                    ("rotation", rot_b, "VEC4"),
+                    ("scale", scl_b, "VEC3"),
+                ):
+                    v_acc = gb.add_accessor(bytes(data_b), 5126, len(times), acc_type)
+                    s_idx = len(samplers)
+                    samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                    channels.append({"sampler": s_idx, "target": {"node": target_node, "path": path_name}})
+            else:
+                if trk.trans_keys:
+                    times = [tk / tps for tk, _ in trk.trans_keys]
+                    t_acc = gb.add_accessor(
+                        struct.pack(f"<{len(times)}f", *times),
+                        5126, len(times), "SCALAR",
+                        min_vals=[min(times)], max_vals=[max(times)],
+                    )
+                    v_b = bytearray()
+                    for _, (tx, ty, tz) in trk.trans_keys:
+                        v_b.extend(struct.pack("<3f", tx, ty, -tz))
+                    v_acc = gb.add_accessor(bytes(v_b), 5126, len(times), "VEC3")
+                    s_idx = len(samplers)
+                    samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                    channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "translation"}})
+
+                if trk.rot_keys:
+                    times = [tk / tps for tk, _ in trk.rot_keys]
+                    t_acc = gb.add_accessor(
+                        struct.pack(f"<{len(times)}f", *times),
+                        5126, len(times), "SCALAR",
+                        min_vals=[min(times)], max_vals=[max(times)],
+                    )
+                    v_b = bytearray()
+                    prev_q = None
+                    for _, q in trk.rot_keys:
+                        gq = d3dx_quat_to_gltf(q)
+                        if prev_q is not None:
+                            if prev_q[0]*gq[0] + prev_q[1]*gq[1] + prev_q[2]*gq[2] + prev_q[3]*gq[3] < 0.0:
+                                gq = (-gq[0], -gq[1], -gq[2], -gq[3])
+                        prev_q = gq
+                        v_b.extend(struct.pack("<4f", *gq))
+                    v_acc = gb.add_accessor(bytes(v_b), 5126, len(times), "VEC4")
+                    s_idx = len(samplers)
+                    samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                    channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "rotation"}})
+
+                if trk.scale_keys:
+                    times = [tk / tps for tk, _ in trk.scale_keys]
+                    t_acc = gb.add_accessor(
+                        struct.pack(f"<{len(times)}f", *times),
+                        5126, len(times), "SCALAR",
+                        min_vals=[min(times)], max_vals=[max(times)],
+                    )
+                    v_b = bytearray()
+                    for _, (sx, sy, sz) in trk.scale_keys:
+                        v_b.extend(struct.pack("<3f", sx, sy, sz))
+                    v_acc = gb.add_accessor(bytes(v_b), 5126, len(times), "VEC3")
+                    s_idx = len(samplers)
+                    samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                    channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "scale"}})
+
+        if channels:
+            gb.animations.append({"name": aset.name or "Normal", "channels": channels, "samplers": samplers})
+
+    return gb.finish_glb([root_idx]), exported_meshes[0], len(gb.animations)
