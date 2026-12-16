@@ -21,6 +21,7 @@ import { ElswordRenderer } from "./scene/renderer";
 import { CashShopController } from "./ui/cashShopUi";
 import { ElswordHud } from "./ui/elswordHud";
 import { InventoryController } from "./ui/inventoryUi";
+import { LobbyController } from "./ui/lobbyUi";
 import { SkillTreeController } from "./ui/skillTreeUi";
 import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
 
@@ -43,6 +44,13 @@ async function bootstrap(): Promise<void> {
   const touchControls = new MobileTouchControls(input);
   const renderer = new ElswordRenderer($<HTMLCanvasElement>("viewport"), 0.01);
 
+  let inLobby = true;
+  let modalBlocked = false;
+  const syncCombatBlock = () => {
+    input.setCombatBlocked(inLobby || modalBlocked);
+  };
+  syncCombatBlock();
+
   const hud = new ElswordHud({
     onSkill: (hudSlot) => input.triggerHudSlot(hudSlot),
     onAwake: () => input.queueAwake(),
@@ -54,9 +62,9 @@ async function bootstrap(): Promise<void> {
       hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
     },
     onWindowChange: (openWinId) => {
-      input.setCombatBlocked(
-        openWinId === "win-skill" || openWinId === "win-shop" || openWinId === "win-bag"
-      );
+      modalBlocked =
+        openWinId === "win-skill" || openWinId === "win-shop" || openWinId === "win-bag";
+      syncCombatBlock();
     },
   });
 
@@ -105,6 +113,48 @@ async function bootstrap(): Promise<void> {
   });
 
   hud.appendChat("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...", "system");
+
+  // Original Elsword Character Select & Create Character Lobby (opens first; 0 dual-GPU cost in world)
+  const lobby = new LobbyController($<HTMLDivElement>("el-lobby-root"), {
+    onModeChanged(mode) {
+      inLobby = mode !== "world";
+      if (inLobby) {
+        hud.closeWindows();
+        touchControls.setMenuDrawerOpen(false);
+      }
+      syncCombatBlock();
+    },
+    onEnterWorld(char) {
+      const tpl = lobby.state?.getTemplate(char.characterId);
+      const portraitUrl =
+        char.characterId === "elsword" || !tpl?.buttonImage
+          ? "/staging/assets/ui/portrait_elsword.png"
+          : `/staging/assets/${tpl.buttonImage}`;
+      hud.setLobbyCharacterIdentity(char.nickname, char.classTitle, char.level, portraitUrl);
+      hud.appendChat(
+        `[LOBBY] Entered Ruben Village as ${char.nickname} (${char.classTitle} · Lv.${char.level})`,
+        "system"
+      );
+    },
+    onOpenServerModal() {
+      hud.toggleWindow("win-server");
+    },
+    onLog(msg) {
+      hud.appendChat(msg, "system");
+    },
+  });
+
+  document.getElementById("menu-lobby")?.addEventListener("click", () => {
+    hud.closeWindows();
+    lobby.openScreen("select");
+  });
+  document.getElementById("mob-btn-lobby")?.addEventListener("click", () => {
+    touchControls.setMenuDrawerOpen(false);
+    hud.closeWindows();
+    lobby.openScreen("select");
+  });
+
+  const lobbyManifestPromise = lobby.load("/staging/assets");
 
   const [core, manifest] = await Promise.all([
     WasmCoreBridge.load("/wasm/elsword_client_core.wasm"),
@@ -170,6 +220,7 @@ async function bootstrap(): Promise<void> {
     },
   });
   const csManifest = await cashShop.load("/staging/assets");
+  const lobbyManifest = await lobbyManifestPromise;
   input.onUnboundSkillKey = (idx) => {
     const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];
     hud.appendChat(
@@ -212,6 +263,7 @@ async function bootstrap(): Promise<void> {
             ? "el-status-pill warn"
             : "el-status-pill";
       touchControls.syncNetworkState(state);
+      lobby.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "disconnected");
       hud.appendChat(`[STATUS] ${detail}`, "system");
     },
     onLog: (msg) => hud.appendChat(msg, "system"),
@@ -233,8 +285,13 @@ async function bootstrap(): Promise<void> {
     const on = renderer.toggleLineMap();
     hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
   };
-  input.onFocusChat = () => inpChat.focus();
-  input.onToggleWindow = (winId) => hud.toggleWindow(winId);
+  input.onFocusChat = () => {
+    if (!inLobby) inpChat.focus();
+  };
+  input.onToggleWindow = (winId) => {
+    if (inLobby && winId !== "win-server") return;
+    hud.toggleWindow(winId);
+  };
   input.onCloseWindows = () => hud.closeWindows();
 
   $<HTMLButtonElement>("btn-connect").onclick = () => {
@@ -271,6 +328,7 @@ async function bootstrap(): Promise<void> {
     sfxCount: fxManifest.sfx_count,
     skillTreeCount: stManifest.skill_count,
     cashShopCount: csManifest.product_count,
+    lobbyCharacterCount: lobbyManifest.character_count,
     getPose: () => pose,
     getRenderTelemetry: () => renderer.getTelemetry(),
     setQualityTier: (tier?: "high" | "balanced" | "mobile-lite") => renderer.setQualityTier(tier),
@@ -283,6 +341,7 @@ async function bootstrap(): Promise<void> {
     skillTree,
     cashShop,
     inventory,
+    lobby,
   };
 
   let lastT = performance.now();
@@ -294,6 +353,12 @@ async function bootstrap(): Promise<void> {
   function frame(now: number): void {
     const dt = Math.min((now - lastT) / 1000, 0.05);
     lastT = now;
+
+    // Suspend 3D world loop while in Character Select / Create Lobby so only LobbyStage3D renders
+    if (inLobby) {
+      requestAnimationFrame(frame);
+      return;
+    }
 
     // Sample authentic per-frame Bip01.x forward root-motion delta along the 2.5D rail
     const rmDx = !pose.anim_loop

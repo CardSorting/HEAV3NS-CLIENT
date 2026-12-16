@@ -285,6 +285,10 @@
         <img src="/staging/assets/ui/menu_option.png" alt="Keys" />
         <span class="k">H Keys</span>
       </button>
+      <button class="el-menu-btn" id="menu-lobby" title="Character Select & Create Lobby">
+        <img src="/staging/assets/ui/menu_myinfo.png" alt="Lobby" />
+        <span class="k">Lobby</span>
+      </button>
       <button class="el-menu-btn el-touch-toggle-btn" id="btn-toggle-touch" title="Toggle Mobile Touch Controls">
         <span class="el-touch-ico">🎮</span>
         <span class="k">Touch</span>
@@ -350,6 +354,11 @@
           <img src="/staging/assets/ui/menu_option.png" alt="Settings" />
           <span class="mdc-name">Keys &amp; Opts</span>
           <span class="mdc-key">H</span>
+        </button>
+        <button class="mob-drawer-card" id="mob-btn-lobby" type="button">
+          <img src="/staging/assets/ui/menu_myinfo.png" alt="Char Select" />
+          <span class="mdc-name">Char Select</span>
+          <span class="mdc-key">LOBBY</span>
         </button>
       </div>
       <div class="mob-drawer-footer">
@@ -450,6 +459,9 @@
         <span class="dim" id="el-sys-meta">WASM — KB · Zero x2.exe</span>
       </div>
     </div>
+
+    <!-- FULLSCREEN OVERLAY: Original Elsword Character Select & Create Character Lobby -->
+    <div id="el-lobby-root" class="lobby-overlay" role="region" aria-label="Character Select and Create Lobby"></div>
 
     <!-- FLOATING WINDOW: Mobile-First + Desktop Adaptive Item Bag & Equipment (I) -->
     <div id="win-bag" class="el-window inv-window">

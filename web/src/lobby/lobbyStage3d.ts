@@ -1,0 +1,317 @@
+/**
+ * Live 3D Graphic-Novel Lobby Character Stage (`lobbyStage3d.ts`).
+ *
+ * Renders all 8 real extracted KOM 3D animated Lobby GLBs (`lobby/char_<id>.glb`)
+ * using HEAV3NS's Matte Graphic-Novel Cel Shader + KOG `VertSkinningBlackEdge` outlines,
+ * interactive 360° pointer/touch turntable rotation, authentic KOG `LobbyReadyAction` ->
+ * `LobbyWait1` animation playback, and automatic GPU loop suspension when entering Ruben Village.
+ */
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import {
+  applyElswordCharacterShader,
+  createContactShadowMesh,
+  createShaderGlobals,
+  disposeShadedObjectTree,
+  type ElswordShaderGlobals,
+} from "../scene/characterShaders";
+import type { LobbyCharacterTemplate } from "./types";
+
+export class LobbyStage3D {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly loader = new GLTFLoader();
+  private readonly shaderGlobals: ElswordShaderGlobals;
+  private readonly glbCache = new Map<string, ArrayBuffer>();
+
+  private readonly pedestalGroup = new THREE.Group();
+  private readonly charHolder = new THREE.Group();
+  private readonly contactShadow: THREE.Mesh;
+  private readonly ringMesh: THREE.Mesh;
+
+  private activeCharId = "";
+  private activeGlbObj: THREE.Object3D | null = null;
+  private mixer: THREE.AnimationMixer | null = null;
+  private waitAction: THREE.AnimationAction | null = null;
+  private readyAction: THREE.AnimationAction | null = null;
+  private readyTimer = 0;
+
+  private baseUrl = "/staging/assets";
+  private framingMode: "create" | "select" = "select";
+  private running = false;
+  private rafId = 0;
+  private lastT = 0;
+  private loadSeq = 0;
+
+  // Interactive 360° turntable rotation
+  private yaw = -0.22;
+  private targetYaw = -0.22;
+  private dragging = false;
+  private dragStartX = 0;
+  private dragStartYaw = 0;
+
+  constructor(canvas: HTMLCanvasElement, baseUrl = "/staging/assets") {
+    this.canvas = canvas;
+    this.baseUrl = baseUrl;
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: true,
+      powerPreference: "high-performance",
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(34, 1, 0.2, 50);
+    this.camera.position.set(0, 1.38, 4.75);
+    this.camera.lookAt(0, 0.98, 0);
+
+    this.shaderGlobals = createShaderGlobals();
+    this.shaderGlobals.uPlayerFootY.value = 0;
+    this.shaderGlobals.uSunDir.value.set(0.42, 0.65, 0.63).normalize();
+
+    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.95);
+    this.scene.add(hemi);
+    const key = new THREE.DirectionalLight(0xfff7e6, 1.25);
+    key.position.set(3, 5, 4);
+    this.scene.add(key);
+
+    // Glowing El-Crystal Lobby Pedestal + Grounded Contact Shadow
+    const baseGeo = new THREE.CylinderGeometry(0.95, 1.15, 0.14, 36);
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: 0x151e34,
+      roughness: 0.85,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const baseMesh = new THREE.Mesh(baseGeo, baseMat);
+    baseMesh.position.y = -0.07;
+    this.pedestalGroup.add(baseMesh);
+
+    const ringGeo = new THREE.RingGeometry(0.86, 0.98, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+      depthWrite: false,
+    });
+    this.ringMesh = new THREE.Mesh(ringGeo, ringMat);
+    this.ringMesh.position.y = 0.008;
+    this.pedestalGroup.add(this.ringMesh);
+
+    this.contactShadow = createContactShadowMesh();
+    this.contactShadow.position.y = 0.005;
+    this.pedestalGroup.add(this.contactShadow);
+
+    this.scene.add(this.pedestalGroup);
+    this.scene.add(this.charHolder);
+
+    this.bindPointerTurntable();
+    this.resize();
+  }
+
+  private bindPointerTurntable(): void {
+    this.canvas.addEventListener("pointerdown", (e) => {
+      this.dragging = true;
+      this.dragStartX = e.clientX;
+      this.dragStartYaw = this.targetYaw;
+      this.canvas.setPointerCapture?.(e.pointerId);
+    });
+    this.canvas.addEventListener("pointermove", (e) => {
+      if (!this.dragging) return;
+      const dx = e.clientX - this.dragStartX;
+      this.targetYaw = this.dragStartYaw + dx * 0.012;
+    });
+    const stopDrag = () => {
+      this.dragging = false;
+    };
+    this.canvas.addEventListener("pointerup", stopDrag);
+    this.canvas.addEventListener("pointercancel", stopDrag);
+  }
+
+  public setFramingMode(mode: "create" | "select"): void {
+    if (this.framingMode === mode) return;
+    this.framingMode = mode;
+    this.resize();
+  }
+
+  public resize(): void {
+    const parent = this.canvas.parentElement;
+    if (!parent) return;
+    const w = Math.max(120, parent.clientWidth);
+    const h = Math.max(160, parent.clientHeight);
+    this.camera.aspect = w / h;
+    // Frame slightly further back on narrow portrait viewports so tall weapons fit cleanly
+    const isNarrow = w < 640;
+    const isDesktopWide = w >= 960;
+    // Shift camera look target slightly right in Select mode so hero stands cleanly left of the 380px roster panel
+    const lookX = isDesktopWide ? (this.framingMode === "select" ? 0.52 : 0.1) : 0;
+    const camZ = isNarrow ? 5.35 : 4.7;
+    const camY = isNarrow ? 1.3 : 1.38;
+    const lookY = isNarrow ? 0.88 : 0.96;
+    this.camera.position.set(lookX, camY, camZ);
+    this.camera.lookAt(lookX, lookY, 0);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  }
+
+  public start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.lastT = performance.now();
+    this.resize();
+    const tick = (now: number) => {
+      if (!this.running) return;
+      const dt = Math.min((now - this.lastT) / 1000, 0.05);
+      this.lastT = now;
+      this.update(dt);
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public stop(): void {
+    this.running = false;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+  }
+
+  public async showCharacter(tpl: LobbyCharacterTemplate, playReady = true): Promise<void> {
+    // Accent ring color matches selected character's signature palette
+    (this.ringMesh.material as THREE.MeshBasicMaterial).color.set(tpl.accent);
+
+    if (this.activeCharId === tpl.id && this.activeGlbObj) {
+      if (playReady) this.playReadyAction();
+      return;
+    }
+    this.activeCharId = tpl.id;
+    const seq = ++this.loadSeq;
+
+    if (!tpl.lobbyGlb) return;
+    let buf = this.glbCache.get(tpl.lobbyGlb);
+    if (!buf) {
+      const resp = await fetch(`${this.baseUrl}/${tpl.lobbyGlb}`);
+      if (!resp.ok) return;
+      buf = await resp.arrayBuffer();
+      this.glbCache.set(tpl.lobbyGlb, buf);
+    }
+    if (seq !== this.loadSeq) return;
+
+    const gltf = await this.loader.parseAsync(buf.slice(0), "");
+    if (seq !== this.loadSeq) return;
+
+    this.clearCurrentCharacter();
+
+    const meshes: (THREE.Mesh | THREE.SkinnedMesh)[] = [];
+    gltf.scene.traverse((obj) => {
+      if ((obj as THREE.SkinnedMesh).isSkinnedMesh || (obj as THREE.Mesh).isMesh) {
+        obj.frustumCulled = false;
+        meshes.push(obj as THREE.Mesh | THREE.SkinnedMesh);
+      }
+    });
+    for (const m of meshes) {
+      applyElswordCharacterShader(m, this.shaderGlobals, m.name, 4, {
+        enableOutline: true,
+        castShadow: false,
+      });
+    }
+
+    // Face camera cleanly (+X forward in KOG coordinates -> rotate Y by -PI/2 so character faces +Z camera!)
+    gltf.scene.rotation.y = -Math.PI / 2;
+    this.charHolder.add(gltf.scene);
+    this.activeGlbObj = gltf.scene;
+    this.yaw = -0.18;
+    this.targetYaw = -0.18;
+
+    this.mixer = new THREE.AnimationMixer(gltf.scene);
+    this.waitAction = null;
+    this.readyAction = null;
+    for (const clip of gltf.animations) {
+      const act = this.mixer.clipAction(clip);
+      if (clip.name === tpl.waitClip) {
+        act.setLoop(THREE.LoopRepeat, Infinity);
+        this.waitAction = act;
+      } else if (clip.name === tpl.readyClip) {
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = true;
+        this.readyAction = act;
+      }
+    }
+    if (!this.waitAction && gltf.animations[0]) {
+      this.waitAction = this.mixer.clipAction(gltf.animations[0]);
+      this.waitAction.setLoop(THREE.LoopRepeat, Infinity);
+    }
+
+    if (playReady && this.readyAction) {
+      this.playReadyAction();
+    } else if (this.waitAction) {
+      this.waitAction.reset().play();
+    }
+  }
+
+  public playReadyAction(): void {
+    if (!this.readyAction) return;
+    this.waitAction?.fadeOut(0.12);
+    this.readyAction.reset().fadeIn(0.12).play();
+    this.readyTimer = Math.max(0.4, this.readyAction.getClip().duration);
+  }
+
+  public getActiveCharId(): string {
+    return this.activeCharId;
+  }
+
+  private clearCurrentCharacter(): void {
+    if (this.mixer) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.mixer.getRoot());
+      this.mixer = null;
+    }
+    this.waitAction = null;
+    this.readyAction = null;
+    this.readyTimer = 0;
+    if (this.activeGlbObj) {
+      disposeShadedObjectTree(this.activeGlbObj);
+      this.activeGlbObj = null;
+    }
+  }
+
+  private update(dt: number): void {
+    this.shaderGlobals.uTime.value += dt;
+    if (this.mixer) {
+      this.mixer.update(dt);
+      if (this.readyTimer > 0) {
+        this.readyTimer -= dt;
+        if (this.readyTimer <= 0 && this.waitAction) {
+          this.readyAction?.fadeOut(0.22);
+          this.waitAction.reset().fadeIn(0.22).play();
+        }
+      }
+    }
+
+    this.yaw += (this.targetYaw - this.yaw) * Math.min(1, dt * 10);
+    this.charHolder.rotation.y = this.yaw;
+
+    const pulse = 0.55 + 0.2 * Math.sin(this.shaderGlobals.uTime.value * 2.5);
+    (this.ringMesh.material as THREE.MeshBasicMaterial).opacity = pulse;
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  public dispose(): void {
+    this.stop();
+    this.clearCurrentCharacter();
+    this.renderer.dispose();
+  }
+}

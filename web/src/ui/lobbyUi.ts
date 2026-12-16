@@ -1,0 +1,180 @@
+/**
+ * Character Creation Lobby & Character Select Screen Controller (`LobbyController`).
+ *
+ * Bridges `LobbyState` + `LobbyStage3D` + `renderLobbyChrome` with the main HEAV3NS
+ * client lifecycle (hiding gameplay HUD while in Lobby, suspending Lobby WebGL loop
+ * when entering Ruben Village, and syncing selected/created characters cleanly).
+ */
+import { renderLobbyChrome } from "../lobby/lobbyRenderer";
+import { LobbyState } from "../lobby/lobbyState";
+import { LobbyStage3D } from "../lobby/lobbyStage3d";
+import type { LobbyManifest, LobbyScreenMode, SavedLobbyCharacter } from "../lobby/types";
+
+export interface LobbyCallbacks {
+  onEnterWorld: (char: SavedLobbyCharacter) => void;
+  onCharacterCreated?: (char: SavedLobbyCharacter) => void;
+  onModeChanged?: (mode: LobbyScreenMode) => void;
+  onOpenServerModal: () => void;
+  onLog: (msg: string) => void;
+}
+
+export class LobbyController {
+  private readonly rootEl: HTMLElement;
+  private readonly cb: LobbyCallbacks;
+  private baseUrl = "/staging/assets";
+  public state: LobbyState | null = null;
+  private stage: LobbyStage3D | null = null;
+  private bgImgEl: HTMLImageElement | null = null;
+  private chromeEl: HTMLElement | null = null;
+  private serverStatus: "disconnected" | "connecting" | "online" = "disconnected";
+
+  constructor(rootEl: HTMLElement, cb: LobbyCallbacks) {
+    this.rootEl = rootEl;
+    this.cb = cb;
+  }
+
+  public async load(baseUrl = "/staging/assets"): Promise<LobbyManifest> {
+    this.baseUrl = baseUrl;
+    const resp = await fetch(`${baseUrl}/lobby_manifest.json`);
+    if (!resp.ok) {
+      throw new Error(`Missing lobby_manifest.json (${resp.status})`);
+    }
+    const manifest = (await resp.json()) as LobbyManifest;
+    this.state = new LobbyState(manifest, true);
+
+    // Mount persistent backdrop + 3D stage canvas + dynamic UI chrome container
+    this.rootEl.innerHTML = `
+      <div class="lob-bg-wrap" aria-hidden="true">
+        <img id="lobby-bg-img" class="lob-bg-img" src="" alt="" />
+        <div class="lob-bg-vignette"></div>
+      </div>
+      <div class="lob-canvas-layer">
+        <canvas id="lobby-stage-canvas" class="lob-stage-canvas"></canvas>
+      </div>
+      <div id="lobby-chrome" class="lob-chrome"></div>
+    `;
+
+    this.bgImgEl = this.rootEl.querySelector<HTMLImageElement>("#lobby-bg-img");
+    this.chromeEl = this.rootEl.querySelector<HTMLElement>("#lobby-chrome");
+    const canvas = this.rootEl.querySelector<HTMLCanvasElement>("#lobby-stage-canvas");
+    if (canvas) {
+      this.stage = new LobbyStage3D(canvas, baseUrl);
+    }
+
+    window.addEventListener("resize", () => {
+      if (this.state && this.state.screen !== "world") {
+        this.stage?.resize();
+      }
+    });
+
+    // Open in Character Select Screen by default (with 1-click Create Character Lobby)
+    this.openScreen("select");
+    return manifest;
+  }
+
+  public setServerStatus(status: "disconnected" | "connecting" | "online"): void {
+    this.serverStatus = status;
+    if (this.state && this.state.screen !== "world") {
+      this.render();
+    }
+  }
+
+  public openScreen(mode: LobbyScreenMode): void {
+    if (!this.state) return;
+    if (mode === "create") {
+      this.state.openCreateLobby();
+    } else if (mode === "select") {
+      this.state.openSelectScreen();
+    } else {
+      this.state.screen = "world";
+    }
+
+    const inLobby = this.state.screen !== "world";
+    this.rootEl.classList.toggle("open", inLobby);
+    document.body.classList.toggle("lobby-mode", inLobby);
+    this.cb.onModeChanged?.(this.state.screen);
+
+    if (inLobby) {
+      this.stage?.setFramingMode(this.state.screen === "create" ? "create" : "select");
+      this.render();
+      this.stage?.start();
+      void this.stage?.showCharacter(this.state.getActivePreviewTemplate(), true);
+    } else {
+      this.stage?.stop();
+    }
+  }
+
+  public enterWorldWithSelected(): void {
+    if (!this.state) return;
+    const sel = this.state.getSelectedCharacter();
+    if (!sel) return;
+    this.openScreen("world");
+    this.cb.onEnterWorld(sel);
+  }
+
+  public render(): void {
+    if (!this.state || !this.chromeEl || !this.bgImgEl) return;
+    const st = this.state;
+    renderLobbyChrome(this.chromeEl, this.bgImgEl, st, this.baseUrl, this.serverStatus, {
+      onSelectCreateTemplate: (charId) => {
+        const tpl = st.selectCreateTemplate(charId);
+        this.render();
+        if (tpl) {
+          void this.stage?.showCharacter(tpl, true);
+        }
+      },
+      onNicknameInput: (val) => {
+        st.nicknameDraft = val;
+        if (st.feedbackKind === "err") {
+          st.feedbackMessage = "";
+          this.render();
+        }
+      },
+      onConfirmCreate: () => {
+        const res = st.createCharacter(st.createTemplateId, st.nicknameDraft);
+        if (res.ok && res.character) {
+          this.cb.onCharacterCreated?.(res.character);
+          this.cb.onLog(
+            `[LOBBY] Created character '${res.character.nickname}' (${res.character.classTitle})`
+          );
+          this.cb.onModeChanged?.(st.screen);
+          this.stage?.setFramingMode(st.screen === "create" ? "create" : "select");
+          this.render();
+          void this.stage?.showCharacter(st.getActivePreviewTemplate(), true);
+        } else {
+          this.render();
+        }
+      },
+      onOpenCreateLobby: () => {
+        this.openScreen("create");
+      },
+      onOpenSelectScreen: () => {
+        this.openScreen("select");
+      },
+      onSelectRosterChar: (uid) => {
+        const ch = st.selectCharacter(uid);
+        this.render();
+        if (ch) {
+          void this.stage?.showCharacter(st.getActivePreviewTemplate(), true);
+        }
+      },
+      onDeleteRosterChar: (uid) => {
+        st.deleteCharacter(uid);
+        this.cb.onModeChanged?.(st.screen);
+        this.stage?.setFramingMode(st.screen === "create" ? "create" : "select");
+        this.render();
+        void this.stage?.showCharacter(st.getActivePreviewTemplate(), false);
+      },
+      onPlayReadyPose: () => {
+        this.stage?.playReadyAction();
+      },
+      onStartGame: (char) => {
+        this.openScreen("world");
+        this.cb.onEnterWorld(char);
+      },
+      onOpenServerModal: () => {
+        this.cb.onOpenServerModal();
+      },
+    });
+  }
+}
