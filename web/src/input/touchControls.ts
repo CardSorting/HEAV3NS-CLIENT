@@ -1,7 +1,9 @@
 /**
  * Mobile-First Multi-Touch Gamepad Controller preserving 100% Elsword Desktop Keymapping Conventions:
- *   - Left Thumb Pad: Smooth slideable `←` / `→` D-pad with authentic `←←`/`→→` double-tap Dash,
- *     dedicated `SHIFT` Dash hold, and `↑` Jump button.
+ *   - Left Thumb: Circular clear glass virtual analog joystick:
+ *       * Inner horizontal throw (← / →): Walk
+ *       * Outer ring throw (|nx| >= 0.72) or double-flick (←← / →→): Dash / Sprint
+ *       * Upward throw (↑ / ↖ / ↗): Jump / Dash-Jump (edge-latched with hysteresis)
  *   - Right Thumb Combat Arc: Large primary `Z` (Slash) & `X` (Heavy) buttons surrounded by an
  *     ergonomic 4-skill fan displaying the active bar (`A S D C` ↔ `Q W E R`), `SPACE` bar swap,
  *     and `CTRL` Awakening orb.
@@ -13,6 +15,48 @@ import type { InputController } from "./inputController";
 
 const SLOT_A_KEYS = ["A", "S", "D", "C"] as const;
 const SLOT_B_KEYS = ["Q", "W", "E", "R"] as const;
+
+export interface JoystickSample {
+  /** Clamped visual knob offset in CSS pixels. */
+  knobX: number;
+  knobY: number;
+  /** Normalized -1..+1 axes relative to maxRadius. */
+  nx: number;
+  ny: number;
+  /** Discrete 2.5D horizontal move direction mapped to desktop ← / →. */
+  dir: -1 | 0 | 1;
+  /** True when pushed past the outer dash ring. */
+  sprint: boolean;
+  /** True when pushed into the upward jump zone (↑ / ↖ / ↗). */
+  jumpZone: boolean;
+  /** True when pushed downward (↓). */
+  downZone: boolean;
+}
+
+/**
+ * Pure circular joystick evaluator (Node-testable, zero DOM dependencies):
+ * Clamps (dx, dy) to a circular boundary of `maxRadius` and maps the analog vector
+ * cleanly onto Elsword 2.5D desktop movement conventions (←/→ walk, outer-ring dash, ↑ jump).
+ */
+export function evaluateJoystickVector(dx: number, dy: number, maxRadius = 42): JoystickSample {
+  const safeMax = Math.max(1, maxRadius);
+  const dist = Math.hypot(dx, dy);
+  const scale = dist > safeMax ? safeMax / dist : 1;
+  const knobX = dx * scale;
+  const knobY = dy * scale;
+  const nx = knobX / safeMax;
+  const ny = knobY / safeMax;
+
+  let dir: -1 | 0 | 1 = 0;
+  if (Math.abs(nx) >= 0.16) {
+    dir = nx < 0 ? -1 : 1;
+  }
+  const sprint = dir !== 0 && Math.abs(nx) >= 0.72;
+  const jumpZone = ny <= -0.56;
+  const downZone = ny >= 0.56;
+
+  return { knobX, knobY, nx, ny, dir, sprint, jumpZone, downZone };
+}
 
 function vibrateTap(ms = 10): void {
   try {
@@ -26,11 +70,12 @@ function vibrateTap(ms = 10): void {
 
 export class MobileTouchControls {
   private readonly input: InputController;
-  private readonly dpadTrack: HTMLElement | null;
-  private readonly btnLeft: HTMLElement | null;
-  private readonly btnRight: HTMLElement | null;
-  private readonly btnUp: HTMLElement | null;
-  private readonly btnDash: HTMLElement | null;
+  private readonly joyBase: HTMLElement | null;
+  private readonly joyKnob: HTMLElement | null;
+  private readonly dirUp: HTMLElement | null;
+  private readonly dirLeft: HTMLElement | null;
+  private readonly dirRight: HTMLElement | null;
+  private readonly dirDown: HTMLElement | null;
   private readonly btnZ: HTMLElement | null;
   private readonly btnX: HTMLElement | null;
   private readonly btnSwap: HTMLElement | null;
@@ -38,18 +83,20 @@ export class MobileTouchControls {
   private readonly swapBadge: HTMLElement | null;
   private readonly skillBtns: HTMLButtonElement[] = [];
 
-  private activeDpadPointer: number | null = null;
+  private activeJoyPointer: number | null = null;
+  private jumpLatched = false;
   private equippedSlots: EquippedSlotInfo[] = [];
   private activeBar: "A" | "B" = "A";
   private forceTouchMode = false;
 
   constructor(input: InputController) {
     this.input = input;
-    this.dpadTrack = document.getElementById("touch-dpad-track");
-    this.btnLeft = document.getElementById("touch-left");
-    this.btnRight = document.getElementById("touch-right");
-    this.btnUp = document.getElementById("touch-up");
-    this.btnDash = document.getElementById("touch-dash");
+    this.joyBase = document.getElementById("touch-joystick");
+    this.joyKnob = document.getElementById("touch-joy-knob");
+    this.dirUp = this.joyBase?.querySelector(".dir-up") ?? null;
+    this.dirLeft = this.joyBase?.querySelector(".dir-left") ?? null;
+    this.dirRight = this.joyBase?.querySelector(".dir-right") ?? null;
+    this.dirDown = this.joyBase?.querySelector(".dir-down") ?? null;
     this.btnZ = document.getElementById("touch-z");
     this.btnX = document.getElementById("touch-x");
     this.btnSwap = document.getElementById("touch-swap");
@@ -61,7 +108,7 @@ export class MobileTouchControls {
       if (el) this.skillBtns.push(el);
     }
 
-    this.bindDpad();
+    this.bindJoystick();
     this.bindActionButtons();
     this.bindPortraitDismiss();
     this.syncLayoutMode();
@@ -94,81 +141,73 @@ export class MobileTouchControls {
     });
   }
 
-  /** Slideable multi-touch left-thumb D-pad supporting smooth ←/→ drag AND ←←/→→ double-tap Dash! */
-  private bindDpad(): void {
-    const track = this.dpadTrack;
-    if (!track) return;
+  /** Circular clear glass virtual joystick with 360° analog throw, outer-ring Dash, and ↑ Jump. */
+  private bindJoystick(): void {
+    const base = this.joyBase;
+    const knob = this.joyKnob;
+    if (!base || !knob) return;
 
-    const evalDirFromEvent = (e: PointerEvent): { dir: -1 | 0 | 1; sprint: boolean } => {
-      const rect = track.getBoundingClientRect();
-      const relX = (e.clientX - rect.left) / Math.max(1, rect.width); // 0..1
-      const offset = (relX - 0.5) * 2; // -1..+1
-      if (Math.abs(offset) < 0.14) return { dir: 0, sprint: false };
-      const dir: -1 | 1 = offset < 0 ? -1 : 1;
-      // Pushing all the way to the outer edge (>= 82% throw) engages sprint cleanly too!
-      const sprint = Math.abs(offset) >= 0.84;
-      return { dir, sprint };
+    const applySample = (e: PointerEvent) => {
+      const rect = base.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      const maxRadius = Math.max(24, rect.width * 0.5 - 21);
+      const sample = evaluateJoystickVector(e.clientX - cx, e.clientY - cy, maxRadius);
+
+      knob.style.transform = `translate3d(${sample.knobX.toFixed(1)}px, ${sample.knobY.toFixed(1)}px, 0px)`;
+      base.classList.toggle("dashing", sample.sprint);
+      this.dirLeft?.classList.toggle("lit", sample.dir === -1);
+      this.dirRight?.classList.toggle("lit", sample.dir === 1);
+      this.dirUp?.classList.toggle("lit", sample.jumpZone);
+      this.dirDown?.classList.toggle("lit", sample.downZone);
+
+      this.input.setVirtualMove(sample.dir, sample.sprint);
+
+      if (sample.jumpZone && !this.jumpLatched) {
+        this.jumpLatched = true;
+        this.input.queueJump();
+        vibrateTap(8);
+      } else if (sample.ny > -0.32) {
+        this.jumpLatched = false;
+      }
     };
 
-    const setHighlight = (dir: -1 | 0 | 1) => {
-      this.btnLeft?.classList.toggle("pressed", dir === -1);
-      this.btnRight?.classList.toggle("pressed", dir === 1);
+    const resetJoystick = () => {
+      this.activeJoyPointer = null;
+      this.jumpLatched = false;
+      base.classList.remove("active", "dashing");
+      knob.style.transform = "translate3d(0px, 0px, 0px)";
+      this.dirLeft?.classList.remove("lit");
+      this.dirRight?.classList.remove("lit");
+      this.dirUp?.classList.remove("lit");
+      this.dirDown?.classList.remove("lit");
+      this.input.setVirtualMove(0, false);
     };
 
-    track.addEventListener("pointerdown", (e) => {
+    base.addEventListener("pointerdown", (e) => {
       e.preventDefault();
-      this.activeDpadPointer = e.pointerId;
+      this.activeJoyPointer = e.pointerId;
+      base.classList.add("active");
       try {
-        track.setPointerCapture(e.pointerId);
+        base.setPointerCapture(e.pointerId);
       } catch {
         // Ignore capture failures on synthetic events
       }
-      const { dir, sprint } = evalDirFromEvent(e);
-      this.input.setVirtualMove(dir, sprint);
-      setHighlight(dir);
+      applySample(e);
     });
 
-    track.addEventListener("pointermove", (e) => {
-      if (e.pointerId !== this.activeDpadPointer) return;
+    base.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== this.activeJoyPointer) return;
       e.preventDefault();
-      const { dir, sprint } = evalDirFromEvent(e);
-      this.input.setVirtualMove(dir, sprint);
-      setHighlight(dir);
+      applySample(e);
     });
 
-    const releaseDpad = (e: PointerEvent) => {
-      if (e.pointerId !== this.activeDpadPointer) return;
-      this.activeDpadPointer = null;
-      this.input.setVirtualMove(0, false);
-      setHighlight(0);
+    const onRelease = (e: PointerEvent) => {
+      if (e.pointerId !== this.activeJoyPointer) return;
+      resetJoystick();
     };
-    track.addEventListener("pointerup", releaseDpad);
-    track.addEventListener("pointercancel", releaseDpad);
-
-    // Jump (↑)
-    this.btnUp?.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      this.btnUp?.classList.add("pressed");
-      this.input.queueJump();
-      vibrateTap(8);
-    });
-    const relUp = () => this.btnUp?.classList.remove("pressed");
-    this.btnUp?.addEventListener("pointerup", relUp);
-    this.btnUp?.addEventListener("pointercancel", relUp);
-
-    // Dedicated Dash / Shift hold button
-    this.btnDash?.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      this.btnDash?.classList.add("pressed");
-      this.input.setVirtualDash(true);
-      vibrateTap(8);
-    });
-    const relDash = () => {
-      this.btnDash?.classList.remove("pressed");
-      this.input.setVirtualDash(false);
-    };
-    this.btnDash?.addEventListener("pointerup", relDash);
-    this.btnDash?.addEventListener("pointercancel", relDash);
+    base.addEventListener("pointerup", onRelease);
+    base.addEventListener("pointercancel", onRelease);
   }
 
   private bindActionButtons(): void {

@@ -8,6 +8,38 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { InputController } from "../src/input/inputController.ts";
+import { evaluateJoystickVector } from "../src/input/touchControls.ts";
+
+test("Circular joystick vector math handles deadzone, walk, outer-ring dash, upward jump, and circular clamping", () => {
+  // Deadzone center -> idle
+  const center = evaluateJoystickVector(3, -2, 42);
+  assert.equal(center.dir, 0);
+  assert.equal(center.sprint, false);
+  assert.equal(center.jumpZone, false);
+
+  // Mid horizontal pull right -> Walk right (no sprint)
+  const walkRight = evaluateJoystickVector(20, 0, 42);
+  assert.equal(walkRight.dir, 1);
+  assert.equal(walkRight.sprint, false);
+
+  // Outer-ring pull left beyond radius -> Clamped cleanly to radius 42 & Dash left!
+  const dashLeft = evaluateJoystickVector(-90, 0, 42);
+  assert.equal(dashLeft.dir, -1);
+  assert.equal(dashLeft.sprint, true);
+  assert.ok(Math.abs(Math.hypot(dashLeft.knobX, dashLeft.knobY) - 42) < 1e-6);
+
+  // Upward pull -> Jump zone
+  const jumpUp = evaluateJoystickVector(0, -34, 42);
+  assert.equal(jumpUp.dir, 0);
+  assert.equal(jumpUp.jumpZone, true);
+
+  // Diagonal up-right pull -> Dash-Jump (↗)!
+  const dashJump = evaluateJoystickVector(45, -35, 42);
+  assert.equal(dashJump.dir, 1);
+  assert.equal(dashJump.sprint, true);
+  assert.equal(dashJump.jumpZone, true);
+  assert.ok(Math.hypot(dashJump.knobX, dashJump.knobY) <= 42 + 1e-6);
+});
 
 test("InputController mobile virtual D-pad preserves desktop walk, double-tap ←←/→→ dash, and Shift hold", () => {
   const input = new InputController();

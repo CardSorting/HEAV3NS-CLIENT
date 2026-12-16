@@ -294,28 +294,20 @@
 
     <!-- MOBILE-FIRST MULTI-TOUCH CONTROLS (Exact Desktop Keymapping: ←/→/↑/SHIFT + Z/X + A/S/D/C ↔ Q/W/E/R + SPACE + CTRL) -->
     <div id="el-mobile-controls" aria-label="Mobile Touch Controls">
-      <!-- LEFT THUMB ZONE: Slideable ← / → D-Pad + ↑ Jump + SHIFT Dash -->
+      <!-- LEFT THUMB ZONE: Circular Clear Glass Virtual Joystick (←/→ Walk, Outer Ring / ←←→→ Dash, ↑ Jump) -->
       <div class="mob-left-cluster">
-        <div class="mob-left-aux">
-          <button id="touch-up" class="mob-key-btn mob-jump-btn" type="button" aria-label="Jump (ArrowUp)">
-            <span class="mk-sym">↑</span>
-            <span class="mk-cap">JUMP</span>
-          </button>
-          <button id="touch-dash" class="mob-key-btn mob-dash-btn" type="button" aria-label="Dash (Shift)">
-            <span class="mk-sym">»</span>
-            <span class="mk-cap">SHIFT</span>
-          </button>
-        </div>
-        <div id="touch-dpad-track" class="mob-dpad-track" role="group" aria-label="Move Left or Right (Double-Tap to Dash)">
-          <div id="touch-left" class="mob-dpad-half">
-            <span class="mk-arrow">←</span>
-            <span class="mk-sub">WALK / ←←</span>
-          </div>
-          <div class="mob-dpad-sep"></div>
-          <div id="touch-right" class="mob-dpad-half">
-            <span class="mk-arrow">→</span>
-            <span class="mk-sub">WALK / →→</span>
-          </div>
+        <div
+          id="touch-joystick"
+          class="mob-joystick"
+          role="slider"
+          aria-label="Virtual Movement Joystick (Left/Right Walk, Outer Ring Dash, Up Jump)"
+        >
+          <div class="mob-joy-ring" aria-hidden="true"></div>
+          <span class="mob-joy-dir dir-up" aria-hidden="true">↑</span>
+          <span class="mob-joy-dir dir-left" aria-hidden="true">←</span>
+          <span class="mob-joy-dir dir-right" aria-hidden="true">→</span>
+          <span class="mob-joy-dir dir-down" aria-hidden="true">↓</span>
+          <div id="touch-joy-knob" class="mob-joy-knob" aria-hidden="true"></div>
         </div>
       </div>
 
