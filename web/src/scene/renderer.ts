@@ -8,6 +8,13 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import type { LineSegmentInput, PlayerPose } from "../wasm/coreBridge";
+import {
+  applyElswordCharacterShader,
+  createContactShadowMesh,
+  createShaderGlobals,
+  DEFAULT_SUN_DIR,
+  type ElswordShaderGlobals,
+} from "./characterShaders";
 import { EquipmentVisualManager, type GearManifest } from "./equipmentVisuals";
 import { compute25DCharacterYaw } from "./orientation";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
@@ -18,8 +25,15 @@ export class ElswordRenderer {
   public readonly camera: THREE.PerspectiveCamera;
   public readonly skillFx: SkillFxManager;
   public readonly equipmentVisuals: EquipmentVisualManager;
+  public readonly shaderGlobals: ElswordShaderGlobals;
   private readonly loader = new GLTFLoader();
   private readonly worldScale: number;
+  private readonly maxAnisotropy: number;
+
+  private sunLight: THREE.DirectionalLight;
+  private sunTarget: THREE.Object3D;
+  private contactShadow: THREE.Mesh | null = null;
+  private lastGroundY = 0.68;
 
   private playerRoot: THREE.Group | null = null;
   private mixer: THREE.AnimationMixer | null = null;
@@ -49,23 +63,49 @@ export class ElswordRenderer {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 0.98;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
 
     this.scene = new THREE.Scene();
     // Authentic Ruben Village sky/fog tint from ruben_village.lua SetFogWorld(0.757, 0.949, 0.902)
     this.scene.background = new THREE.Color(0x9be2e8);
-    this.scene.fog = new THREE.Fog(0xc1f2e6, 62.0, 284.0);
+    this.scene.fog = new THREE.Fog(0xc1f2e6, 58.0, 265.0);
 
     this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.2, 500);
+    this.shaderGlobals = createShaderGlobals();
     this.skillFx = new SkillFxManager(this.scene);
-    this.equipmentVisuals = new EquipmentVisualManager();
+    this.equipmentVisuals = new EquipmentVisualManager(this.shaderGlobals, this.maxAnisotropy);
 
-    // Authentic Ruben Village directional sun from ruben_village.lua SetLightPos(50000, 50000, -100000)
-    const hemi = new THREE.HemisphereLight(0xeefaff, 0x6b7f5e, 1.15);
+    // Balanced Ruben Village daylight + real-time character shadow frustum aligned to DEFAULT_SUN_DIR
+    const hemi = new THREE.HemisphereLight(0xdff6ff, 0x5c6f52, 0.92);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff7e6, 1.35);
-    sun.position.set(50, 50, 100); // LH -Z -> RH +Z
+
+    const sun = new THREE.DirectionalLight(0xfff6e5, 1.24);
+    sun.position.set(DEFAULT_SUN_DIR[0] * 22, DEFAULT_SUN_DIR[1] * 22, DEFAULT_SUN_DIR[2] * 22);
+    sun.castShadow = true;
+    const shadowRes = isCompactViewport ? 1024 : 2048;
+    sun.shadow.mapSize.set(shadowRes, shadowRes);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 52;
+    const frustum = 7.5;
+    sun.shadow.camera.left = -frustum;
+    sun.shadow.camera.right = frustum;
+    sun.shadow.camera.top = frustum;
+    sun.shadow.camera.bottom = -frustum;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.025;
+    this.sunTarget = new THREE.Object3D();
+    this.scene.add(this.sunTarget);
+    sun.target = this.sunTarget;
     this.scene.add(sun);
+    this.sunLight = sun;
+
+    // Subtle cool sky back-rim fill for world architectural relief
+    const fillLight = new THREE.DirectionalLight(0x88baff, 0.24);
+    fillLight.position.set(-20, 12, -24);
+    this.scene.add(fillLight);
 
     window.addEventListener("resize", () => {
       const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
@@ -113,6 +153,20 @@ export class ElswordRenderer {
         meshCount += 1;
         const m = obj as THREE.Mesh;
         m.frustumCulled = false;
+        m.receiveShadow = true;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          const std = mat as THREE.MeshStandardMaterial;
+          if (std.map) {
+            std.map.anisotropy = this.maxAnisotropy;
+          }
+          if (typeof std.roughness === "number") {
+            std.roughness = 0.98;
+          }
+          if (typeof std.metalness === "number") {
+            std.metalness = 0.0;
+          }
+        }
       }
     });
     this.scene.add(gltf.scene);
@@ -123,12 +177,22 @@ export class ElswordRenderer {
     const gltf = await this.loader.parseAsync(buffer, "");
     const wrapper = new THREE.Group();
     wrapper.name = "Elsword_Player";
+    const meshesToUpgrade: (THREE.Mesh | THREE.SkinnedMesh)[] = [];
     gltf.scene.traverse((obj) => {
       if ((obj as THREE.SkinnedMesh).isSkinnedMesh || (obj as THREE.Mesh).isMesh) {
         obj.frustumCulled = false;
+        meshesToUpgrade.push(obj as THREE.Mesh | THREE.SkinnedMesh);
       }
     });
+    for (const m of meshesToUpgrade) {
+      applyElswordCharacterShader(m, this.shaderGlobals, m.name, this.maxAnisotropy);
+    }
     wrapper.add(gltf.scene);
+
+    if (!this.contactShadow) {
+      this.contactShadow = createContactShadowMesh();
+      this.scene.add(this.contactShadow);
+    }
 
     const light = new THREE.PointLight(0xff3b2f, 0, 5.5);
     light.position.set(0, 1.1, 0.5);
@@ -253,6 +317,45 @@ export class ElswordRenderer {
       // Orient Elsword's local +X forward axis strictly along the 2.5D LineMap rail tangent
       this.playerRoot.rotation.y = yaw;
       this.playerRoot.updateMatrixWorld(true);
+    }
+
+    // Track dynamic directional shadow camera tightly around Elsword along exact DEFAULT_SUN_DIR
+    this.sunTarget.position.set(wx, wy + 0.6, wz);
+    this.sunTarget.updateMatrixWorld();
+    this.sunLight.position.set(
+      wx + DEFAULT_SUN_DIR[0] * 22,
+      wy + DEFAULT_SUN_DIR[1] * 22,
+      wz + DEFAULT_SUN_DIR[2] * 22
+    );
+
+    // Update soft grounded contact shadow disc beneath Elsword's feet
+    if (pose.on_ground) {
+      this.lastGroundY = wy;
+    }
+    if (this.contactShadow) {
+      const airHeight = Math.max(0, wy - this.lastGroundY);
+      const scale = Math.max(0.42, 1.0 - airHeight * 0.16);
+      this.contactShadow.position.set(wx, this.lastGroundY + 0.025, wz);
+      this.contactShadow.scale.set(scale, 1, scale);
+      const mat = this.contactShadow.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0.18, 0.92 - airHeight * 0.25);
+    }
+
+    // Update shared Matte Cel shader globals (foot-height AO + Awakening / Armageddon Blade edge energy)
+    this.shaderGlobals.uTime.value += dt;
+    this.shaderGlobals.uPlayerFootY.value = wy;
+    if (pose.awakened_secs > 0) {
+      this.shaderGlobals.uRimColor.value.setHex(0xff4c2e);
+      this.shaderGlobals.uRimBoost.value = 7.2;
+      this.shaderGlobals.uOutlineColor.value.setHex(0x4a0c18);
+    } else if (pose.armageddon_secs > 0) {
+      this.shaderGlobals.uRimColor.value.setHex(0xffbe3d);
+      this.shaderGlobals.uRimBoost.value = 5.0;
+      this.shaderGlobals.uOutlineColor.value.setHex(0x28180a);
+    } else {
+      this.shaderGlobals.uRimColor.value.setHex(0xdbeeff);
+      this.shaderGlobals.uRimBoost.value = 1.0;
+      this.shaderGlobals.uOutlineColor.value.setHex(0x161120);
     }
 
     if (this.auraObj && this.auraLight) {

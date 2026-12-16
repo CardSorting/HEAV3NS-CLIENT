@@ -12,6 +12,12 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
+import {
+  applyElswordCharacterShader,
+  disposeShadedObjectTree,
+  syncLinkedOutlineVisibility,
+  type ElswordShaderGlobals,
+} from "./characterShaders";
 
 export interface GearManifestEntry {
   path: string;
@@ -43,6 +49,8 @@ interface MountedVisual {
 
 export class EquipmentVisualManager {
   private readonly loader = new GLTFLoader();
+  private readonly shaderGlobals: ElswordShaderGlobals;
+  private readonly maxAnisotropy: number;
   private baseUrl = "/staging/assets";
   private manifest: GearManifest | null = null;
   private readonly glbCache = new Map<string, ArrayBuffer>();
@@ -54,6 +62,11 @@ export class EquipmentVisualManager {
 
   private lastEquipped: Partial<Record<EquipSlotId, InventoryItem>> = {};
   private syncSeq = 0;
+
+  constructor(shaderGlobals: ElswordShaderGlobals, maxAnisotropy = 4) {
+    this.shaderGlobals = shaderGlobals;
+    this.maxAnisotropy = maxAnisotropy;
+  }
 
   async loadManifest(baseUrl = "/staging/assets"): Promise<GearManifest | null> {
     this.baseUrl = baseUrl;
@@ -121,17 +134,7 @@ export class EquipmentVisualManager {
   }
 
   private disposeObject(obj: THREE.Object3D): void {
-    obj.removeFromParent();
-    obj.traverse((child) => {
-      const mesh = child as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
-      const mat = mesh.material;
-      if (Array.isArray(mat)) {
-        mat.forEach((m) => m.dispose());
-      } else if (mat) {
-        mat.dispose();
-      }
-    });
+    disposeShadedObjectTree(obj);
   }
 
   private clearAllMounted(): void {
@@ -154,7 +157,10 @@ export class EquipmentVisualManager {
 
   private setDefaultPartVisible(name: string, visible: boolean): void {
     const part = this.defaultParts.get(name);
-    if (part) part.visible = visible;
+    if (part) {
+      part.visible = visible;
+      syncLinkedOutlineVisibility(part);
+    }
   }
 
   /**
@@ -328,7 +334,14 @@ export class EquipmentVisualManager {
             sm.frustumCulled = false;
             totalVerts += sm.geometry.attributes.position?.count ?? 0;
             this.elswordRoot.add(sm);
+            const outline = applyElswordCharacterShader(
+              sm,
+              this.shaderGlobals,
+              `${d.slotKey} ${d.item.name}`,
+              this.maxAnisotropy
+            );
             mountedObjects.push(sm);
+            if (outline) mountedObjects.push(outline);
           }
         } else {
           const boneName = d.entry.attachBone || "Dummy1_Rhand";
@@ -336,13 +349,23 @@ export class EquipmentVisualManager {
           targetBoneName = targetBone.name;
           const group = new THREE.Group();
           group.name = `Equipped_${d.slotKey}_${d.gearKey}`;
+          const attachedMeshes: THREE.Mesh[] = [];
           gltf.scene.traverse((obj) => {
             const m = obj as THREE.Mesh;
             if (m.isMesh) {
               m.frustumCulled = false;
               totalVerts += m.geometry.attributes.position?.count ?? 0;
+              attachedMeshes.push(m);
             }
           });
+          for (const m of attachedMeshes) {
+            applyElswordCharacterShader(
+              m,
+              this.shaderGlobals,
+              `${d.slotKey} ${d.item.name}`,
+              this.maxAnisotropy
+            );
+          }
           group.add(gltf.scene);
           targetBone.add(group);
           mountedObjects.push(group);
