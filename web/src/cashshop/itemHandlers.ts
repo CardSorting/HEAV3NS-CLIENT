@@ -61,7 +61,7 @@ export class AccessoryItemHandler implements CashShopItemHandler {
         qty: Math.max(1, quantity * spec.quantity),
         desc: `[Cash Accessory · ${spec.categoryLabel}] ${spec.description}`,
         equipSlot: spec.equipPos || spec.categoryLabel,
-        isCashAvatar: true,
+        isCashAvatar: false,
         categoryLabel: spec.categoryLabel,
       },
     ];

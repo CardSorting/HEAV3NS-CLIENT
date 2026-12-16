@@ -10,14 +10,15 @@
  */
 import type { CashShopDeliveredBagItem } from "../cashshop/types";
 import { defaultStatsForSlot, resolveEquipSlot } from "./slotResolver.ts";
-import type {
-  ComputedCharacterStats,
-  ConsumeMutationResult,
-  EquipMutationResult,
-  EquipSlotId,
-  InventoryItem,
-  InventoryTab,
-} from "./types";
+import {
+  getSlotLayer,
+  type ComputedCharacterStats,
+  type ConsumeMutationResult,
+  type EquipMutationResult,
+  type EquipSlotId,
+  type InventoryItem,
+  type InventoryTab,
+} from "./types.ts";
 
 const BASE_STATS = {
   maxHp: 9_800,
@@ -31,16 +32,19 @@ const BASE_STATS = {
 
 function createStarterEquipped(): Partial<Record<EquipSlotId, InventoryItem>> {
   return {
-    hair: {
+    // Costume Layer starter
+    costume_hair: {
       id: "starter_hair",
-      tab: "equip",
+      tab: "costume",
       name: "Elsword Starter Hair",
       icon: "/staging/assets/ui/icon_eq_hair.png",
       qty: 1,
-      desc: "Spiky Crimson Swordman hair.",
-      equipSlot: "hair",
+      desc: "Spiky Crimson Swordman avatar hair.",
+      equipSlot: "costume_hair",
+      isCashAvatar: true,
       stats: { physDef: 40, magDef: 30, critPct: 1 },
     },
+    // Equipment Layer starters (Combat Armor, Weapon, Accessories)
     top: {
       id: "starter_top",
       tab: "equip",
@@ -290,10 +294,14 @@ export class InventoryState {
     let critPct = BASE_STATS.critPct;
     let speedPct = BASE_STATS.speedPct;
     let equippedCount = 0;
+    let equipLayerCount = 0;
+    let costumeLayerCount = 0;
 
-    for (const item of Object.values(this.equipped)) {
+    for (const [slotId, item] of Object.entries(this.equipped) as [EquipSlotId, InventoryItem | undefined][]) {
       if (!item) continue;
       equippedCount += 1;
+      if (getSlotLayer(slotId) === "costume") costumeLayerCount += 1;
+      else equipLayerCount += 1;
       const st = item.stats;
       if (!st) continue;
       if (st.maxHp) maxHp += st.maxHp;
@@ -305,7 +313,18 @@ export class InventoryState {
       if (st.speedPct) speedPct += st.speedPct;
     }
 
-    return { maxHp, physAtk, magAtk, physDef, magDef, critPct, speedPct, equippedCount };
+    return {
+      maxHp,
+      physAtk,
+      magAtk,
+      physDef,
+      magDef,
+      critPct,
+      speedPct,
+      equippedCount,
+      equipLayerCount,
+      costumeLayerCount,
+    };
   }
 
   /** Atomically equips a bag item into its resolved slot, returning any previously equipped item to Bag. */
@@ -315,7 +334,7 @@ export class InventoryState {
     const bagItem = this.bagItems[idx];
     if (bagItem.qty <= 0) return { ok: false, reason: "Item quantity is 0." };
 
-    const slot = bagItem.equipSlot ?? resolveEquipSlot(undefined, bagItem.name);
+    const slot = bagItem.equipSlot ?? resolveEquipSlot(undefined, bagItem.name, "", Boolean(bagItem.isCashAvatar));
     if (!slot) {
       return { ok: false, reason: `${bagItem.name} cannot be equipped.` };
     }
@@ -324,7 +343,7 @@ export class InventoryState {
       ...bagItem,
       qty: 1,
       equipSlot: slot,
-      stats: bagItem.stats ?? defaultStatsForSlot(slot, Boolean(bagItem.isCashAvatar)),
+      stats: bagItem.stats ?? defaultStatsForSlot(slot),
     };
 
     // Remove 1 unit from bag
@@ -348,6 +367,7 @@ export class InventoryState {
     return {
       ok: true,
       slot,
+      layer: getSlotLayer(slot),
       equippedItem: toEquip,
       swappedOutItem: prev,
       stats: this.computeStats(),
@@ -368,6 +388,7 @@ export class InventoryState {
     return {
       ok: true,
       slot,
+      layer: getSlotLayer(slot),
       unequippedItem: returned,
       stats: this.computeStats(),
     };
@@ -400,10 +421,11 @@ export class InventoryState {
   addDeliveredItems(delivered: CashShopDeliveredBagItem[]): InventoryItem[] {
     const added: InventoryItem[] = [];
     for (const d of delivered) {
-      const slot = resolveEquipSlot(d.equipSlot, d.name, d.categoryLabel ?? "");
       const isCashAvatar = Boolean(d.isCashAvatar);
-      const tab: Exclude<InventoryTab, "all"> = isCashAvatar ? "costume" : d.tab;
-      const stats = slot ? defaultStatsForSlot(slot, isCashAvatar) : undefined;
+      const slot = resolveEquipSlot(d.equipSlot, d.name, d.categoryLabel ?? "", isCashAvatar);
+      const isCostumeSlot = Boolean(slot && getSlotLayer(slot) === "costume");
+      const tab: Exclude<InventoryTab, "all"> = isCostumeSlot ? "costume" : d.tab;
+      const stats = slot ? defaultStatsForSlot(slot) : undefined;
 
       const inserted = this.insertIntoBag({
         id: d.id,
@@ -414,7 +436,7 @@ export class InventoryState {
         qty: Math.max(1, d.qty),
         desc: d.desc,
         equipSlot: slot,
-        isCashAvatar,
+        isCashAvatar: isCostumeSlot,
         stats,
         hpRestore: d.hpRestore,
         mpRestore: d.mpRestore,

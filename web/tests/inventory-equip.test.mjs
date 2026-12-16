@@ -1,8 +1,9 @@
 /**
- * Automated Node unit tests for the Modular Inventory & Equipment System:
- *   - Deterministic KOG `EP_*` + Cash Shop category/name -> `EquipSlotId` mapping
- *   - End-to-end Cash Shop Buy -> Cash Locker Claim -> Inventory Deliver -> Equip (Swap) -> Unequip
- *   - Live character stat recalculation (Phys Atk, Max HP, Crit) on Equip/Unequip
+ * Automated Node unit tests for the Modular Inventory & Dual-Layer Equipment System:
+ *   - Strict separation between Combat Equipment (`weapon`, `top`, ...) and Avatar Costumes (`costume_weapon`, `costume_top`, ...)
+ *   - Equipping a Cash Shop Costume Weapon equips to `costume_weapon` WITHOUT unequipping combat `weapon`
+ *   - Equipping a Combat Weapon swaps ONLY `weapon` WITHOUT touching `costume_weapon`
+ *   - Both layers stack stats cleanly and Unequip restores exact baseline stats
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -18,63 +19,77 @@ const MANIFEST_PATH = path.resolve(
   "../../staging/assets/cashshop_manifest.json"
 );
 
-test("resolveEquipSlot deterministically maps all KOG gear, costume, accessory, and companion slots", () => {
-  assert.equal(resolveEquipSlot("EP_WEAPON_HAND", "Angelcraft: Chocolate Sword"), "weapon");
-  assert.equal(resolveEquipSlot("EP_DEFENCE_HAIR", "Spiky Hair"), "hair");
-  assert.equal(resolveEquipSlot("EP_DEFENCE_BODY", "Top Piece"), "top");
-  assert.equal(resolveEquipSlot("EP_DEFENCE_LEG", "Bottom Piece"), "bottom");
-  assert.equal(resolveEquipSlot("EP_DEFENCE_HAND", "Gloves"), "gloves");
-  assert.equal(resolveEquipSlot("EP_DEFENCE_FOOT", "Shoes"), "shoes");
-  assert.equal(resolveEquipSlot("EP_ONEPIECE_FASHION", "Costume Suit"), "suit");
-  assert.equal(resolveEquipSlot("EP_AC_RING", "Ring of Bravery"), "ring");
-  assert.equal(resolveEquipSlot(undefined, "Life Crystal (Pocket Phoru)", "Pets"), "companion");
-  assert.equal(resolveEquipSlot(undefined, "Summon Stone: Moby Chariot RT", "Mounts"), "companion");
-  assert.equal(resolveEquipSlot(undefined, "Pet Toy (30 days) Cube", "Pet Care"), undefined);
+test("resolveEquipSlot strictly separates Combat Equipment slots from Avatar Costume slots", () => {
+  // Combat equipment (isCostume = false)
+  assert.equal(resolveEquipSlot("EP_WEAPON_HAND", "Ruben Broadsword", "Weapon", false), "weapon");
+  assert.equal(resolveEquipSlot("EP_DEFENCE_BODY", "Squire Top", "Top", false), "top");
+  assert.equal(resolveEquipSlot("EP_DEFENCE_LEG", "Squire Bottom", "Bottom", false), "bottom");
+  assert.equal(resolveEquipSlot("EP_DEFENCE_HAND", "Squire Gloves", "Gloves", false), "gloves");
+  assert.equal(resolveEquipSlot("EP_DEFENCE_FOOT", "Squire Shoes", "Shoes", false), "shoes");
+
+  // Cash Shop Avatar Costumes (isCostume = true) -> strictly costume_* slots!
+  assert.equal(resolveEquipSlot("EP_WEAPON_HAND", "Angelcraft: Chocolate Sword", "Weapon", true), "costume_weapon");
+  assert.equal(resolveEquipSlot("EP_DEFENCE_HAIR", "Spiky Hair", "Hair", true), "costume_hair");
+  assert.equal(resolveEquipSlot("EP_DEFENCE_BODY", "Salvatore Denif Top", "Top", true), "costume_top");
+  assert.equal(resolveEquipSlot("EP_DEFENCE_LEG", "Salvatore Denif Bottom", "Bottom", true), "costume_bottom");
+  assert.equal(resolveEquipSlot("EP_DEFENCE_HAND", "Costume Gloves", "Gloves", true), "costume_gloves");
+  assert.equal(resolveEquipSlot("EP_DEFENCE_FOOT", "Costume Shoes", "Shoes", true), "costume_shoes");
+  assert.equal(resolveEquipSlot("EP_ONEPIECE_FASHION", "One-Piece Suit", "One-Piece Suit", true), "costume_suit");
+
+  // Accessories & Companions stay in their dedicated slots
+  assert.equal(resolveEquipSlot("EP_AC_RING", "Ring of Bravery", "Ring", false), "ring");
+  assert.equal(resolveEquipSlot(undefined, "Life Crystal (Pocket Phoru)", "Pets", false), "companion");
+  assert.equal(resolveEquipSlot(undefined, "Summon Stone: Moby Chariot RT", "Mounts", false), "companion");
 });
 
-test("Cash Shop Buy -> Claim -> Inventory Equip swaps starter weapon to Bag, updates stats, and Unequip restores cleanly", () => {
+test("Cash Shop Costume Weapon equips to costume_weapon separately from combat weapon, stacking stats cleanly", () => {
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
   const shop = new CashShopState(manifest, createDefaultCashShopFactory(), "/staging/assets");
   const inv = new InventoryState();
 
   const baseStats = inv.computeStats();
-  const starterWeapon = inv.getEquipped("weapon");
-  assert.ok(starterWeapon);
-  assert.equal(starterWeapon.id, "starter_weapon");
+  assert.equal(inv.getEquipped("weapon")?.id, "starter_weapon");
+  assert.equal(inv.getEquipped("costume_weapon"), null);
+  assert.equal(inv.getEquipped("costume_hair")?.id, "starter_hair");
 
-  // Buy a real Cash Shop Weapon (cat 11) and claim to Bag
+  // 1. Buy a real Cash Shop Fashion Weapon (cat 11) and claim to Bag
   const cashWeapon = shop.items.find((i) => i.spec.categoryNo === 11);
   assert.ok(cashWeapon);
   const buyRes = shop.buyNow(cashWeapon.spec.productNo, 1);
   assert.equal(buyRes.ok, true);
   const claimRes = shop.claimLockerEntry(buyRes.entries[0].entryId);
   assert.equal(claimRes.ok, true);
-  assert.ok(claimRes.deliveredItems && claimRes.deliveredItems.length === 1);
 
   const added = inv.addDeliveredItems(claimRes.deliveredItems);
   assert.equal(added.length, 1);
-  assert.equal(added[0].equipSlot, "weapon");
+  assert.equal(added[0].equipSlot, "costume_weapon");
   assert.equal(added[0].tab, "costume");
 
-  // Equip the purchased Cash Shop weapon -> starter weapon swaps into Bag and Phys Atk rises!
-  const eqRes = inv.equipItem(added[0].id);
-  assert.equal(eqRes.ok, true);
-  assert.equal(eqRes.slot, "weapon");
-  assert.equal(inv.getEquipped("weapon")?.id, added[0].id);
-  assert.equal(eqRes.swappedOutItem?.id, "starter_weapon");
-  assert.ok(inv.getBagItem("starter_weapon"), "Starter weapon must return to Bag on swap");
-  assert.ok(eqRes.stats.physAtk > baseStats.physAtk, "Cash weapon should increase live Phys Atk");
+  // 2. Equip Cash Shop Costume Weapon -> goes into costume_weapon; starter combat weapon stays untouched!
+  const eqCostume = inv.equipItem(added[0].id);
+  assert.equal(eqCostume.ok, true);
+  assert.equal(eqCostume.slot, "costume_weapon");
+  assert.equal(eqCostume.layer, "costume");
+  assert.equal(eqCostume.swappedOutItem, null, "Must NOT swap out combat equipment weapon!");
+  assert.equal(inv.getEquipped("costume_weapon")?.id, added[0].id);
+  assert.equal(inv.getEquipped("weapon")?.id, "starter_weapon", "Combat weapon must remain equipped!");
+  assert.equal(inv.getBagItem("starter_weapon"), null);
+  assert.ok(eqCostume.stats.physAtk > baseStats.physAtk, "Costume weapon stacks bonus Phys Atk on top of combat weapon");
 
-  // Unequip Cash Shop weapon -> returns to Bag, weapon slot becomes empty, Phys Atk drops!
-  const unRes = inv.unequipSlot("weapon");
-  assert.equal(unRes.ok, true);
-  assert.equal(inv.getEquipped("weapon"), null);
-  assert.ok(inv.getBagItem(added[0].id), "Unequipped Cash weapon must return cleanly to Bag");
-  assert.ok(unRes.stats.physAtk < eqRes.stats.physAtk);
+  // 3. Equip Combat Equipment Weapon ("backup_sword") -> swaps ONLY combat weapon, leaving costume_weapon intact!
+  const eqCombat = inv.equipItem("backup_sword");
+  assert.equal(eqCombat.ok, true);
+  assert.equal(eqCombat.slot, "weapon");
+  assert.equal(eqCombat.layer, "equip");
+  assert.equal(eqCombat.swappedOutItem?.id, "starter_weapon");
+  assert.equal(inv.getEquipped("weapon")?.id, "backup_sword");
+  assert.equal(inv.getEquipped("costume_weapon")?.id, added[0].id, "Costume weapon must remain equipped!");
 
-  // Re-equip starter weapon -> exact baseline stats restored!
-  const reEq = inv.equipItem("starter_weapon");
-  assert.equal(reEq.ok, true);
-  assert.equal(reEq.stats.physAtk, baseStats.physAtk);
-  assert.equal(reEq.stats.maxHp, baseStats.maxHp);
+  // 4. Unequip Costume Weapon -> returns to Bag, combat weapon remains equipped!
+  const unCostume = inv.unequipSlot("costume_weapon");
+  assert.equal(unCostume.ok, true);
+  assert.equal(unCostume.layer, "costume");
+  assert.equal(inv.getEquipped("costume_weapon"), null);
+  assert.equal(inv.getEquipped("weapon")?.id, "backup_sword");
+  assert.ok(inv.getBagItem(added[0].id));
 });

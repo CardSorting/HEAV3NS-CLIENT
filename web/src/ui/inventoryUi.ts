@@ -23,6 +23,7 @@ export class InventoryController {
   public readonly state = new InventoryState();
   private ui: InventoryUiState = {
     portraitPane: "bag",
+    gearLayer: "equip",
     sheetOpen: false,
     toastMessage: "",
     toastKind: "info",
@@ -77,6 +78,10 @@ export class InventoryController {
         this.ui.sheetOpen = false;
         this.render();
       },
+      onSelectGearLayer: (layer) => {
+        this.ui.gearLayer = layer;
+        this.render();
+      },
       onSelectBagItem: (id) => {
         this.state.selectBagItem(id);
         this.ui.sheetOpen = true;
@@ -90,10 +95,14 @@ export class InventoryController {
       onEquipItem: (id) => {
         const res = this.state.equipItem(id);
         if (res.ok && res.equippedItem && res.stats) {
+          if (res.layer) {
+            this.ui.gearLayer = res.layer;
+          }
           const swapMsg = res.swappedOutItem
             ? ` (returned ${res.swappedOutItem.name} to Bag)`
             : "";
-          const msg = `Equipped ${res.equippedItem.name}${swapMsg}!`;
+          const layerTag = res.layer === "costume" ? "Costume" : "Equipment";
+          const msg = `Equipped ${res.equippedItem.name} to ${layerTag}${swapMsg}!`;
           this.ui.toastMessage = msg;
           this.ui.toastKind = "ok";
           this.ui.sheetOpen = false;

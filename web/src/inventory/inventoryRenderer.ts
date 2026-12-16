@@ -10,10 +10,18 @@
  */
 import type { InventoryState } from "./inventoryState";
 import { formatStatsChips } from "./slotResolver";
-import { EQUIP_SLOT_DEFS, type EquipSlotId, type InventoryItem, type InventoryTab } from "./types";
+import {
+  EQUIP_SLOT_DEFS,
+  getSlotLayer,
+  type EquipLayer,
+  type EquipSlotId,
+  type InventoryItem,
+  type InventoryTab,
+} from "./types";
 
 export interface InventoryUiState {
   portraitPane: "bag" | "gear";
+  gearLayer: EquipLayer;
   sheetOpen: boolean;
   toastMessage: string;
   toastKind: "ok" | "err" | "info";
@@ -22,6 +30,7 @@ export interface InventoryUiState {
 export interface InventoryDomActions {
   onSelectTab: (tab: InventoryTab) => void;
   onSelectPortraitPane: (pane: "bag" | "gear") => void;
+  onSelectGearLayer: (layer: EquipLayer) => void;
   onSelectBagItem: (id: string) => void;
   onSelectEquippedSlot: (slot: EquipSlotId) => void;
   onEquipItem: (id: string) => void;
@@ -98,7 +107,7 @@ export function renderInventoryDom(
   const visibleItems = state.getBagItems();
   const sel = state.getSelectedItem();
 
-  const renderSlotGroup = (group: "gear" | "accessory" | "companion", title: string): string => {
+  const renderSlotGroup = (group: "gear" | "accessory" | "companion" | "costume", title: string): string => {
     const defs = EQUIP_SLOT_DEFS.filter((d) => d.group === group);
     return `<div class="inv-slot-group">
       <div class="inv-group-title">${title}</div>
@@ -190,8 +199,9 @@ export function renderInventoryDom(
         ↩ Unequip to Bag (${slotLabel(sel.slot)})
       </button>`;
     } else if (it.equipSlot) {
-      ctaHtml = `<button type="button" class="inv-btn-gold" data-equip-id="${it.id}">
-        ⚔ Equip to ${slotLabel(it.equipSlot)}
+      const isCostume = getSlotLayer(it.equipSlot) === "costume";
+      ctaHtml = `<button type="button" class="inv-btn-gold${isCostume ? " costume" : ""}" data-equip-id="${it.id}">
+        ${isCostume ? "✨" : "⚔"} Equip to ${slotLabel(it.equipSlot)}
       </button>`;
     } else if (isConsumable) {
       ctaHtml = `<button type="button" class="inv-btn-green" data-use-id="${it.id}" ${it.qty <= 0 ? "disabled" : ""}>
@@ -272,10 +282,22 @@ export function renderInventoryDom(
             <div><span>Crit / Spd</span><b>${stats.critPct}% / ${stats.speedPct}%</b></div>
           </div>
         </div>
+        <div class="inv-layer-switch" role="tablist" aria-label="Equipment or Costume slots">
+          <button type="button" class="inv-layer-pill${ui.gearLayer === "equip" ? " active" : ""}" data-gear-layer="equip">
+            ⚔ Equipment (${stats.equipLayerCount})
+          </button>
+          <button type="button" class="inv-layer-pill costume${ui.gearLayer === "costume" ? " active" : ""}" data-gear-layer="costume">
+            ✨ Costume (${stats.costumeLayerCount})
+          </button>
+        </div>
         <div class="inv-gear-scroll">
-          ${renderSlotGroup("gear", "Armor & Weapon")}
-          ${renderSlotGroup("accessory", "Accessories")}
-          ${renderSlotGroup("companion", "Pet & Mount")}
+          ${
+            ui.gearLayer === "costume"
+              ? renderSlotGroup("costume", "Avatar Costume Layer")
+              : `${renderSlotGroup("gear", "Combat Armor & Weapon")}
+                 ${renderSlotGroup("accessory", "Accessories")}
+                 ${renderSlotGroup("companion", "Pet & Mount")}`
+          }
         </div>
       </section>
 
@@ -306,6 +328,9 @@ export function renderInventoryDom(
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-pane]").forEach((btn) => {
     btn.onclick = () => actions.onSelectPortraitPane((btn.dataset.pane as "bag" | "gear") ?? "bag");
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-gear-layer]").forEach((btn) => {
+    btn.onclick = () => actions.onSelectGearLayer((btn.dataset.gearLayer as EquipLayer) ?? "equip");
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-bag-id]").forEach((btn) => {
     btn.onclick = () => actions.onSelectBagItem(btn.dataset.bagId ?? "");
