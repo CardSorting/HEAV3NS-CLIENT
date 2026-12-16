@@ -451,44 +451,9 @@
       </div>
     </div>
 
-    <!-- FLOATING WINDOW: Authentic Item Bag / Inventory (I) -->
-    <div id="win-bag" class="el-window" style="width: 560px;">
-      <div class="el-win-head">
-        <span>Item Bag &amp; Equipment — Elsword (I)</span>
-        <button class="el-win-close" data-close="win-bag">×</button>
-      </div>
-      <div class="el-win-body">
-        <div class="el-bag-layout">
-          <div class="el-paperdoll" title="Equipped Swordman Starter Set">
-            <img class="el-paperdoll-art" src="/staging/assets/ui/standing_elsword.png" alt="Elsword Standing" />
-            <div class="el-eq-slot" style="top:12px; left:8px;" data-eq="hair"><img src="/staging/assets/ui/icon_eq_hair.png" alt="Hair" /><span class="lbl">Hair</span></div>
-            <div class="el-eq-slot" style="top:58px; left:8px;" data-eq="top"><img src="/staging/assets/ui/icon_eq_top.png" alt="Top" /><span class="lbl">Top</span></div>
-            <div class="el-eq-slot" style="top:104px; left:8px;" data-eq="bottom"><img src="/staging/assets/ui/icon_eq_bottom.png" alt="Bottom" /><span class="lbl">Bottom</span></div>
-            <div class="el-eq-slot" style="top:150px; left:8px;" data-eq="gloves"><img src="/staging/assets/ui/icon_eq_gloves.png" alt="Gloves" /><span class="lbl">Gloves</span></div>
-            <div class="el-eq-slot" style="top:196px; left:8px;" data-eq="shoes"><img src="/staging/assets/ui/icon_eq_shoes.png" alt="Shoes" /><span class="lbl">Shoes</span></div>
-            <div class="el-eq-slot" style="top:12px; right:8px;" data-eq="weapon"><img src="/staging/assets/ui/icon_eq_weapon.png" alt="Weapon" /><span class="lbl">Weapon</span></div>
-            <div class="el-eq-slot" style="top:58px; right:8px;" data-eq="ring"><img src="/staging/assets/ui/icon_eq_ring.png" alt="Ring" /><span class="lbl">Ring</span></div>
-          </div>
-
-          <div>
-            <div class="el-inv-tabs" id="inv-tabs">
-              <button class="el-inv-tab active" data-inv="consume">Consume</button>
-              <button class="el-inv-tab" data-inv="equip">Equip</button>
-              <button class="el-inv-tab" data-inv="material">Material</button>
-              <button class="el-inv-tab" data-inv="quest">Quest</button>
-              <button class="el-inv-tab" data-inv="special">Special</button>
-            </div>
-            <div class="el-inv-grid" id="inv-grid"></div>
-            <div class="el-inv-detail" id="inv-detail">
-              <b>Item Bag</b> — Click any consumable item to use immediately, or press <b>1–6</b> on QuickSlots.
-            </div>
-            <div class="el-inv-footer">
-              <span>Bag Slots: <b id="inv-count">12 / 24</b></span>
-              <span>ED: <b id="inv-ed-val" style="color:#fde047;">10,000</b></span>
-            </div>
-          </div>
-        </div>
-      </div>
+    <!-- FLOATING WINDOW: Mobile-First + Desktop Adaptive Item Bag & Equipment (I) -->
+    <div id="win-bag" class="el-window inv-window">
+      <div id="inventory-mount" class="inv-mount"></div>
     </div>
 
     <!-- FLOATING WINDOW: Character Status (U) -->
@@ -507,9 +472,9 @@
           </div>
         </div>
         <div class="el-combo-row"><span>Max HP / Max MP</span><b><span id="char-hp-stat">11,250</span> / 300</b></div>
-        <div class="el-combo-row"><span>Physical Attack / Defense</span><b>1,420 / 680</b></div>
-        <div class="el-combo-row"><span>Magical Attack / Defense</span><b>980 / 540</b></div>
-        <div class="el-combo-row"><span>Critical / Action Speed</span><b>12.0% / 100%</b></div>
+        <div class="el-combo-row"><span>Physical Attack / Defense</span><b id="char-phys-stat">1,420 / 680</b></div>
+        <div class="el-combo-row"><span>Magical Attack / Defense</span><b id="char-mag-stat">980 / 540</b></div>
+        <div class="el-combo-row"><span>Critical / Action Speed</span><b id="char-crit-stat">12% / 100%</b></div>
         <div class="el-combo-row"><span>Walk / Dash Speed</span><b>500 / 750</b></div>
         <div class="el-combo-row"><span>Way of the Sword</span><b id="char-wos-stat">Vitality Aura</b></div>
       </div>

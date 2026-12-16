@@ -20,6 +20,7 @@ import {
 import { ElswordRenderer } from "./scene/renderer";
 import { CashShopController } from "./ui/cashShopUi";
 import { ElswordHud } from "./ui/elswordHud";
+import { InventoryController } from "./ui/inventoryUi";
 import { SkillTreeController } from "./ui/skillTreeUi";
 import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
 
@@ -53,9 +54,31 @@ async function bootstrap(): Promise<void> {
       hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
     },
     onWindowChange: (openWinId) => {
-      input.setCombatBlocked(openWinId === "win-skill" || openWinId === "win-shop");
+      input.setCombatBlocked(
+        openWinId === "win-skill" || openWinId === "win-shop" || openWinId === "win-bag"
+      );
     },
   });
+
+  // Modular Mobile-First + Desktop Item Bag & Live Equipment Controller (I)
+  const inventory = new InventoryController($<HTMLDivElement>("inventory-mount"), {
+    onStatsChanged(stats) {
+      hud.applyCharacterStats(stats);
+    },
+    onItemConsumed(res) {
+      hud.applyConsumableResult(res);
+    },
+    onLog(msg) {
+      hud.appendChat(msg, "system");
+    },
+    onOpenShop() {
+      hud.toggleWindow("win-shop");
+    },
+    onClose() {
+      hud.closeWindows();
+    },
+  });
+  hud.attachInventory(inventory);
 
   touchControls.setWindowOpener((winId) => hud.toggleWindow(winId));
 
@@ -251,6 +274,7 @@ async function bootstrap(): Promise<void> {
     skillAudio,
     skillTree,
     cashShop,
+    inventory,
   };
 
   let lastT = performance.now();

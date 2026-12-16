@@ -79,6 +79,8 @@ export interface CashShopDeliveredBagItem {
   fullRecovery?: boolean;
   cdSecs?: number;
   equipSlot?: string;
+  isCashAvatar?: boolean;
+  categoryLabel?: string;
 }
 
 /** Factory-constructed product behavior handler contract. */

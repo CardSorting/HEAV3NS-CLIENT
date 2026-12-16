@@ -10,7 +10,9 @@
  *   - Live Ruben Village Quest Log (L), Character (U), Skill Tree (K), Server (O), Key Config (H)
  */
 import type { CashShopDeliveredBagItem } from "../cashshop/types";
+import type { ComputedCharacterStats, ConsumeMutationResult } from "../inventory/types";
 import type { PlayerPose, UnitSummary } from "../wasm/coreBridge";
+import type { InventoryController } from "./inventoryUi";
 import type { EquippedSlotInfo } from "./skillTreeUi";
 
 const RUBEN_MIN_X = 488.0;
@@ -39,30 +41,6 @@ export interface HudCallbacks {
   onWindowChange?: (openWindowId: string | null) => void;
 }
 
-interface BagItem {
-  id: string;
-  tab: "consume" | "equip" | "material" | "quest" | "special";
-  name: string;
-  icon: string;
-  qty: number;
-  desc: string;
-  quickSlot?: number; // 1..6
-  hpRestore?: number;
-  mpRestore?: number;
-  fullRecovery?: boolean;
-  cdSecs?: number;
-}
-
-const EQUIP_TOOLTIPS: Record<string, string> = {
-  hair: "<b>Elsword Starter Hair</b> — Spiky Crimson Swordman hair.",
-  top: "<b>Ruben Squire Top Piece</b> — Phys Def +140, Mag Def +110.",
-  bottom: "<b>Ruben Squire Bottom Piece</b> — Phys Def +125, HP +650.",
-  gloves: "<b>Ruben Squire Gloves</b> — Action Speed +2%, Crit +2%.",
-  shoes: "<b>Ruben Squire Shoes</b> — Move Speed +3%, Jump Speed +2%.",
-  weapon: "<b>Wooden Practice Broadsword (+5)</b> — Phys Atk +840, Mag Atk +510.",
-  ring: "<b>Ring of Bravery (Skill Ring)</b> — Skill Damage +10%.",
-};
-
 export class ElswordHud {
   private readonly awakeBadge = $<HTMLSpanElement>("awake-badge");
   private readonly charNameEl = $<HTMLSpanElement>("el-char-name");
@@ -85,10 +63,12 @@ export class ElswordHud {
   private readonly buffAwakeningSec = $<HTMLSpanElement>("buff-awakening-sec");
   private readonly charWosStat = $<HTMLElement>("char-wos-stat");
   private readonly charHpStat = $<HTMLElement>("char-hp-stat");
+  private readonly charPhysStat = document.getElementById("char-phys-stat");
+  private readonly charMagStat = document.getElementById("char-mag-stat");
+  private readonly charCritStat = document.getElementById("char-crit-stat");
   private readonly charLine = $<HTMLDivElement>("char-line");
   private readonly charPosDetail = $<HTMLDivElement>("char-pos-detail");
   private readonly edVal = $<HTMLElement>("el-ed-val");
-  private readonly invEdVal = $<HTMLElement>("inv-ed-val");
 
   private readonly mmMarker = $<HTMLDivElement>("el-mm-marker");
   private readonly combatLine = $<HTMLSpanElement>("combat-line");
@@ -105,10 +85,6 @@ export class ElswordHud {
   private readonly comboRank = $<HTMLImageElement>("el-combo-rank");
   private readonly comboBarFill = $<HTMLDivElement>("el-combo-bar-fill");
   private readonly chatLog = $<HTMLDivElement>("chat-log");
-
-  private readonly invGrid = $<HTMLDivElement>("inv-grid");
-  private readonly invDetail = $<HTMLDivElement>("inv-detail");
-  private readonly invCount = $<HTMLElement>("inv-count");
   private readonly questList = $<HTMLDivElement>("quest-list");
 
   private readonly skillBtns: HTMLButtonElement[] = [];
@@ -127,8 +103,8 @@ export class ElswordHud {
 
   private openWindowId: string | null = null;
   private activeChatTab = "all";
-  private activeInvTab: BagItem["tab"] = "consume";
   private readonly cb: HudCallbacks;
+  private inventory: InventoryController | null = null;
 
   private lastCutinSeq = -1;
   private cutinTimer = 0;
@@ -147,107 +123,6 @@ export class ElswordHud {
     awakened: false,
     potionsUsed: 0,
   };
-
-  private readonly bagItems: BagItem[] = [
-    {
-      id: "hp_pot",
-      tab: "consume",
-      name: "Intermediate HP Potion",
-      icon: "/staging/assets/ui/icon_potion_hp.png",
-      qty: 99,
-      desc: "Restores +3,500 HP instantly. Bound to QuickSlot [1].",
-      quickSlot: 1,
-      hpRestore: 3500,
-      cdSecs: 3,
-    },
-    {
-      id: "mp_pot",
-      tab: "consume",
-      name: "Intermediate MP Potion",
-      icon: "/staging/assets/ui/icon_potion_mp.png",
-      qty: 99,
-      desc: "Restores +100 MP instantly. Bound to QuickSlot [2].",
-      quickSlot: 2,
-      mpRestore: 100,
-      cdSecs: 3,
-    },
-    {
-      id: "complete_pot",
-      tab: "consume",
-      name: "Complete Recovery Potion",
-      icon: "/staging/assets/ui/icon_potion_complete.png",
-      qty: 25,
-      desc: "Restores 100% HP & 300 MP and resets all skill cooldowns. Bound to QuickSlot [3].",
-      quickSlot: 3,
-      fullRecovery: true,
-      cdSecs: 1,
-    },
-    {
-      id: "adv_mp_pot",
-      tab: "consume",
-      name: "Advanced Mana Potion",
-      icon: "/staging/assets/ui/icon_potion_mana_adv.png",
-      qty: 50,
-      desc: "Restores +150 MP instantly. Bound to QuickSlot [4].",
-      quickSlot: 4,
-      mpRestore: 150,
-      cdSecs: 3,
-    },
-    {
-      id: "el_shard",
-      tab: "material",
-      name: "El Shard (Mystery)",
-      icon: "/staging/assets/ui/icon_el_shard.png",
-      qty: 15,
-      desc: "Unidentified Ruben El crystal. QuickSlot [5] channels +50 MP.",
-      quickSlot: 5,
-      mpRestore: 50,
-      cdSecs: 4,
-    },
-    {
-      id: "res_stone",
-      tab: "special",
-      name: "Resurrection Stone",
-      icon: "/staging/assets/ui/icon_resurrection_stone.png",
-      qty: 10,
-      desc: "Revives character with full HP & MP. Bound to QuickSlot [6].",
-      quickSlot: 6,
-      fullRecovery: true,
-      cdSecs: 5,
-    },
-    {
-      id: "magic_stone",
-      tab: "material",
-      name: "Magic Stone",
-      icon: "/staging/assets/ui/icon_magic_stone.png",
-      qty: 30,
-      desc: "Socketing stone used to imbue weapons and armor with bonus stats.",
-    },
-    {
-      id: "backup_sword",
-      tab: "equip",
-      name: "Ruben Training Broadsword",
-      icon: "/staging/assets/ui/icon_eq_weapon.png",
-      qty: 1,
-      desc: "Standard Elsword Swordman training blade (Phys Atk +840).",
-    },
-    {
-      id: "backup_ring",
-      tab: "equip",
-      name: "Ring of Bravery",
-      icon: "/staging/assets/ui/icon_eq_ring.png",
-      qty: 1,
-      desc: "Increases Special Active skill power by +10%.",
-    },
-    {
-      id: "quest_letter",
-      tab: "quest",
-      name: "Hagus's Patrol Orders",
-      icon: "/staging/assets/ui/menu_quest.png",
-      qty: 1,
-      desc: "Report to Ruben Village Elder regarding disturbances at the El Tree.",
-    },
-  ];
 
   constructor(cb: HudCallbacks) {
     this.cb = cb;
@@ -286,25 +161,56 @@ export class ElswordHud {
       };
     });
 
-    document.querySelectorAll<HTMLButtonElement>(".el-inv-tab[data-inv]").forEach((tab) => {
-      tab.onclick = () => {
-        this.activeInvTab = (tab.dataset.inv as BagItem["tab"]) ?? "consume";
-        document.querySelectorAll(".el-inv-tab").forEach((t) => t.classList.remove("active"));
-        tab.classList.add("active");
-        this.renderInventoryGrid();
-      };
-    });
-
-    document.querySelectorAll<HTMLElement>(".el-eq-slot[data-eq]").forEach((slotEl) => {
-      slotEl.onmouseenter = () => {
-        const key = slotEl.dataset.eq ?? "";
-        if (EQUIP_TOOLTIPS[key]) this.invDetail.innerHTML = EQUIP_TOOLTIPS[key];
-      };
-    });
-
-    this.renderInventoryGrid();
     this.renderQuestLog();
     this.syncSkillBarDisplay("A");
+  }
+
+  attachInventory(inv: InventoryController): void {
+    this.inventory = inv;
+    this.applyCharacterStats(inv.state.computeStats());
+  }
+
+  applyCharacterStats(stats: ComputedCharacterStats): void {
+    const ratio = this.maxHp > 0 ? this.curHp / this.maxHp : 1;
+    this.maxHp = Math.max(1, stats.maxHp);
+    this.curHp = Math.min(this.maxHp, Math.max(1, Math.round(this.maxHp * ratio)));
+    this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
+    this.charHpStat.textContent = this.maxHp.toLocaleString();
+    if (this.charPhysStat) {
+      this.charPhysStat.textContent = `${stats.physAtk.toLocaleString()} / ${stats.physDef.toLocaleString()}`;
+    }
+    if (this.charMagStat) {
+      this.charMagStat.textContent = `${stats.magAtk.toLocaleString()} / ${stats.magDef.toLocaleString()}`;
+    }
+    if (this.charCritStat) {
+      this.charCritStat.textContent = `${stats.critPct}% / ${stats.speedPct}%`;
+    }
+  }
+
+  applyConsumableResult(res: ConsumeMutationResult): void {
+    if (!res.ok || !res.item) return;
+    const item = res.item;
+    if (res.fullRecovery) {
+      this.curHp = this.maxHp;
+      this.cb.onRefillMp();
+      this.questProgress.potionsUsed += 1;
+      this.appendChat(`[ITEM] Used ${item.name} (${item.qty} left) — Full HP & MP restored!`, "combat");
+    } else if (res.hpRestored || res.mpRestored) {
+      if (res.hpRestored) this.curHp = Math.min(this.maxHp, this.curHp + res.hpRestored);
+      if (res.mpRestored) this.cb.onMpDelta(res.mpRestored);
+      this.questProgress.potionsUsed += 1;
+      const parts: string[] = [];
+      if (res.hpRestored) parts.push(`+${res.hpRestored.toLocaleString()} HP`);
+      if (res.mpRestored) parts.push(`+${res.mpRestored} MP`);
+      this.appendChat(`[ITEM] Used ${item.name} (${item.qty} left) — ${parts.join(", ")}`, "combat");
+    }
+    if (item.quickSlot && item.cdSecs) {
+      this.qsCooldowns[item.quickSlot - 1] = item.cdSecs;
+      const qtyEl = document.getElementById(`qs-qty-${item.quickSlot}`);
+      if (qtyEl) qtyEl.textContent = String(item.qty);
+      this.qsBtns[item.quickSlot - 1]?.classList.toggle("empty", item.qty <= 0);
+    }
+    this.renderQuestLog();
   }
 
   syncSkillBarDisplay(activeBar: "A" | "B"): void {
@@ -330,70 +236,9 @@ export class ElswordHud {
       this.appendChat(`[ITEM] QuickSlot [${slot}] cooling down (${this.qsCooldowns[idx].toFixed(1)}s)`, "system");
       return;
     }
-    const item = this.bagItems.find((it) => it.quickSlot === slot);
-    if (!item || item.qty <= 0) {
-      this.appendChat(`[ITEM] QuickSlot [${slot}] is empty`, "system");
-      return;
-    }
-    this.useBagItem(item);
-  }
-
-  private useBagItem(item: BagItem): void {
-    if (item.qty <= 0) return;
-    if (item.fullRecovery) {
-      item.qty -= 1;
-      this.curHp = this.maxHp;
-      this.cb.onRefillMp();
-      this.questProgress.potionsUsed += 1;
-      this.appendChat(`[ITEM] Used ${item.name} (${item.qty} left) — Full HP & MP restored!`, "combat");
-    } else if (item.mpRestore || item.hpRestore) {
-      item.qty -= 1;
-      if (item.hpRestore) this.curHp = Math.min(this.maxHp, this.curHp + item.hpRestore);
-      if (item.mpRestore) this.cb.onMpDelta(item.mpRestore);
-      this.questProgress.potionsUsed += 1;
-      const parts = [];
-      if (item.hpRestore) parts.push(`+${item.hpRestore.toLocaleString()} HP`);
-      if (item.mpRestore) parts.push(`+${item.mpRestore} MP`);
-      this.appendChat(`[ITEM] Used ${item.name} (${item.qty} left) — ${parts.join(", ")}`, "combat");
-    } else {
-      this.invDetail.innerHTML = `<b>${item.name}</b> — ${item.desc}`;
-      return;
-    }
-    if (item.quickSlot && item.cdSecs) {
-      this.qsCooldowns[item.quickSlot - 1] = item.cdSecs;
-      const qtyEl = document.getElementById(`qs-qty-${item.quickSlot}`);
-      if (qtyEl) qtyEl.textContent = String(item.qty);
-      this.qsBtns[item.quickSlot - 1]?.classList.toggle("empty", item.qty <= 0);
-    }
-    this.renderInventoryGrid();
-    this.renderQuestLog();
-  }
-
-  private renderInventoryGrid(): void {
-    const items = this.bagItems.filter((it) => it.tab === this.activeInvTab);
-    this.invGrid.innerHTML = "";
-    this.invCount.textContent = `${this.bagItems.length} / 24`;
-    for (let i = 0; i < 24; i++) {
-      const cell = document.createElement("div");
-      const item = items[i];
-      cell.className = item ? "el-inv-cell filled" : "el-inv-cell";
-      if (item) {
-        const img = document.createElement("img");
-        img.src = item.icon;
-        img.alt = item.name;
-        cell.appendChild(img);
-        if (item.qty > 1) {
-          const q = document.createElement("span");
-          q.className = "el-slot-qty";
-          q.textContent = String(item.qty);
-          cell.appendChild(q);
-        }
-        cell.onmouseenter = () => {
-          this.invDetail.innerHTML = `<b>${item.name}</b> (×${item.qty})<br />${item.desc}`;
-        };
-        cell.onclick = () => this.useBagItem(item);
-      }
-      this.invGrid.appendChild(cell);
+    const res = this.inventory?.useQuickSlotItem(slot);
+    if (!res?.ok && res?.reason) {
+      this.appendChat(`[ITEM] ${res.reason}`, "system");
     }
   }
 
@@ -456,26 +301,7 @@ export class ElswordHud {
 
   /** Delivers claimed Cash Shop items directly into the player's live Item Bag. */
   addPurchasedBagItems(delivered: CashShopDeliveredBagItem[]): void {
-    for (const d of delivered) {
-      const existing = this.bagItems.find((it) => it.id === d.id);
-      if (existing) {
-        existing.qty += d.qty;
-      } else {
-        this.bagItems.unshift({
-          id: d.id,
-          tab: d.tab,
-          name: d.name,
-          icon: d.icon,
-          qty: d.qty,
-          desc: d.desc,
-          hpRestore: d.hpRestore,
-          mpRestore: d.mpRestore,
-          fullRecovery: d.fullRecovery,
-          cdSecs: d.cdSecs,
-        });
-      }
-    }
-    this.renderInventoryGrid();
+    this.inventory?.addDeliveredItems(delivered);
   }
 
   toggleWindow(id: string): void {
@@ -484,12 +310,15 @@ export class ElswordHud {
     for (const wid of this.windowIds) {
       $(wid).classList.toggle("open", wid === next);
     }
-    document.body.classList.toggle("skill-tree-open", next === "win-skill" || next === "win-shop");
+    document.body.classList.toggle(
+      "skill-tree-open",
+      next === "win-skill" || next === "win-shop" || next === "win-bag"
+    );
     document.querySelectorAll<HTMLButtonElement>(".el-menu-btn[data-win]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.win === next);
     });
     if (next === "win-quest") this.renderQuestLog();
-    if (next === "win-bag") this.renderInventoryGrid();
+    if (next === "win-bag") this.inventory?.render();
     this.cb.onWindowChange?.(next);
   }
 
@@ -512,7 +341,7 @@ export class ElswordHud {
     this.charHpStat.textContent = this.maxHp.toLocaleString();
     this.charLine.textContent = `${u.nickname} (Swordman · Lv.${u.level})`;
     this.edVal.textContent = u.ed.toLocaleString();
-    this.invEdVal.textContent = u.ed.toLocaleString();
+    this.inventory?.setEd(u.ed);
   }
 
   appendChat(line: string, category: "normal" | "system" | "combat" = "system"): void {

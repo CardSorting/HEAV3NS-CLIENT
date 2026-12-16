@@ -33,7 +33,9 @@ export class CostumeItemHandler implements CashShopItemHandler {
         icon: iconPath(spec, baseUrl),
         qty: Math.max(1, quantity * spec.quantity),
         desc: `[Cash Costume · ${spec.categoryLabel}] ${spec.description}`,
-        equipSlot: spec.equipPos || spec.categoryLabel.toLowerCase(),
+        equipSlot: spec.equipPos || spec.categoryLabel,
+        isCashAvatar: true,
+        categoryLabel: spec.categoryLabel,
       },
     ];
   }
@@ -58,7 +60,9 @@ export class AccessoryItemHandler implements CashShopItemHandler {
         icon: iconPath(spec, baseUrl),
         qty: Math.max(1, quantity * spec.quantity),
         desc: `[Cash Accessory · ${spec.categoryLabel}] ${spec.description}`,
-        equipSlot: spec.equipPos || spec.categoryLabel.toLowerCase(),
+        equipSlot: spec.equipPos || spec.categoryLabel,
+        isCashAvatar: true,
+        categoryLabel: spec.categoryLabel,
       },
     ];
   }
@@ -141,6 +145,9 @@ export class PackageBundleHandler implements CashShopItemHandler {
         icon: iconPath(spec, baseUrl),
         qty,
         desc: `[Unpacked from ${spec.name}] Authentic Cash Shop package piece.`,
+        equipSlot: comp.name,
+        isCashAvatar: true,
+        categoryLabel: spec.categoryLabel,
       }));
     }
     return [
@@ -177,6 +184,9 @@ export class SummonItemHandler implements CashShopItemHandler {
         icon: iconPath(spec, baseUrl),
         qty: Math.max(1, quantity * spec.quantity),
         desc: `[${kind} Companion] ${spec.description}`,
+        equipSlot: spec.categoryNo === 62 ? undefined : "companion",
+        isCashAvatar: spec.categoryNo !== 62,
+        categoryLabel: spec.categoryLabel,
       },
     ];
   }
