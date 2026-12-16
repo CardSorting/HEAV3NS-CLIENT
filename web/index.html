@@ -287,12 +287,69 @@
       </button>
     </div>
 
-    <!-- MOBILE-FIRST: Compact Chat Drawer Toggle Button -->
-    <button id="btn-mobile-chat" class="el-mob-chat-toggle" title="Toggle Chat Log (Enter)">
-      💬 Chat
-    </button>
+    <!-- MOBILE-FIRST TOP-RIGHT MINIMAL GLASS BAR (Replaces cluttered minimap + 7-icon menu strip) -->
+    <div id="mob-top-actions" aria-label="Mobile Quick Utilities">
+      <button id="mob-btn-map" class="mob-top-pill" type="button" title="Toggle Ruben Village Minimap">
+        <span id="mob-net-dot" class="mob-net-dot"></span>
+        <span class="mob-map-name">Ruben</span>
+      </button>
+      <button id="btn-mobile-chat" class="mob-top-ico" type="button" title="Toggle Chat Log (Enter)" aria-label="Chat">
+        💬
+      </button>
+      <button id="mob-btn-menu" class="mob-top-ico" type="button" title="Open Menu &amp; Settings" aria-label="Menu and Settings">
+        ☰
+      </button>
+    </div>
 
-    <!-- MOBILE-FIRST MULTI-TOUCH CONTROLS (Exact Desktop Keymapping: ←/→/↑/SHIFT + Z/X + A/S/D/C ↔ Q/W/E/R + SPACE + CTRL) -->
+    <!-- MOBILE-FIRST SLIDE-OVER MENU & SETTINGS DRAWER -->
+    <div id="mob-menu-backdrop" aria-hidden="true"></div>
+    <aside id="mob-menu-drawer" aria-label="Mobile Menu and Settings">
+      <div class="mob-drawer-head">
+        <div>
+          <div class="mob-drawer-title">HEAV3NS MENU</div>
+          <div id="mob-drawer-sub" class="mob-drawer-sub">Ruben Village · Desktop Keymap Parity</div>
+        </div>
+        <button id="mob-menu-close" class="mob-drawer-close" type="button" aria-label="Close Menu">✕</button>
+      </div>
+      <div class="mob-drawer-grid">
+        <button class="mob-drawer-card" type="button" data-mob-win="win-char">
+          <img src="/staging/assets/ui/menu_myinfo.png" alt="Character" />
+          <span class="mdc-name">Character</span>
+          <span class="mdc-key">U</span>
+        </button>
+        <button class="mob-drawer-card" type="button" data-mob-win="win-bag">
+          <img src="/staging/assets/ui/icon_eq_weapon.png" alt="Item Bag" />
+          <span class="mdc-name">Item Bag</span>
+          <span class="mdc-key">I</span>
+        </button>
+        <button class="mob-drawer-card" type="button" data-mob-win="win-skill">
+          <img src="/staging/assets/ui/icon_mega_slash.png" alt="Skill Tree" />
+          <span class="mdc-name">Skill Tree</span>
+          <span class="mdc-key">K</span>
+        </button>
+        <button class="mob-drawer-card" type="button" data-mob-win="win-quest">
+          <img src="/staging/assets/ui/menu_quest.png" alt="Quest Log" />
+          <span class="mdc-name">Quests</span>
+          <span class="mdc-key">L</span>
+        </button>
+        <button class="mob-drawer-card" type="button" data-mob-win="win-server">
+          <img src="/staging/assets/ui/menu_community.png" alt="Server" />
+          <span class="mdc-name">Server / Net</span>
+          <span class="mdc-key">O</span>
+        </button>
+        <button class="mob-drawer-card" type="button" data-mob-win="win-help">
+          <img src="/staging/assets/ui/menu_option.png" alt="Settings" />
+          <span class="mdc-name">Keys &amp; Opts</span>
+          <span class="mdc-key">H</span>
+        </button>
+      </div>
+      <div class="mob-drawer-footer">
+        <button id="mob-drawer-map" class="mob-drawer-toggle" type="button">🗺 Minimap</button>
+        <button id="mob-drawer-touch" class="mob-drawer-toggle" type="button">🖥 Desktop HUD</button>
+      </div>
+    </aside>
+
+    <!-- MOBILE-FIRST MULTI-TOUCH CONTROLS (Exact Desktop Keymapping: Circular Joystick + Circular Z/X + A/S/D/C ↔ Q/W/E/R + SPACE + CTRL) -->
     <div id="el-mobile-controls" aria-label="Mobile Touch Controls">
       <!-- LEFT THUMB ZONE: Circular Clear Glass Virtual Joystick (←/→ Walk, Outer Ring / ←←→→ Dash, ↑ Jump) -->
       <div class="mob-left-cluster">

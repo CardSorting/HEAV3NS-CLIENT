@@ -88,9 +88,13 @@ export class MobileTouchControls {
   private equippedSlots: EquippedSlotInfo[] = [];
   private activeBar: "A" | "B" = "A";
   private forceTouchMode = false;
+  private menuOpen = false;
+  private mapPopoverOpen = false;
+  private onOpenWindow?: (winId: string) => void;
 
-  constructor(input: InputController) {
+  constructor(input: InputController, opts?: { onOpenWindow?: (winId: string) => void }) {
     this.input = input;
+    this.onOpenWindow = opts?.onOpenWindow;
     this.joyBase = document.getElementById("touch-joystick");
     this.joyKnob = document.getElementById("touch-joy-knob");
     this.dirUp = this.joyBase?.querySelector(".dir-up") ?? null;
@@ -110,9 +114,74 @@ export class MobileTouchControls {
 
     this.bindJoystick();
     this.bindActionButtons();
+    this.bindMobileDrawerAndPopovers();
     this.bindPortraitDismiss();
     this.syncLayoutMode();
     window.addEventListener("resize", () => this.syncLayoutMode());
+  }
+
+  setWindowOpener(fn: (winId: string) => void): void {
+    this.onOpenWindow = fn;
+  }
+
+  setMenuDrawerOpen(open: boolean): void {
+    this.menuOpen = open;
+    document.getElementById("mob-menu-drawer")?.classList.toggle("open", open);
+    document.getElementById("mob-menu-backdrop")?.classList.toggle("open", open);
+    document.getElementById("mob-btn-menu")?.classList.toggle("active", open);
+  }
+
+  toggleMapPopover(): boolean {
+    this.mapPopoverOpen = !this.mapPopoverOpen;
+    document.body.classList.toggle("mob-map-open", this.mapPopoverOpen);
+    document.getElementById("mob-btn-map")?.classList.toggle("active", this.mapPopoverOpen);
+    document.getElementById("mob-drawer-map")?.classList.toggle("active", this.mapPopoverOpen);
+    return this.mapPopoverOpen;
+  }
+
+  syncNetworkState(state: "online" | "connecting" | "disconnected" | "offline"): void {
+    const dot = document.getElementById("mob-net-dot");
+    if (dot) {
+      dot.classList.toggle("online", state === "online");
+      dot.classList.toggle("connecting", state === "connecting");
+    }
+  }
+
+  private bindMobileDrawerAndPopovers(): void {
+    document.getElementById("mob-btn-menu")?.addEventListener("click", () => {
+      this.setMenuDrawerOpen(!this.menuOpen);
+    });
+    document.getElementById("mob-menu-close")?.addEventListener("click", () => {
+      this.setMenuDrawerOpen(false);
+    });
+    document.getElementById("mob-menu-backdrop")?.addEventListener("click", () => {
+      this.setMenuDrawerOpen(false);
+    });
+    document.getElementById("mob-btn-map")?.addEventListener("click", () => {
+      this.toggleMapPopover();
+    });
+    document.getElementById("mob-drawer-map")?.addEventListener("click", () => {
+      this.toggleMapPopover();
+      this.setMenuDrawerOpen(false);
+    });
+    document.getElementById("mob-drawer-touch")?.addEventListener("click", () => {
+      this.setMenuDrawerOpen(false);
+      if (this.forceTouchMode) {
+        this.toggleForceTouchMode();
+      } else {
+        this.onOpenWindow?.("win-help");
+      }
+    });
+
+    document.querySelectorAll<HTMLButtonElement>(".mob-drawer-card[data-mob-win]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const winId = card.dataset.mobWin;
+        this.setMenuDrawerOpen(false);
+        if (winId) {
+          this.onOpenWindow?.(winId);
+        }
+      });
+    });
   }
 
   /** Automatically enables mobile-first touch layout on coarse pointers or viewports <= 1024px. */
@@ -122,10 +191,17 @@ export class MobileTouchControls {
     const enableMobile = this.forceTouchMode || coarse || compact;
     document.body.classList.toggle("mobile-ui", enableMobile);
     document.body.classList.toggle("force-touch", this.forceTouchMode);
+    if (!enableMobile) {
+      this.setMenuDrawerOpen(false);
+    }
 
     const toggleBtn = document.getElementById("btn-toggle-touch");
     if (toggleBtn) {
       toggleBtn.classList.toggle("active", enableMobile);
+    }
+    const drawerTouchBtn = document.getElementById("mob-drawer-touch");
+    if (drawerTouchBtn) {
+      drawerTouchBtn.textContent = this.forceTouchMode ? "🖥 Exit Touch HUD" : "⚙ Key Settings";
     }
   }
 

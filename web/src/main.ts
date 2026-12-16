@@ -53,6 +53,8 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  touchControls.setWindowOpener((winId) => hud.toggleWindow(winId));
+
   input.onSwapSkillBar = (bar) => {
     hud.syncSkillBarDisplay(bar);
     touchControls.syncActiveBar(bar);
@@ -65,7 +67,8 @@ async function bootstrap(): Promise<void> {
     hud.appendChat(`[UI] Mobile touch gamepad overlay: ${on ? "PINNED ON" : "AUTO"}`, "system");
   });
   document.getElementById("btn-mobile-chat")?.addEventListener("click", () => {
-    document.getElementById("el-chat")?.classList.toggle("mob-open");
+    const open = document.getElementById("el-chat")?.classList.toggle("mob-open") ?? false;
+    document.getElementById("btn-mobile-chat")?.classList.toggle("active", open);
   });
 
   hud.appendChat("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...", "system");
@@ -155,6 +158,7 @@ async function bootstrap(): Promise<void> {
           : state === "connecting"
             ? "el-status-pill warn"
             : "el-status-pill";
+      touchControls.syncNetworkState(state);
       hud.appendChat(`[STATUS] ${detail}`, "system");
     },
     onLog: (msg) => hud.appendChat(msg, "system"),
