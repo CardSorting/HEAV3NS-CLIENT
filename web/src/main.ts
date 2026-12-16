@@ -8,6 +8,7 @@
 import "./ui/elswordHud.css";
 import { SkillAudioPlayer } from "./audio/skillAudio";
 import { InputController } from "./input/inputController";
+import { MobileTouchControls } from "./input/touchControls";
 import { ProductionWsTransport } from "./net/wsTransport";
 import {
   fetchVerifiedArtifact,
@@ -37,6 +38,7 @@ const inpChat = $<HTMLInputElement>("inp-chat");
 
 async function bootstrap(): Promise<void> {
   const input = new InputController();
+  const touchControls = new MobileTouchControls(input);
   const renderer = new ElswordRenderer($<HTMLCanvasElement>("viewport"), 0.01);
 
   const hud = new ElswordHud({
@@ -53,9 +55,18 @@ async function bootstrap(): Promise<void> {
 
   input.onSwapSkillBar = (bar) => {
     hud.syncSkillBarDisplay(bar);
+    touchControls.syncActiveBar(bar);
     hud.appendChat(`[SKILL] Switched primary A·S·D·C keys to Skill Slot ${bar}`, "system");
   };
   input.onQuickSlot = (qs) => hud.useQuickSlot(qs);
+
+  document.getElementById("btn-toggle-touch")?.addEventListener("click", () => {
+    const on = touchControls.toggleForceTouchMode();
+    hud.appendChat(`[UI] Mobile touch gamepad overlay: ${on ? "PINNED ON" : "AUTO"}`, "system");
+  });
+  document.getElementById("btn-mobile-chat")?.addEventListener("click", () => {
+    document.getElementById("el-chat")?.classList.toggle("mob-open");
+  });
 
   hud.appendChat("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...", "system");
 
@@ -92,6 +103,7 @@ async function bootstrap(): Promise<void> {
   const skillTree = new SkillTreeController($<HTMLDivElement>("skill-tree-mount"), {
     onEquipChanged(slots) {
       hud.applyEquippedSlots(slots);
+      touchControls.applyEquippedSlots(slots);
       input.setSlotBindings(slots.map((s) => s.playableSlot));
     },
     onCastPlayableSkill(playableSlot) {
@@ -204,6 +216,7 @@ async function bootstrap(): Promise<void> {
     getPose: () => pose,
     hud,
     input,
+    touchControls,
     net,
     renderer,
     skillAudio,
@@ -243,6 +256,7 @@ async function bootstrap(): Promise<void> {
     renderer.update(pose, dt);
     skillAudio.update(pose);
     hud.update(pose, dt);
+    touchControls.update(pose);
 
     if (now - lastNetSync >= 200) {
       lastNetSync = now;

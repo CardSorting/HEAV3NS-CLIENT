@@ -2,9 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#0d1320" />
     <link rel="icon" href="data:," />
-    <title>Elsword — HEAV3NS-CLIENT (Browser-Native)</title>
+    <title>Elsword — HEAV3NS-CLIENT (Mobile-First Browser-Native)</title>
   </head>
   <body>
     <canvas id="viewport"></canvas>
@@ -274,6 +281,102 @@
         <img src="/staging/assets/ui/menu_option.png" alt="Keys" />
         <span class="k">H Keys</span>
       </button>
+      <button class="el-menu-btn el-touch-toggle-btn" id="btn-toggle-touch" title="Toggle Mobile Touch Controls">
+        <span class="el-touch-ico">🎮</span>
+        <span class="k">Touch</span>
+      </button>
+    </div>
+
+    <!-- MOBILE-FIRST: Compact Chat Drawer Toggle Button -->
+    <button id="btn-mobile-chat" class="el-mob-chat-toggle" title="Toggle Chat Log (Enter)">
+      💬 Chat
+    </button>
+
+    <!-- MOBILE-FIRST MULTI-TOUCH CONTROLS (Exact Desktop Keymapping: ←/→/↑/SHIFT + Z/X + A/S/D/C ↔ Q/W/E/R + SPACE + CTRL) -->
+    <div id="el-mobile-controls" aria-label="Mobile Touch Controls">
+      <!-- LEFT THUMB ZONE: Slideable ← / → D-Pad + ↑ Jump + SHIFT Dash -->
+      <div class="mob-left-cluster">
+        <div class="mob-left-aux">
+          <button id="touch-up" class="mob-key-btn mob-jump-btn" type="button" aria-label="Jump (ArrowUp)">
+            <span class="mk-sym">↑</span>
+            <span class="mk-cap">JUMP</span>
+          </button>
+          <button id="touch-dash" class="mob-key-btn mob-dash-btn" type="button" aria-label="Dash (Shift)">
+            <span class="mk-sym">»</span>
+            <span class="mk-cap">SHIFT</span>
+          </button>
+        </div>
+        <div id="touch-dpad-track" class="mob-dpad-track" role="group" aria-label="Move Left or Right (Double-Tap to Dash)">
+          <div id="touch-left" class="mob-dpad-half">
+            <span class="mk-arrow">←</span>
+            <span class="mk-sub">WALK / ←←</span>
+          </div>
+          <div class="mob-dpad-sep"></div>
+          <div id="touch-right" class="mob-dpad-half">
+            <span class="mk-arrow">→</span>
+            <span class="mk-sub">WALK / →→</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT THUMB ZONE: Ergonomic Combat Arc (Z / X + 4-Slot Skill Fan A-S-D-C ↔ Q-W-E-R + SPACE Swap + CTRL Awaken) -->
+      <div class="mob-right-cluster">
+        <!-- 4-Skill Arc (mirrors active Slot A or Slot B with desktop keycaps!) -->
+        <button id="touch-sk-1" class="mob-skill-btn pos-1" type="button" data-cost="100" data-playable-slot="1">
+          <img src="/staging/assets/ui/icon_mega_slash.png" alt="Skill 1" />
+          <span class="tk-key">A</span>
+          <span class="tk-mp">100</span>
+          <span class="tk-cd"></span>
+        </button>
+        <button id="touch-sk-2" class="mob-skill-btn pos-2" type="button" data-cost="100" data-playable-slot="2">
+          <img src="/staging/assets/ui/icon_assault_slash.png" alt="Skill 2" />
+          <span class="tk-key">S</span>
+          <span class="tk-mp">100</span>
+          <span class="tk-cd"></span>
+        </button>
+        <button id="touch-sk-3" class="mob-skill-btn pos-3" type="button" data-cost="200" data-playable-slot="3">
+          <img src="/staging/assets/ui/icon_flame_geyser.png" alt="Skill 3" />
+          <span class="tk-key">D</span>
+          <span class="tk-mp">200</span>
+          <span class="tk-cd"></span>
+        </button>
+        <button id="touch-sk-4" class="mob-skill-btn pos-4" type="button" data-cost="250" data-playable-slot="4">
+          <img src="/staging/assets/ui/icon_unlimited_blade.png" alt="Skill 4" />
+          <span class="tk-key">C</span>
+          <span class="tk-mp">250</span>
+          <span class="tk-cd"></span>
+        </button>
+
+        <!-- SPACE Bar Swap (A ↔ B) & CTRL Awakening Orb -->
+        <button id="touch-swap" class="mob-util-btn mob-swap-btn" type="button" title="Swap Skill Bar A ↔ B (Space)">
+          <span id="touch-swap-lbl" class="mu-bar">A</span>
+          <span class="mu-key">SPACE</span>
+        </button>
+        <button id="touch-awake" class="mob-util-btn mob-awake-btn" type="button" title="Awakening Aura (Left Ctrl)">
+          <span class="mu-bar">🔥</span>
+          <span class="mu-key">CTRL</span>
+        </button>
+
+        <!-- Primary Right-Thumb Z (Slash) & X (Heavy) Action Buttons -->
+        <button id="touch-x" class="mob-atk-btn mob-atk-x" type="button" aria-label="Heavy Attack (X)">
+          <img src="/staging/assets/ui/icon_x.png" alt="X" />
+          <span class="ma-lbl">HEAVY</span>
+        </button>
+        <button id="touch-z" class="mob-atk-btn mob-atk-z" type="button" aria-label="Light Attack (Z)">
+          <img src="/staging/assets/ui/icon_z.png" alt="Z" />
+          <span class="ma-lbl">SLASH</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- PORTRAIT ORIENTATION RECOMMENDATION BANNER (Dismissible) -->
+    <div id="el-rotate-hint" role="dialog" aria-label="Landscape Recommended">
+      <div class="rot-card">
+        <div class="rot-ico">📱↻</div>
+        <div class="rot-title">Rotate to Landscape for 2.5D Combat</div>
+        <div class="rot-sub">Elsword's 2.5D side-scroller &amp; desktop-mapped thumb controls work best horizontally.</div>
+        <button id="btn-dismiss-rotate" class="el-btn" type="button">Play in Portrait Anyway</button>
+      </div>
     </div>
 
     <!-- BOTTOM EDGE: Full-Width Authentic Elsword EXP & ED Bar -->

@@ -38,6 +38,15 @@ export class InputController {
   private lastTapDir: -1 | 0 | 1 = 0;
   private lastTapTime = 0;
   private doubleTapDashDir: -1 | 0 | 1 = 0;
+
+  // Virtual touch controls state (merged cleanly with physical keyboard in sample())
+  private virtualMoveDir: -1 | 0 | 1 = 0;
+  private virtualSprint = false;
+  private virtualDashHeld = false;
+  private lastVirtualTapDir: -1 | 0 | 1 = 0;
+  private lastVirtualTapTime = 0;
+  private virtualDoubleTapDashDir: -1 | 0 | 1 = 0;
+
   public activeSkillBar: "A" | "B" = "A";
   // Maps HUD slot index 0..7 (A,S,D,C,Q,W,E,R) -> Rust combat playable skill slot (1..8, or 0 if tree-only)
   private hudToPlayableSlot: number[] = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -51,6 +60,7 @@ export class InputController {
   public onCloseWindows: (() => void) | null = null;
 
   constructor() {
+    if (typeof window === "undefined") return;
     window.addEventListener("keydown", (e) => {
       const active = document.activeElement;
       if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
@@ -160,7 +170,58 @@ export class InputController {
     window.addEventListener("blur", () => {
       this.down.clear();
       this.doubleTapDashDir = 0;
+      this.clearVirtualInputs();
     });
+  }
+
+  /**
+   * Virtual touch movement preserving desktop double-tap ←← / →→ Dash parity.
+   * Sliding straight from left to right resets dash cleanly; double-tapping the same
+   * direction within 260ms triggers sprint/dash just like desktop Arrow keys.
+   */
+  setVirtualMove(dir: -1 | 0 | 1, forceSprint = false, nowMs = performance.now()): void {
+    const prev = this.virtualMoveDir;
+    this.virtualMoveDir = dir;
+    this.virtualSprint = forceSprint;
+    if (dir === 0) {
+      this.virtualDoubleTapDashDir = 0;
+      return;
+    }
+    if (prev === 0) {
+      if (this.lastVirtualTapDir === dir && nowMs - this.lastVirtualTapTime <= 260) {
+        this.virtualDoubleTapDashDir = dir;
+      } else {
+        this.lastVirtualTapDir = dir;
+        this.lastVirtualTapTime = nowMs;
+        this.virtualDoubleTapDashDir = 0;
+      }
+    } else if (prev !== dir) {
+      this.virtualDoubleTapDashDir = 0;
+      this.lastVirtualTapDir = dir;
+      this.lastVirtualTapTime = nowMs;
+    }
+  }
+
+  setVirtualDash(active: boolean): void {
+    this.virtualDashHeld = active;
+  }
+
+  clearVirtualInputs(): void {
+    this.virtualMoveDir = 0;
+    this.virtualSprint = false;
+    this.virtualDashHeld = false;
+    this.virtualDoubleTapDashDir = 0;
+  }
+
+  queueJump(): void {
+    this.jumpQueued = true;
+  }
+
+  /** Triggers active bar slot 1..4 (exact parity with desktop A/S/D/C + Space A↔B toggle). */
+  triggerPrimarySlot(slot1To4: number): void {
+    if (slot1To4 < 1 || slot1To4 > 4) return;
+    const hudSlot = this.activeSkillBar === "A" ? slot1To4 : slot1To4 + 4;
+    this.triggerHudSlot(hudSlot);
   }
 
   swapSkillBar(): void {
@@ -211,11 +272,17 @@ export class InputController {
   sample(dt: number, rootMotionDx = 0): PlayerInput {
     const left = this.down.has("ArrowLeft");
     const right = this.down.has("ArrowRight");
-    let move_x: -1 | 0 | 1 = 0;
-    if (left && !right) move_x = -1;
-    else if (right && !left) move_x = 1;
+    let kbMove: -1 | 0 | 1 = 0;
+    if (left && !right) kbMove = -1;
+    else if (right && !left) kbMove = 1;
+
+    const move_x: -1 | 0 | 1 = kbMove !== 0 ? kbMove : this.virtualMoveDir;
     const shiftHeld = this.down.has("ShiftLeft") || this.down.has("ShiftRight");
-    const sprint = shiftHeld || (move_x !== 0 && this.doubleTapDashDir === move_x);
+    const kbSprint = shiftHeld || (kbMove !== 0 && this.doubleTapDashDir === kbMove);
+    const touchSprint =
+      this.virtualMoveDir !== 0 &&
+      (this.virtualSprint || this.virtualDashHeld || this.virtualDoubleTapDashDir === this.virtualMoveDir);
+    const sprint = kbSprint || touchSprint;
 
     const input: PlayerInput = {
       move_x,

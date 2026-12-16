@@ -41,7 +41,8 @@ export class ElswordRenderer {
   constructor(canvas: HTMLCanvasElement, worldScale = 0.01) {
     this.worldScale = worldScale;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const isCompactViewport = window.innerWidth <= 1024 || window.innerHeight <= 540;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isCompactViewport ? 1.75 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -63,7 +64,10 @@ export class ElswordRenderer {
     this.scene.add(sun);
 
     window.addEventListener("resize", () => {
+      const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, compact ? 1.75 : 2));
       this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.fov = compact ? 48 : 45;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
@@ -271,8 +275,14 @@ export class ElswordRenderer {
     const rlen = Math.hypot(rx, rz) || 1;
     const nx = -rz / rlen;
     const nz = rx / rlen;
-    const targetCam = new THREE.Vector3(wx + nx * 9.5, wy + 2.6, wz + nz * 9.5);
-    const targetLook = new THREE.Vector3(wx, wy + 1.25, wz);
+    // 2.5D side-scroller camera perpendicular to the LineMap rail tangent;
+    // slightly pull back & raise look target on compact mobile landscape so Elsword frames cleanly above thumb zones.
+    const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
+    const camDist = compact ? 10.6 : 9.5;
+    const camY = compact ? 2.55 : 2.6;
+    const lookY = compact ? 0.95 : 1.25;
+    const targetCam = new THREE.Vector3(wx + nx * camDist, wy + camY, wz + nz * camDist);
+    const targetLook = new THREE.Vector3(wx, wy + lookY, wz);
 
     if (!this.camInit) {
       this.camPos.copy(targetCam);
