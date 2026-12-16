@@ -84,8 +84,11 @@ class TestKacAndPipeline(unittest.TestCase):
                 self.assertEqual(len(gltf["skins"]), 6)
                 self.assertEqual(len(gltf["animations"]), 31)
                 anim_names = {a["name"] for a in gltf["animations"]}
-                for expected in ("Wait2", "Walk", "Dash", "ComboZ1", "ComboZ4", "ComboX1", "ComboX3", "SP1a_MegaSlash", "SP1a_AssaultSlash", "SP2a_FlameGeyser", "SP3a_UnlimitedBlade", "SP2a_FatalFury", "SP3a_ArmageddonBlade", "SP2a_RisingSlash", "SI_A_ES_KICK", "BoostPower"):
+                for expected in ("Wait", "Wait2", "Walk", "Dash", "ComboZ1", "ComboZ4", "ComboX1", "ComboX3", "SP1a_MegaSlash", "SP1a_AssaultSlash", "SP2a_FlameGeyser", "SP3a_UnlimitedBlade", "SP2a_FatalFury", "SP3a_ArmageddonBlade", "SP2a_RisingSlash", "SI_A_ES_KICK", "BoostPower"):
                     self.assertIn(expected, anim_names)
+                wait_anim = next(a for a in gltf["animations"] if a["name"] == "Wait")
+                wait_dur = max(gltf["accessors"][s["input"]]["max"][0] for s in wait_anim["samplers"] if "max" in gltf["accessors"][s["input"]])
+                self.assertGreaterEqual(wait_dur, 0.9, "Idle Wait clip must be a full animated loop (>= 0.9s)")
         combat_meta = json.loads((STAGING_DIR / manifest["artifacts"]["elsword_combat_meta"]["path"]).read_text(encoding="utf-8"))
         self.assertEqual(len(combat_meta["clips"]), 24)
         self.assertGreater(combat_meta["clips"]["SP3a_UnlimitedBlade"]["root_motion_x"][-1][1], 500.0)

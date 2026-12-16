@@ -47,7 +47,7 @@ test("compiled elsword_client_core.wasm steps Ruben Village LineMap physics clea
   );
   ex.wasm_free(pSeg, segBytes.length);
   const p0 = JSON.parse(dec.decode(readOut()));
-  assert.equal(p0.anim_clip, "Wait2");
+  assert.equal(p0.anim_clip, "Wait");
   assert.equal(p0.on_ground, true);
 
   // Step walk right 5 frames
@@ -143,7 +143,7 @@ test("compiled elsword_client_core.wasm runs SwordMan Z/X combos and skill activ
 
   // Finish Flame Geyser, refill MP, cast Armageddon Blade (Slot B #7 -> E key), and verify 15s persistence across Walk & ComboZ1
   for (let i = 0; i < 110; i++) p = step({});
-  assert.equal(p.anim_clip, "Wait2");
+  assert.equal(p.anim_clip, "Wait");
   p = step({ skill_slot: 7, refill_mp: true });
   assert.equal(p.anim_clip, "SP3a_ArmageddonBlade");
   assert.ok(Math.abs(p.anim_speed - 1.3) < 1e-4, `Expected ANIM_SPEED 1.3, got ${p.anim_speed}`);

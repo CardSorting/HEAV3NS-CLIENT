@@ -135,7 +135,7 @@ export class ElswordRenderer {
       this.actions.set(clip.name, act);
       this.clipNames.push(clip.name);
     }
-    this.playClip("Wait2", true, true);
+    this.playClip("Wait", true, true);
     return this.clipNames;
   }
 

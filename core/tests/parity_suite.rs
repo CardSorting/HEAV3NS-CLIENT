@@ -199,7 +199,7 @@ fn parity_ruben_linemap_2_5d_movement_and_jump_arc() {
     let mut client = ClientSession::new();
     let p0 = client.load_linemap(20000, &segs, [2700.0, 68.122, 0.0]);
     assert_eq!(p0.line_index, 6);
-    assert_eq!(p0.anim_clip, "Wait2");
+    assert_eq!(p0.anim_clip, "Wait");
 
     // Walk right for 0.2s (WALK_SPEED = 500 -> +100 units)
     let mut last = p0;
@@ -322,7 +322,7 @@ fn parity_swordman_combos_and_skill_activations() {
         }
     }
     assert!(saw_shake, "Mega Slash must fire CAMERA_CRASH_TIME shake");
-    assert_eq!(cur.anim_clip, "Wait2");
+    assert_eq!(cur.anim_clip, "Wait");
 
     // 3. Verify Unlimited Blade (Slot A #4 -> C key, 250 MP) is rejected when MP < 250, then succeeds after Complete Recovery
     let rej = client
@@ -332,7 +332,7 @@ fn parity_swordman_combos_and_skill_activations() {
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(rej.anim_clip, "Wait2");
+    assert_eq!(rej.anim_clip, "Wait");
     assert!(rej.activation_notice.contains("Insufficient MP"));
 
     let ub = client

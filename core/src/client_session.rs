@@ -951,7 +951,9 @@ impl ClientSession {
                     ("Walk", 0.0, true, 2, String::new(), false)
                 }
             } else {
-                ("Wait2", 0.0, true, 1, String::new(), false)
+                // Use full 1.000s animated SwordMan `Wait` (31 keyframes, 67 bones) rather than
+                // the 0.033s single-frame `Wait2` bind stub from Motion_Elsword_Field.x.
+                ("Wait", 0.0, true, 1, String::new(), false)
             };
 
         PlayerPose {
