@@ -263,11 +263,6 @@ export function renderMobileSkillTreeDom(
 
         <div class="mst-action-stack">
           ${stepperHtml}
-          ${
-            sk.playable_slot > 0
-              ? `<button type="button" class="mst-cast-btn" data-cast-live="${sk.playable_slot}">⚡ Cast 3D Skill Now</button>`
-              : ""
-          }
         </div>
 
         ${equipPickerHtml}
@@ -413,9 +408,6 @@ export function renderMobileSkillTreeDom(
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-unseal]").forEach((btn) => {
     btn.onclick = () => actions.onUnseal(Number(btn.dataset.unseal));
-  });
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-cast-live]").forEach((btn) => {
-    btn.onclick = () => actions.onCastLive(Number(btn.dataset.castLive));
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-equip-slot]").forEach((btn) => {
     btn.onclick = () =>

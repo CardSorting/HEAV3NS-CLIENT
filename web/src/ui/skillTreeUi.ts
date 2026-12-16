@@ -20,7 +20,6 @@ export type { EquippedSlotInfo, SkillTreeManifest } from "../skills/types";
 
 export interface SkillTreeCallbacks {
   onEquipChanged: (slots: EquippedSlotInfo[]) => void;
-  onCastPlayableSkill: (playableSlot: number) => void;
   onLog: (msg: string) => void;
   onClose?: () => void;
 }
@@ -112,7 +111,6 @@ export class SkillTreeController {
           this.render();
         }
       },
-      onCastLive: (playableSlot) => this.cb.onCastPlayableSkill(playableSlot),
       onEquipSlot: (skillId, hudSlotIdx) => {
         const res = st.equipSkillToSlot(skillId, hudSlotIdx);
         if (res.ok && res.skill) {

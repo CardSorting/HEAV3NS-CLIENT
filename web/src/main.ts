@@ -51,6 +51,9 @@ async function bootstrap(): Promise<void> {
       const on = renderer.toggleLineMap();
       hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
     },
+    onWindowChange: (openWinId) => {
+      input.setCombatBlocked(openWinId === "win-skill");
+    },
   });
 
   touchControls.setWindowOpener((winId) => hud.toggleWindow(winId));
@@ -110,9 +113,6 @@ async function bootstrap(): Promise<void> {
       hud.applyEquippedSlots(slots);
       touchControls.applyEquippedSlots(slots);
       input.setSlotBindings(slots.map((s) => s.playableSlot));
-    },
-    onCastPlayableSkill(playableSlot) {
-      input.queueSkill(playableSlot);
     },
     onLog(msg) {
       hud.appendChat(msg, "system");

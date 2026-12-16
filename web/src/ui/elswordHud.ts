@@ -35,6 +35,7 @@ export interface HudCallbacks {
   onRefillMp: () => void;
   onMpDelta: (delta: number) => void;
   onToggleRail: () => void;
+  onWindowChange?: (openWindowId: string | null) => void;
 }
 
 interface BagItem {
@@ -259,13 +260,6 @@ export class ElswordHud {
       this.qsBtns.push(btn);
     }
 
-    document.querySelectorAll<HTMLButtonElement>("[data-cast]").forEach((btn) => {
-      btn.onclick = () => {
-        const slot = Number(btn.dataset.cast ?? "0");
-        if (slot > 0) cb.onSkill(slot);
-      };
-    });
-
     document.querySelectorAll<HTMLButtonElement>(".el-menu-btn[data-win]").forEach((btn) => {
       btn.onclick = () => this.toggleWindow(btn.dataset.win!);
     });
@@ -457,11 +451,13 @@ export class ElswordHud {
     for (const wid of this.windowIds) {
       $(wid).classList.toggle("open", wid === next);
     }
+    document.body.classList.toggle("skill-tree-open", next === "win-skill");
     document.querySelectorAll<HTMLButtonElement>(".el-menu-btn[data-win]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.win === next);
     });
     if (next === "win-quest") this.renderQuestLog();
     if (next === "win-bag") this.renderInventoryGrid();
+    this.cb.onWindowChange?.(next);
   }
 
   closeWindows(): void {
@@ -469,7 +465,9 @@ export class ElswordHud {
     for (const wid of this.windowIds) {
       $(wid).classList.remove("open");
     }
+    document.body.classList.remove("skill-tree-open");
     document.querySelectorAll(".el-menu-btn").forEach((btn) => btn.classList.remove("active"));
+    this.cb.onWindowChange?.(null);
   }
 
   setUnitInfo(u: UnitSummary): void {

@@ -1225,6 +1225,10 @@ body.mobile-ui #mob-top-actions {
 body.mobile-ui #el-mobile-controls {
   display: block;
 }
+body.skill-tree-open #el-mobile-controls {
+  visibility: hidden;
+  pointer-events: none;
+}
 
 /* LEFT THUMB ZONE: Circular Clear Glass Virtual Joystick */
 .mob-left-cluster {
@@ -2363,19 +2367,6 @@ body.mobile-ui #skill-tree-mount {
   font-size: 11px;
   line-height: 1.35;
 }
-.mst-cast-btn {
-  height: 36px;
-  width: 100%;
-  border-radius: 10px;
-  border: 1px solid #86efac;
-  background: linear-gradient(180deg, #16a34a, #15803d);
-  color: #fff;
-  font-size: 11.5px;
-  font-weight: 900;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.mst-cast-btn:active { transform: scale(0.97); }
 
 /* Touch-Native Tap-to-Equip Slot A / Bar B Orb Picker */
 .mst-equip-section {

@@ -108,3 +108,37 @@ test("InputController mobile combat arc matches desktop A/S/D/C ↔ Q/W/E/R Spac
   s = input.sample(0.016);
   assert.equal(s.skill_slot, 8);
 });
+
+test("InputController strictly blocks skills, attacks, awakening, and movement while Skill Page is open", () => {
+  const input = new InputController();
+
+  // Open Skill Page -> block all combat & skill triggers
+  input.setCombatBlocked(true);
+  assert.equal(input.isCombatBlocked(), true);
+
+  input.setVirtualMove(1, true, 500);
+  input.queueJump();
+  input.queueAttack("z");
+  input.queueAttack("x");
+  input.queueAwake();
+  input.triggerPrimarySlot(1);
+  input.triggerHudSlot(7);
+  input.queueSkill(3);
+  input.swapSkillBar();
+
+  let s = input.sample(0.016);
+  assert.equal(s.move_x, 0);
+  assert.equal(s.sprint, false);
+  assert.equal(s.jump, false);
+  assert.equal(s.attack_z, false);
+  assert.equal(s.attack_x, false);
+  assert.equal(s.skill_slot, 0);
+  assert.equal(s.awake, false);
+  assert.equal(input.activeSkillBar, "A");
+
+  // Close Skill Page -> normal combat & skills resume cleanly
+  input.setCombatBlocked(false);
+  input.triggerPrimarySlot(1);
+  s = input.sample(0.016);
+  assert.equal(s.skill_slot, 1);
+});

@@ -47,6 +47,8 @@ export class InputController {
   private lastVirtualTapTime = 0;
   private virtualDoubleTapDashDir: -1 | 0 | 1 = 0;
 
+  private combatBlocked = false;
+
   public activeSkillBar: "A" | "B" = "A";
   // Maps HUD slot index 0..7 (A,S,D,C,Q,W,E,R) -> Rust combat playable skill slot (1..8, or 0 if tree-only)
   private hudToPlayableSlot: number[] = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -79,14 +81,45 @@ export class InputController {
         this.onFocusChat?.();
         return;
       }
-      if (e.code === "Space" && !e.repeat) {
-        e.preventDefault();
-        this.swapSkillBar();
-        return;
-      }
       if (e.code === "F1" && !e.repeat) {
         e.preventDefault();
         this.onToggleWindow?.("win-help");
+        return;
+      }
+
+      if (!e.repeat) {
+        if (e.code === "KeyI") {
+          this.onToggleWindow?.("win-bag");
+          return;
+        } else if (e.code === "KeyU") {
+          this.onToggleWindow?.("win-char");
+          return;
+        } else if (e.code === "KeyK") {
+          this.onToggleWindow?.("win-skill");
+          return;
+        } else if (e.code === "KeyL") {
+          this.onToggleWindow?.("win-quest");
+          return;
+        } else if (e.code === "KeyO" || e.code === "KeyN") {
+          this.onToggleWindow?.("win-server");
+          return;
+        } else if (e.code === "KeyH") {
+          this.onToggleWindow?.("win-help");
+          return;
+        } else if (e.code === "Backquote") {
+          this.onToggleLineMap?.();
+          return;
+        }
+      }
+
+      // Strictly block all skills, attacks, swaps, consumables, and movement while Skill Page is open
+      if (this.combatBlocked) {
+        return;
+      }
+
+      if (e.code === "Space" && !e.repeat) {
+        e.preventDefault();
+        this.swapSkillBar();
         return;
       }
 
@@ -127,27 +160,6 @@ export class InputController {
         } else if (e.code >= "Digit1" && e.code <= "Digit6") {
           this.onQuickSlot?.(Number(e.code.slice(5)));
           return;
-        } else if (e.code === "KeyI") {
-          this.onToggleWindow?.("win-bag");
-          return;
-        } else if (e.code === "KeyU") {
-          this.onToggleWindow?.("win-char");
-          return;
-        } else if (e.code === "KeyK") {
-          this.onToggleWindow?.("win-skill");
-          return;
-        } else if (e.code === "KeyL") {
-          this.onToggleWindow?.("win-quest");
-          return;
-        } else if (e.code === "KeyO" || e.code === "KeyN") {
-          this.onToggleWindow?.("win-server");
-          return;
-        } else if (e.code === "KeyH") {
-          this.onToggleWindow?.("win-help");
-          return;
-        } else if (e.code === "Backquote") {
-          this.onToggleLineMap?.();
-          return;
         }
       }
 
@@ -174,12 +186,35 @@ export class InputController {
     });
   }
 
+  /** Blocks/unblocks all skill casts, attacks, and movement (e.g. while Skill Page is open). */
+  setCombatBlocked(blocked: boolean): void {
+    this.combatBlocked = blocked;
+    if (blocked) {
+      this.down.clear();
+      this.doubleTapDashDir = 0;
+      this.clearVirtualInputs();
+      this.jumpQueued = false;
+      this.attackZQueued = false;
+      this.attackXQueued = false;
+      this.skillSlotQueued = 0;
+      this.awakeQueued = false;
+    }
+  }
+
+  isCombatBlocked(): boolean {
+    return this.combatBlocked;
+  }
+
   /**
    * Virtual touch movement preserving desktop double-tap ←← / →→ Dash parity.
    * Sliding straight from left to right resets dash cleanly; double-tapping the same
    * direction within 260ms triggers sprint/dash just like desktop Arrow keys.
    */
   setVirtualMove(dir: -1 | 0 | 1, forceSprint = false, nowMs = performance.now()): void {
+    if (this.combatBlocked) {
+      this.clearVirtualInputs();
+      return;
+    }
     const prev = this.virtualMoveDir;
     this.virtualMoveDir = dir;
     this.virtualSprint = forceSprint;
@@ -203,6 +238,10 @@ export class InputController {
   }
 
   setVirtualDash(active: boolean): void {
+    if (this.combatBlocked) {
+      this.virtualDashHeld = false;
+      return;
+    }
     this.virtualDashHeld = active;
   }
 
@@ -214,22 +253,26 @@ export class InputController {
   }
 
   queueJump(): void {
+    if (this.combatBlocked) return;
     this.jumpQueued = true;
   }
 
   /** Triggers active bar slot 1..4 (exact parity with desktop A/S/D/C + Space A↔B toggle). */
   triggerPrimarySlot(slot1To4: number): void {
+    if (this.combatBlocked) return;
     if (slot1To4 < 1 || slot1To4 > 4) return;
     const hudSlot = this.activeSkillBar === "A" ? slot1To4 : slot1To4 + 4;
     this.triggerHudSlot(hudSlot);
   }
 
   swapSkillBar(): void {
+    if (this.combatBlocked) return;
     this.activeSkillBar = this.activeSkillBar === "A" ? "B" : "A";
     this.onSwapSkillBar?.(this.activeSkillBar);
   }
 
   queueAttack(kind: "z" | "x"): void {
+    if (this.combatBlocked) return;
     if (kind === "z") this.attackZQueued = true;
     else this.attackXQueued = true;
   }
@@ -241,6 +284,7 @@ export class InputController {
   }
 
   triggerHudSlot(hudSlot1Based: number): void {
+    if (this.combatBlocked) return;
     const idx = hudSlot1Based - 1;
     if (idx < 0 || idx >= 8) return;
     const playable = this.hudToPlayableSlot[idx] ?? 0;
@@ -252,12 +296,14 @@ export class InputController {
   }
 
   queueSkill(slot: number): void {
+    if (this.combatBlocked) return;
     if (slot >= 1 && slot <= 8) {
       this.skillSlotQueued = slot;
     }
   }
 
   queueAwake(): void {
+    if (this.combatBlocked) return;
     this.awakeQueued = true;
   }
 
@@ -270,6 +316,29 @@ export class InputController {
   }
 
   sample(dt: number, rootMotionDx = 0): PlayerInput {
+    if (this.combatBlocked) {
+      this.jumpQueued = false;
+      this.attackZQueued = false;
+      this.attackXQueued = false;
+      this.skillSlotQueued = 0;
+      this.awakeQueued = false;
+      const blocked: PlayerInput = {
+        move_x: 0,
+        sprint: false,
+        jump: false,
+        dt,
+        attack_z: false,
+        attack_x: false,
+        skill_slot: 0,
+        awake: false,
+        refill_mp: this.refillMpQueued,
+        mp_delta: this.mpDeltaQueued,
+        root_motion_dx: rootMotionDx,
+      };
+      this.refillMpQueued = false;
+      this.mpDeltaQueued = 0;
+      return blocked;
+    }
     const left = this.down.has("ArrowLeft");
     const right = this.down.has("ArrowRight");
     let kbMove: -1 | 0 | 1 = 0;

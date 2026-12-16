@@ -14,7 +14,6 @@ export interface SkillTreeDomActions {
   onLearn: (skillId: number) => void;
   onRefund: (skillId: number) => void;
   onUnseal: (skillId: number) => void;
-  onCastLive: (playableSlot: number) => void;
   onEquipSlot: (skillId: number, hudSlotIdx: number) => void;
   onApply: () => void;
   onCancel: () => void;
@@ -249,11 +248,6 @@ export function renderSkillTreeDom(
           : `<button class="el-btn" data-learn="${selSkill.id}" ${selCanLearn ? "" : "disabled"}>${selLv === 0 ? `Learn (-${selSkill.learn_sp} SP)` : `Level Up (-${selSkill.upgrade_sp} SP)`}</button>
              <button class="el-btn sec" data-refund="${selSkill.id}" ${selCanRefund ? "" : "disabled"}>Refund (-1 Lv)</button>`
       }
-      ${
-        selSkill.playable_slot > 0
-          ? `<button class="el-btn cast-now" data-cast-live="${selSkill.playable_slot}">Cast 3D Skill</button>`
-          : ""
-      }
     </div>
     ${equipSlotButtons}
   `;
@@ -345,9 +339,6 @@ export function renderSkillTreeDom(
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-unseal]").forEach((btn) => {
     btn.onclick = () => actions.onUnseal(Number(btn.dataset.unseal));
-  });
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-cast-live]").forEach((btn) => {
-    btn.onclick = () => actions.onCastLive(Number(btn.dataset.castLive));
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-equip-slot]").forEach((btn) => {
     btn.onclick = () => actions.onEquipSlot(Number(btn.dataset.equipSkill), Number(btn.dataset.equipSlot));
