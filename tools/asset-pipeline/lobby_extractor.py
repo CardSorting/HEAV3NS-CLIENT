@@ -30,6 +30,9 @@ from ui_extractor import parse_tet_rects
 
 FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
     "elsword": {
+        "commonMotion": "Motion_Elsword_Common.x",
+        "fieldMotion": "Motion_Elsword_Field.x",
+        "combatMotion": "Motion_Elsword_SwordMan.x",
         "reuseFieldGlb": "elsword_swordman.glb",
         "reuseCombatMeta": "elsword_combat_meta.json",
         "cutinTex": "HQ_CutIn_Elsword_1.dds",
@@ -47,6 +50,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
         ],
     },
     "aisha": {
+        "commonMotion": "Motion_Arme_Common.x",
         "fieldMotion": "Motion_Arme_Field.x",
         "combatMotion": "Motion_Arme.x",
         "cutinTex": "HQ_CutIn_Aisha_1.dds",
@@ -79,6 +83,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
         },
     },
     "rena": {
+        "commonMotion": "Motion_Lire_Common.x",
         "fieldMotion": "Motion_Lire_Field.x",
         "combatMotion": "Motion_Lire.x",
         "cutinTex": "HQ_CutIn_Lena_1.dds",
@@ -111,6 +116,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
         },
     },
     "raven": {
+        "commonMotion": "Motion_Raven_Common.x",
         "fieldMotion": "Motion_Raven_Field.x",
         "combatMotion": "Motion_Raven.x",
         "cutinTex": "HQ_CutIn_Raven_1.dds",
@@ -143,6 +149,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
         },
     },
     "eve": {
+        "commonMotion": "Motion_EVE_Common.x",
         "fieldMotion": "Motion_EVE_Field.x",
         "combatMotion": "Motion_EVE.x",
         "cutinTex": "HQ_CutIn_Eve_1.dds",
@@ -175,6 +182,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
         },
     },
     "chung": {
+        "commonMotion": "Motion_CHUNG_Common.x",
         "fieldMotion": "Motion_CHUNG_Field.x",
         "combatMotion": "Motion_CHUNG.x",
         "cutinTex": "HQ_CutIn_Chung_normal.dds",
@@ -207,6 +215,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
         },
     },
     "ara": {
+        "commonMotion": "Motion_ARA_Common.x",
         "fieldMotion": "Motion_ARA_Field.x",
         "combatMotion": "Motion_ARA.x",
         "cutinTex": "HQ_CutIn_Ara_Rage.dds",
@@ -239,6 +248,8 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
         },
     },
     "elesis": {
+        "commonMotion": "Motion_EL_Common.x",
+        "lobbyMotion": "Motion_EL_Lobby.x",
         "fieldMotion": "Motion_EL_Field.x",
         "combatMotion": "Motion_EL.x",
         "cutinTex": "HQ_CutIn_Elesis.dds",
@@ -596,7 +607,8 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
     for spec in CHARACTER_ROSTER:
         cid = spec["id"]
         ut = templets.get(spec["unitClassKey"], {})
-        motion_file = ut.get("lobby_motion", "")
+        fcfg = FIELD_MOTION_CONFIG.get(cid, {})
+        motion_file = fcfg.get("lobbyMotion") or ut.get("lobby_motion", "")
         raw_ksm = kom.read_bytes(motion_file) if motion_file else None
 
         # Extract character backdrop & create-button portrait sprites
@@ -624,7 +636,6 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
         ready_clip_name = ""
         bones_count = 0
 
-        fcfg = FIELD_MOTION_CONFIG.get(cid, {})
         cutin_tex = fcfg.get("cutinTex", "")
         if cutin_tex and _save_png(kom, cutin_tex, lobby_dir / f"cutin_{cid}.png"):
             cutin_rel = f"lobby/cutin_{cid}.png"
@@ -666,12 +677,32 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
             bones_count = len(ksm_full.bones)
             ksm_trim, wait_clip_name, ready_clip_name = _pick_lobby_clips(ksm_full)
 
+            # Use canonical `Motion_*_Common.x :: LobbyWait` (1.33s-3.0s, 41-91 keys, centered root,
+            # zero 0.033s/0.1s frozen stubs or 30-deg loop snaps!) as the guaranteed Lobby idle clip.
+            cmn_raw = kom.read_bytes(fcfg.get("commonMotion", "")) if fcfg.get("commonMotion") else None
+            if cmn_raw:
+                ksm_cmn = parse_ksm(cmn_raw)
+                if [b.name for b in ksm_cmn.bones] == [b.name for b in ksm_full.bones]:
+                    cmn_lwait = next((c for c in ksm_cmn.clips if c.name == "LobbyWait"), None)
+                    if cmn_lwait and cmn_lwait.duration_seconds >= 0.8:
+                        ready_only = [c for c in ksm_trim.clips if c.name == ready_clip_name and c.name != "LobbyWait"]
+                        ksm_trim = KsmFile(
+                            version=ksm_full.version,
+                            bounding_sphere=ksm_full.bounding_sphere,
+                            bones=ksm_full.bones,
+                            clips=[cmn_lwait] + ready_only,
+                        )
+                        wait_clip_name = "LobbyWait"
+                        if not ready_only:
+                            ready_clip_name = "LobbyWait"
+
             glb = export_skinned_character_glb(
                 ksm_trim,
                 skin_parts,
                 weapon_parts,
                 kom.read_bytes,
                 scale_factor=0.01,
+                loop_close_clips={wait_clip_name},
             )
             glb_path = lobby_dir / f"char_{cid}.glb"
             glb_path.write_bytes(glb)
@@ -726,14 +757,27 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
         elif skin_parts and fcfg.get("fieldMotion") and fcfg.get("combatMotion"):
             f_raw = kom.read_bytes(fcfg["fieldMotion"])
             c_raw = kom.read_bytes(fcfg["combatMotion"])
+            cmn_raw = kom.read_bytes(fcfg.get("commonMotion", "")) if fcfg.get("commonMotion") else None
             if f_raw and c_raw:
                 ksm_field = parse_ksm(f_raw)
                 ksm_combat = parse_ksm(c_raw)
+                ksm_cmn = parse_ksm(cmn_raw) if cmn_raw else None
+                common_wait = (
+                    next((c for c in ksm_cmn.clips if c.name == "Wait"), None)
+                    if ksm_cmn and [b.name for b in ksm_cmn.bones] == [b.name for b in ksm_field.bones]
+                    else None
+                )
+
+                # Deduplicate field clips AND replace broken 0.033s/0.1s `Wait2` stubs with canonical `Common::Wait`
                 uniq_field = []
                 seen_fn: set[str] = set()
                 for c in ksm_field.clips:
-                    if c.name not in seen_fn:
-                        seen_fn.add(c.name)
+                    if c.name in seen_fn:
+                        continue
+                    seen_fn.add(c.name)
+                    if c.name == "Wait2" and common_wait is not None:
+                        uniq_field.append(dataclasses.replace(common_wait, name="Wait2"))
+                    else:
                         uniq_field.append(c)
                 ksm_field_clean = KsmFile(
                     version=ksm_field.version,
@@ -744,6 +788,9 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 combat_by_name = {c.name: c for c in ksm_combat.clips}
                 mapped_combat = []
                 for canon_name, src_name in fcfg.get("clipMap", {}).items():
+                    if canon_name == "Wait" and common_wait is not None:
+                        mapped_combat.append(dataclasses.replace(common_wait, name="Wait"))
+                        continue
                     src_clip = combat_by_name.get(src_name)
                     if src_clip is not None:
                         mapped_combat.append(dataclasses.replace(src_clip, name=canon_name))
@@ -767,6 +814,8 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 cm_path.write_text(json.dumps({"clips": hero_root_motion}, indent=2) + "\n", encoding="utf-8")
                 combat_meta_rel = f"lobby/combat_meta_{cid}.json"
 
+                # NEVER strip root XZ on Wait/Wait2; close loop seams mathematically to 0.000 deg!
+                strip_combat = {c.name for c in mapped_combat if c.name not in ("Wait", "Wait2")}
                 field_glb = export_skinned_character_glb(
                     ksm=ksm_field_clean,
                     equipment_parts=skin_parts,
@@ -774,7 +823,8 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                     tex_loader=kom.read_bytes,
                     scale_factor=0.01,
                     extra_clips=mapped_combat,
-                    strip_root_xz_clips={c.name for c in mapped_combat},
+                    strip_root_xz_clips=strip_combat,
+                    loop_close_clips={"Wait", "Wait2"},
                 )
                 f_path = lobby_dir / f"field_{cid}.glb"
                 f_path.write_bytes(field_glb)

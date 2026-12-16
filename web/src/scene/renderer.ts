@@ -359,12 +359,66 @@ export class ElswordRenderer {
     }
   }
 
+  /** Diagnostic snapshot of live skeletal playback for automated idle/motion verification. */
+  getAnimationDiagnostics(): {
+    characterId: string;
+    activeClip: string;
+    duration: number;
+    time: number;
+    effectiveWeight: number;
+    running: boolean;
+    enabled: boolean;
+    clipCount: number;
+  } {
+    const act = this.actions.get(this.activeClip);
+    return {
+      characterId: this.activeCharacterId,
+      activeClip: this.activeClip,
+      duration: act ? act.getClip().duration : 0,
+      time: act ? act.time : 0,
+      effectiveWeight: act ? act.getEffectiveWeight() : 0,
+      running: act ? act.isRunning() : false,
+      enabled: act ? act.enabled : false,
+      clipCount: this.clipNames.length,
+    };
+  }
+
+  private resolveClipName(desired: string, loop: boolean): string | null {
+    if (desired && this.actions.has(desired)) return desired;
+    if (loop) {
+      if (this.actions.has("Wait")) return "Wait";
+      if (this.actions.has("Wait2")) return "Wait2";
+    }
+    return null;
+  }
+
   playClip(name: string, loop = true, forceRestart = false, startTime = 0, timeScale = 1.0): void {
-    if (!forceRestart && this.activeClip === name) return;
-    const next = this.actions.get(name);
+    const resolved = this.resolveClipName(name, loop);
+    if (!resolved) return;
+    if (!forceRestart && this.activeClip === resolved) {
+      // Guard against stale paused/disabled weight on active looping idle
+      const cur = this.actions.get(resolved);
+      if (cur && loop && (!cur.enabled || !cur.isRunning())) {
+        cur.enabled = true;
+        cur.setEffectiveWeight(1.0);
+        cur.play();
+      }
+      return;
+    }
+    const next = this.actions.get(resolved);
     if (!next) return;
     const prev = this.actions.get(this.activeClip);
+
+    // Stop any 3rd-party fading actions so rapid transitions never leak ghost weights into idle
+    for (const act of this.actions.values()) {
+      if (act !== next && act !== prev && act.isRunning()) {
+        act.stop();
+      }
+    }
+
     next.reset();
+    next.enabled = true;
+    next.setEffectiveWeight(1.0);
     next.timeScale = timeScale;
     if (loop) {
       next.setLoop(THREE.LoopRepeat, Infinity);
@@ -377,11 +431,14 @@ export class ElswordRenderer {
       }
     }
     const fade = loop ? 0.1 : 0.04;
-    next.fadeIn(fade).play();
     if (prev && prev !== next) {
+      prev.enabled = true;
       prev.fadeOut(fade);
+      next.fadeIn(fade).play();
+    } else {
+      next.play();
     }
-    this.activeClip = name;
+    this.activeClip = resolved;
   }
 
   update(pose: PlayerPose, dt: number): void {
@@ -390,8 +447,9 @@ export class ElswordRenderer {
     const wz = -pose.pos[2] * this.worldScale; // LH -> RH
     const yaw = compute25DCharacterYaw(pose.tangent, pose.is_right);
 
-    const desiredClip = this.overrideClip ?? pose.anim_clip;
-    if (desiredClip && this.actions.has(desiredClip)) {
+    const rawDesired = this.overrideClip ?? pose.anim_clip;
+    const desiredClip = this.resolveClipName(rawDesired, Boolean(this.overrideClip) || pose.anim_loop);
+    if (desiredClip) {
       if (this.overrideClip) {
         this.playClip(desiredClip, true, false);
       } else if (!pose.anim_loop) {

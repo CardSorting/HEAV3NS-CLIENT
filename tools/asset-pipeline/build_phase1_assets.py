@@ -8,6 +8,7 @@ a SHA-256 content-hashed, provenance-tracked `manifest.json`.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import pathlib
@@ -153,7 +154,7 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
         })
         return raw
 
-    # 1. Build Elsword Swordman animated GLB (KSM + 6 skinned parts + rigid weapon + 7 field + 21 combat/skill KAC clips)
+    # 1. Build Elsword Swordman animated GLB (KSM + 6 skinned parts + rigid weapon + 7 field + 24 combat/skill KAC clips)
     ksm_raw = load_with_prov(ELSWORD_MOTION_FILE)
     ksm = parse_ksm(ksm_raw)
     print(f"Parsed {ELSWORD_MOTION_FILE}: {len(ksm.bones)} bones, {len(ksm.clips)} KAC clips ({[c.name for c in ksm.clips]})")
@@ -165,6 +166,17 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
     combat_by_name = {c.name: c for c in ksm_combat.clips}
     selected_combat_clips = [combat_by_name[name] for name in ELSWORD_COMBAT_CLIPS if name in combat_by_name]
     print(f"Merged {ELSWORD_COMBAT_MOTION_FILE}: {len(selected_combat_clips)} combat/skill clips")
+
+    # Replace Elsword's broken 0.033s 2-keyframe `Wait2` field stub with the real 1.000s 31-keyframe `Wait` loop
+    real_wait = combat_by_name.get("Wait")
+    if real_wait is not None:
+        ksm = dataclasses.replace(
+            ksm,
+            clips=[
+                dataclasses.replace(real_wait, name="Wait2") if c.name == "Wait2" else c
+                for c in ksm.clips
+            ],
+        )
 
     # Extract authentic Bip01.x forward root-motion curves (cm vs seconds) before stripping horizontal root drift
     bip01_idx = next(b.index for b in ksm.bones if b.name == "Bip01")
@@ -203,7 +215,8 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
         tex_loader=idx.read_bytes,
         scale_factor=0.01,
         extra_clips=selected_combat_clips,
-        strip_root_xz_clips={c.name for c in selected_combat_clips},
+        strip_root_xz_clips={c.name for c in selected_combat_clips if c.name != "Wait"},
+        loop_close_clips={"Wait", "Wait2"},
     )
     elsword_path = out_dir / "elsword_swordman.glb"
     elsword_path.write_bytes(elsword_glb)

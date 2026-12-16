@@ -262,14 +262,38 @@ export class LobbyStage3D {
   }
 
   public playReadyAction(): void {
-    if (!this.readyAction) return;
-    this.waitAction?.fadeOut(0.12);
-    this.readyAction.reset().fadeIn(0.12).play();
+    if (!this.readyAction || this.readyAction === this.waitAction) return;
+    if (this.waitAction) {
+      this.waitAction.enabled = true;
+      this.waitAction.fadeOut(0.12);
+    }
+    this.readyAction.reset();
+    this.readyAction.enabled = true;
+    this.readyAction.setEffectiveWeight(1.0);
+    this.readyAction.fadeIn(0.12).play();
     this.readyTimer = Math.max(0.4, this.readyAction.getClip().duration);
   }
 
   public getActiveCharId(): string {
     return this.activeCharId;
+  }
+
+  public getAnimationDiagnostics(): {
+    charId: string;
+    waitClip: string;
+    waitDuration: number;
+    waitTime: number;
+    waitRunning: boolean;
+    readyTimer: number;
+  } {
+    return {
+      charId: this.activeCharId,
+      waitClip: this.waitAction ? this.waitAction.getClip().name : "",
+      waitDuration: this.waitAction ? this.waitAction.getClip().duration : 0,
+      waitTime: this.waitAction ? this.waitAction.time : 0,
+      waitRunning: this.waitAction ? this.waitAction.isRunning() : false,
+      readyTimer: this.readyTimer,
+    };
   }
 
   private clearCurrentCharacter(): void {
@@ -294,8 +318,14 @@ export class LobbyStage3D {
       if (this.readyTimer > 0) {
         this.readyTimer -= dt;
         if (this.readyTimer <= 0 && this.waitAction) {
-          this.readyAction?.fadeOut(0.22);
-          this.waitAction.reset().fadeIn(0.22).play();
+          if (this.readyAction && this.readyAction !== this.waitAction) {
+            this.readyAction.enabled = true;
+            this.readyAction.fadeOut(0.22);
+          }
+          this.waitAction.reset();
+          this.waitAction.enabled = true;
+          this.waitAction.setEffectiveWeight(1.0);
+          this.waitAction.fadeIn(0.22).play();
         }
       }
     }

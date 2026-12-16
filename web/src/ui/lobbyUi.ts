@@ -80,6 +80,10 @@ export class LobbyController {
     }
   }
 
+  public getStageDiagnostics() {
+    return this.stage?.getAnimationDiagnostics() ?? null;
+  }
+
   public openScreen(mode: LobbyScreenMode): void {
     if (!this.state) return;
     if (mode === "create") {

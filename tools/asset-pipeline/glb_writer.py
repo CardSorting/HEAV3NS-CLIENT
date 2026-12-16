@@ -434,6 +434,115 @@ def export_static_world_glb(
     return gb.finish_glb(scene_nodes)
 
 
+def _quat_slerp(
+    q0: tuple[float, float, float, float],
+    q1: tuple[float, float, float, float],
+    t: float,
+) -> tuple[float, float, float, float]:
+    """Shortest-arc spherical linear interpolation between unit quaternions."""
+    x0, y0, z0, w0 = q0
+    x1, y1, z1, w1 = q1
+    dot = x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1
+    if dot < 0.0:
+        x1, y1, z1, w1 = -x1, -y1, -z1, -w1
+        dot = -dot
+    if dot > 0.9995:
+        rx = x0 + t * (x1 - x0)
+        ry = y0 + t * (y1 - y0)
+        rz = z0 + t * (z1 - z0)
+        rw = w0 + t * (w1 - w0)
+        n = math.sqrt(rx * rx + ry * ry + rz * rz + rw * rw)
+        return (rx / n, ry / n, rz / n, rw / n) if n > 1e-8 else (0.0, 0.0, 0.0, 1.0)
+    theta_0 = math.acos(max(-1.0, min(1.0, dot)))
+    sin_0 = math.sin(theta_0)
+    s0 = math.sin((1.0 - t) * theta_0) / sin_0
+    s1 = math.sin(t * theta_0) / sin_0
+    rx = s0 * x0 + s1 * x1
+    ry = s0 * y0 + s1 * y1
+    rz = s0 * z0 + s1 * z1
+    rw = s0 * w0 + s1 * w1
+    n = math.sqrt(rx * rx + ry * ry + rz * rz + rw * rw)
+    return (rx / n, ry / n, rz / n, rw / n) if n > 1e-8 else (0.0, 0.0, 0.0, 1.0)
+
+
+def _close_loop_translations(
+    vals: list[tuple[float, float, float]],
+) -> list[tuple[float, float, float]]:
+    """Smoothly feathers the tail of a looping idle translation track onto keyframe 0."""
+    n = len(vals)
+    if n < 3:
+        return vals
+    dx = vals[-1][0] - vals[0][0]
+    dy = vals[-1][1] - vals[0][1]
+    dz = vals[-1][2] - vals[0][2]
+    if math.sqrt(dx * dx + dy * dy + dz * dz) < 1e-4:
+        out = list(vals)
+        out[-1] = vals[0]
+        return out
+    blend_len = max(2, min(6, n // 8))
+    out = list(vals)
+    for k in range(blend_len):
+        idx = n - blend_len + k
+        u = (k + 1) / blend_len
+        w = 0.5 - 0.5 * math.cos(math.pi * u)  # C1 cosine ease-in
+        vx, vy, vz = out[idx]
+        out[idx] = (
+            vx + (vals[0][0] - vx) * w,
+            vy + (vals[0][1] - vy) * w,
+            vz + (vals[0][2] - vz) * w,
+        )
+    out[-1] = vals[0]
+    return out
+
+
+def _close_loop_quaternions(
+    quats: list[tuple[float, float, float, float]],
+    is_nub: bool = False,
+) -> list[tuple[float, float, float, float]]:
+    """Enforces shortest-arc continuity, suppresses Nub 180-deg spikes, and closes loop seam to 0 deg."""
+    n = len(quats)
+    if n == 0:
+        return quats
+    # First pass: hemisphere continuity + Nub degenerate spike clamp
+    out: list[tuple[float, float, float, float]] = [quats[0]]
+    for i in range(1, n):
+        gq = quats[i]
+        prev = out[-1]
+        dot = prev[0] * gq[0] + prev[1] * gq[1] + prev[2] * gq[2] + prev[3] * gq[3]
+        if dot < 0.0:
+            gq = (-gq[0], -gq[1], -gq[2], -gq[3])
+            dot = -dot
+        if is_nub and dot < 0.5:  # > 120 deg jump on zero-vertex end-effector Nub
+            gq = prev
+        out.append(gq)
+
+    if n < 3:
+        return out
+
+    # Align target q0 to the hemisphere of out[-1]
+    q0 = out[0]
+    qend = out[-1]
+    dot_end = q0[0] * qend[0] + q0[1] * qend[1] + q0[2] * qend[2] + q0[3] * qend[3]
+    q_target = (-q0[0], -q0[1], -q0[2], -q0[3]) if dot_end < 0.0 else q0
+    seam_deg = math.degrees(2.0 * math.acos(min(1.0, abs(dot_end))))
+    if seam_deg > 0.05:
+        blend_len = max(2, min(6, n // 8))
+        for k in range(blend_len):
+            idx = n - blend_len + k
+            u = (k + 1) / blend_len
+            w = 0.5 - 0.5 * math.cos(math.pi * u)
+            out[idx] = _quat_slerp(out[idx], q_target, w)
+    out[-1] = q_target
+
+    # Final hemisphere continuity guarantee across every adjacent pair
+    for i in range(1, n):
+        prev = out[i - 1]
+        cur = out[i]
+        if prev[0] * cur[0] + prev[1] * cur[1] + prev[2] * cur[2] + prev[3] * cur[3] < 0.0:
+            out[i] = (-cur[0], -cur[1], -cur[2], -cur[3])
+    return out
+
+
 def export_skinned_character_glb(
     ksm: KsmFile,
     equipment_parts: list[tuple[str, list[XMesh]]],
@@ -442,6 +551,7 @@ def export_skinned_character_glb(
     scale_factor: float = 0.01,
     extra_clips: list | None = None,
     strip_root_xz_clips: set[str] | None = None,
+    loop_close_clips: set[str] | None = None,
 ) -> bytes:
     """Exports a KSM skeleton + modular skinned .X equipment + attached weapon + KAC animations to GLB 2.0."""
     gb = _GlbBuilder()
@@ -554,16 +664,20 @@ def export_skinned_character_glb(
 
     bip01_bone_idx = bone_name_to_joint.get("bip01", -1)
     strip_set = strip_root_xz_clips or set()
+    loop_close_set = loop_close_clips or set()
 
     for clip in all_clips:
         tps = clip.ticks_per_second if clip.ticks_per_second > 0 else 4800.0
         channels: list[dict] = []
         samplers: list[dict] = []
         strip_this_clip = clip.name in strip_set
+        close_loop_this_clip = clip.name in loop_close_set
         for trk in clip.tracks:
             if not (0 <= trk.bone_index < len(ksm.bones)):
                 continue
             target_node = bone_node_base + trk.bone_index
+            bone_name = ksm.bones[trk.bone_index].name
+            is_nub = bone_name.endswith("Nub")
 
             # Translation track
             if trk.trans_keys:
@@ -573,21 +687,26 @@ def export_skinned_character_glb(
                     5126, len(times), "SCALAR",
                     min_vals=[min(times)], max_vals=[max(times)],
                 )
-                v_bytes = bytearray()
                 strip_xz = strip_this_clip and trk.bone_index == bip01_bone_idx
+                t_vals: list[tuple[float, float, float]] = []
                 for _, (tx, ty, tz) in trk.trans_keys:
                     if strip_xz:
                         # Preserve authentic vertical hop/slam (ty); forward rail lunge is applied
                         # via the 2.5D LineMap physics engine using exported root_motion_x curves.
-                        v_bytes.extend(struct.pack("<3f", 0.0, ty, 0.0))
+                        t_vals.append((0.0, ty, 0.0))
                     else:
-                        v_bytes.extend(struct.pack("<3f", tx, ty, -tz))
+                        t_vals.append((tx, ty, -tz))
+                if close_loop_this_clip:
+                    t_vals = _close_loop_translations(t_vals)
+                v_bytes = bytearray()
+                for vx, vy, vz in t_vals:
+                    v_bytes.extend(struct.pack("<3f", vx, vy, vz))
                 v_acc = gb.add_accessor(bytes(v_bytes), 5126, len(times), "VEC3")
                 s_idx = len(samplers)
                 samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
                 channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "translation"}})
 
-            # Rotation track (verified D3DX -> glTF quaternion conversion: (-x, -y, +z, +w))
+            # Rotation track (verified D3DX -> glTF quaternion conversion: (+x, +y, -z, +w))
             if trk.rot_keys:
                 times = [t / tps for t, _ in trk.rot_keys]
                 t_acc = gb.add_accessor(
@@ -595,16 +714,19 @@ def export_skinned_character_glb(
                     5126, len(times), "SCALAR",
                     min_vals=[min(times)], max_vals=[max(times)],
                 )
-                v_bytes = bytearray()
-                prev_q = None
-                for _, q in trk.rot_keys:
-                    gq = d3dx_quat_to_gltf(q)
+                g_quats = [d3dx_quat_to_gltf(q) for _, q in trk.rot_keys]
+                if close_loop_this_clip:
+                    g_quats = _close_loop_quaternions(g_quats, is_nub=is_nub)
+                else:
                     # Enforce shortest-arc quaternion continuity between consecutive keys
-                    if prev_q is not None:
+                    for i in range(1, len(g_quats)):
+                        prev_q = g_quats[i - 1]
+                        gq = g_quats[i]
                         dot = prev_q[0]*gq[0] + prev_q[1]*gq[1] + prev_q[2]*gq[2] + prev_q[3]*gq[3]
                         if dot < 0.0:
-                            gq = (-gq[0], -gq[1], -gq[2], -gq[3])
-                    prev_q = gq
+                            g_quats[i] = (-gq[0], -gq[1], -gq[2], -gq[3])
+                v_bytes = bytearray()
+                for gq in g_quats:
                     v_bytes.extend(struct.pack("<4f", *gq))
                 v_acc = gb.add_accessor(bytes(v_bytes), 5126, len(times), "VEC4")
                 s_idx = len(samplers)
