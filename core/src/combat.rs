@@ -44,7 +44,7 @@ pub enum CombatAction {
 pub struct ActionSpec {
     pub clip_name: &'static str,
     pub display_name: &'static str,
-    pub duration: f32,
+    pub duration: f32, // clip end time in clip-seconds
     pub cancel_start: f32,
     pub cancel_end: f32,
     pub next_z: Option<CombatAction>,
@@ -139,6 +139,22 @@ pub const SKILL_SLOTS: [SkillSlotSpec; SKILL_SLOT_COUNT] = [
 ];
 
 impl CombatAction {
+    /// Authentic `ANIM_START_TIME` from `Elsword_SwordMan.lua` (`SP1a_AssaultSlash = 0.2`).
+    pub const fn anim_start(self) -> f32 {
+        match self {
+            Self::SkillAssaultSlash => 0.20,
+            _ => 0.0,
+        }
+    }
+
+    /// Authentic `ANIM_SPEED` from `Elsword_SwordMan.lua` (`SP3a_ArmageddonBlade = 1.3`).
+    pub const fn anim_speed(self) -> f32 {
+        match self {
+            Self::SkillArmageddonBlade => 1.3,
+            _ => 1.0,
+        }
+    }
+
     pub const fn spec(self) -> ActionSpec {
         match self {
             Self::ComboZ1 => ActionSpec {
@@ -475,13 +491,19 @@ impl CombatAction {
             Self::SkillFatalFury => ActionSpec {
                 clip_name: "SP2a_FatalFury",
                 display_name: "Fatal Fury",
-                duration: 2.200,
-                cancel_start: 2.200,
-                cancel_end: 2.200,
+                duration: 3.600,
+                cancel_start: 3.600,
+                cancel_end: 3.600,
                 next_z: None,
                 next_x: None,
-                hit_windows: &[(0.32, 0.55), (0.78, 1.05), (1.35, 1.65)],
-                shake_times: &[0.35, 0.80, 1.38],
+                hit_windows: &[
+                    (0.26, 0.36),
+                    (0.70, 0.94),
+                    (1.48, 1.56),
+                    (2.18, 2.30),
+                    (3.00, 3.18),
+                ],
+                shake_times: &[0.30, 0.74, 1.50, 2.22, 3.04],
                 shake_strength: 0.8,
                 mp_gain: 0.0,
                 is_skill: true,
@@ -497,8 +519,8 @@ impl CombatAction {
                 cancel_end: 2.800,
                 next_z: None,
                 next_x: None,
-                hit_windows: &[(0.85, 1.40), (1.55, 2.15)],
-                shake_times: &[0.88, 1.58],
+                hit_windows: &[(0.45, 0.70), (1.68, 1.92)],
+                shake_times: &[0.50, 1.70],
                 shake_strength: 0.95,
                 mp_gain: 0.0,
                 is_skill: true,
@@ -597,14 +619,14 @@ impl CombatState {
     }
 
     fn start_action(&mut self, action: CombatAction) {
+        let spec = action.spec();
         self.active = Some(action);
-        self.elapsed = 0.0;
+        self.elapsed = action.anim_start();
         self.action_seq = self.action_seq.wrapping_add(1);
         self.buffered_z = false;
         self.buffered_x = false;
         self.fired_hit_mask = 0;
         self.fired_shake_mask = 0;
-        let spec = action.spec();
         if spec.mp_gain > 0.0 {
             self.mp = (self.mp + spec.mp_gain).min(MAX_MP);
         }
@@ -721,11 +743,11 @@ impl CombatState {
             }
         }
 
-        // 3. Advance active combat action timer, hit windows, shakes, and combo cancels
+        // 3. Advance active combat action timer (scaled by authentic ANIM_SPEED), hit windows, shakes, and combo cancels
         let mut attack_active = false;
         if let Some(cur) = self.active {
             let spec = cur.spec();
-            self.elapsed += dt;
+            self.elapsed += dt * cur.anim_speed();
 
             if spec.air_only && on_ground {
                 self.active = None;

@@ -116,6 +116,14 @@ class TestKacAndPipeline(unittest.TestCase):
             sp = STAGING_DIR / ui_manifest["sprites"][req_sprite]["path"]
             self.assertTrue(sp.is_file(), f"Missing extracted UI sprite {sp}")
 
+        fx_manifest = json.loads((STAGING_DIR / manifest["artifacts"]["fx_manifest"]["path"]).read_text(encoding="utf-8"))
+        self.assertGreaterEqual(fx_manifest["fx_count"], 15)
+        self.assertGreaterEqual(fx_manifest["sfx_count"], 9)
+        for req_fx in ("mega_slash", "assault_slash", "flame_geyser", "flame_geyser_land", "fatal_fury", "armageddon_blade", "rising_slash_blades", "rising_slash_square", "magnum_blade_fire", "double_slash", "shockwave"):
+            self.assertIn(req_fx, fx_manifest["fx"])
+            fp = STAGING_DIR / fx_manifest["fx"][req_fx]["path"]
+            self.assertTrue(fp.is_file(), f"Missing extracted 3D skill effect GLB {fp}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ from directx_x import parse_directx_x
 from glb_writer import export_skinned_character_glb, export_static_world_glb
 from kom import KomIndex
 from ksm import parse_ksm
+from skill_fx_extractor import extract_skill_fx_and_sfx
 from ui_extractor import extract_ui_sprites
 
 ELSWORD_SKIN_PARTS = [
@@ -255,6 +256,13 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
     ui_manifest, ui_manifest_bytes = extract_ui_sprites(idx, out_dir, load_with_prov)
     print(f"Extracted {ui_manifest['sprite_count']} original Elsword UI sprites to {out_dir / 'ui'}")
 
+    # 2c. Extract authentic 3D Elsword skill effect GLBs + voice/SFX audio (zero placeholder geometry)
+    fx_manifest, fx_manifest_bytes = extract_skill_fx_and_sfx(idx, out_dir, load_with_prov)
+    print(
+        f"Extracted {fx_manifest['fx_count']} real 3D skill effect GLBs + "
+        f"{fx_manifest['sfx_count']} authentic OGG skill audio clips"
+    )
+
     # 3. Write versioned, SHA-256 content-hashed manifest.json (Decision 04)
     manifest = {
         "schema_version": 1,
@@ -295,6 +303,13 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
                 "bytes": len(ui_manifest_bytes),
                 "sha256": sha256_bytes(ui_manifest_bytes),
                 "sprite_count": ui_manifest["sprite_count"],
+            },
+            "fx_manifest": {
+                "path": "fx_manifest.json",
+                "bytes": len(fx_manifest_bytes),
+                "sha256": sha256_bytes(fx_manifest_bytes),
+                "fx_count": fx_manifest["fx_count"],
+                "sfx_count": fx_manifest["sfx_count"],
             },
         },
         "source_provenance_count": len(provenance),

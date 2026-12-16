@@ -6,6 +6,7 @@
  * and live production KNC/UDP networking.
  */
 import "./ui/elswordHud.css";
+import { SkillAudioPlayer } from "./audio/skillAudio";
 import { InputController } from "./input/inputController";
 import { ProductionWsTransport } from "./net/wsTransport";
 import {
@@ -76,8 +77,14 @@ async function bootstrap(): Promise<void> {
     ? (JSON.parse(new TextDecoder().decode(combatMetaBuf)) as CombatMetaData)
     : null;
 
-  const worldMeshes = await renderer.loadWorldGlb(worldBuf);
-  const clipNames = await renderer.loadCharacterGlb(charBuf);
+  const [worldMeshes, clipNames, fxManifest] = await Promise.all([
+    renderer.loadWorldGlb(worldBuf),
+    renderer.loadCharacterGlb(charBuf),
+    renderer.loadSkillEffects("/staging/assets"),
+  ]);
+  const skillAudio = new SkillAudioPlayer();
+  skillAudio.registerManifest(fxManifest, "/staging/assets");
+  renderer.onActionStarted = (clipName) => skillAudio.playForClip(clipName);
   renderer.buildLineMapOverlay(linemap.segments);
 
   let pose: PlayerPose = core.loadLineMap(linemap.world_id, linemap.segments, linemap.spawn);
@@ -85,9 +92,9 @@ async function bootstrap(): Promise<void> {
 
   bootBadge.textContent = "READY";
   bootBadge.className = "el-status-pill ok";
-  sysMeta.textContent = `WASM ${(core.byteLength / 1024).toFixed(0)} KB · Boot ${bootMs} ms · Zero x2.exe`;
+  sysMeta.textContent = `WASM ${(core.byteLength / 1024).toFixed(0)} KB · ${fxManifest.fx_count} 3D FX · Zero x2.exe`;
   hud.appendChat(
-    `[BOOT] Ruben Village (${worldMeshes} meshes, ${linemap.segments.length} segs) + Elsword (${clipNames.length} KAC clips) ready in ${bootMs} ms`,
+    `[BOOT] Ruben Village (${worldMeshes} meshes) + Elsword (${clipNames.length} KAC clips, ${fxManifest.fx_count} real 3D skill FX, ${fxManifest.sfx_count} voice/SFX) ready in ${bootMs} ms`,
     "system"
   );
 
@@ -168,11 +175,14 @@ async function bootstrap(): Promise<void> {
     wasmBytes: core.byteLength,
     worldMeshes,
     clipNames,
+    fxCount: fxManifest.fx_count,
+    sfxCount: fxManifest.sfx_count,
     getPose: () => pose,
     hud,
     input,
     net,
     renderer,
+    skillAudio,
   };
 
   let lastT = performance.now();
