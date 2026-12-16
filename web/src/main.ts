@@ -65,6 +65,9 @@ async function bootstrap(): Promise<void> {
     onStatsChanged(stats) {
       hud.applyCharacterStats(stats);
     },
+    onEquipmentChanged(equipped) {
+      void renderer.syncEquippedVisuals(equipped);
+    },
     onItemConsumed(res) {
       hud.applyConsumableResult(res);
     },
@@ -125,7 +128,9 @@ async function bootstrap(): Promise<void> {
     renderer.loadWorldGlb(worldBuf),
     renderer.loadCharacterGlb(charBuf),
     renderer.loadSkillEffects("/staging/assets"),
+    renderer.loadGearManifest("/staging/assets"),
   ]);
+  void renderer.syncEquippedVisuals(inventory.state.getAllEquipped());
   const skillAudio = new SkillAudioPlayer();
   skillAudio.registerManifest(fxManifest, "/staging/assets");
   renderer.onActionStarted = (clipName) => skillAudio.playForClip(clipName);

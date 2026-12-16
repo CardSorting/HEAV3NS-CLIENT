@@ -6,7 +6,9 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import type { LineSegmentInput, PlayerPose } from "../wasm/coreBridge";
+import { EquipmentVisualManager, type GearManifest } from "./equipmentVisuals";
 import { compute25DCharacterYaw } from "./orientation";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
 
@@ -15,6 +17,7 @@ export class ElswordRenderer {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   public readonly skillFx: SkillFxManager;
+  public readonly equipmentVisuals: EquipmentVisualManager;
   private readonly loader = new GLTFLoader();
   private readonly worldScale: number;
 
@@ -55,6 +58,7 @@ export class ElswordRenderer {
 
     this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.2, 500);
     this.skillFx = new SkillFxManager(this.scene);
+    this.equipmentVisuals = new EquipmentVisualManager();
 
     // Authentic Ruben Village directional sun from ruben_village.lua SetLightPos(50000, 50000, -100000)
     const hemi = new THREE.HemisphereLight(0xeefaff, 0x6b7f5e, 1.15);
@@ -80,6 +84,14 @@ export class ElswordRenderer {
       this.attachRealAwakeningAura();
     }
     return manifest;
+  }
+
+  async loadGearManifest(baseUrl = "/staging/assets"): Promise<GearManifest | null> {
+    return this.equipmentVisuals.loadManifest(baseUrl);
+  }
+
+  async syncEquippedVisuals(equipped: Partial<Record<EquipSlotId, InventoryItem>>): Promise<void> {
+    await this.equipmentVisuals.syncEquipped(equipped);
   }
 
   private attachRealAwakeningAura(): void {
@@ -126,6 +138,7 @@ export class ElswordRenderer {
     this.scene.add(wrapper);
     this.playerRoot = wrapper;
     this.skillFx.attachCharacterRig(gltf.scene);
+    this.equipmentVisuals.attachCharacterRig(gltf.scene);
     if (this.skillFx.loadedCount > 0) {
       this.attachRealAwakeningAura();
     }

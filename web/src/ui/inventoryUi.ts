@@ -7,10 +7,16 @@
 import type { CashShopDeliveredBagItem } from "../cashshop/types";
 import { renderInventoryDom, type InventoryUiState } from "../inventory/inventoryRenderer";
 import { InventoryState } from "../inventory/inventoryState";
-import type { ComputedCharacterStats, ConsumeMutationResult, EquipSlotId } from "../inventory/types";
+import type {
+  ComputedCharacterStats,
+  ConsumeMutationResult,
+  EquipSlotId,
+  InventoryItem,
+} from "../inventory/types";
 
 export interface InventoryCallbacks {
   onStatsChanged: (stats: ComputedCharacterStats) => void;
+  onEquipmentChanged?: (equipped: Partial<Record<EquipSlotId, InventoryItem>>) => void;
   onItemConsumed: (res: ConsumeMutationResult) => void;
   onLog: (msg: string) => void;
   onOpenShop: () => void;
@@ -34,6 +40,7 @@ export class InventoryController {
     this.cb = cb;
     this.render();
     this.cb.onStatsChanged(this.state.computeStats());
+    this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
   }
 
   public addDeliveredItems(delivered: CashShopDeliveredBagItem[]): void {
@@ -107,6 +114,7 @@ export class InventoryController {
           this.ui.toastKind = "ok";
           this.ui.sheetOpen = false;
           this.cb.onStatsChanged(res.stats);
+          this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
           this.cb.onLog(`[EQUIP] ${msg}`);
         } else if (res.reason) {
           this.ui.toastMessage = res.reason;
@@ -122,6 +130,7 @@ export class InventoryController {
           this.ui.toastKind = "info";
           this.ui.sheetOpen = false;
           this.cb.onStatsChanged(res.stats);
+          this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
           this.cb.onLog(`[EQUIP] ${msg}`);
         } else if (res.reason) {
           this.ui.toastMessage = res.reason;
