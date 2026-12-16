@@ -24,11 +24,20 @@ export class InputController {
   public onClipShortcut: ((index: number) => void) | null = null;
   public onToggleLineMap: (() => void) | null = null;
   public onFocusChat: (() => void) | null = null;
+  public onToggleWindow: ((winId: string) => void) | null = null;
+  public onCloseWindows: (() => void) | null = null;
 
   constructor() {
     window.addEventListener("keydown", (e) => {
       const active = document.activeElement;
       if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+        if (e.code === "Escape") {
+          (active as HTMLElement).blur();
+        }
+        return;
+      }
+      if (e.code === "Escape") {
+        this.onCloseWindows?.();
         return;
       }
       if (e.code === "Enter") {
@@ -39,6 +48,24 @@ export class InputController {
       if (e.code === "KeyL" && !e.repeat) {
         this.onToggleLineMap?.();
         return;
+      }
+      if (!e.repeat) {
+        if (e.code === "KeyU") {
+          this.onToggleWindow?.("win-char");
+          return;
+        }
+        if (e.code === "KeyK") {
+          this.onToggleWindow?.("win-skill");
+          return;
+        }
+        if (e.code === "KeyN") {
+          this.onToggleWindow?.("win-server");
+          return;
+        }
+        if (e.code === "KeyH") {
+          this.onToggleWindow?.("win-help");
+          return;
+        }
       }
       if (e.code === "Digit0" && !e.repeat) {
         this.refillMpQueued = true;

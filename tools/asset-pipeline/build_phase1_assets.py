@@ -18,6 +18,7 @@ from directx_x import parse_directx_x
 from glb_writer import export_skinned_character_glb, export_static_world_glb
 from kom import KomIndex
 from ksm import parse_ksm
+from ui_extractor import extract_ui_sprites
 
 ELSWORD_SKIN_PARTS = [
     ("Hair", "Mesh_ElSword_Basic_Hair_Sorted.x"),
@@ -247,6 +248,10 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
     linemap_path.write_bytes(linemap_bytes)
     print(f"Wrote {linemap_path} ({len(linemap['segments'])} segments)")
 
+    # 2b. Extract authentic Elsword UI sprites, icons, minimap, and Special Active cut-ins
+    ui_manifest, ui_manifest_bytes = extract_ui_sprites(idx, out_dir, load_with_prov)
+    print(f"Extracted {ui_manifest['sprite_count']} original Elsword UI sprites to {out_dir / 'ui'}")
+
     # 3. Write versioned, SHA-256 content-hashed manifest.json (Decision 04)
     manifest = {
         "schema_version": 1,
@@ -281,6 +286,12 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
                 "bytes": len(linemap_bytes),
                 "sha256": sha256_bytes(linemap_bytes),
                 "segment_count": len(linemap["segments"]),
+            },
+            "ui_manifest": {
+                "path": "ui_manifest.json",
+                "bytes": len(ui_manifest_bytes),
+                "sha256": sha256_bytes(ui_manifest_bytes),
+                "sprite_count": ui_manifest["sprite_count"],
             },
         },
         "source_provenance_count": len(provenance),

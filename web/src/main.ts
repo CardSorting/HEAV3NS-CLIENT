@@ -1,9 +1,10 @@
 /**
  * HEAV3NS-CLIENT Entry Point:
  * Independent browser-native Elsword client — zero x2.exe, zero BROCWIN runtime.
- * Supports 2.5D LineMap locomotion, SwordMan Z/X combos, 6 authentic skills with
- * Bip01.x root motion, MP/cooldowns, 3D VFX, and live production KNC/UDP networking.
+ * Restores authentic Elsword HUD & interfaces using original extracted KOM sprites,
+ * paired with 2.5D LineMap physics, SwordMan Z/X combos & 6 skills, and live KNC/UDP networking.
  */
+import "./ui/elswordHud.css";
 import { InputController } from "./input/inputController";
 import { ProductionWsTransport } from "./net/wsTransport";
 import {
@@ -14,44 +15,43 @@ import {
   type LineMapData,
 } from "./scene/assetLoader";
 import { ElswordRenderer } from "./scene/renderer";
+import { ElswordHud } from "./ui/elswordHud";
 import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
 
 const bootStart = performance.now();
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const bootBadge = $<HTMLSpanElement>("boot-badge");
-const awakeBadge = $<HTMLSpanElement>("awake-badge");
-const netBadge = $<HTMLSpanElement>("net-badge");
-const charLine = $<HTMLDivElement>("char-line");
-const poseLine = $<HTMLDivElement>("pose-line");
-const perfLine = $<HTMLDivElement>("perf-line");
+const netBadge = $<HTMLButtonElement>("net-badge");
+const poseLine = $<HTMLSpanElement>("pose-line");
+const perfLine = $<HTMLSpanElement>("perf-line");
+const sysMeta = $<HTMLSpanElement>("el-sys-meta");
 const netStats = $<HTMLDivElement>("net-stats");
-const combatLine = $<HTMLDivElement>("combat-line");
-const mpFill = $<HTMLDivElement>("mp-fill");
-const mpText = $<HTMLDivElement>("mp-text");
-const skillBanner = $<HTMLDivElement>("skill-banner");
-const chatLog = $<HTMLDivElement>("chat-log");
 const clipBar = $<HTMLDivElement>("clip-bar");
 const inpUser = $<HTMLInputElement>("inp-user");
 const inpPass = $<HTMLInputElement>("inp-pass");
 const inpChat = $<HTMLInputElement>("inp-chat");
 
-function appendLog(line: string): void {
-  const row = document.createElement("div");
-  row.textContent = line;
-  chatLog.appendChild(row);
-  chatLog.scrollTop = chatLog.scrollHeight;
-}
-
 async function bootstrap(): Promise<void> {
-  appendLog("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...");
+  const input = new InputController();
+  const renderer = new ElswordRenderer($<HTMLCanvasElement>("viewport"), 0.01);
+
+  const hud = new ElswordHud({
+    onAttack: (kind) => input.queueAttack(kind),
+    onSkill: (slot) => input.queueSkill(slot),
+    onRefillMp: () => input.queueRefillMp(),
+    onToggleRail: () => {
+      const on = renderer.toggleLineMap();
+      hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
+    },
+  });
+
+  hud.appendChat("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...", "system");
 
   const [core, manifest] = await Promise.all([
     WasmCoreBridge.load("/wasm/elsword_client_core.wasm"),
     loadVerifiedManifest("/staging/assets"),
   ]);
-
-  const renderer = new ElswordRenderer($<HTMLCanvasElement>("viewport"), manifest.world_scale);
 
   const [worldBuf, charBuf, linemapBuf, combatMetaBuf] = await Promise.all([
     fetchVerifiedArtifact(manifest.artifacts.ruben_village),
@@ -75,72 +75,66 @@ async function bootstrap(): Promise<void> {
   const bootMs = Math.round(performance.now() - bootStart);
 
   bootBadge.textContent = "READY";
-  bootBadge.className = "badge ok";
-  appendLog(
-    `[BOOT] Ready in ${bootMs} ms — Ruben Village (${worldMeshes} meshes, ${linemap.segments.length} segs) + Elsword (${clipNames.length} KAC clips: field + SwordMan combat/skills)`
+  bootBadge.className = "el-status-pill ok";
+  sysMeta.textContent = `WASM ${(core.byteLength / 1024).toFixed(0)} KB · Boot ${bootMs} ms · Zero x2.exe`;
+  hud.appendChat(
+    `[BOOT] Ruben Village (${worldMeshes} meshes, ${linemap.segments.length} segs) + Elsword (${clipNames.length} KAC clips) ready in ${bootMs} ms`,
+    "system"
   );
 
-  // Quick preview buttons for the 7 base field clips
+  // Field KAC clip preview buttons inside Guide window (H)
   const fieldPreviewClips = clipNames.slice(0, 7);
   fieldPreviewClips.forEach((name, idx) => {
     const btn = document.createElement("button");
-    btn.className = "sec";
-    btn.style.padding = "2px 6px";
-    btn.style.fontSize = "10px";
+    btn.className = "el-btn sec";
     btn.textContent = `${idx + 1}:${name}`;
     btn.onclick = () => {
       renderer.forceClipPreview(name);
-      appendLog(`[KAC] Previewing clip '${name}'`);
+      hud.appendChat(`[KAC] Previewing clip '${name}'`, "system");
     };
     clipBar.appendChild(btn);
   });
 
   const net = new ProductionWsTransport(core, {
     onStatus(state, detail) {
-      netBadge.textContent = state.toUpperCase();
-      netBadge.className = state === "online" ? "badge ok" : state === "connecting" ? "badge warn" : "badge";
-      appendLog(`[STATUS] ${detail}`);
+      netBadge.textContent = state === "online" ? "ONLINE" : state === "connecting" ? "CONNECTING" : "OFFLINE";
+      netBadge.className =
+        state === "online"
+          ? "el-status-pill ok"
+          : state === "connecting"
+            ? "el-status-pill warn"
+            : "el-status-pill";
+      hud.appendChat(`[STATUS] ${detail}`, "system");
     },
-    onLog: appendLog,
+    onLog: (msg) => hud.appendChat(msg, "system"),
     onUnitSelected(u) {
-      charLine.innerHTML = `Character: <b>${u.nickname}</b> (Lv.${u.level} · HP ${u.total_hp} · ${u.ed} ED)`;
+      hud.setUnitInfo(u);
     },
     onChat(sender, message) {
-      appendLog(`[${sender}]: ${message}`);
+      hud.appendChat(`[${sender}]: ${message}`, "normal");
     },
     onUdpEvent(ev) {
-      appendLog(`[UDP] ${JSON.stringify(ev)}`);
+      hud.appendChat(`[UDP] ${JSON.stringify(ev)}`, "system");
     },
     onStats(tx, rx, udp) {
       netStats.innerHTML = `TX: <b>${tx}</b> | RX: <b>${rx}</b> | UDP: <b>${udp}</b>`;
     },
   });
 
-  const input = new InputController();
   input.onClipShortcut = (idx) => {
     const name = fieldPreviewClips[idx];
     if (name) {
       renderer.forceClipPreview(name);
-      appendLog(`[KAC] Previewing clip '${name}'`);
+      hud.appendChat(`[KAC] Previewing clip '${name}'`, "system");
     }
   };
   input.onToggleLineMap = () => {
     const on = renderer.toggleLineMap();
-    appendLog(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`);
+    hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
   };
   input.onFocusChat = () => inpChat.focus();
-
-  // Bind clickable Combat & Skill Hotbar buttons
-  $<HTMLButtonElement>("btn-atk-z").onclick = () => input.queueAttack("z");
-  $<HTMLButtonElement>("btn-atk-x").onclick = () => input.queueAttack("x");
-  $<HTMLButtonElement>("btn-refill-mp").onclick = () => input.queueRefillMp();
-
-  const skillBtns: HTMLButtonElement[] = [];
-  for (let slot = 1; slot <= 6; slot++) {
-    const btn = $<HTMLButtonElement>(`btn-sk-${slot}`);
-    btn.onclick = () => input.queueSkill(slot);
-    skillBtns.push(btn);
-  }
+  input.onToggleWindow = (winId) => hud.toggleWindow(winId);
+  input.onCloseWindows = () => hud.closeWindows();
 
   $<HTMLButtonElement>("btn-connect").onclick = () => {
     net.connectAndLogin(inpUser.value.trim(), inpPass.value);
@@ -155,7 +149,7 @@ async function bootstrap(): Promise<void> {
     if (net.sendChat(inpChat.value)) {
       inpChat.value = "";
     } else {
-      appendLog("[CHAT] Connect & login first to send live KNC 0x0088 chat.");
+      hud.appendChat("[CHAT] Open Server (N) and connect to send live KNC 0x0088 chat.", "system");
     }
   };
   $<HTMLButtonElement>("btn-chat").onclick = submitChat;
@@ -173,6 +167,7 @@ async function bootstrap(): Promise<void> {
     worldMeshes,
     clipNames,
     getPose: () => pose,
+    hud,
     input,
     net,
     renderer,
@@ -183,57 +178,6 @@ async function bootstrap(): Promise<void> {
   let fps = 0;
   let fpsWindow = lastT;
   let lastNetSync = 0;
-  let lastBannerSeq = -1;
-  let bannerTimer = 0;
-
-  function updateCombatHud(p: PlayerPose, dt: number): void {
-    const pct = Math.max(0, Math.min(100, (p.mp / p.max_mp) * 100));
-    mpFill.style.width = `${pct.toFixed(1)}%`;
-    mpText.textContent = `${Math.round(p.mp)} / ${Math.round(p.max_mp)} MP`;
-
-    if (p.awakened_secs > 0) {
-      awakeBadge.style.display = "inline-block";
-      awakeBadge.className = "badge hot";
-      awakeBadge.textContent = `AWAKENED ${p.awakened_secs.toFixed(0)}s`;
-    } else {
-      awakeBadge.style.display = "none";
-    }
-
-    const stateLabel = p.active_action_name
-      ? `${p.active_action_name}${p.attack_active ? " [HIT]" : ""}`
-      : p.anim_clip;
-    combatLine.innerHTML = `Combat: <b>${stateLabel}</b> | Hits: <b>${p.hit_count}</b>`;
-
-    for (let i = 0; i < skillBtns.length; i++) {
-      const btn = skillBtns[i];
-      const cd = p.cooldowns[i] ?? 0;
-      const cost = Number(btn.dataset.cost ?? "0");
-      const cdEl = btn.querySelector(".skill-cd") as HTMLSpanElement;
-      if (cd > 0.05) {
-        btn.classList.add("on-cd");
-        cdEl.textContent = `${cd.toFixed(1)}s`;
-      } else {
-        btn.classList.remove("on-cd");
-      }
-      btn.classList.toggle("oom", cd <= 0.05 && p.mp + 0.01 < cost);
-    }
-
-    if (p.activation_notice) {
-      appendLog(`[COMBAT] ${p.activation_notice}`);
-    }
-    if (p.is_special_active && p.action_seq !== lastBannerSeq) {
-      lastBannerSeq = p.action_seq;
-      skillBanner.textContent = `${p.active_action_name}!`;
-      skillBanner.classList.add("show");
-      bannerTimer = 1.1;
-    }
-    if (bannerTimer > 0) {
-      bannerTimer = Math.max(0, bannerTimer - dt);
-      if (bannerTimer === 0) {
-        skillBanner.classList.remove("show");
-      }
-    }
-  }
 
   function frame(now: number): void {
     const dt = Math.min((now - lastT) / 1000, 0.05);
@@ -259,7 +203,7 @@ async function bootstrap(): Promise<void> {
     if (nextPose) pose = nextPose;
 
     renderer.update(pose, dt);
-    updateCombatHud(pose, dt);
+    hud.update(pose, dt);
 
     if (now - lastNetSync >= 200) {
       lastNetSync = now;
@@ -286,8 +230,8 @@ async function bootstrap(): Promise<void> {
       fps = Math.round((frames * 1000) / (now - fpsWindow));
       frames = 0;
       fpsWindow = now;
-      poseLine.innerHTML = `Pos: <b>(${pose.pos[0].toFixed(0)}, ${pose.pos[1].toFixed(0)}, ${pose.pos[2].toFixed(0)})</b> | Line: <b>#${pose.line_index}</b> | Anim: <b>${pose.anim_clip}</b>`;
-      perfLine.innerHTML = `FPS: <b>${fps}</b> | Boot: <b>${bootMs} ms</b> | WASM: <b>${(core.byteLength / 1024).toFixed(0)} KB</b>`;
+      poseLine.innerHTML = `Line <b>#${pose.line_index}</b> · <b>${pose.anim_clip}</b>`;
+      perfLine.innerHTML = `<b>${fps}</b> FPS`;
     }
 
     requestAnimationFrame(frame);
@@ -297,7 +241,6 @@ async function bootstrap(): Promise<void> {
 
 bootstrap().catch((err) => {
   bootBadge.textContent = "ERROR";
-  bootBadge.className = "badge";
-  appendLog(`[FATAL] ${err instanceof Error ? err.message : String(err)}`);
+  bootBadge.className = "el-status-pill";
   console.error(err);
 });

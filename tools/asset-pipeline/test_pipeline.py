@@ -90,6 +90,25 @@ class TestKacAndPipeline(unittest.TestCase):
         self.assertEqual(len(combat_meta["clips"]), 21)
         self.assertGreater(combat_meta["clips"]["SP3a_UnlimitedBlade"]["root_motion_x"][-1][1], 500.0)
 
+        ui_manifest = json.loads((STAGING_DIR / manifest["artifacts"]["ui_manifest"]["path"]).read_text(encoding="utf-8"))
+        self.assertGreaterEqual(ui_manifest["sprite_count"], 55)
+        for req_sprite in (
+            "gage_bg",
+            "hp_bar",
+            "mp_bar",
+            "portrait_elsword",
+            "wos_bg",
+            "icon_mega_slash",
+            "icon_flame_geyser",
+            "icon_unlimited_blade",
+            "minimap_ruben",
+            "cutin_elsword_1",
+            "num_red_0",
+        ):
+            self.assertIn(req_sprite, ui_manifest["sprites"])
+            sp = STAGING_DIR / ui_manifest["sprites"][req_sprite]["path"]
+            self.assertTrue(sp.is_file(), f"Missing extracted UI sprite {sp}")
+
 
 if __name__ == "__main__":
     unittest.main()

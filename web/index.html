@@ -4,144 +4,317 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
-    <title>HEAV3NS-CLIENT — Browser-Native Elsword</title>
-    <style>
-      * { box-sizing: border-box; margin: 0; padding: 0; }
-      html, body { width: 100%; height: 100%; overflow: hidden; background: #0c1320; font-family: "Segoe UI", system-ui, sans-serif; color: #eef4ff; }
-      #viewport { position: fixed; inset: 0; width: 100%; height: 100%; }
-      .panel {
-        position: fixed; background: rgba(11, 18, 32, 0.86); border: 1px solid rgba(120, 175, 255, 0.28);
-        border-radius: 10px; backdrop-filter: blur(8px); padding: 10px 12px; font-size: 12px; line-height: 1.45;
-      }
-      #hud-top { top: 12px; left: 12px; min-width: 310px; }
-      #hud-top h1 { font-size: 14px; font-weight: 700; color: #7cc4ff; letter-spacing: 0.4px; margin-bottom: 4px; }
-      #hud-net { top: 12px; right: 12px; width: 320px; }
-      #hud-chat { bottom: 12px; left: 12px; width: 340px; }
-      #chat-log { height: 112px; overflow-y: auto; margin-bottom: 6px; padding: 6px; background: rgba(5, 9, 18, 0.65); border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
-      #hud-combat {
-        bottom: 12px; left: 50%; transform: translateX(-50%);
-        width: 560px; max-width: calc(100vw - 700px); min-width: 470px;
-      }
-      #hud-controls { bottom: 12px; right: 12px; width: 255px; font-size: 11px; color: #b7c8e6; }
-      .row { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
-      input {
-        flex: 1; background: rgba(6, 11, 20, 0.9); border: 1px solid rgba(120, 175, 255, 0.35);
-        border-radius: 6px; padding: 5px 8px; color: #eef4ff; font-size: 12px;
-      }
-      button {
-        background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 5px 10px;
-        font-size: 12px; font-weight: 600; cursor: pointer;
-      }
-      button:hover { background: #3b82f6; }
-      button.sec { background: #334155; }
-      button.sec:hover { background: #475569; }
-      .badge { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; background: #1e293b; color: #94a3b8; }
-      .badge.ok { background: #14532d; color: #86efac; }
-      .badge.warn { background: #713f12; color: #fde047; }
-      .badge.hot { background: #7f1d1d; color: #fecaca; }
-      .stat { color: #cbd5e1; }
-      .stat b { color: #f8fafc; }
-
-      /* MP bar + Skill hotbar */
-      .mp-wrap { position: relative; height: 14px; background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 7px; overflow: hidden; margin: 5px 0 8px; }
-      #mp-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #0284c7, #38bdf8); transition: width 0.08s linear; }
-      #mp-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; text-shadow: 0 1px 2px #000; }
-      .skill-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
-      .skill-btn {
-        position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-        padding: 6px 3px; border-radius: 7px; background: linear-gradient(180deg, #1e293b, #0f172a);
-        border: 1px solid rgba(148, 163, 184, 0.35); color: #f8fafc; font-size: 10px; line-height: 1.15; min-height: 50px;
-      }
-      .skill-btn:hover { border-color: #60a5fa; background: linear-gradient(180deg, #273549, #172554); }
-      .skill-btn.special { border-color: rgba(251, 146, 60, 0.65); }
-      .skill-btn.active-now { border-color: #facc15; box-shadow: 0 0 12px rgba(250, 204, 21, 0.65); }
-      .skill-btn.oom { opacity: 0.48; }
-      .skill-key { font-size: 9px; font-weight: 800; color: #7dd3fc; background: rgba(2, 6, 23, 0.75); padding: 1px 4px; border-radius: 3px; margin-bottom: 2px; }
-      .skill-name { font-weight: 700; text-align: center; }
-      .skill-cost { font-size: 9px; color: #93c5fd; margin-top: 1px; }
-      .skill-cd {
-        position: absolute; inset: 0; border-radius: 6px; background: rgba(2, 6, 23, 0.78);
-        display: none; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; color: #fde047;
-      }
-      .skill-btn.on-cd .skill-cd { display: flex; }
-
-      /* Special Active cut-in banner */
-      #skill-banner {
-        position: fixed; top: 82px; left: 50%; transform: translateX(-50%) scale(0.92);
-        padding: 8px 28px; border-radius: 999px;
-        background: linear-gradient(90deg, rgba(185, 28, 28, 0.92), rgba(234, 88, 12, 0.94), rgba(185, 28, 28, 0.92));
-        border: 2px solid #fde047; box-shadow: 0 0 28px rgba(239, 68, 68, 0.75);
-        font-size: 20px; font-weight: 900; letter-spacing: 1.5px; text-transform: uppercase;
-        color: #fff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
-        pointer-events: none; opacity: 0; transition: opacity 0.14s ease, transform 0.14s ease;
-      }
-      #skill-banner.show { opacity: 1; transform: translateX(-50%) scale(1); }
-    </style>
+    <title>Elsword — HEAV3NS-CLIENT (Browser-Native)</title>
   </head>
   <body>
     <canvas id="viewport"></canvas>
 
-    <div id="skill-banner">MEGA SLASH!</div>
-
-    <div id="hud-top" class="panel">
-      <h1>HEAV3NS-CLIENT <span id="boot-badge" class="badge warn">BOOTING</span> <span id="awake-badge" class="badge" style="display:none;">AWAKENED</span></h1>
-      <div class="stat" id="char-line">Character: <b>Elsword (Offline Preview)</b></div>
-      <div class="stat" id="pose-line">Pos: <b>—</b> | Line: <b>—</b> | Anim: <b>Wait2</b></div>
-      <div class="stat" id="perf-line">FPS: <b>—</b> | Boot: <b>—</b> | WASM: <b>—</b></div>
+    <!-- LEFT-SIDE: Authentic Special Active Anime Cut-In -->
+    <div id="el-cutin" aria-hidden="true">
+      <div class="el-cutin-ribbon">
+        <img id="el-cutin-art" class="el-cutin-art" src="/staging/assets/ui/cutin_elsword_1.png" alt="Elsword Cut-In" />
+        <div class="el-cutin-text">
+          <div class="el-cutin-sub">SPECIAL ACTIVE</div>
+          <div id="el-cutin-title" class="el-cutin-title">MEGA SLASH!</div>
+        </div>
+      </div>
     </div>
 
-    <div id="hud-net" class="panel">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <strong style="color:#93c5fd;">Production Rust Server (127.0.0.1:8080)</strong>
-        <span id="net-badge" class="badge">DISCONNECTED</span>
+    <!-- TOP-LEFT: Authentic Elsword Character Portrait + HP/MP/Awakening + Way of the Sword -->
+    <div id="el-status">
+      <div class="el-portrait-wrap">
+        <img class="el-portrait-img" src="/staging/assets/ui/portrait_elsword.png" alt="Elsword" />
+        <span id="el-lv-tag" class="el-lv-tag">Lv.1</span>
+        <span id="awake-badge" class="el-awake-badge">AWAKENED</span>
       </div>
-      <div class="row">
-        <input id="inp-user" value="heav3ns_browser_p1" placeholder="username" />
-        <input id="inp-pass" type="password" value="Phase1Proof!2026" placeholder="password" />
+      <div class="el-bars-col">
+        <div class="el-name-row">
+          <span id="el-char-name" class="el-char-name">Elsword</span>
+          <span class="el-class-tag">Swordman</span>
+        </div>
+        <div class="el-gage-frame">
+          <img class="el-gage-bg" src="/staging/assets/ui/gage_bg.png" alt="" />
+          <div class="el-rage-clip">
+            <img id="el-rage-fill" class="el-rage-fill" src="/staging/assets/ui/rage_fill.png" alt="" />
+          </div>
+          <div class="el-hp-track">
+            <div id="el-hp-fill" class="el-hp-fill"></div>
+            <div id="el-hp-text" class="el-bar-text">11,250 / 11,250</div>
+          </div>
+          <div class="el-mp-track">
+            <div id="mp-fill" class="el-mp-fill"></div>
+            <div class="el-mp-tick" style="left: 33.3%;"></div>
+            <div class="el-mp-tick" style="left: 66.7%;"></div>
+            <div id="mp-text" class="el-bar-text">300 / 300</div>
+          </div>
+        </div>
+        <div class="el-sub-row">
+          <div id="el-beads" class="el-beads" title="Awakening Beads (Press C to Awaken)">
+            <img id="el-bead-1" class="el-bead" src="/staging/assets/ui/ell_1.png" alt="Bead 1" />
+            <img id="el-bead-2" class="el-bead" src="/staging/assets/ui/ell_2.png" alt="Bead 2" />
+            <img id="el-bead-3" class="el-bead" src="/staging/assets/ui/ell_3.png" alt="Bead 3" />
+          </div>
+          <div class="el-wos-wrap" title="Way of the Sword — Vitality (Blue) / Destruction (Red)">
+            <img class="el-wos-bg" src="/staging/assets/ui/wos_bg.png" alt="" />
+            <div class="el-wos-fill-wrap">
+              <div id="el-wos-fill" class="el-wos-fill"></div>
+            </div>
+            <div id="el-wos-label" class="el-wos-label">VITALITY</div>
+          </div>
+        </div>
       </div>
-      <div class="row">
-        <button id="btn-connect">Connect &amp; Login</button>
-        <button id="btn-bf" class="sec">Join BattleField</button>
-        <button id="btn-udp" class="sec">UDP Sync</button>
-      </div>
-      <div class="stat" id="net-stats" style="margin-top:6px;">TX: <b>0</b> | RX: <b>0</b> | UDP: <b>0</b></div>
     </div>
 
-    <div id="hud-chat" class="panel">
+    <!-- TOP-RIGHT: Authentic Ruben Village Minimap & Server Status -->
+    <div id="el-minimap">
+      <div class="el-mm-header">
+        <div class="el-mm-title">
+          <span>Ruben Village</span>
+          <span id="boot-badge" class="el-status-pill warn">BOOT</span>
+        </div>
+        <button id="net-badge" class="el-status-pill" title="Open Production Server Connection (N)">OFFLINE</button>
+      </div>
+      <div class="el-mm-canvas">
+        <img class="el-mm-img" src="/staging/assets/ui/minimap_ruben.png" alt="Ruben Village Minimap" />
+        <div id="el-mm-marker" class="el-mm-marker"></div>
+      </div>
+      <div class="el-mm-footer">
+        <span id="pose-line">Line <b>#4</b> · <b>Wait2</b></span>
+        <span id="perf-line"><b>—</b> FPS</span>
+      </div>
+    </div>
+
+    <!-- CENTER-RIGHT: Authentic Elsword Combo Digit Counter & Rank -->
+    <div id="el-combo" aria-hidden="true">
+      <div class="el-combo-top">
+        <div id="el-combo-digits" class="el-combo-digits"></div>
+        <img id="el-combo-rank" class="el-combo-rank" src="/staging/assets/ui/combo_c.png" alt="Rank" />
+      </div>
+      <div id="el-combo-caption" class="el-combo-caption">COMBO!</div>
+      <div class="el-combo-bar-wrap">
+        <img class="el-combo-bar-bg" src="/staging/assets/ui/combo_gage_bg.png" alt="" />
+        <div id="el-combo-bar-fill" class="el-combo-bar-fill"></div>
+      </div>
+    </div>
+
+    <!-- BOTTOM-LEFT: Authentic Elsword Chat Box -->
+    <div id="el-chat">
+      <div class="el-chat-tabs">
+        <button class="el-chat-tab active" data-tab="all">All</button>
+        <button class="el-chat-tab" data-tab="normal">Normal</button>
+        <button class="el-chat-tab" data-tab="party">Party</button>
+        <button class="el-chat-tab" data-tab="guild">Guild</button>
+        <button class="el-chat-tab" data-tab="system">System</button>
+      </div>
       <div id="chat-log"></div>
-      <div class="row">
-        <input id="inp-chat" placeholder="Press Enter to send real KNC 0x0088 chat..." />
+      <div class="el-chat-input-row">
+        <input id="inp-chat" placeholder="Press Enter to chat (KNC 0x0088)..." />
         <button id="btn-chat">Send</button>
       </div>
     </div>
 
-    <div id="hud-combat" class="panel">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <div class="stat" id="combat-line">Combat: <b>Ready</b> | Hits: <b>0</b></div>
-        <button id="btn-refill-mp" class="sec" style="padding:2px 8px;font-size:10px;">Refill MP &amp; CD (0)</button>
+    <!-- BOTTOM-CENTER: Authentic Elsword QuickSlot & Skill Slot Dock -->
+    <div id="el-hotbar">
+      <div class="el-bar-group">
+        <div class="el-bar-label"><span>Quick Slot</span></div>
+        <div class="el-slot-row">
+          <button class="el-qslot" id="btn-refill-mp" title="MP Recovery Potion — Refill 300 MP & Cooldowns (Key 0)">
+            <span class="el-slot-key">0</span>
+            <img src="/staging/assets/ui/icon_potion_mp.png" alt="MP Potion" />
+            <span class="el-slot-sub">MAX</span>
+          </button>
+          <button class="el-qslot" id="btn-atk-z" title="Sword Slash Combo (Z · ZZZZ · ZZZX)">
+            <span class="el-slot-key">Z</span>
+            <img src="/staging/assets/ui/icon_z.png" alt="Z Attack" />
+          </button>
+          <button class="el-qslot" id="btn-atk-x" title="Heavy Sword Combo (X · XXX · XXZ)">
+            <span class="el-slot-key">X</span>
+            <img src="/staging/assets/ui/icon_x.png" alt="X Attack" />
+          </button>
+          <button class="el-qslot" id="btn-toggle-rail" title="Toggle Ruben 2.5D LineMap Rail Overlay (L)">
+            <span class="el-slot-key">L</span>
+            <img src="/staging/assets/ui/icon_potion_hp.png" alt="Rail" style="filter:hue-rotate(120deg);" />
+            <span class="el-slot-sub">2.5D</span>
+          </button>
+        </div>
       </div>
-      <div class="mp-wrap">
-        <div id="mp-fill"></div>
-        <div id="mp-text">300 / 300 MP</div>
-      </div>
-      <div class="skill-grid" id="skill-grid">
-        <button class="skill-btn" id="btn-atk-z" data-atk="z"><span class="skill-key">Z</span><span class="skill-name">Slash</span><span class="skill-cost">+12 MP</span></button>
-        <button class="skill-btn" id="btn-atk-x" data-atk="x"><span class="skill-key">X</span><span class="skill-name">Heavy</span><span class="skill-cost">+14 MP</span></button>
-        <button class="skill-btn" id="btn-sk-1" data-slot="1" data-cost="10"><span class="skill-key">Q</span><span class="skill-name">Kick</span><span class="skill-cost">10 MP</span><span class="skill-cd"></span></button>
-        <button class="skill-btn special" id="btn-sk-2" data-slot="2" data-cost="100"><span class="skill-key">E</span><span class="skill-name">Mega Slash</span><span class="skill-cost">100 MP</span><span class="skill-cd"></span></button>
-        <button class="skill-btn special" id="btn-sk-3" data-slot="3" data-cost="100"><span class="skill-key">R</span><span class="skill-name">Assault</span><span class="skill-cost">100 MP</span><span class="skill-cd"></span></button>
-        <button class="skill-btn special" id="btn-sk-4" data-slot="4" data-cost="200"><span class="skill-key">T</span><span class="skill-name">Flame Gysr</span><span class="skill-cost">200 MP</span><span class="skill-cd"></span></button>
-        <button class="skill-btn special" id="btn-sk-5" data-slot="5" data-cost="250"><span class="skill-key">F</span><span class="skill-name">Unlim Blade</span><span class="skill-cost">250 MP</span><span class="skill-cd"></span></button>
-        <button class="skill-btn special" id="btn-sk-6" data-slot="6" data-cost="0"><span class="skill-key">C</span><span class="skill-name">Awaken</span><span class="skill-cost">+50 MP</span><span class="skill-cd"></span></button>
+
+      <div class="el-bar-group">
+        <div class="el-bar-label">
+          <span>Skill Slot A</span>
+          <span id="combat-line" style="color:#fef08a;">Ready</span>
+        </div>
+        <div class="el-slot-row" id="skill-grid">
+          <button class="el-sslot" id="btn-sk-1" data-slot="1" data-cost="10" title="Kick — 10 MP · 10s CD (Key Q)">
+            <span class="el-slot-key">Q</span>
+            <img class="el-skill-icon" src="/staging/assets/ui/icon_kick.png" alt="Kick" />
+            <span class="el-slot-sub">10</span>
+            <span class="skill-cd"></span>
+          </button>
+          <button class="el-sslot" id="btn-sk-2" data-slot="2" data-cost="100" title="Mega Slash — 100 MP · 5s CD (Key E)">
+            <span class="el-slot-key">E</span>
+            <img class="el-skill-icon" src="/staging/assets/ui/icon_mega_slash.png" alt="Mega Slash" />
+            <span class="el-slot-sub">100</span>
+            <span class="skill-cd"></span>
+          </button>
+          <button class="el-sslot" id="btn-sk-3" data-slot="3" data-cost="100" title="Assault Slash — 100 MP · 5s CD (Key R)">
+            <span class="el-slot-key">R</span>
+            <img class="el-skill-icon" src="/staging/assets/ui/icon_assault_slash.png" alt="Assault Slash" />
+            <span class="el-slot-sub">100</span>
+            <span class="skill-cd"></span>
+          </button>
+          <button class="el-sslot" id="btn-sk-4" data-slot="4" data-cost="200" title="Flame Geyser — 200 MP · 10s CD (Key T)">
+            <span class="el-slot-key">T</span>
+            <img class="el-skill-icon" src="/staging/assets/ui/icon_flame_geyser.png" alt="Flame Geyser" />
+            <span class="el-slot-sub">200</span>
+            <span class="skill-cd"></span>
+          </button>
+          <button class="el-sslot" id="btn-sk-5" data-slot="5" data-cost="250" title="Unlimited Blade — 250 MP · 30s CD (Key F)">
+            <span class="el-slot-key">F</span>
+            <img class="el-skill-icon" src="/staging/assets/ui/icon_unlimited_blade.png" alt="Unlimited Blade" />
+            <span class="el-slot-sub">250</span>
+            <span class="skill-cd"></span>
+          </button>
+          <button class="el-sslot" id="btn-sk-6" data-slot="6" data-cost="0" title="Awakening — +50 MP · 30s Aura · 12s CD (Key C)">
+            <span class="el-slot-key">C</span>
+            <img class="el-skill-icon" src="/staging/assets/ui/evolution_icon.png" alt="Awakening" style="object-fit:contain;background:#2a0b12;padding:4px;" />
+            <span class="el-slot-sub">+50</span>
+            <span class="skill-cd"></span>
+          </button>
+        </div>
       </div>
     </div>
 
-    <div id="hud-controls" class="panel">
-      <div><b>Controls</b> (Real KOM + KAC):</div>
-      <div><code>A/D</code> or <code>←/→</code> Walk · <code>Shift</code> Dash · <code>Space</code> Jump</div>
-      <div><code>Z</code> Combo (Z-Z-Z-Z / ZZZX) · <code>X</code> Heavy (X-X-X / XXZ)</div>
-      <div><code>Q E R T F C</code> Skills · <code>0</code> Refill · <code>L</code> Rail</div>
-      <div id="clip-bar" class="row" style="flex-wrap:wrap;margin-top:5px;"></div>
+    <!-- BOTTOM-RIGHT: Authentic Elsword System Menu Bar -->
+    <div id="el-menu-bar">
+      <button class="el-menu-btn" id="menu-char" data-win="win-char"><span class="k">U</span><span>Char</span></button>
+      <button class="el-menu-btn" id="menu-skill" data-win="win-skill"><span class="k">K</span><span>Skills</span></button>
+      <button class="el-menu-btn" id="menu-server" data-win="win-server"><span class="k">N</span><span>Server</span></button>
+      <button class="el-menu-btn" id="menu-help" data-win="win-help"><span class="k">H</span><span>Guide</span></button>
+    </div>
+
+    <!-- BOTTOM EDGE: Full-Width Authentic Elsword EXP & ED Bar -->
+    <div id="el-exp-bar">
+      <img class="el-exp-badge" src="/staging/assets/ui/exp_label.png" alt="EXP" />
+      <div class="el-exp-track">
+        <div id="el-exp-fill" class="el-exp-fill"></div>
+        <div id="el-exp-pct" class="el-exp-pct">18.0%</div>
+      </div>
+      <div class="el-exp-meta">
+        <span>ED <b id="el-ed-val">10,000</b></span>
+        <span>Stamina <b>100%</b></span>
+        <span class="dim" id="el-sys-meta">WASM — KB · Zero x2.exe</span>
+      </div>
+    </div>
+
+    <!-- FLOATING WINDOW: Production Server Connection (N) -->
+    <div id="win-server" class="el-window">
+      <div class="el-win-head">
+        <span>Production Rust Server (127.0.0.1:8080)</span>
+        <button class="el-win-close" data-close="win-server">×</button>
+      </div>
+      <div class="el-win-body">
+        <div style="font-size:11px;color:#cbd5e1;">Live KNC DES-CBC + HMAC-MD5-80 + CKTDNUDP WebSocket bridge</div>
+        <div class="el-win-row">
+          <input id="inp-user" value="heav3ns_browser_p1" placeholder="username" />
+          <input id="inp-pass" type="password" value="Phase1Proof!2026" placeholder="password" />
+        </div>
+        <div class="el-win-row">
+          <button id="btn-connect" class="el-btn">Connect &amp; Login</button>
+          <button id="btn-bf" class="el-btn sec">Join BattleField</button>
+          <button id="btn-udp" class="el-btn sec">UDP Sync</button>
+        </div>
+        <div id="net-stats" style="margin-top:8px;font-size:11px;color:#cbd5e1;">TX: <b>0</b> | RX: <b>0</b> | UDP: <b>0</b></div>
+      </div>
+    </div>
+
+    <!-- FLOATING WINDOW: Character Info (U) -->
+    <div id="win-char" class="el-window">
+      <div class="el-win-head">
+        <span>Character Info — Elsword</span>
+        <button class="el-win-close" data-close="win-char">×</button>
+      </div>
+      <div class="el-win-body">
+        <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px;">
+          <img src="/staging/assets/ui/portrait_elsword.png" alt="Elsword" style="width:64px;height:66px;object-fit:contain;" />
+          <div>
+            <div id="char-line" style="font-size:13px;font-weight:800;color:#fef08a;">Elsword (Swordman · Lv.1)</div>
+            <div style="font-size:11px;color:#cbd5e1;">Ruben Village · 68-Bone KSM + 28 KAC Clips</div>
+            <div id="char-pos-detail" style="font-size:11px;color:#93c5fd;">Pos: (2700, 68, 0) · Line #6</div>
+          </div>
+        </div>
+        <div class="el-combo-row"><span>Max HP</span><b id="char-hp-stat">11,250</b></div>
+        <div class="el-combo-row"><span>Max MP</span><b>300</b></div>
+        <div class="el-combo-row"><span>Walk / Dash Speed</span><b>500 / 750</b></div>
+        <div class="el-combo-row"><span>Way of the Sword</span><b id="char-wos-stat">Vitality Aura</b></div>
+      </div>
+    </div>
+
+    <!-- FLOATING WINDOW: Skill Tree & Combo Commands (K) -->
+    <div id="win-skill" class="el-window" style="width:430px;">
+      <div class="el-win-head">
+        <span>Swordman Skills &amp; Command List (K)</span>
+        <button class="el-win-close" data-close="win-skill">×</button>
+      </div>
+      <div class="el-win-body">
+        <div class="el-skill-list">
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_kick.png" alt="Kick" />
+            <div class="meta"><b>[Q] Kick</b> (Active · 10 MP · 10s CD)<br />Quick knockdown kick forward along the rail.</div>
+            <button class="el-btn sec" data-cast="1">Cast</button>
+          </div>
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_mega_slash.png" alt="Mega Slash" />
+            <div class="meta"><b>[E] Mega Slash</b> (Special Active · 100 MP · 5s CD)<br />Heavy forward broadsword cleave with shockwave.</div>
+            <button class="el-btn" data-cast="2">Cast</button>
+          </div>
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_assault_slash.png" alt="Assault Slash" />
+            <div class="meta"><b>[R] Assault Slash</b> (Special Active · 100 MP · 5s CD)<br />High-speed piercing dash slash along the 2.5D rail.</div>
+            <button class="el-btn" data-cast="3">Cast</button>
+          </div>
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_flame_geyser.png" alt="Flame Geyser" />
+            <div class="meta"><b>[T] Flame Geyser</b> (Special Active · 200 MP · 10s CD)<br />Slams ground to erupt 3 blazing flame pillars ahead.</div>
+            <button class="el-btn" data-cast="4">Cast</button>
+          </div>
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_unlimited_blade.png" alt="Unlimited Blade" />
+            <div class="meta"><b>[F] Unlimited Blade</b> (Special Active · 250 MP · 30s CD)<br />7-hit relentless blade storm rushing forward.</div>
+            <button class="el-btn" data-cast="5">Cast</button>
+          </div>
+        </div>
+        <div style="margin-top:8px;font-size:11px;font-weight:800;color:#fde047;">Basic Sword Combos</div>
+        <div class="el-combo-row">
+          <span>4-Hit Slash</span>
+          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /></span>
+        </div>
+        <div class="el-combo-row">
+          <span>Heavy Launcher</span>
+          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_x.png" /></span>
+        </div>
+        <div class="el-combo-row">
+          <span>3-Hit Heavy Cleave</span>
+          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_x.png" /><img src="/staging/assets/ui/icon_x.png" /><img src="/staging/assets/ui/icon_x.png" /></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- FLOATING WINDOW: Controls & KAC Clip Preview (H) -->
+    <div id="win-help" class="el-window">
+      <div class="el-win-head">
+        <span>Controls &amp; KAC Clip Preview (H)</span>
+        <button class="el-win-close" data-close="win-help">×</button>
+      </div>
+      <div class="el-win-body">
+        <div class="el-combo-row"><span>Move / Dash / Jump</span><b>A·D / ←·→ · Shift · Space</b></div>
+        <div class="el-combo-row"><span>Basic Combos</span><b>Z (Slash) · X (Heavy)</b></div>
+        <div class="el-combo-row"><span>Skills / Awakening</span><b>Q · E · R · T · F · C</b></div>
+        <div class="el-combo-row"><span>MP Potion / LineMap Rail</span><b>0 (Refill) · L (Rail)</b></div>
+        <div class="el-combo-row"><span>Windows</span><b>U (Char) · K (Skills) · N (Server) · Esc</b></div>
+        <div style="margin-top:8px;font-size:11px;color:#fde047;font-weight:700;">Field KAC Clip Preview (Keys 1–7)</div>
+        <div id="clip-bar" class="el-win-row" style="flex-wrap:wrap;"></div>
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>
