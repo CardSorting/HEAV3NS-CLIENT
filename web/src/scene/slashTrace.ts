@@ -37,6 +37,12 @@ export class SlashTraceRibbon {
   private readonly uvs: Float32Array;
   private readonly colors: Float32Array;
 
+  // Pre-allocated sample pool (zero per-frame Vector3 heap allocations during combos/skills!)
+  private readonly samplePool: TraceSample[] = Array.from({ length: MAX_SAMPLES }, () => ({
+    tip: new THREE.Vector3(),
+    hilt: new THREE.Vector3(),
+    age: 0,
+  }));
   private readonly samples: TraceSample[] = [];
   private readonly tmpTip = new THREE.Vector3();
   private readonly tmpHilt = new THREE.Vector3();
@@ -73,15 +79,18 @@ export class SlashTraceRibbon {
       color: 0xffffff,
       vertexColors: true,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.90,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
+      premultipliedAlpha: false,
+      toneMapped: false,
       depthWrite: false,
     });
 
     this.mesh = new THREE.Mesh(this.geo, this.mat);
     this.mesh.name = "Elsword_SlashTrace";
     this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 4;
     this.mesh.visible = false;
     scene.add(this.mesh);
   }
@@ -105,7 +114,10 @@ export class SlashTraceRibbon {
 
   attachBone(bone: THREE.Object3D | null): void {
     this.bone = bone;
-    this.samples.length = 0;
+    while (this.samples.length > 0) {
+      const s = this.samples.pop()!;
+      this.samplePool.push(s);
+    }
   }
 
   update(dt: number, emitActive: boolean, armageddonActive: boolean, awakened: boolean): void {
@@ -114,11 +126,12 @@ export class SlashTraceRibbon {
       return;
     }
 
-    // Age & expire old samples
+    // Age & recycle expired samples back into the pre-allocated pool (0 GC pressure)
     for (let i = this.samples.length - 1; i >= 0; i--) {
       this.samples[i].age += dt;
       if (this.samples[i].age >= SAMPLE_TTL) {
-        this.samples.splice(i, 1);
+        const expired = this.samples.splice(i, 1)[0];
+        this.samplePool.push(expired);
       }
     }
 
@@ -143,14 +156,14 @@ export class SlashTraceRibbon {
 
       const head = this.samples[0];
       if (!head || head.tip.distanceToSquared(this.tmpTip) > 0.0025) {
-        this.samples.unshift({
-          tip: this.tmpTip.clone(),
-          hilt: this.tmpHilt.clone(),
-          age: 0,
-        });
-        if (this.samples.length > MAX_SAMPLES) {
-          this.samples.pop();
-        }
+        const slot =
+          this.samples.length >= MAX_SAMPLES
+            ? this.samples.pop()!
+            : this.samplePool.pop() ?? { tip: new THREE.Vector3(), hilt: new THREE.Vector3(), age: 0 };
+        slot.tip.copy(this.tmpTip);
+        slot.hilt.copy(this.tmpHilt);
+        slot.age = 0;
+        this.samples.unshift(slot);
       }
     }
 

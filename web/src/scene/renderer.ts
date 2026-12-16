@@ -11,12 +11,20 @@ import type { LineSegmentInput, PlayerPose } from "../wasm/coreBridge";
 import {
   applyElswordCharacterShader,
   createContactShadowMesh,
-  createShaderGlobals,
-  DEFAULT_SUN_DIR,
   type ElswordShaderGlobals,
 } from "./characterShaders";
 import { EquipmentVisualManager, type GearManifest } from "./equipmentVisuals";
 import { compute25DCharacterYaw } from "./orientation";
+import { buildGraphicNovelEnvironment } from "./rendering/environmentBuilder";
+import { GraphicNovelLightingRig } from "./rendering/lightingRig";
+import {
+  probeWebGLCapabilities,
+  resolveRenderQualityProfile,
+  type RenderQualityProfile,
+  type RenderQualityTier,
+  type WebGLDeviceCaps,
+} from "./rendering/qualityProfile";
+import { RenderTelemetryTracker, type RenderTelemetrySnapshot } from "./rendering/renderTelemetry";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
 
 export class ElswordRenderer {
@@ -25,13 +33,16 @@ export class ElswordRenderer {
   public readonly camera: THREE.PerspectiveCamera;
   public readonly skillFx: SkillFxManager;
   public readonly equipmentVisuals: EquipmentVisualManager;
+  public readonly lightingRig: GraphicNovelLightingRig;
   public readonly shaderGlobals: ElswordShaderGlobals;
+  public readonly telemetry = new RenderTelemetryTracker();
+  public readonly deviceCaps: WebGLDeviceCaps;
+  public qualityProfile: RenderQualityProfile;
+  private forcedQualityTier?: RenderQualityTier;
   private readonly loader = new GLTFLoader();
   private readonly worldScale: number;
   private readonly maxAnisotropy: number;
 
-  private sunLight: THREE.DirectionalLight;
-  private sunTarget: THREE.Object3D;
   private contactShadow: THREE.Mesh | null = null;
   private lastGroundY = 0.68;
 
@@ -46,6 +57,8 @@ export class ElswordRenderer {
 
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
+  private readonly tmpTargetCam = new THREE.Vector3();
+  private readonly tmpTargetLook = new THREE.Vector3();
   private camInit = false;
   private shakeAmp = 0;
   private shakeTimer = 0;
@@ -58,63 +71,81 @@ export class ElswordRenderer {
   constructor(canvas: HTMLCanvasElement, worldScale = 0.01) {
     this.worldScale = worldScale;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    const isCompactViewport = window.innerWidth <= 1024 || window.innerHeight <= 540;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isCompactViewport ? 1.75 : 2));
+    this.telemetry.attachShaderDiagnostics(this.renderer);
+    this.deviceCaps = probeWebGLCapabilities(this.renderer);
+    this.qualityProfile = resolveRenderQualityProfile(this.deviceCaps);
+
+    this.renderer.setPixelRatio(this.qualityProfile.effectiveDpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.98;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.renderer.shadowMap.type = this.qualityProfile.shadowType;
+    this.maxAnisotropy = this.qualityProfile.maxAnisotropy;
 
     this.scene = new THREE.Scene();
     // Authentic Ruben Village sky/fog tint from ruben_village.lua SetFogWorld(0.757, 0.949, 0.902)
     this.scene.background = new THREE.Color(0x9be2e8);
     this.scene.fog = new THREE.Fog(0xc1f2e6, 58.0, 265.0);
 
-    this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.2, 500);
-    this.shaderGlobals = createShaderGlobals();
+    const isCompactViewport = window.innerWidth <= 1024 || window.innerHeight <= 540;
+    this.camera = new THREE.PerspectiveCamera(
+      isCompactViewport ? 48 : 45,
+      window.innerWidth / window.innerHeight,
+      0.2,
+      500
+    );
+
+    // Centralized graphic-novel lighting rig with light-space texel-snapped directional shadow camera
+    this.lightingRig = new GraphicNovelLightingRig(this.scene, this.qualityProfile);
+    this.shaderGlobals = this.lightingRig.shaderGlobals;
     this.skillFx = new SkillFxManager(this.scene);
+    this.skillFx.setMaxActiveFx(this.qualityProfile.maxActiveFx);
     this.equipmentVisuals = new EquipmentVisualManager(this.shaderGlobals, this.maxAnisotropy);
 
-    // Balanced Ruben Village daylight + real-time character shadow frustum aligned to DEFAULT_SUN_DIR
-    const hemi = new THREE.HemisphereLight(0xdff6ff, 0x5c6f52, 0.92);
-    this.scene.add(hemi);
+    window.addEventListener("resize", () => this.handleViewportResize());
+  }
 
-    const sun = new THREE.DirectionalLight(0xfff6e5, 1.24);
-    sun.position.set(DEFAULT_SUN_DIR[0] * 22, DEFAULT_SUN_DIR[1] * 22, DEFAULT_SUN_DIR[2] * 22);
-    sun.castShadow = true;
-    const shadowRes = isCompactViewport ? 1024 : 2048;
-    sun.shadow.mapSize.set(shadowRes, shadowRes);
-    sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 52;
-    const frustum = 7.5;
-    sun.shadow.camera.left = -frustum;
-    sun.shadow.camera.right = frustum;
-    sun.shadow.camera.top = frustum;
-    sun.shadow.camera.bottom = -frustum;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.025;
-    this.sunTarget = new THREE.Object3D();
-    this.scene.add(this.sunTarget);
-    sun.target = this.sunTarget;
-    this.scene.add(sun);
-    this.sunLight = sun;
+  private handleViewportResize(): void {
+    this.deviceCaps.viewportWidth = window.innerWidth;
+    this.deviceCaps.viewportHeight = window.innerHeight;
+    this.deviceCaps.devicePixelRatio = window.devicePixelRatio || 1;
+    this.applyQualityProfile(resolveRenderQualityProfile(this.deviceCaps, this.forcedQualityTier));
+  }
 
-    // Subtle cool sky back-rim fill for world architectural relief
-    const fillLight = new THREE.DirectionalLight(0x88baff, 0.24);
-    fillLight.position.set(-20, 12, -24);
-    this.scene.add(fillLight);
+  private applyQualityProfile(next: RenderQualityProfile): void {
+    this.qualityProfile = next;
+    this.renderer.setPixelRatio(next.effectiveDpr);
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    if (this.renderer.shadowMap.type !== next.shadowType) {
+      this.renderer.shadowMap.type = next.shadowType;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.lightingRig.applyQualityProfile(next);
+    this.skillFx.setMaxActiveFx(next.maxActiveFx);
 
-    window.addEventListener("resize", () => {
-      const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, compact ? 1.75 : 2));
-      this.camera.aspect = window.innerWidth / window.innerHeight;
-      this.camera.fov = compact ? 48 : 45;
-      this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
-    });
+    const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
+    this.camera.aspect = window.innerWidth / window.innerHeight;
+    this.camera.fov = compact ? 48 : 45;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Allows manual or automated QA switching across desktop/tablet/mobile quality tiers at runtime. */
+  setQualityTier(tier?: RenderQualityTier): RenderQualityProfile {
+    this.forcedQualityTier = tier;
+    this.applyQualityProfile(resolveRenderQualityProfile(this.deviceCaps, tier));
+    return this.qualityProfile;
+  }
+
+  getTelemetry(): RenderTelemetrySnapshot {
+    return this.telemetry.getSnapshot(
+      this.renderer,
+      this.deviceCaps,
+      this.qualityProfile,
+      this.lightingRig.shadowTexelSize,
+      this.skillFx.getActiveFxCount()
+    );
   }
 
   async loadSkillEffects(baseUrl = "/staging/assets"): Promise<FxManifest> {
@@ -147,30 +178,14 @@ export class ElswordRenderer {
 
   async loadWorldGlb(buffer: ArrayBuffer): Promise<number> {
     const gltf = await this.loader.parseAsync(buffer, "");
-    let meshCount = 0;
-    gltf.scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        meshCount += 1;
-        const m = obj as THREE.Mesh;
-        m.frustumCulled = false;
-        m.receiveShadow = true;
-        const mats = Array.isArray(m.material) ? m.material : [m.material];
-        for (const mat of mats) {
-          const std = mat as THREE.MeshStandardMaterial;
-          if (std.map) {
-            std.map.anisotropy = this.maxAnisotropy;
-          }
-          if (typeof std.roughness === "number") {
-            std.roughness = 0.98;
-          }
-          if (typeof std.metalness === "number") {
-            std.metalness = 0.0;
-          }
-        }
-      }
-    });
-    this.scene.add(gltf.scene);
-    return meshCount;
+    const { root, stats } = buildGraphicNovelEnvironment(
+      gltf.scene,
+      this.shaderGlobals,
+      this.qualityProfile
+    );
+    this.telemetry.recordWorldStats(stats);
+    this.scene.add(root);
+    return stats.finalMeshCount;
   }
 
   async loadCharacterGlb(buffer: ArrayBuffer): Promise<string[]> {
@@ -319,14 +334,8 @@ export class ElswordRenderer {
       this.playerRoot.updateMatrixWorld(true);
     }
 
-    // Track dynamic directional shadow camera tightly around Elsword along exact DEFAULT_SUN_DIR
-    this.sunTarget.position.set(wx, wy + 0.6, wz);
-    this.sunTarget.updateMatrixWorld();
-    this.sunLight.position.set(
-      wx + DEFAULT_SUN_DIR[0] * 22,
-      wy + DEFAULT_SUN_DIR[1] * 22,
-      wz + DEFAULT_SUN_DIR[2] * 22
-    );
+    // Update centralized texel-snapped shadow camera & graphic-novel shader globals (0 allocations)
+    this.lightingRig.update(wx, wy, wz, dt, pose.awakened_secs, pose.armageddon_secs);
 
     // Update soft grounded contact shadow disc beneath Elsword's feet
     if (pose.on_ground) {
@@ -339,23 +348,6 @@ export class ElswordRenderer {
       this.contactShadow.scale.set(scale, 1, scale);
       const mat = this.contactShadow.material as THREE.MeshBasicMaterial;
       mat.opacity = Math.max(0.18, 0.92 - airHeight * 0.25);
-    }
-
-    // Update shared Matte Cel shader globals (foot-height AO + Awakening / Armageddon Blade edge energy)
-    this.shaderGlobals.uTime.value += dt;
-    this.shaderGlobals.uPlayerFootY.value = wy;
-    if (pose.awakened_secs > 0) {
-      this.shaderGlobals.uRimColor.value.setHex(0xff4c2e);
-      this.shaderGlobals.uRimBoost.value = 7.2;
-      this.shaderGlobals.uOutlineColor.value.setHex(0x4a0c18);
-    } else if (pose.armageddon_secs > 0) {
-      this.shaderGlobals.uRimColor.value.setHex(0xffbe3d);
-      this.shaderGlobals.uRimBoost.value = 5.0;
-      this.shaderGlobals.uOutlineColor.value.setHex(0x28180a);
-    } else {
-      this.shaderGlobals.uRimColor.value.setHex(0xdbeeff);
-      this.shaderGlobals.uRimBoost.value = 1.0;
-      this.shaderGlobals.uOutlineColor.value.setHex(0x161120);
     }
 
     if (this.auraObj && this.auraLight) {
@@ -397,17 +389,17 @@ export class ElswordRenderer {
     const camDist = compact ? 10.6 : 9.5;
     const camY = compact ? 2.55 : 2.6;
     const lookY = compact ? 0.95 : 1.25;
-    const targetCam = new THREE.Vector3(wx + nx * camDist, wy + camY, wz + nz * camDist);
-    const targetLook = new THREE.Vector3(wx, wy + lookY, wz);
+    this.tmpTargetCam.set(wx + nx * camDist, wy + camY, wz + nz * camDist);
+    this.tmpTargetLook.set(wx, wy + lookY, wz);
 
     if (!this.camInit) {
-      this.camPos.copy(targetCam);
-      this.camLook.copy(targetLook);
+      this.camPos.copy(this.tmpTargetCam);
+      this.camLook.copy(this.tmpTargetLook);
       this.camInit = true;
     } else {
       const alpha = 1 - Math.exp(-7 * dt);
-      this.camPos.lerp(targetCam, alpha);
-      this.camLook.lerp(targetLook, alpha);
+      this.camPos.lerp(this.tmpTargetCam, alpha);
+      this.camLook.lerp(this.tmpTargetLook, alpha);
     }
 
     let shakeX = 0;
@@ -423,5 +415,6 @@ export class ElswordRenderer {
     this.camera.position.set(this.camPos.x + shakeX, this.camPos.y + shakeY, this.camPos.z);
     this.camera.lookAt(this.camLook.x + shakeX * 0.4, this.camLook.y + shakeY * 0.4, this.camLook.z);
     this.renderer.render(this.scene, this.camera);
+    this.telemetry.recordFrameDeltaMs(dt * 1000);
   }
 }

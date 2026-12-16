@@ -87,11 +87,41 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   private rhandBone: THREE.Object3D | null = null;
   public manifest: FxManifest | null = null;
   public loadedCount = 0;
+  private maxActiveFx = 48;
 
   constructor(scene: THREE.Scene, registry: SkillHandlerRegistry = SkillFactory.createElswordRegistry()) {
     this.scene = scene;
     this.registry = registry;
     this.slashTrace = new SlashTraceRibbon(scene);
+  }
+
+  setMaxActiveFx(cap: number): void {
+    this.maxActiveFx = Math.max(8, Math.floor(cap));
+    while (this.active.length > this.maxActiveFx) {
+      this.evictAt(0);
+    }
+  }
+
+  getActiveFxCount(): number {
+    return this.active.length;
+  }
+
+  private evictAt(index: number): void {
+    const fx = this.active[index];
+    if (!fx) return;
+    if (fx.mixer) {
+      fx.mixer.stopAllAction();
+      fx.mixer.uncacheRoot(fx.mixer.getRoot());
+    }
+    this.scene.remove(fx.obj);
+    for (const m of fx.materials) m.dispose();
+    this.active.splice(index, 1);
+  }
+
+  private enforcePoolCap(): void {
+    while (this.active.length >= this.maxActiveFx) {
+      this.evictAt(0);
+    }
   }
 
   async loadFromManifest(baseUrl = "/staging/assets"): Promise<FxManifest> {
@@ -179,6 +209,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
           map.wrapS = THREE.RepeatWrapping;
           map.wrapT = THREE.RepeatWrapping;
         }
+        const isAdditive = blending === THREE.AdditiveBlending;
         const mat = new THREE.MeshBasicMaterial({
           map,
           color: tint,
@@ -186,11 +217,14 @@ export class SkillFxManager implements SkillFxRuntimeHost {
           opacity,
           side: THREE.DoubleSide,
           blending,
-          premultipliedAlpha: blending === THREE.NormalBlending,
+          // KOG KOM textures are straight-alpha (never premultiplied); disable ACES desaturation on additive flames/slashes
+          premultipliedAlpha: false,
+          toneMapped: !isAdditive,
           depthWrite: zWrite,
         });
         mesh.material = mat;
         mesh.frustumCulled = false;
+        mesh.renderOrder = isAdditive ? 4 : 3;
         mats.push(mat);
       }
     });
@@ -240,6 +274,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         m.opacity = c0[3];
       }
 
+      this.enforcePoolCap();
       this.scene.add(anchor);
       this.active.push({
         obj: anchor,
@@ -399,13 +434,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       }
 
       if (fx.age >= fx.lifetime) {
-        if (fx.mixer) {
-          fx.mixer.stopAllAction();
-          fx.mixer.uncacheRoot(fx.mixer.getRoot());
-        }
-        this.scene.remove(fx.obj);
-        for (const m of fx.materials) m.dispose();
-        this.active.splice(i, 1);
+        this.evictAt(i);
       }
     }
   }

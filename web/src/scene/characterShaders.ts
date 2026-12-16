@@ -281,6 +281,13 @@ void main() {
   vec3 litColor = vec3(0.765, 0.750, 0.728);
   vec3 celLight = mix(shadowColor, litColor, celPrimary);
 
+  // Anti-crush graphic-novel dark-costume detail lift (Defect D-03):
+  // Prevents black/obsidian gear (e.g. Shadow Incubus coat & blade) from crushing to flat #000000
+  // while leaving light/mid-tone surfaces completely unaffected and strictly matte.
+  float albedoLuma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+  float darkCrushMask = (1.0 - smoothstep(0.015, 0.11, albedoLuma)) * (1.0 - celPrimary * 0.65);
+  vec3 darkDetailLift = vec3(0.016, 0.015, 0.024) * darkCrushMask;
+
   // 2. Subtle warm terminator subsurface band strictly proportional to albedo (organic life without glow)
   float termBand = exp(-pow((halfNdl - uCelThreshold) * 12.0, 2.0));
   vec3 sss = vec3(0.20, 0.07, 0.03) * termBand * uSubsurfaceStrength * albedo;
@@ -319,7 +326,7 @@ void main() {
   vec3 effectiveRimColor = mix(mix(albedo * 0.72 + vec3(0.22), uRimColor, 0.35), uRimColor, isBoosted);
   vec3 rim = effectiveRimColor * sharpEdge * rimGate * effectiveRimStrength * uRimBoost * awakePulse;
 
-  vec3 finalColor = albedo * celLight * hemiShade * heightAo + sss + specular + rim;
+  vec3 finalColor = albedo * celLight * hemiShade * heightAo + darkDetailLift + sss + specular + rim;
 
   gl_FragColor = vec4(finalColor, texel.a);
   #include <fog_fragment>
@@ -444,6 +451,8 @@ function createSingleToonMaterial(
     fog: true,
     uniforms: toonUniforms,
   });
+  // Deterministic program cache key eliminates redundant WebGL shader recompilations on gear equip!
+  toonMat.customProgramCacheKey = () => "heav3ns_matte_cel_v2";
   toonMat.userData.elswordToonRole = role;
   toonMat.userData.ownsTexture = Boolean(std.map);
 
@@ -472,6 +481,7 @@ function createSingleToonMaterial(
     fog: true,
     uniforms: outlineUniforms,
   });
+  outlineMat.customProgramCacheKey = () => "heav3ns_black_edge_v2";
 
   const depthMat = new THREE.MeshDepthMaterial({
     depthPacking: THREE.RGBADepthPacking,
@@ -482,8 +492,13 @@ function createSingleToonMaterial(
   return { toonMat, outlineMat, depthMat };
 }
 
+export interface ApplyCharacterShaderOptions {
+  enableOutline?: boolean;
+  castShadow?: boolean;
+}
+
 /**
- * Upgrades a character or dynamic gear `THREE.Mesh` / `THREE.SkinnedMesh` to the matte
+ * Upgrades a character, NPC, or dynamic gear `THREE.Mesh` / `THREE.SkinnedMesh` to the matte
  * Elsword Cel shader, enables real-time directional shadow casting, and attaches a
  * matching KOG `VertSkinningBlackEdge` inverted-hull outline sibling (skipped automatically
  * for purely translucent energy meshes).
@@ -492,12 +507,15 @@ export function applyElswordCharacterShader(
   mesh: THREE.Mesh | THREE.SkinnedMesh,
   globals: ElswordShaderGlobals,
   slotHint = "",
-  maxAnisotropy = 4
+  maxAnisotropy = 4,
+  options?: ApplyCharacterShaderOptions
 ): THREE.Mesh | THREE.SkinnedMesh | null {
   if (mesh.userData.isElswordOutline || mesh.userData.elswordShaded) return null;
 
+  const enableOutline = options?.enableOutline ?? true;
+  const allowCastShadow = options?.castShadow ?? true;
   const role = getCharacterShaderRole(mesh.name, slotHint);
-  const enableHeightAo = role === "body" || role === "accessory";
+  const enableHeightAo = (role === "body" || role === "accessory") && Boolean((mesh as THREE.SkinnedMesh).isSkinnedMesh);
 
   if (!mesh.geometry.attributes.normal) {
     mesh.geometry.computeVertexNormals();
@@ -520,7 +538,7 @@ export function applyElswordCharacterShader(
     if (outMats.length === newMats.length) {
       outlineMatResult = outMats;
     }
-    if (firstDepth) {
+    if (firstDepth && allowCastShadow) {
       mesh.customDepthMaterial = firstDepth;
       castsRealShadow = true;
     }
@@ -528,7 +546,7 @@ export function applyElswordCharacterShader(
     const built = createSingleToonMaterial(mesh.material, role, globals, maxAnisotropy, enableHeightAo);
     mesh.material = built.toonMat;
     outlineMatResult = built.outlineMat;
-    if (built.depthMat) {
+    if (built.depthMat && allowCastShadow) {
       mesh.customDepthMaterial = built.depthMat;
       castsRealShadow = true;
     }
@@ -542,7 +560,7 @@ export function applyElswordCharacterShader(
   mesh.userData.elswordShaded = true;
   mesh.userData.elswordRole = role;
 
-  if (!outlineMatResult) {
+  if (!enableOutline || !outlineMatResult) {
     return null;
   }
 

@@ -271,6 +271,8 @@ async function bootstrap(): Promise<void> {
     skillTreeCount: stManifest.skill_count,
     cashShopCount: csManifest.product_count,
     getPose: () => pose,
+    getRenderTelemetry: () => renderer.getTelemetry(),
+    setQualityTier: (tier?: "high" | "balanced" | "mobile-lite") => renderer.setQualityTier(tier),
     hud,
     input,
     touchControls,
