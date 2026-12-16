@@ -120,7 +120,13 @@ export class SlashTraceRibbon {
     }
   }
 
-  update(dt: number, emitActive: boolean, armageddonActive: boolean, awakened: boolean): void {
+  update(
+    dt: number,
+    emitActive: boolean,
+    armageddonActive: boolean,
+    awakened: boolean,
+    customWeaponColor: [number, number, number] | null = null
+  ): void {
     if (!this.bone || !this.spec) {
       this.mesh.visible = false;
       return;
@@ -135,7 +141,7 @@ export class SlashTraceRibbon {
       }
     }
 
-    const wantFire = armageddonActive || awakened;
+    const wantFire = armageddonActive || awakened || Boolean(customWeaponColor);
     if (wantFire !== this.usingFire) {
       this.usingFire = wantFire;
       const nextMap = wantFire ? (this.texFire ?? this.texNormal) : this.texNormal;
@@ -174,10 +180,28 @@ export class SlashTraceRibbon {
       return;
     }
 
-    // Color tint: blazing gold-crimson for Armageddon/Awakened, crisp silver-gold for base SwordMan
-    const cr = armageddonActive ? 1.0 : awakened ? 1.0 : 1.0;
-    const cg = armageddonActive ? (awakened ? 0.35 : 0.72) : awakened ? 0.45 : 0.92;
-    const cb = armageddonActive ? (awakened ? 0.25 : 0.32) : awakened ? 0.35 : 0.75;
+    // Color tint: custom weapon SLASH_TRACE_COLOR (e.g. Nasod Lightsaber crimson laser) > Armageddon/Awakened > default SwordMan
+    const cr = customWeaponColor && !armageddonActive ? customWeaponColor[0] : 1.0;
+    const cg =
+      customWeaponColor && !armageddonActive
+        ? customWeaponColor[1]
+        : armageddonActive
+          ? awakened
+            ? 0.35
+            : 0.72
+          : awakened
+            ? 0.45
+            : 0.92;
+    const cb =
+      customWeaponColor && !armageddonActive
+        ? customWeaponColor[2]
+        : armageddonActive
+          ? awakened
+            ? 0.25
+            : 0.32
+          : awakened
+            ? 0.35
+            : 0.75;
 
     for (let i = 0; i < count; i++) {
       const s = this.samples[i];

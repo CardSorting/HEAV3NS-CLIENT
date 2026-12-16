@@ -375,7 +375,16 @@ export class ElswordRenderer {
       this.shakeAmp = Math.max(this.shakeAmp, pose.camera_shake * 0.24);
       this.shakeTimer = 0.22;
     }
-    this.skillFx.update(dt, pose, wx, wy, wz, yaw);
+    this.equipmentVisuals.update(dt, pose.awakened_secs > 0);
+    this.skillFx.update(
+      dt,
+      pose,
+      wx,
+      wy,
+      wz,
+      yaw,
+      this.equipmentVisuals.getActiveSlashTraceColor()
+    );
 
     // 2.5D side-scroller camera perpendicular to the LineMap rail tangent
     const rx = pose.tangent[0];

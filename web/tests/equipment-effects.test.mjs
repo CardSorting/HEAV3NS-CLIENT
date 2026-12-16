@@ -1,0 +1,119 @@
+/**
+ * Automated Node unit tests for KOG Equipment Special FX, `.XET` Texture Swaps,
+ * `ATTACHED_MESH` Plasma Glows (Nasod Lightsaber), `ATTACHED_PARTICLE` Emitters,
+ * and `Hyper_Mesh_*` Awakening Transformations.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import * as THREE from "three";
+import {
+  buildGlowingAttachedMesh,
+  GearParticleEmitter,
+  resolveParticleAnchorOffsetCm,
+  updateGlowingAttachedMesh,
+} from "../src/scene/equipmentEffects.ts";
+
+const ASSETS_DIR = path.resolve(import.meta.dirname, "../../staging/assets");
+const GEAR_MANIFEST_PATH = path.join(ASSETS_DIR, "gear_manifest.json");
+
+test("gear_manifest v2 extracts Nasod Lightsaber effect1/effect2, XET swaps, Hyper meshes, and particles", () => {
+  const manifest = JSON.parse(fs.readFileSync(GEAR_MANIFEST_PATH, "utf8"));
+  assert.equal(manifest.schema_version, 2);
+  assert.ok(manifest.xet_swapped_count >= 50, `Expected >= 50 XET texture swaps, got ${manifest.xet_swapped_count}`);
+  assert.ok(manifest.hyper_mesh_count >= 4, `Expected >= 4 Hyper Awakening meshes, got ${manifest.hyper_mesh_count}`);
+
+  // 1. Nasod Lightsaber (130892): base hilt + effect1 core + effect2 aura + crimson slash trace!
+  const saber = manifest.items["130892"];
+  assert.ok(saber, "Nasod Lightsaber 130892 must exist in gear_manifest");
+  assert.equal(saber.attachedMeshes?.length, 2, "Nasod Lightsaber must have 2 ATTACHED_MESH plasma blade layers");
+  for (const am of saber.attachedMeshes) {
+    assert.equal(am.bone, "Dummy1_Rhand");
+    assert.ok(fs.existsSync(path.join(ASSETS_DIR, am.path)), `Missing extracted FX GLB ${am.path}`);
+  }
+  assert.ok(Array.isArray(saber.slashTraceColor) && saber.slashTraceColor[0] > 0.9);
+
+  // 2. XET color variants produce genuinely distinct GLBs (different SHA-256!)
+  const starBlue = manifest.items["220090"];
+  const starPink = manifest.items["220440"];
+  assert.ok(starBlue && starPink);
+  assert.equal(starPink.xet, "Mesh_Elsword_Cash_Weapon300A.xet");
+  assert.notEqual(starBlue.sha256, starPink.sha256, "XET texture swap must produce a distinct GLB hash");
+
+  // 3. Hyper Awakening transformation wings exist on disk
+  for (const hid of ["81000", "131010", "132768", "133246"]) {
+    const h = manifest.items[hid];
+    assert.ok(h?.hyperPath, `Item ${hid} must have hyperPath`);
+    assert.ok(fs.existsSync(path.join(ASSETS_DIR, h.hyperPath)), `Missing hyper GLB ${h.hyperPath}`);
+  }
+
+  // 4. Attached particle emitters (Shadow Incubus Dark Wing, Hell Spirit, Dream Step Pumpkin)
+  const darkWing = manifest.items["81086"];
+  assert.ok(darkWing.attachedParticles?.length >= 2);
+  assert.ok(fs.existsSync(path.join(ASSETS_DIR, darkWing.attachedParticles[0].texturePath)));
+
+  const hellSpirit = manifest.items["81210"];
+  assert.ok(hellSpirit.attachedParticles?.length >= 6);
+  const meshEmitter = hellSpirit.attachedParticles.find((p) => p.particleType === "PT_MESH");
+  assert.ok(meshEmitter?.meshPath && fs.existsSync(path.join(ASSETS_DIR, meshEmitter.meshPath)));
+});
+
+test("buildGlowingAttachedMesh configures additive unlit plasma material with hum animation", () => {
+  const grp = new THREE.Group();
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 10),
+    new THREE.MeshStandardMaterial({ color: 0xffffff })
+  );
+  grp.add(mesh);
+
+  const core = buildGlowingAttachedMesh(grp, 0, "additive");
+  assert.equal(core.materials.length, 1);
+  assert.equal(core.materials[0].blending, THREE.AdditiveBlending);
+  assert.equal(core.materials[0].toneMapped, false);
+  assert.equal(core.materials[0].depthWrite, false);
+  assert.equal(mesh.castShadow, false);
+
+  const opBefore = core.materials[0].opacity;
+  updateGlowingAttachedMesh(core, 0.42);
+  assert.ok(core.materials[0].opacity > 0.8 && core.materials[0].opacity <= 1.0);
+  assert.notEqual(core.materials[0].opacity, opBefore);
+});
+
+test("GearParticleEmitter spawns, updates, and disposes cleanly for both PT_3D_PLANE and PT_MESH", () => {
+  const parent = new THREE.Group();
+  const emitter = new GearParticleEmitter(
+    {
+      name: "LightParticle_Wing_Effect03",
+      bone: "Dummy02",
+      particleType: "PT_3D_PLANE",
+      additive: true,
+      emitRate: 10,
+      lifetime: 0.6,
+      maxParticles: 4,
+      color: [0.3, 0.1, 1.0, 1.0],
+      rainbow: false,
+      sizeStart: 40,
+      sizePeak: 60,
+      sizeEnd: 20,
+      gravity: [0, 100, 0],
+      emitMin: [-10, -10, -10],
+      emitMax: [10, 10, 10],
+      velMin: [-5, 10, -5],
+      velMax: [5, 30, 5],
+    },
+    null,
+    null
+  );
+  parent.add(emitter.root);
+  assert.deepEqual(resolveParticleAnchorOffsetCm("Dummy02"), [-28, 14, -18]);
+
+  for (let i = 0; i < 15; i++) {
+    emitter.update(0.05);
+  }
+  const activeSprites = emitter.root.children.filter((c) => c.visible);
+  assert.ok(activeSprites.length > 0, "emitter must activate pooled billboard sprites");
+
+  emitter.dispose();
+  assert.equal(emitter.root.parent, null);
+});

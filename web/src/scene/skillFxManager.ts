@@ -360,7 +360,15 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     handler?.onHitTriggered?.(this, buildFrameContext(pose, wx, wy, wz, yaw));
   }
 
-  update(dt: number, pose: PlayerPose, wx: number, wy: number, wz: number, yaw: number): void {
+  update(
+    dt: number,
+    pose: PlayerPose,
+    wx: number,
+    wy: number,
+    wz: number,
+    yaw: number,
+    customWeaponTraceColor: [number, number, number] | null = null
+  ): void {
     const ctx = buildFrameContext(pose, wx, wy, wz, yaw);
 
     for (let i = this.scheduled.length - 1; i >= 0; i--) {
@@ -390,7 +398,13 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         pose.anim_clip.startsWith("DashAttack") ||
         pose.anim_clip.startsWith("JumpAttack")) &&
       pose.anim_time >= 0.06;
-    this.slashTrace.update(dt, inSkillTrace || inComboTrace, this.armageddonBuff.isActive, ctx.awakened);
+    this.slashTrace.update(
+      dt,
+      inSkillTrace || inComboTrace,
+      this.armageddonBuff.isActive,
+      ctx.awakened,
+      customWeaponTraceColor
+    );
 
     for (let i = this.active.length - 1; i >= 0; i--) {
       const fx = this.active[i];

@@ -1,21 +1,27 @@
-"""Deterministic offline extractor for modular 3D Elsword equipment, costume, and accessory GLBs.
+"""Deterministic offline extractor for modular 3D Elsword equipment, costumes, accessories, and FX.
 
 Reads strictly read-only from:
   - staging/assets/cashshop_manifest.json (curated Cash Shop products + package components)
-  - Elsword/ClientScript/Major/Item.lua (`m_ModelName`, `m_UseType`, `m_AttachFrameName`)
-  - Local KOM archives (`Motion_Elsword_Field.x` 68-bone KSM skeleton + real `.X`/`.Y` gear meshes)
+  - Elsword/ClientScript/Major/Item.lua (`m_ModelName`, `m_UseType`, `m_AttachFrameName`,
+    `m_TextureChangeXETName`, `m_bCanHyperMode`, `SLASH_TRACE_COLOR`, `ATTACHED_MESH`, `ATTACHED_PARTICLE`)
+  - Elsword/ClientScript/Major/UIMajorParticle.txt (exact KOG `eventsequence` particle definitions)
+  - Local KOM archives (`Motion_Elsword_Field.x` 68-bone KSM skeleton, real `.X`/`.Y` meshes,
+    `.XET` texture-swap scripts, `Hyper_Mesh_*` awakening meshes, and real particle textures)
 
-Writes modular glTF 2.0 GLBs (`staging/assets/gear/*.glb`) and SHA-256 `gear_manifest.json`
-into gitignored `staging/assets/` (Decision 04: compiled assets stay outside Git).
+Writes modular glTF 2.0 GLBs (`staging/assets/gear/*.glb`), particle PNGs (`staging/assets/gear/ptex_*.png`),
+and SHA-256 `gear_manifest.json` (schema v2) into gitignored `staging/assets/` (Decision 04).
 """
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import pathlib
 import re
 import struct
 from typing import Any, Callable
+
+from PIL import Image
 
 from directx_x import XMesh, parse_directx_x
 from glb_writer import _GlbBuilder, _mesh_to_primitives, d3dx_mat_to_gltf_col_major
@@ -27,11 +33,94 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _extract_lua_table(txt: str, key: str) -> str | None:
+    """Brace-balanced extractor for multi-line Lua tables (`ATTACHED_MESH`, `ATTACHED_PARTICLE`)."""
+    m = re.search(rf"\b{key}\s*=\s*\{{", txt)
+    if not m:
+        return None
+    i = m.end() - 1
+    depth = 0
+    for j in range(i, len(txt)):
+        ch = txt[j]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return txt[i : j + 1]
+    return None
+
+
+def _parse_xet_change_textures(kom: KomIndex, xet_name: str) -> dict[str, str]:
+    """Parses `g_pXET:AddChangeTexture("old.tga", "new.tga")` rules from a KOM `.XET` script."""
+    if not xet_name or xet_name == "0":
+        return {}
+    raw = kom.read_bytes(xet_name)
+    if not raw:
+        return {}
+    txt = raw.decode("latin-1", errors="replace")
+    mapping: dict[str, str] = {}
+    for m in re.finditer(r'AddChangeTexture\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)', txt, re.IGNORECASE):
+        src = m.group(1).strip().lower()
+        dst = m.group(2).strip()
+        if src and dst:
+            mapping[src] = dst
+    return mapping
+
+
+def _make_xet_tex_loader(
+    kom: KomIndex,
+    xet_map: dict[str, str],
+) -> Callable[[str], bytes | None]:
+    if not xet_map:
+        return kom.read_bytes
+
+    def load_tex(tex_name: str) -> bytes | None:
+        remapped = xet_map.get(tex_name.lower())
+        if remapped:
+            data = kom.read_bytes(remapped)
+            if data is not None:
+                return data
+        return kom.read_bytes(tex_name)
+
+    return load_tex
+
+
+def _has_semitransparent_texture(
+    xmeshes: list[XMesh],
+    tex_loader: Callable[[str], bytes | None],
+) -> bool:
+    """Detects textures with genuine semi-transparent pixels (e.g. energy wings, monocle glass)."""
+    checked: set[str] = set()
+    for xm in xmeshes:
+        for mat in xm.materials:
+            if not mat.texture:
+                continue
+            key = mat.texture.lower()
+            if key in checked:
+                continue
+            checked.add(key)
+            raw = tex_loader(mat.texture)
+            if not raw:
+                continue
+            try:
+                im = Image.open(io.BytesIO(raw)).convert("RGBA")
+                hist = im.getchannel("A").histogram()
+                semi = sum(hist[15:240])
+                total = im.size[0] * im.size[1]
+                if total > 0 and semi > total * 0.03:
+                    return True
+            except Exception:
+                continue
+    return False
+
+
 def export_modular_skinned_gear_glb(
     ksm: KsmFile,
     part_name: str,
     xmeshes: list[XMesh],
     tex_loader: Callable[[str], bytes | None],
+    alpha_blend: bool = False,
 ) -> bytes | None:
     """Exports a single skinned .X costume/armor part bound to the 68-bone KSM skeleton at cm scale."""
     gb = _GlbBuilder()
@@ -66,7 +155,6 @@ def export_modular_skinned_gear_glb(
     for xm in xmeshes:
         if not xm.skin_weights:
             continue
-        # Skip untextured collision spheres / dummy helper boxes
         if not any(m.texture for m in xm.materials):
             continue
         for sw in xm.skin_weights:
@@ -79,7 +167,7 @@ def export_modular_skinned_gear_glb(
                 xm,
                 tex_loader,
                 bake_world=False,
-                alpha_blend=False,
+                alpha_blend=alpha_blend,
                 bone_name_to_joint=bone_name_to_joint,
                 scale_factor=1.0,
             )
@@ -114,8 +202,9 @@ def export_modular_attached_gear_glb(
     part_name: str,
     xmeshes: list[XMesh],
     tex_loader: Callable[[str], bytes | None],
+    alpha_blend: bool = False,
 ) -> bytes | None:
-    """Exports a rigid bone-attached weapon/accessory .X/.Y mesh at cm scale, filtering hitbox/trace cubes."""
+    """Exports a rigid bone-attached weapon/accessory/effect .X/.Y mesh at cm scale."""
     gb = _GlbBuilder()
     prims: list[dict[str, Any]] = []
     for xm in xmeshes:
@@ -127,7 +216,7 @@ def export_modular_attached_gear_glb(
                 xm,
                 tex_loader,
                 bake_world=True,
-                alpha_blend=False,
+                alpha_blend=alpha_blend,
                 scale_factor=1.0,
             )
         )
@@ -140,13 +229,151 @@ def export_modular_attached_gear_glb(
     return gb.finish_glb([nidx])
 
 
-def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int, dict[str, str]]:
-    out: dict[int, dict[str, str]] = {}
+def _parse_rgba_val(s: str) -> list[float]:
+    """Parses `rgba(r, g, b, a)` (taking midpoint for `random(lo, hi)` ranges)."""
+    vals: list[float] = []
+    inner = re.sub(
+        r"random\s*\(\s*([-0-9.]+)\s*,\s*([-0-9.]+)\s*\)",
+        lambda m: str(0.5 * (float(m.group(1)) + float(m.group(2)))),
+        s,
+        flags=re.IGNORECASE,
+    )
+    for num in re.findall(r"[-+]?\d*\.?\d+", inner):
+        vals.append(float(num))
+    while len(vals) < 4:
+        vals.append(1.0)
+    return [round(v, 3) for v in vals[:4]]
+
+
+def _parse_xyz_range(s: str) -> tuple[list[float], list[float]]:
+    """Parses `XYZ(x, y, z)` with optional `random(lo, hi)` into `(min_xyz, max_xyz)`."""
+    lo: list[float] = []
+    hi: list[float] = []
+    # Split top-level args inside XYZ(...)
+    m = re.search(r"xyz\s*\((.*)\)", s, re.IGNORECASE)
+    body = m.group(1) if m else s
+    parts: list[str] = []
+    depth = 0
+    cur: list[str] = []
+    for ch in body:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if cur:
+        parts.append("".join(cur).strip())
+
+    for p in parts[:3]:
+        rm = re.search(r"random\s*\(\s*([-0-9.]+)\s*,\s*([-0-9.]+)\s*\)", p, re.IGNORECASE)
+        if rm:
+            a, b = float(rm.group(1)), float(rm.group(2))
+            lo.append(min(a, b))
+            hi.append(max(a, b))
+        else:
+            nm = re.search(r"[-+]?\d*\.?\d+", p)
+            v = float(nm.group(0)) if nm else 0.0
+            lo.append(v)
+            hi.append(v)
+    while len(lo) < 3:
+        lo.append(0.0)
+        hi.append(0.0)
+    return lo, hi
+
+
+def _parse_particle_sequences(elsword_root: pathlib.Path) -> dict[str, dict[str, Any]]:
+    """Parses KOG `eventsequence` particle definitions from `UIMajorParticle.txt` / `GameMajorParticle2.txt`."""
+    specs: dict[str, dict[str, Any]] = {}
+    major_dir = elsword_root / "ClientScript" / "Major"
+    for fname in ["UIMajorParticle.txt", "GameMajorParticle2.txt"]:
+        p = major_dir / fname
+        if not p.exists():
+            continue
+        raw = p.read_bytes()
+        txt = (
+            raw.decode("utf-16-le", errors="replace")
+            if raw.startswith(b"\xff\xfe")
+            else raw.decode("utf-8-sig", errors="replace")
+        )
+        for m in re.finditer(r'eventsequence\s+"([^"]+)"\s*\{(.*?)\n\s*\}', txt, re.DOTALL | re.IGNORECASE):
+            name = m.group(1).strip()
+            key = name.lower()
+            if key in specs:
+                continue
+            body = m.group(2)
+            ptype_m = re.search(r"particleType\s*=\s*(\w+)", body, re.IGNORECASE)
+            ptype = ptype_m.group(1).upper() if ptype_m else "PT_3D_PLANE"
+            dest_m = re.search(r"destblendmode\s*=\s*(\w+)", body, re.IGNORECASE)
+            dest_blend = dest_m.group(1).upper() if dest_m else "D3DBLEND_DESTALPHA"
+            additive = "INVSRCALPHA" not in dest_blend
+
+            emit_rate_m = re.search(r"emitrate\s*=\s*([-0-9.]+)", body, re.IGNORECASE)
+            lifetime_m = re.search(r"lifetime\s*=\s*([-0-9.]+)", body, re.IGNORECASE)
+            num_m = re.search(r"numparticles\s*=\s*(\d+)", body, re.IGNORECASE)
+            tex_m = re.search(r'texture\s*=\s*"([^"]+)"', body, re.IGNORECASE)
+            mesh_m = re.search(r'\bMesh\s*=\s*"([^"]+)"', body, re.IGNORECASE)
+            grav_m = re.search(r"gravity\s*=\s*(xyz\s*\([^\r\n]+)", body, re.IGNORECASE)
+            rad_m = re.search(r"emitradius\s*=\s*(xyz\s*\([^\r\n]+)", body, re.IGNORECASE)
+            vel_m = re.search(r"initial\s+velocity\s*=\s*(xyz\s*\([^\r\n]+)", body, re.IGNORECASE)
+
+            # Parse color keyframes (`initial color` + `fade so from ... color`)
+            colors = [
+                _parse_rgba_val(cm.group(1))
+                for cm in re.finditer(r"color\s*=\s*(rgba\s*\([^\r\n]+)", body, re.IGNORECASE)
+            ]
+            # Parse size keyframes (`initial size` + `fade so from ... size`)
+            sizes = [
+                _parse_xyz_range(sm.group(1))[1][0]
+                for sm in re.finditer(r"\bsize\s*=\s*(xyz\s*\([^\r\n]+)", body, re.IGNORECASE)
+            ]
+            grav_lo, _ = _parse_xyz_range(grav_m.group(1)) if grav_m else ([0.0, 0.0, 0.0], [0.0, 0.0, 0.0])
+            rad_lo, rad_hi = _parse_xyz_range(rad_m.group(1)) if rad_m else ([-5.0, -5.0, -5.0], [5.0, 5.0, 5.0])
+            vel_lo, vel_hi = _parse_xyz_range(vel_m.group(1)) if vel_m else ([-15.0, 10.0, -15.0], [15.0, 50.0, 15.0])
+
+            is_rainbow = bool(re.search(r"color\s*=\s*rgba\s*\(\s*random", body, re.IGNORECASE))
+            peak_color = colors[1] if len(colors) >= 2 and colors[1][3] >= colors[0][3] else (colors[0] if colors else [1.0, 1.0, 1.0, 1.0])
+            peak_size = max(sizes) if sizes else 35.0
+            start_size = sizes[0] if sizes else peak_size
+            end_size = sizes[-1] if sizes else peak_size * 0.3
+
+            specs[key] = {
+                "name": name,
+                "particleType": ptype,
+                "additive": additive,
+                "emitRate": min(30.0, float(emit_rate_m.group(1))) if emit_rate_m else 8.0,
+                "lifetime": max(0.2, float(lifetime_m.group(1))) if lifetime_m else 0.7,
+                "maxParticles": min(24, int(num_m.group(1))) if num_m else 10,
+                "textureName": tex_m.group(1).strip() if tex_m else "",
+                "meshName": mesh_m.group(1).strip() if mesh_m else "",
+                "color": peak_color,
+                "rainbow": is_rainbow,
+                "sizeStart": round(start_size, 2),
+                "sizePeak": round(peak_size, 2),
+                "sizeEnd": round(end_size, 2),
+                "gravity": [round(v, 2) for v in grav_lo],
+                "emitMin": [round(v, 2) for v in rad_lo],
+                "emitMax": [round(v, 2) for v in rad_hi],
+                "velMin": [round(v, 2) for v in vel_lo],
+                "velMax": [round(v, 2) for v in vel_hi],
+            }
+    return specs
+
+
+def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int, dict[str, Any]]:
+    out: dict[int, dict[str, Any]] = {}
     txt = lua_path.read_text(encoding="utf-8-sig", errors="replace")
     id_re = re.compile(r"m_ItemID\s*=\s*(\d+)")
     mod_re = re.compile(r'm_ModelName\s*=\s*"([^"]+)"')
     use_re = re.compile(r'm_UseType\s*=\s*USE_TYPE\["([^"]+)"\]')
     att_re = re.compile(r'm_AttachFrameName\s*=\s*"([^"]+)"')
+    xet_re = re.compile(r'm_TextureChangeXETName\s*=\s*"([^"]+)"')
+    hyp_re = re.compile(r"m_bCanHyperMode\s*=\s*[Tt]rue")
+    st_re = re.compile(r"SLASH_TRACE_COLOR\s*=\s*\{([^}]+)\}")
+    st_tip_re = re.compile(r"SLASH_TRACE_TIP_COLOR\s*=\s*\{([^}]+)\}")
 
     for blk in txt.split("g_pItemManager:AddItemTemplet")[1:]:
         m_id = id_re.search(blk)
@@ -160,10 +387,62 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
             continue
         um = use_re.search(blk)
         am = att_re.search(blk)
+        xm = xet_re.search(blk)
+
+        attached_meshes: list[dict[str, str]] = []
+        am_tbl = _extract_lua_table(blk, "ATTACHED_MESH")
+        if am_tbl:
+            for sub in re.finditer(r"\{([^{}]+)\}", am_tbl):
+                sb = sub.group(1)
+                mn = re.search(r'MESH_NAME\s*=\s*"([^"]+)"', sb)
+                bn = re.search(r'BONE_NAME\s*=\s*"([^"]+)"', sb)
+                if mn:
+                    attached_meshes.append(
+                        {
+                            "mesh_name": mn.group(1).strip(),
+                            "bone_name": bn.group(1).strip() if bn else (am.group(1).strip() if am else "Dummy1_Rhand"),
+                        }
+                    )
+
+        attached_particles: list[dict[str, str]] = []
+        ap_tbl = _extract_lua_table(blk, "ATTACHED_PARTICLE")
+        if ap_tbl:
+            for sub in re.finditer(r"\{([^{}]+)\}", ap_tbl):
+                sb = sub.group(1)
+                pn = re.search(r'PARTICLE_NAME\s*=\s*"([^"]+)"', sb)
+                bn = re.search(r'BONE_NAME\s*=\s*"([^"]+)"', sb)
+                if pn:
+                    attached_particles.append(
+                        {
+                            "particle_name": pn.group(1).strip(),
+                            "bone_name": bn.group(1).strip() if bn else (am.group(1).strip() if am else "Bip01_Spine1"),
+                        }
+                    )
+
+        slash_color: list[float] | None = None
+        stm = st_re.search(blk)
+        if stm:
+            nums = [int(n) for n in re.findall(r"\d+", stm.group(1))]
+            if len(nums) >= 3:
+                slash_color = [round(nums[0] / 255.0, 4), round(nums[1] / 255.0, 4), round(nums[2] / 255.0, 4)]
+
+        slash_tip_color: list[float] | None = None
+        sttm = st_tip_re.search(blk)
+        if sttm:
+            nums = [int(n) for n in re.findall(r"\d+", sttm.group(1))]
+            if len(nums) >= 3:
+                slash_tip_color = [round(nums[0] / 255.0, 4), round(nums[1] / 255.0, 4), round(nums[2] / 255.0, 4)]
+
         out[iid] = {
             "model_name": mm.group(1).strip(),
             "use_type": um.group(1).strip() if um else "UT_ATTACH_NORMAL",
             "attach_bone": am.group(1).strip() if am else "Dummy1_Rhand",
+            "xet_name": xm.group(1).strip() if xm and xm.group(1).strip() != "0" else "",
+            "can_hyper": bool(hyp_re.search(blk)),
+            "attached_meshes": attached_meshes,
+            "attached_particles": attached_particles,
+            "slash_trace_color": slash_color,
+            "slash_trace_tip_color": slash_tip_color,
         }
     return out
 
@@ -187,89 +466,263 @@ def extract_gear_meshes(
 
     item_lua = elsword_root / "ClientScript" / "Major" / "Item.lua"
     model_meta = _parse_item_models(item_lua, needed_ids)
+    particle_specs = _parse_particle_sequences(elsword_root)
 
     gear_dir = out_dir / "gear"
     gear_dir.mkdir(parents=True, exist_ok=True)
 
     entries: dict[str, dict[str, Any]] = {}
     mesh_cache: dict[str, tuple[str, str, int, str]] = {}
+    fx_mesh_cache: dict[str, str] = {}
+    ptex_cache: dict[str, str] = {}
 
-    def process_item(key: str, model_name: str, use_type: str, attach_bone: str) -> None:
-        cache_key = f"{model_name.lower()}|{use_type}"
+    xet_applied_count = 0
+    hyper_count = 0
+    attached_mesh_items = 0
+    attached_particle_items = 0
+
+    def export_particle_texture(tex_name: str) -> str:
+        if not tex_name:
+            return ""
+        lk = tex_name.lower()
+        if lk in ptex_cache:
+            return ptex_cache[lk]
+        raw = kom.read_bytes(tex_name)
+        if not raw:
+            return ""
+        try:
+            im = Image.open(io.BytesIO(raw)).convert("RGBA")
+            safe = re.sub(r"[^a-zA-Z0-9_]+", "_", pathlib.Path(tex_name).stem).lower()
+            fname = f"ptex_{safe}.png"
+            out_path = gear_dir / fname
+            im.save(out_path, format="PNG")
+            rel = f"gear/{fname}"
+            ptex_cache[lk] = rel
+            return rel
+        except Exception:
+            return ""
+
+    def export_fx_mesh(mesh_name: str, xet_map: dict[str, str]) -> str:
+        ck = f"{mesh_name.lower()}|{sorted(xet_map.items())}"
+        if ck in fx_mesh_cache:
+            return fx_mesh_cache[ck]
+        raw = kom.read_bytes(mesh_name)
+        if not raw or not raw.startswith(b"xof "):
+            return ""
+        try:
+            xms = parse_directx_x(raw)
+        except Exception:
+            return ""
+        if not xms:
+            return ""
+        tex_loader = _make_xet_tex_loader(kom, xet_map)
+        glb = export_modular_attached_gear_glb(
+            pathlib.Path(mesh_name).stem,
+            xms,
+            tex_loader,
+            alpha_blend=True,
+        )
+        if not glb:
+            return ""
+        safe = re.sub(r"[^a-zA-Z0-9_]+", "_", pathlib.Path(mesh_name).stem).lower()
+        fname = f"fx_{safe}.glb"
+        (gear_dir / fname).write_bytes(glb)
+        rel = f"gear/{fname}"
+        fx_mesh_cache[ck] = rel
+        return rel
+
+    def process_item(key: str, info: dict[str, Any]) -> None:
+        nonlocal xet_applied_count, hyper_count, attached_mesh_items, attached_particle_items
+        model_name: str = info["model_name"]
+        use_type: str = info["use_type"]
+        attach_bone: str = info["attach_bone"]
+        xet_name: str = info.get("xet_name", "")
+        xet_map = _parse_xet_change_textures(kom, xet_name)
+        tex_loader = _make_xet_tex_loader(kom, xet_map)
+
+        # 1. Export main gear GLB (if present in KOM & has textured geometry)
+        rel_path = ""
+        mode = "attached"
+        byte_len = 0
+        digest = ""
+
+        cache_key = f"{model_name.lower()}|{use_type}|{xet_name.lower()}"
         if cache_key in mesh_cache:
             rel_path, mode, byte_len, digest = mesh_cache[cache_key]
-            entries[key] = {
-                "path": rel_path,
-                "mode": mode,
-                "attachBone": attach_bone if mode == "attached" else "",
-                "sourceMesh": model_name,
-                "bytes": byte_len,
-                "sha256": digest,
-            }
-            return
-
-        raw = kom.read_bytes(model_name)
-        if not raw or not raw.startswith(b"xof "):
-            return
-        try:
-            xmeshes = parse_directx_x(raw)
-        except Exception:
-            return
-        if not xmeshes:
-            return
-
-        has_skin = any(xm.skin_weights and any(m.texture for m in xm.materials) for xm in xmeshes)
-        if use_type == "UT_SKIN" and has_skin:
-            glb = export_modular_skinned_gear_glb(ksm, f"Gear_{key}", xmeshes, kom.read_bytes)
-            mode = "skinned"
         else:
-            glb = export_modular_attached_gear_glb(f"Gear_{key}", xmeshes, kom.read_bytes)
-            mode = "attached"
+            raw = kom.read_bytes(model_name)
+            if raw and raw.startswith(b"xof "):
+                try:
+                    xmeshes = parse_directx_x(raw)
+                except Exception:
+                    xmeshes = []
+                if xmeshes:
+                    has_skin = any(xm.skin_weights and any(m.texture for m in xm.materials) for xm in xmeshes)
+                    semi_alpha = _has_semitransparent_texture(xmeshes, tex_loader)
+                    if use_type == "UT_SKIN" and has_skin:
+                        glb = export_modular_skinned_gear_glb(
+                            ksm, f"Gear_{key}", xmeshes, tex_loader, alpha_blend=semi_alpha
+                        )
+                        mode = "skinned"
+                    else:
+                        glb = export_modular_attached_gear_glb(
+                            f"Gear_{key}", xmeshes, tex_loader, alpha_blend=semi_alpha
+                        )
+                        mode = "attached"
+                    if glb:
+                        fname = f"gear_{key}.glb"
+                        (gear_dir / fname).write_bytes(glb)
+                        rel_path = f"gear/{fname}"
+                        byte_len = len(glb)
+                        digest = _sha256_bytes(glb)
+                        mesh_cache[cache_key] = (rel_path, mode, byte_len, digest)
 
-        if not glb:
+        # 2. Export real KOG `ATTACHED_MESH` glowing effect meshes (e.g. Nasod Lightsaber effect1 + effect2!)
+        exported_fx_meshes: list[dict[str, Any]] = []
+        for idx_m, am in enumerate(info.get("attached_meshes", [])):
+            fx_rel = export_fx_mesh(am["mesh_name"], xet_map)
+            if fx_rel:
+                exported_fx_meshes.append(
+                    {
+                        "path": fx_rel,
+                        "bone": am["bone_name"],
+                        "sourceMesh": am["mesh_name"],
+                        "blend": "additive",
+                        "layerIndex": idx_m,
+                    }
+                )
+
+        # 3. Export real KOG `m_bCanHyperMode` Awakening transformation mesh (`Hyper_<ModelName>`)
+        hyper_rel = ""
+        if info.get("can_hyper"):
+            hyper_name = f"Hyper_{model_name}"
+            hraw = kom.read_bytes(hyper_name)
+            if hraw and hraw.startswith(b"xof "):
+                try:
+                    hxms = parse_directx_x(hraw)
+                except Exception:
+                    hxms = []
+                if hxms:
+                    h_semi = _has_semitransparent_texture(hxms, tex_loader)
+                    hglb = export_modular_attached_gear_glb(
+                        f"HyperGear_{key}", hxms, tex_loader, alpha_blend=h_semi
+                    )
+                    if hglb:
+                        hfname = f"hyper_{key}.glb"
+                        (gear_dir / hfname).write_bytes(hglb)
+                        hyper_rel = f"gear/{hfname}"
+
+        # 4. Export real KOG `ATTACHED_PARTICLE` emitters & textures from `UIMajorParticle.txt`
+        exported_particles: list[dict[str, Any]] = []
+        for ap in info.get("attached_particles", []):
+            pdef = particle_specs.get(ap["particle_name"].lower())
+            if not pdef:
+                continue
+            p_entry: dict[str, Any] = {
+                "name": pdef["name"],
+                "bone": ap["bone_name"],
+                "particleType": pdef["particleType"],
+                "additive": pdef["additive"],
+                "emitRate": pdef["emitRate"],
+                "lifetime": pdef["lifetime"],
+                "maxParticles": pdef["maxParticles"],
+                "color": pdef["color"],
+                "rainbow": pdef["rainbow"],
+                "sizeStart": pdef["sizeStart"],
+                "sizePeak": pdef["sizePeak"],
+                "sizeEnd": pdef["sizeEnd"],
+                "gravity": pdef["gravity"],
+                "emitMin": pdef["emitMin"],
+                "emitMax": pdef["emitMax"],
+                "velMin": pdef["velMin"],
+                "velMax": pdef["velMax"],
+            }
+            if pdef["textureName"]:
+                trel = export_particle_texture(pdef["textureName"])
+                if trel:
+                    p_entry["texturePath"] = trel
+            if pdef["meshName"]:
+                mrel = export_fx_mesh(pdef["meshName"], {})
+                if mrel:
+                    p_entry["meshPath"] = mrel
+            if p_entry.get("texturePath") or p_entry.get("meshPath"):
+                exported_particles.append(p_entry)
+
+        # Keep items that have EITHER a base mesh OR attached visual FX/particles (e.g. Hell Spirit / Pumpkin Step!)
+        if not rel_path and not exported_fx_meshes and not exported_particles:
             return
 
-        fname = f"gear_{key}.glb"
-        (gear_dir / fname).write_bytes(glb)
-        rel_path = f"gear/{fname}"
-        digest = _sha256_bytes(glb)
-        mesh_cache[cache_key] = (rel_path, mode, len(glb), digest)
-        entries[key] = {
+        if xet_map:
+            xet_applied_count += 1
+        if hyper_rel:
+            hyper_count += 1
+        if exported_fx_meshes:
+            attached_mesh_items += 1
+        if exported_particles:
+            attached_particle_items += 1
+
+        entry: dict[str, Any] = {
             "path": rel_path,
             "mode": mode,
             "attachBone": attach_bone if mode == "attached" else "",
             "sourceMesh": model_name,
-            "bytes": len(glb),
+            "bytes": byte_len,
             "sha256": digest,
         }
+        if xet_name and xet_map:
+            entry["xet"] = xet_name
+        if hyper_rel:
+            entry["hyperPath"] = hyper_rel
+        if exported_fx_meshes:
+            entry["attachedMeshes"] = exported_fx_meshes
+        if exported_particles:
+            entry["attachedParticles"] = exported_particles
+        if info.get("slash_trace_color"):
+            entry["slashTraceColor"] = info["slash_trace_color"]
+        if info.get("slash_trace_tip_color"):
+            entry["slashTraceTipColor"] = info["slash_trace_tip_color"]
+
+        entries[key] = entry
 
     for iid, info in sorted(model_meta.items()):
-        process_item(str(iid), info["model_name"], info["use_type"], info["attach_bone"])
+        process_item(str(iid), info)
 
     # Also export a real steel Elsword broadsword for the starter backup combat weapon ("backup_sword")
     if kom.get_entry("Mesh_Elsword_Alterasia_Weapon_Sorted.X") is not None:
         process_item(
             "backup_sword",
-            "Mesh_Elsword_Alterasia_Weapon_Sorted.X",
-            "UT_ATTACH_NORMAL",
-            "Dummy1_Rhand",
+            {
+                "model_name": "Mesh_Elsword_Alterasia_Weapon_Sorted.X",
+                "use_type": "UT_ATTACH_NORMAL",
+                "attach_bone": "Dummy1_Rhand",
+                "xet_name": "",
+                "can_hyper": False,
+                "attached_meshes": [],
+                "attached_particles": [],
+            },
         )
 
     skinned_count = sum(1 for e in entries.values() if e["mode"] == "skinned")
     attached_count = sum(1 for e in entries.values() if e["mode"] == "attached")
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "gear_count": len(entries),
         "skinned_count": skinned_count,
         "attached_count": attached_count,
+        "xet_swapped_count": xet_applied_count,
+        "hyper_mesh_count": hyper_count,
+        "attached_mesh_fx_count": attached_mesh_items,
+        "attached_particle_fx_count": attached_particle_items,
         "items": entries,
     }
     manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
     manifest_path = out_dir / "gear_manifest.json"
     manifest_path.write_bytes(manifest_bytes)
     print(
-        f"Wrote {manifest_path} ({len(entries)} real 3D KOM gear GLBs: "
-        f"{skinned_count} skinned costumes + {attached_count} bone-attached weapons/accessories)"
+        f"Wrote {manifest_path} ({len(entries)} gear items: "
+        f"{skinned_count} skinned + {attached_count} attached | "
+        f"{xet_applied_count} XET texture swaps, {hyper_count} Hyper Awakening meshes, "
+        f"{attached_mesh_items} ATTACHED_MESH glow FX, {attached_particle_items} ATTACHED_PARTICLE emitters)"
     )
     return manifest
 
