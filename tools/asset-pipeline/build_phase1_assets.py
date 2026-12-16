@@ -58,6 +58,9 @@ ELSWORD_COMBAT_CLIPS = [
     "SP1a_AssaultSlash",
     "SP2a_FlameGeyser",
     "SP3a_UnlimitedBlade",
+    "SP2a_FatalFury",
+    "SP3a_ArmageddonBlade",
+    "SP2a_RisingSlash",
     "BoostPower",
 ]
 

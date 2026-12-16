@@ -132,12 +132,12 @@ test("compiled elsword_client_core.wasm runs SwordMan Z/X combos and skill activ
   }
   assert.equal(p.anim_clip, "ComboZ2");
 
-  // Activate Flame Geyser (slot 4: 200 MP, 10s CD) with root motion
+  // Activate Flame Geyser (Slot A #3 -> D key: 200 MP, 10s CD) with root motion
   const xBefore = p.pos[0];
-  p = step({ skill_slot: 4, root_motion_dx: 30.0 });
+  p = step({ skill_slot: 3, root_motion_dx: 30.0 });
   assert.equal(p.anim_clip, "SP2a_FlameGeyser");
   assert.equal(p.is_special_active, true);
   assert.ok(p.mp <= 105 && p.mp >= 95, `Expected ~100 MP remaining, got ${p.mp}`);
-  assert.ok(p.cooldowns[3] > 9.9, `Expected ~10s CD, got ${p.cooldowns[3]}`);
+  assert.ok(p.cooldowns[2] > 9.9, `Expected ~10s CD, got ${p.cooldowns[2]}`);
   assert.ok(p.pos[0] > xBefore + 20, "Expected 2.5D rail root motion advance");
 });

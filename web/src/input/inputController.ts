@@ -1,16 +1,27 @@
 /**
- * Physical KeyboardEvent.code input controller with chat/form focus isolation,
- * Z/X combo triggers, and Q/E/R/T/F/C Elsword skill hotbar bindings.
+ * Authentic Elsword Default Keyboard Controller (`DLG_UI_Option_KeyConfig.lua`):
+ *   - Move: ArrowLeft / ArrowRight (Walk), Double-Tap ←←/→→ or Shift+Arrow (Dash), ArrowUp (Jump)
+ *   - Attacks: Z (Slash Combo), X (Heavy Combo)
+ *   - Skill Slot A: A, S, D, C (swaps with Slot B on Space!)
+ *   - Skill Slot B: Q, W, E, R (direct access, or active on A, S, D, C when swapped!)
+ *   - Awakening: Left Ctrl (or Right Ctrl)
+ *   - QuickSlots (Consumables): 1, 2, 3, 4, 5, 6
+ *   - Interfaces: I (Item Bag), U (Character), K (Skills), L (Quest), O/N (Server), H/F1 (Controls), Esc (Close)
  */
 import type { PlayerInput } from "../wasm/coreBridge";
 
-const SKILL_KEY_TO_SLOT: Record<string, number> = {
-  KeyQ: 1, // Kick
-  KeyE: 2, // Mega Slash
-  KeyR: 3, // Assault Slash
-  KeyT: 4, // Flame Geyser
-  KeyF: 5, // Unlimited Blade
-  KeyC: 6, // Awakening
+const PRIMARY_SKILL_KEYS: Record<string, number> = {
+  KeyA: 1,
+  KeyS: 2,
+  KeyD: 3,
+  KeyC: 4,
+};
+
+const SECONDARY_SKILL_KEYS: Record<string, number> = {
+  KeyQ: 5,
+  KeyW: 6,
+  KeyE: 7,
+  KeyR: 8,
 };
 
 export class InputController {
@@ -19,9 +30,18 @@ export class InputController {
   private attackZQueued = false;
   private attackXQueued = false;
   private skillSlotQueued = 0;
+  private awakeQueued = false;
   private refillMpQueued = false;
+  private mpDeltaQueued = 0;
 
-  public onClipShortcut: ((index: number) => void) | null = null;
+  // Authentic Elsword double-tap arrow dash + Space A<->B skill bar toggle
+  private lastTapDir: -1 | 0 | 1 = 0;
+  private lastTapTime = 0;
+  private doubleTapDashDir: -1 | 0 | 1 = 0;
+  public activeSkillBar: "A" | "B" = "A";
+
+  public onSwapSkillBar: ((bar: "A" | "B") => void) | null = null;
+  public onQuickSlot: ((slot: number) => void) | null = null;
   public onToggleLineMap: (() => void) | null = null;
   public onFocusChat: (() => void) | null = null;
   public onToggleWindow: ((winId: string) => void) | null = null;
@@ -36,6 +56,7 @@ export class InputController {
         }
         return;
       }
+
       if (e.code === "Escape") {
         this.onCloseWindows?.();
         return;
@@ -45,60 +66,101 @@ export class InputController {
         this.onFocusChat?.();
         return;
       }
-      if (e.code === "KeyL" && !e.repeat) {
-        this.onToggleLineMap?.();
+      if (e.code === "Space" && !e.repeat) {
+        e.preventDefault();
+        this.swapSkillBar();
         return;
       }
-      if (!e.repeat) {
-        if (e.code === "KeyU") {
-          this.onToggleWindow?.("win-char");
-          return;
-        }
-        if (e.code === "KeyK") {
-          this.onToggleWindow?.("win-skill");
-          return;
-        }
-        if (e.code === "KeyN") {
-          this.onToggleWindow?.("win-server");
-          return;
-        }
-        if (e.code === "KeyH") {
-          this.onToggleWindow?.("win-help");
-          return;
-        }
-      }
-      if (e.code === "Digit0" && !e.repeat) {
-        this.refillMpQueued = true;
+      if (e.code === "F1" && !e.repeat) {
+        e.preventDefault();
+        this.onToggleWindow?.("win-help");
         return;
       }
-      if (e.code.startsWith("Digit") && !e.repeat) {
-        const idx = Number(e.code.slice(5)) - 1;
-        if (idx >= 0 && idx <= 6) {
-          this.onClipShortcut?.(idx);
-          return;
-        }
-      }
+
       if (!e.repeat) {
-        if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
+        // Authentic Elsword double-tap Left/Right to Dash!
+        const now = performance.now();
+        if (e.code === "ArrowLeft") {
+          if (this.lastTapDir === -1 && now - this.lastTapTime <= 240) {
+            this.doubleTapDashDir = -1;
+          } else {
+            this.lastTapDir = -1;
+            this.lastTapTime = now;
+          }
+        } else if (e.code === "ArrowRight") {
+          if (this.lastTapDir === 1 && now - this.lastTapTime <= 240) {
+            this.doubleTapDashDir = 1;
+          } else {
+            this.lastTapDir = 1;
+            this.lastTapTime = now;
+          }
+        } else if (e.code === "ArrowUp") {
+          e.preventDefault();
           this.jumpQueued = true;
         } else if (e.code === "KeyZ") {
           this.attackZQueued = true;
         } else if (e.code === "KeyX") {
           this.attackXQueued = true;
-        } else if (SKILL_KEY_TO_SLOT[e.code]) {
-          this.skillSlotQueued = SKILL_KEY_TO_SLOT[e.code];
+        } else if (e.code === "ControlLeft" || e.code === "ControlRight") {
+          this.awakeQueued = true;
+        } else if (PRIMARY_SKILL_KEYS[e.code]) {
+          const base = PRIMARY_SKILL_KEYS[e.code];
+          this.skillSlotQueued = this.activeSkillBar === "A" ? base : base + 4;
+        } else if (SECONDARY_SKILL_KEYS[e.code]) {
+          const base = SECONDARY_SKILL_KEYS[e.code] - 4;
+          this.skillSlotQueued = this.activeSkillBar === "A" ? base + 4 : base;
+        } else if (e.code >= "Digit1" && e.code <= "Digit6") {
+          this.onQuickSlot?.(Number(e.code.slice(5)));
+          return;
+        } else if (e.code === "KeyI") {
+          this.onToggleWindow?.("win-bag");
+          return;
+        } else if (e.code === "KeyU") {
+          this.onToggleWindow?.("win-char");
+          return;
+        } else if (e.code === "KeyK") {
+          this.onToggleWindow?.("win-skill");
+          return;
+        } else if (e.code === "KeyL") {
+          this.onToggleWindow?.("win-quest");
+          return;
+        } else if (e.code === "KeyO" || e.code === "KeyN") {
+          this.onToggleWindow?.("win-server");
+          return;
+        } else if (e.code === "KeyH") {
+          this.onToggleWindow?.("win-help");
+          return;
+        } else if (e.code === "Backquote") {
+          this.onToggleLineMap?.();
+          return;
         }
+      }
+
+      if (e.code === "ArrowLeft" || e.code === "ArrowRight" || e.code === "ArrowUp" || e.code === "ArrowDown") {
+        e.preventDefault();
       }
       this.down.add(e.code);
     });
 
     window.addEventListener("keyup", (e) => {
       this.down.delete(e.code);
+      if (e.code === "ArrowLeft" && this.doubleTapDashDir === -1) {
+        this.doubleTapDashDir = 0;
+      }
+      if (e.code === "ArrowRight" && this.doubleTapDashDir === 1) {
+        this.doubleTapDashDir = 0;
+      }
     });
 
     window.addEventListener("blur", () => {
       this.down.clear();
+      this.doubleTapDashDir = 0;
     });
+  }
+
+  swapSkillBar(): void {
+    this.activeSkillBar = this.activeSkillBar === "A" ? "B" : "A";
+    this.onSwapSkillBar?.(this.activeSkillBar);
   }
 
   queueAttack(kind: "z" | "x"): void {
@@ -107,22 +169,32 @@ export class InputController {
   }
 
   queueSkill(slot: number): void {
-    if (slot >= 1 && slot <= 6) {
+    if (slot >= 1 && slot <= 8) {
       this.skillSlotQueued = slot;
     }
+  }
+
+  queueAwake(): void {
+    this.awakeQueued = true;
   }
 
   queueRefillMp(): void {
     this.refillMpQueued = true;
   }
 
+  queueMpDelta(delta: number): void {
+    this.mpDeltaQueued += delta;
+  }
+
   sample(dt: number, rootMotionDx = 0): PlayerInput {
-    const left = this.down.has("ArrowLeft") || this.down.has("KeyA");
-    const right = this.down.has("ArrowRight") || this.down.has("KeyD");
+    const left = this.down.has("ArrowLeft");
+    const right = this.down.has("ArrowRight");
     let move_x: -1 | 0 | 1 = 0;
     if (left && !right) move_x = -1;
     else if (right && !left) move_x = 1;
-    const sprint = this.down.has("ShiftLeft") || this.down.has("ShiftRight");
+    const shiftHeld = this.down.has("ShiftLeft") || this.down.has("ShiftRight");
+    const sprint = shiftHeld || (move_x !== 0 && this.doubleTapDashDir === move_x);
+
     const input: PlayerInput = {
       move_x,
       sprint,
@@ -131,14 +203,18 @@ export class InputController {
       attack_z: this.attackZQueued,
       attack_x: this.attackXQueued,
       skill_slot: this.skillSlotQueued,
+      awake: this.awakeQueued,
       refill_mp: this.refillMpQueued,
+      mp_delta: this.mpDeltaQueued,
       root_motion_dx: rootMotionDx,
     };
     this.jumpQueued = false;
     this.attackZQueued = false;
     this.attackXQueued = false;
     this.skillSlotQueued = 0;
+    this.awakeQueued = false;
     this.refillMpQueued = false;
+    this.mpDeltaQueued = 0;
     return input;
   }
 }

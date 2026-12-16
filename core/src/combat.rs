@@ -1,4 +1,4 @@
-//! Authentic Elsword Swordman combat combo & skill activation state machine.
+//! Authentic Elsword Swordman 8-slot (A/B) combat combo, Ctrl Awakening & potion state machine.
 //!
 //! All clip names, durations, hit windows (`ATTACK_TIME`), combo cancel windows
 //! (`EVENT_PROCESS_TIME`), MP costs (`m_fMPConsumption`), and cooldowns (`m_fSkillCoolTime`)
@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const SKILL_SLOT_COUNT: usize = 6;
+pub const SKILL_SLOT_COUNT: usize = 8;
 pub const MAX_MP: f32 = 300.0;
 pub const PASSIVE_MP_REGEN_PER_SEC: f32 = 12.0;
 
@@ -26,11 +26,17 @@ pub enum CombatAction {
     DashAttackX,
     JumpAttackZ,
     JumpAttackX,
-    SkillKick,
+    // Skill Slot A (1..4 -> A, S, D, C)
     SkillMegaSlash,
     SkillAssaultSlash,
     SkillFlameGeyser,
     SkillUnlimitedBlade,
+    // Skill Slot B (5..8 -> Q, W, E, R or Space-swapped A, S, D, C)
+    SkillKick,
+    SkillFatalFury,
+    SkillArmageddonBlade,
+    SkillRisingSlash,
+    // Left Ctrl Awakening
     SkillAwakening,
 }
 
@@ -55,7 +61,7 @@ pub struct ActionSpec {
 
 #[derive(Debug, Clone, Copy)]
 pub struct SkillSlotSpec {
-    pub slot: u8, // 1..=6
+    pub slot: u8, // 1..=8 (1..4 = Slot A, 5..8 = Slot B)
     pub skill_id: u16,
     pub action: CombatAction,
     pub name: &'static str,
@@ -64,16 +70,9 @@ pub struct SkillSlotSpec {
 }
 
 pub const SKILL_SLOTS: [SkillSlotSpec; SKILL_SLOT_COUNT] = [
+    // Skill Slot A (A, S, D, C)
     SkillSlotSpec {
         slot: 1,
-        skill_id: 1202,
-        action: CombatAction::SkillKick,
-        name: "Kick",
-        mp_cost: 10.0,
-        cooldown: 10.0,
-    },
-    SkillSlotSpec {
-        slot: 2,
         skill_id: 1000,
         action: CombatAction::SkillMegaSlash,
         name: "Mega Slash",
@@ -81,7 +80,7 @@ pub const SKILL_SLOTS: [SkillSlotSpec; SKILL_SLOT_COUNT] = [
         cooldown: 5.0,
     },
     SkillSlotSpec {
-        slot: 3,
+        slot: 2,
         skill_id: 1001,
         action: CombatAction::SkillAssaultSlash,
         name: "Assault Slash",
@@ -89,7 +88,7 @@ pub const SKILL_SLOTS: [SkillSlotSpec; SKILL_SLOT_COUNT] = [
         cooldown: 5.0,
     },
     SkillSlotSpec {
-        slot: 4,
+        slot: 3,
         skill_id: 1003,
         action: CombatAction::SkillFlameGeyser,
         name: "Flame Geyser",
@@ -97,20 +96,45 @@ pub const SKILL_SLOTS: [SkillSlotSpec; SKILL_SLOT_COUNT] = [
         cooldown: 10.0,
     },
     SkillSlotSpec {
-        slot: 5,
+        slot: 4,
         skill_id: 1004,
         action: CombatAction::SkillUnlimitedBlade,
         name: "Unlimited Blade",
         mp_cost: 250.0,
         cooldown: 30.0,
     },
+    // Skill Slot B (Q, W, E, R or Space-swapped A, S, D, C)
+    SkillSlotSpec {
+        slot: 5,
+        skill_id: 1202,
+        action: CombatAction::SkillKick,
+        name: "Kick",
+        mp_cost: 10.0,
+        cooldown: 10.0,
+    },
     SkillSlotSpec {
         slot: 6,
-        skill_id: 0,
-        action: CombatAction::SkillAwakening,
-        name: "Awakening",
-        mp_cost: 0.0,
-        cooldown: 12.0,
+        skill_id: 1002,
+        action: CombatAction::SkillFatalFury,
+        name: "Fatal Fury",
+        mp_cost: 175.0,
+        cooldown: 10.0,
+    },
+    SkillSlotSpec {
+        slot: 7,
+        skill_id: 1008,
+        action: CombatAction::SkillArmageddonBlade,
+        name: "Armageddon Blade",
+        mp_cost: 250.0,
+        cooldown: 30.0,
+    },
+    SkillSlotSpec {
+        slot: 8,
+        skill_id: 1011,
+        action: CombatAction::SkillRisingSlash,
+        name: "Rising Slash",
+        mp_cost: 200.0,
+        cooldown: 10.0,
     },
 ];
 
@@ -355,23 +379,6 @@ impl CombatAction {
                 air_only: true,
                 udp_state: 23,
             },
-            Self::SkillKick => ActionSpec {
-                clip_name: "SI_A_ES_KICK",
-                display_name: "Kick",
-                duration: 0.600,
-                cancel_start: 0.600,
-                cancel_end: 0.600,
-                next_z: None,
-                next_x: None,
-                hit_windows: &[(0.155, 0.24)],
-                shake_times: &[0.17],
-                shake_strength: 0.5,
-                mp_gain: 0.0,
-                is_skill: true,
-                is_special_active: false,
-                air_only: false,
-                udp_state: 30,
-            },
             Self::SkillMegaSlash => ActionSpec {
                 clip_name: "SP1a_MegaSlash",
                 display_name: "Mega Slash",
@@ -448,6 +455,74 @@ impl CombatAction {
                 air_only: false,
                 udp_state: 34,
             },
+            Self::SkillKick => ActionSpec {
+                clip_name: "SI_A_ES_KICK",
+                display_name: "Kick",
+                duration: 0.600,
+                cancel_start: 0.600,
+                cancel_end: 0.600,
+                next_z: None,
+                next_x: None,
+                hit_windows: &[(0.155, 0.24)],
+                shake_times: &[0.17],
+                shake_strength: 0.5,
+                mp_gain: 0.0,
+                is_skill: true,
+                is_special_active: false,
+                air_only: false,
+                udp_state: 30,
+            },
+            Self::SkillFatalFury => ActionSpec {
+                clip_name: "SP2a_FatalFury",
+                display_name: "Fatal Fury",
+                duration: 2.200,
+                cancel_start: 2.200,
+                cancel_end: 2.200,
+                next_z: None,
+                next_x: None,
+                hit_windows: &[(0.32, 0.55), (0.78, 1.05), (1.35, 1.65)],
+                shake_times: &[0.35, 0.80, 1.38],
+                shake_strength: 0.8,
+                mp_gain: 0.0,
+                is_skill: true,
+                is_special_active: true,
+                air_only: false,
+                udp_state: 36,
+            },
+            Self::SkillArmageddonBlade => ActionSpec {
+                clip_name: "SP3a_ArmageddonBlade",
+                display_name: "Armageddon Blade",
+                duration: 2.800,
+                cancel_start: 2.800,
+                cancel_end: 2.800,
+                next_z: None,
+                next_x: None,
+                hit_windows: &[(0.85, 1.40), (1.55, 2.15)],
+                shake_times: &[0.88, 1.58],
+                shake_strength: 0.95,
+                mp_gain: 0.0,
+                is_skill: true,
+                is_special_active: true,
+                air_only: false,
+                udp_state: 37,
+            },
+            Self::SkillRisingSlash => ActionSpec {
+                clip_name: "SP2a_RisingSlash",
+                display_name: "Rising Slash",
+                duration: 1.700,
+                cancel_start: 1.700,
+                cancel_end: 1.700,
+                next_z: None,
+                next_x: None,
+                hit_windows: &[(0.45, 0.85), (0.95, 1.30)],
+                shake_times: &[0.48, 0.98],
+                shake_strength: 0.85,
+                mp_gain: 0.0,
+                is_skill: true,
+                is_special_active: true,
+                air_only: false,
+                udp_state: 38,
+            },
             Self::SkillAwakening => ActionSpec {
                 clip_name: "BoostPower",
                 display_name: "Awakening",
@@ -477,6 +552,7 @@ pub struct CombatState {
     pub buffered_x: bool,
     pub mp: f32,
     pub cooldowns: [f32; SKILL_SLOT_COUNT],
+    pub awake_cooldown: f32,
     pub awakened_secs: f32,
     pub hit_count: u32,
     pub fired_hit_mask: u16,
@@ -506,6 +582,7 @@ impl CombatState {
             buffered_x: false,
             mp: MAX_MP,
             cooldowns: [0.0; SKILL_SLOT_COUNT],
+            awake_cooldown: 0.0,
             awakened_secs: 0.0,
             hit_count: 0,
             fired_hit_mask: 0,
@@ -516,6 +593,7 @@ impl CombatState {
     pub fn refill_resources(&mut self) {
         self.mp = MAX_MP;
         self.cooldowns = [0.0; SKILL_SLOT_COUNT];
+        self.awake_cooldown = 0.0;
     }
 
     fn start_action(&mut self, action: CombatAction) {
@@ -544,7 +622,9 @@ impl CombatState {
         attack_z: bool,
         attack_x: bool,
         skill_slot: u8,
+        awake: bool,
         refill_mp: bool,
+        mp_delta: f32,
     ) -> CombatStepOutput {
         let mut notice = String::new();
         let mut camera_shake = 0.0f32;
@@ -552,13 +632,18 @@ impl CombatState {
 
         if refill_mp {
             self.refill_resources();
-            notice = "MP & skill cooldowns refilled (300/300 MP)".to_string();
+            notice = "Complete Recovery — 300/300 MP & cooldowns reset".to_string();
+        } else if mp_delta > 0.0 {
+            self.mp = (self.mp + mp_delta).min(MAX_MP);
         }
 
         for cd in &mut self.cooldowns {
             if *cd > 0.0 {
                 *cd = (*cd - dt).max(0.0);
             }
+        }
+        if self.awake_cooldown > 0.0 {
+            self.awake_cooldown = (self.awake_cooldown - dt).max(0.0);
         }
         if self.awakened_secs > 0.0 {
             self.awakened_secs = (self.awakened_secs - dt).max(0.0);
@@ -567,11 +652,25 @@ impl CombatState {
             self.mp = (self.mp + PASSIVE_MP_REGEN_PER_SEC * dt).min(MAX_MP);
         }
 
-        // 1. Skill activation (highest priority; can cancel idle, movement, or basic attacks)
-        if (1..=SKILL_SLOT_COUNT as u8).contains(&skill_slot) {
+        let busy_with_skill = self.active.map(|a| a.spec().is_skill).unwrap_or(false);
+
+        // 1. Left Ctrl Awakening (authentic Elsword AWAKE key)
+        if awake {
+            if busy_with_skill {
+                notice = "Skill in progress — wait before Awakening".to_string();
+            } else if !on_ground {
+                notice = "Awakening requires grounded stance".to_string();
+            } else if self.awake_cooldown > 0.0 {
+                notice = format!("Awakening on cooldown ({:.1}s)", self.awake_cooldown);
+            } else {
+                self.awake_cooldown = 12.0;
+                self.start_action(CombatAction::SkillAwakening);
+                notice = "Activated Awakening! (+50 MP, 30s Aura)".to_string();
+            }
+        } else if (1..=SKILL_SLOT_COUNT as u8).contains(&skill_slot) {
+            // 2. Skill Slot A (1..4: A,S,D,C) & Skill Slot B (5..8: Q,W,E,R)
             let slot_idx = (skill_slot - 1) as usize;
             let s = SKILL_SLOTS[slot_idx];
-            let busy_with_skill = self.active.map(|a| a.spec().is_skill).unwrap_or(false);
             if busy_with_skill {
                 notice = format!("Skill in progress — wait before activating {}", s.name);
             } else if !on_ground {
@@ -587,11 +686,7 @@ impl CombatState {
                 self.mp = (self.mp - s.mp_cost).max(0.0);
                 self.cooldowns[slot_idx] = s.cooldown;
                 self.start_action(s.action);
-                notice = if s.mp_cost > 0.0 {
-                    format!("Activated {} (-{:.0} MP, {:.0}s CD)", s.name, s.mp_cost, s.cooldown)
-                } else {
-                    format!("Activated {} (+50 MP, 30s Aura)", s.name)
-                };
+                notice = format!("Activated {} (-{:.0} MP, {:.0}s CD)", s.name, s.mp_cost, s.cooldown);
             }
         } else if let Some(cur) = self.active {
             // Buffer Z/X follow-ups during an active basic combo
@@ -626,18 +721,16 @@ impl CombatState {
             }
         }
 
-        // 2. Advance active combat action timer, hit windows, shakes, and combo cancels
+        // 3. Advance active combat action timer, hit windows, shakes, and combo cancels
         let mut attack_active = false;
         if let Some(cur) = self.active {
             let spec = cur.spec();
             self.elapsed += dt;
 
-            // Landing cancels air attacks cleanly
             if spec.air_only && on_ground {
                 self.active = None;
                 self.elapsed = 0.0;
             } else {
-                // Check combo cancel window
                 let mut chained = false;
                 if self.elapsed >= spec.cancel_start && self.elapsed <= spec.cancel_end {
                     if self.buffered_x {

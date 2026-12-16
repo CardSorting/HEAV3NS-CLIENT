@@ -349,17 +349,22 @@ html, body {
 .el-chat-input-row button:hover { border-color: #fde047; color: #fef08a; }
 
 /* =========================================================================
-   BOTTOM-CENTER: Authentic Elsword QuickSlots + Skill Slot Bar
+   BOTTOM-CENTER: Authentic Elsword 6-QuickSlot (1-6) + 4x2 Skill Slot A/B Dock
    ========================================================================= */
 #el-hotbar {
-  position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%);
+  position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%);
   z-index: 22;
   display: flex; align-items: flex-end; gap: 10px;
-  padding: 5px 8px;
-  background: linear-gradient(180deg, rgba(24, 30, 44, 0.9), rgba(10, 14, 22, 0.94));
+  pointer-events: auto;
+}
+
+.el-dock-panel {
+  display: flex; align-items: flex-end; gap: 6px;
+  padding: 5px 7px;
+  background: linear-gradient(180deg, rgba(22, 28, 42, 0.9), rgba(9, 13, 21, 0.95));
   border: 2px solid #8c7648;
-  box-shadow: inset 0 1px 0 rgba(255, 238, 170, 0.35), 0 4px 16px rgba(0, 0, 0, 0.75);
-  border-radius: 7px;
+  box-shadow: inset 0 1px 0 rgba(255, 238, 170, 0.3), 0 4px 14px rgba(0, 0, 0, 0.78);
+  border-radius: 6px;
 }
 
 .el-bar-group { display: flex; flex-direction: column; gap: 3px; }
@@ -368,41 +373,69 @@ html, body {
   font-size: 9px; font-weight: 800; letter-spacing: 0.6px; color: #e2c88b;
   text-transform: uppercase; padding: 0 2px;
 }
-.el-slot-row { display: flex; gap: 4px; align-items: center; }
+.el-slot-row { display: flex; gap: 3px; align-items: center; }
 
-/* Authentic QuickSlot (1..4) */
+/* Authentic 6-Item QuickSlot Bar (Keys 1..6) */
 .el-qslot {
   position: relative; width: 42px; height: 42px; padding: 3px;
   background: url("/staging/assets/ui/quick_slot.png") no-repeat center / 100% 100%;
   border: none; cursor: pointer; border-radius: 4px;
-  display: flex; align-items: center; justify-content: center;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
 }
 .el-qslot:hover { filter: brightness(1.18); transform: translateY(-1px); }
-.el-qslot img { width: 32px; height: 32px; object-fit: contain; pointer-events: none; }
+.el-qslot img { width: 34px; height: 34px; object-fit: contain; pointer-events: none; }
+.el-qslot .skill-cd {
+  position: absolute; inset: 3px; z-index: 4;
+  background: rgba(4, 8, 16, 0.78);
+  display: none; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 900; color: #fde047;
+}
+.el-qslot.on-cd .skill-cd { display: flex; }
+.el-qslot.empty img { opacity: 0.25; filter: grayscale(1); }
+
 .el-slot-key {
   position: absolute; top: 1px; left: 3px; z-index: 3;
   font-size: 10px; font-weight: 900; color: #ffffff;
   text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
 }
+.el-slot-qty {
+  position: absolute; bottom: 1px; right: 3px; z-index: 3;
+  font-size: 10px; font-weight: 900; color: #fef08a;
+  text-shadow: -1px -1px 0 #000, 1px 1px 0 #000;
+}
 .el-slot-sub {
-  position: absolute; bottom: 1px; right: 2px; z-index: 3;
+  position: absolute; bottom: 1px; right: 3px; z-index: 3;
   font-size: 9px; font-weight: 800; color: #7dd3fc;
   text-shadow: -1px -1px 0 #000, 1px 1px 0 #000;
 }
 
-/* Authentic 50x50 Elsword Skill Slot with real 54x54 icons */
+/* Authentic 4x2 Stacked Skill Slot A/B Bar (DLG_GAME_SKILL_SLOT_NEW) */
+.el-skill-stack { display: flex; flex-direction: column; gap: 3px; }
+.el-skill-row {
+  display: flex; gap: 3px; align-items: center;
+  padding: 2px; border-radius: 5px;
+  border: 1px solid transparent;
+  transition: border-color 0.15s ease, opacity 0.15s ease;
+}
+.el-skill-row.active-row {
+  border-color: rgba(253, 224, 71, 0.7);
+  background: rgba(250, 204, 21, 0.08);
+}
+.el-skill-row.inactive-row { opacity: 0.84; }
+
 .el-sslot {
-  position: relative; width: 52px; height: 52px; padding: 3px;
+  position: relative; width: 48px; height: 48px; padding: 3px;
   background: url("/staging/assets/ui/skill_slot.png") no-repeat center / 100% 100%;
   border: none; cursor: pointer; border-radius: 4px;
   display: flex; align-items: center; justify-content: center;
   overflow: hidden;
 }
+.el-skill-row.inactive-row .el-sslot { width: 44px; height: 44px; }
 .el-sslot:hover { filter: brightness(1.15); transform: translateY(-1px); }
 .el-sslot img.el-skill-icon {
-  width: 44px; height: 44px; object-fit: cover; border-radius: 2px; pointer-events: none;
+  width: 100%; height: 100%; object-fit: cover; border-radius: 2px; pointer-events: none;
 }
-.el-sslot.oom img.el-skill-icon { filter: grayscale(0.85) brightness(0.5); }
+.el-sslot.oom img.el-skill-icon { filter: grayscale(0.85) brightness(0.48); }
 .el-sslot .skill-cd {
   position: absolute; inset: 3px; z-index: 4;
   background: rgba(4, 8, 16, 0.78);
@@ -412,28 +445,117 @@ html, body {
 }
 .el-sslot.on-cd .skill-cd { display: flex; }
 
+/* Authentic Space A<->B Swap & Ctrl Awaken side buttons */
+.el-side-col { display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.el-swap-btn {
+  position: relative; width: 36px; height: 46px;
+  background: url("/staging/assets/ui/skillslot_change.png") no-repeat center / 100% 100%;
+  border: none; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: #fef08a; font-weight: 900; font-size: 11px; text-shadow: 0 1px 2px #000;
+}
+.el-swap-btn:hover { filter: brightness(1.2); }
+.el-swap-btn span.sp { font-size: 8px; color: #cbd5e1; margin-top: 1px; }
+
+.el-awake-btn {
+  position: relative; width: 38px; height: 44px; padding: 3px;
+  background: linear-gradient(180deg, #450a0a, #1c0507);
+  border: 1.5px solid #f59e0b; border-radius: 5px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.el-awake-btn:hover { border-color: #fde047; filter: brightness(1.18); }
+.el-awake-btn img { width: 24px; height: 20px; object-fit: contain; }
+.el-awake-btn span { font-size: 8px; font-weight: 900; color: #fde047; margin-top: 1px; }
+
 /* =========================================================================
    BOTTOM-RIGHT: Authentic Elsword System Menu Bar
    ========================================================================= */
 #el-menu-bar {
-  position: fixed; bottom: 32px; right: 10px; z-index: 20;
-  display: flex; gap: 4px; padding: 4px 6px;
+  position: fixed; bottom: 30px; right: 10px; z-index: 20;
+  display: flex; gap: 3px; padding: 4px 5px;
   background: linear-gradient(180deg, rgba(30, 38, 56, 0.92), rgba(12, 16, 26, 0.95));
   border: 2px solid #8a7343; border-radius: 6px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.7);
 }
 .el-menu-btn {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  min-width: 52px; height: 42px; padding: 2px 6px;
+  min-width: 44px; height: 44px; padding: 2px 4px;
   background: linear-gradient(180deg, #2c374f, #171e2d);
-  border: 1px solid rgba(212, 175, 55, 0.48); border-radius: 4px;
-  color: #f8fafc; font-size: 10px; font-weight: 700; cursor: pointer;
+  border: 1px solid rgba(212, 175, 55, 0.45); border-radius: 4px;
+  color: #f8fafc; font-size: 9px; font-weight: 700; cursor: pointer;
 }
+.el-menu-btn img { width: 20px; height: 20px; object-fit: contain; margin-bottom: 1px; }
 .el-menu-btn:hover, .el-menu-btn.active {
   background: linear-gradient(180deg, #b45309, #78350f);
   border-color: #fde047; color: #fef9c3;
 }
-.el-menu-btn span.k { font-size: 9px; color: #fde047; font-weight: 800; }
+.el-menu-btn span.k { font-size: 8px; color: #fde047; font-weight: 800; line-height: 1; }
+
+/* =========================================================================
+   ITEM BAG / INVENTORY (I) & QUEST LOG (L) STYLES
+   ========================================================================= */
+.el-bag-layout { display: grid; grid-template-columns: 206px 1fr; gap: 10px; }
+.el-paperdoll {
+  position: relative; height: 274px;
+  background: radial-gradient(circle at 50% 45%, rgba(45, 59, 88, 0.85), rgba(10, 14, 24, 0.95));
+  border: 1.5px solid rgba(176, 141, 71, 0.7); border-radius: 6px; overflow: hidden;
+}
+.el-paperdoll-art {
+  position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%);
+  height: 220px; width: auto; object-fit: contain; opacity: 0.92; pointer-events: none;
+}
+.el-eq-slot {
+  position: absolute; width: 38px; height: 38px; padding: 2px;
+  background: rgba(12, 18, 30, 0.88); border: 1.5px solid #b08d47; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.el-eq-slot:hover { border-color: #fde047; filter: brightness(1.15); }
+.el-eq-slot img { width: 32px; height: 32px; object-fit: contain; }
+.el-eq-slot span.lbl {
+  position: absolute; bottom: -1px; left: 0; right: 0; text-align: center;
+  font-size: 7px; font-weight: 800; background: rgba(0, 0, 0, 0.72); color: #fde68a;
+}
+
+.el-inv-tabs { display: flex; gap: 3px; margin-bottom: 6px; }
+.el-inv-tab {
+  flex: 1; background: #1e293b; border: 1px solid #475569; border-radius: 4px;
+  color: #cbd5e1; font-size: 10px; font-weight: 700; padding: 3px 4px; cursor: pointer;
+}
+.el-inv-tab.active {
+  background: linear-gradient(180deg, #b45309, #78350f); border-color: #fde047; color: #fef9c3;
+}
+.el-inv-grid {
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px;
+  background: rgba(6, 10, 18, 0.78); padding: 6px; border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+.el-inv-cell {
+  position: relative; aspect-ratio: 1; background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 4px;
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.el-inv-cell.filled { border-color: rgba(176, 141, 71, 0.75); }
+.el-inv-cell.filled:hover { border-color: #fde047; background: rgba(45, 58, 86, 0.9); }
+.el-inv-cell img { width: 84%; height: 84%; object-fit: contain; }
+.el-inv-detail {
+  margin-top: 6px; padding: 6px 8px; min-height: 46px;
+  background: rgba(8, 12, 22, 0.9); border: 1px solid rgba(176, 141, 71, 0.5); border-radius: 5px;
+  font-size: 11px; color: #e2e8f0;
+}
+.el-inv-detail b { color: #fde047; }
+.el-inv-footer {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-top: 6px; font-size: 11px; color: #cbd5e1;
+}
+
+.el-quest-card {
+  padding: 7px 9px; margin-bottom: 6px;
+  background: rgba(8, 13, 24, 0.85); border: 1px solid rgba(176, 141, 71, 0.48); border-radius: 5px;
+}
+.el-quest-card.done { border-color: #4ade80; background: rgba(20, 83, 45, 0.24); }
+.el-quest-title { font-size: 12px; font-weight: 800; color: #fde047; margin-bottom: 3px; }
+.el-quest-obj { display: flex; justify-content: space-between; font-size: 11px; color: #cbd5e1; }
+.el-quest-obj.complete { color: #86efac; text-decoration: line-through; }
 
 /* =========================================================================
    BOTTOM EDGE: Full-Width Authentic Elsword EXP & ED Bar

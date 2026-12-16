@@ -291,11 +291,11 @@ fn parity_swordman_combos_and_skill_activations() {
     assert!(saw_hit, "ComboZ1 should enter authentic ATTACK_TIME hit window");
     assert_eq!(p.anim_clip, "ComboZ2");
 
-    // 2. Cancel basic combo directly into Mega Slash (slot 2: 100 MP, 5s CD) + 2.5D rail root motion
+    // 2. Cancel basic combo directly into Mega Slash (Slot A #1 -> A key: 100 MP, 5s CD) + 2.5D rail root motion
     let start_x = p.pos[0];
     let p_skill = client
         .step_player(&PlayerInput {
-            skill_slot: 2,
+            skill_slot: 1,
             root_motion_dx: 25.0,
             dt: 0.02,
             ..Default::default()
@@ -304,7 +304,7 @@ fn parity_swordman_combos_and_skill_activations() {
     assert_eq!(p_skill.anim_clip, "SP1a_MegaSlash");
     assert!(p_skill.is_special_active);
     assert!((p_skill.mp - 200.0).abs() < 1.0);
-    assert!(p_skill.cooldowns[1] > 4.9);
+    assert!(p_skill.cooldowns[0] > 4.9);
     assert!(p_skill.pos[0] > start_x + 20.0, "root motion should advance along 2.5D rail");
 
     // Advance Mega Slash to completion and verify camera shake fires
@@ -324,10 +324,10 @@ fn parity_swordman_combos_and_skill_activations() {
     assert!(saw_shake, "Mega Slash must fire CAMERA_CRASH_TIME shake");
     assert_eq!(cur.anim_clip, "Wait2");
 
-    // 3. Verify Unlimited Blade (250 MP) is rejected when MP < 250, then succeeds after Refill MP
+    // 3. Verify Unlimited Blade (Slot A #4 -> C key, 250 MP) is rejected when MP < 250, then succeeds after Complete Recovery
     let rej = client
         .step_player(&PlayerInput {
-            skill_slot: 5,
+            skill_slot: 4,
             dt: 0.02,
             ..Default::default()
         })
@@ -337,7 +337,7 @@ fn parity_swordman_combos_and_skill_activations() {
 
     let ub = client
         .step_player(&PlayerInput {
-            skill_slot: 5,
+            skill_slot: 4,
             refill_mp: true,
             dt: 0.02,
             ..Default::default()
@@ -345,4 +345,31 @@ fn parity_swordman_combos_and_skill_activations() {
         .unwrap();
     assert_eq!(ub.anim_clip, "SP3a_UnlimitedBlade");
     assert!((ub.mp - 50.0).abs() < 1.0);
+
+    // 4. Verify QuickSlot MP potion (+150 MP) + Slot B skill (Armageddon Blade #7) + Left Ctrl Awakening
+    for _ in 0..220 {
+        client
+            .step_player(&PlayerInput {
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let mp_pot = client
+        .step_player(&PlayerInput {
+            mp_delta: 150.0,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(mp_pot.mp >= 200.0);
+    let awk = client
+        .step_player(&PlayerInput {
+            awake: true,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(awk.anim_clip, "BoostPower");
+    assert!(awk.awakened_secs > 29.0);
 }

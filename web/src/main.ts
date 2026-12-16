@@ -1,8 +1,9 @@
 /**
  * HEAV3NS-CLIENT Entry Point:
  * Independent browser-native Elsword client — zero x2.exe, zero BROCWIN runtime.
- * Restores authentic Elsword HUD & interfaces using original extracted KOM sprites,
- * paired with 2.5D LineMap physics, SwordMan Z/X combos & 6 skills, and live KNC/UDP networking.
+ * Authentic Elsword default controls (←/→/↑, Z/X, A/S/D/C + Q/W/E/R + Space swap + Ctrl Awaken, 1–6 QuickSlots),
+ * original extracted KOM UI sprites, Item Bag (I), Quest Log (L), Character (U), Skill Tree (K),
+ * and live production KNC/UDP networking.
  */
 import "./ui/elswordHud.css";
 import { InputController } from "./input/inputController";
@@ -37,14 +38,22 @@ async function bootstrap(): Promise<void> {
   const renderer = new ElswordRenderer($<HTMLCanvasElement>("viewport"), 0.01);
 
   const hud = new ElswordHud({
-    onAttack: (kind) => input.queueAttack(kind),
     onSkill: (slot) => input.queueSkill(slot),
+    onAwake: () => input.queueAwake(),
+    onSwapSkillBar: () => input.swapSkillBar(),
     onRefillMp: () => input.queueRefillMp(),
+    onMpDelta: (delta) => input.queueMpDelta(delta),
     onToggleRail: () => {
       const on = renderer.toggleLineMap();
       hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
     },
   });
+
+  input.onSwapSkillBar = (bar) => {
+    hud.syncSkillBarDisplay(bar);
+    hud.appendChat(`[SKILL] Switched primary A·S·D·C keys to Skill Slot ${bar}`, "system");
+  };
+  input.onQuickSlot = (qs) => hud.useQuickSlot(qs);
 
   hud.appendChat("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...", "system");
 
@@ -82,12 +91,12 @@ async function bootstrap(): Promise<void> {
     "system"
   );
 
-  // Field KAC clip preview buttons inside Guide window (H)
+  // Field KAC clip preview buttons inside Key Config & Options window (H)
   const fieldPreviewClips = clipNames.slice(0, 7);
-  fieldPreviewClips.forEach((name, idx) => {
+  fieldPreviewClips.forEach((name) => {
     const btn = document.createElement("button");
     btn.className = "el-btn sec";
-    btn.textContent = `${idx + 1}:${name}`;
+    btn.textContent = name;
     btn.onclick = () => {
       renderer.forceClipPreview(name);
       hud.appendChat(`[KAC] Previewing clip '${name}'`, "system");
@@ -121,13 +130,6 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  input.onClipShortcut = (idx) => {
-    const name = fieldPreviewClips[idx];
-    if (name) {
-      renderer.forceClipPreview(name);
-      hud.appendChat(`[KAC] Previewing clip '${name}'`, "system");
-    }
-  };
   input.onToggleLineMap = () => {
     const on = renderer.toggleLineMap();
     hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
@@ -149,7 +151,7 @@ async function bootstrap(): Promise<void> {
     if (net.sendChat(inpChat.value)) {
       inpChat.value = "";
     } else {
-      hud.appendChat("[CHAT] Open Server (N) and connect to send live KNC 0x0088 chat.", "system");
+      hud.appendChat("[CHAT] Open Net (O) and connect to send live KNC 0x0088 chat.", "system");
     }
   };
   $<HTMLButtonElement>("btn-chat").onclick = submitChat;
@@ -195,6 +197,7 @@ async function bootstrap(): Promise<void> {
       sampled.jump ||
       sampled.attack_z ||
       sampled.attack_x ||
+      sampled.awake ||
       (sampled.skill_slot ?? 0) > 0
     ) {
       renderer.forceClipPreview(null);

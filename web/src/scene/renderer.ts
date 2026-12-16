@@ -239,15 +239,17 @@ export class ElswordRenderer {
     const arcLen = isSpecial ? Math.PI * 1.15 : Math.PI * 0.82;
     const geo = new THREE.RingGeometry(innerR, outerR, 24, 1, -arcLen * 0.5, arcLen);
     const color =
-      clip === "SP3a_UnlimitedBlade"
+      clip === "SP3a_UnlimitedBlade" || clip === "SP3a_ArmageddonBlade"
         ? 0xff381e
-        : clip === "SP1a_MegaSlash"
+        : clip === "SP1a_MegaSlash" || clip === "SP2a_FatalFury"
           ? 0xff6b1a
-          : clip === "SP1a_AssaultSlash"
-            ? 0x38bdf8
-            : clip === "SI_A_ES_KICK"
-              ? 0xfef08a
-              : 0xffd166;
+          : clip === "SP2a_RisingSlash"
+            ? 0xf43f5e
+            : clip === "SP1a_AssaultSlash"
+              ? 0x38bdf8
+              : clip === "SI_A_ES_KICK"
+                ? 0xfef08a
+                : 0xffd166;
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,

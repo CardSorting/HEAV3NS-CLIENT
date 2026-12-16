@@ -228,9 +228,13 @@ pub struct PlayerInput {
     #[serde(default)]
     pub attack_x: bool,
     #[serde(default)]
-    pub skill_slot: u8, // 0 = none, 1..6 = Kick/MegaSlash/AssaultSlash/FlameGeyser/UnlimitedBlade/Awakening
+    pub skill_slot: u8, // 0 = none, 1..4 = Slot A (A/S/D/C), 5..8 = Slot B (Q/W/E/R)
+    #[serde(default)]
+    pub awake: bool, // Left Ctrl Awakening
     #[serde(default)]
     pub refill_mp: bool,
+    #[serde(default)]
+    pub mp_delta: f32, // MP restored by consumable QuickSlot potion
     #[serde(default)]
     pub root_motion_dx: f32, // per-frame Bip01.x delta (Elsword cm) along facing direction
 }
@@ -812,7 +816,9 @@ impl ClientSession {
             input.attack_z,
             input.attack_x,
             input.skill_slot,
+            input.awake,
             input.refill_mp,
+            input.mp_delta,
         );
 
         let in_ground_combat = self

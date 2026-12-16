@@ -49,7 +49,7 @@
           </div>
         </div>
         <div class="el-sub-row">
-          <div id="el-beads" class="el-beads" title="Awakening Beads (Press C to Awaken)">
+          <div id="el-beads" class="el-beads" title="Awakening Beads (Press Left Ctrl to Awaken)">
             <img id="el-bead-1" class="el-bead" src="/staging/assets/ui/ell_1.png" alt="Bead 1" />
             <img id="el-bead-2" class="el-bead" src="/staging/assets/ui/ell_2.png" alt="Bead 2" />
             <img id="el-bead-3" class="el-bead" src="/staging/assets/ui/ell_3.png" alt="Bead 3" />
@@ -72,7 +72,7 @@
           <span>Ruben Village</span>
           <span id="boot-badge" class="el-status-pill warn">BOOT</span>
         </div>
-        <button id="net-badge" class="el-status-pill" title="Open Production Server Connection (N)">OFFLINE</button>
+        <button id="net-badge" class="el-status-pill" title="Open Production Server Connection (O)">OFFLINE</button>
       </div>
       <div class="el-mm-canvas">
         <img class="el-mm-img" src="/staging/assets/ui/minimap_ruben.png" alt="Ruben Village Minimap" />
@@ -113,84 +113,156 @@
       </div>
     </div>
 
-    <!-- BOTTOM-CENTER: Authentic Elsword QuickSlot & Skill Slot Dock -->
+    <!-- BOTTOM-CENTER: Authentic 6-Item QuickSlot (1..6) + 4x2 Skill Slot A/B (A/S/D/C + Q/W/E/R + Space Swap + Ctrl Awaken) -->
     <div id="el-hotbar">
-      <div class="el-bar-group">
-        <div class="el-bar-label"><span>Quick Slot</span></div>
-        <div class="el-slot-row">
-          <button class="el-qslot" id="btn-refill-mp" title="MP Recovery Potion — Refill 300 MP & Cooldowns (Key 0)">
-            <span class="el-slot-key">0</span>
-            <img src="/staging/assets/ui/icon_potion_mp.png" alt="MP Potion" />
-            <span class="el-slot-sub">MAX</span>
-          </button>
-          <button class="el-qslot" id="btn-atk-z" title="Sword Slash Combo (Z · ZZZZ · ZZZX)">
-            <span class="el-slot-key">Z</span>
-            <img src="/staging/assets/ui/icon_z.png" alt="Z Attack" />
-          </button>
-          <button class="el-qslot" id="btn-atk-x" title="Heavy Sword Combo (X · XXX · XXZ)">
-            <span class="el-slot-key">X</span>
-            <img src="/staging/assets/ui/icon_x.png" alt="X Attack" />
-          </button>
-          <button class="el-qslot" id="btn-toggle-rail" title="Toggle Ruben 2.5D LineMap Rail Overlay (L)">
-            <span class="el-slot-key">L</span>
-            <img src="/staging/assets/ui/icon_potion_hp.png" alt="Rail" style="filter:hue-rotate(120deg);" />
-            <span class="el-slot-sub">2.5D</span>
-          </button>
+      <!-- Authentic 6-Slot Consumable QuickSlot Bar (Keys 1..6) -->
+      <div class="el-dock-panel">
+        <div class="el-bar-group">
+          <div class="el-bar-label"><span>Quick Slot (1–6)</span></div>
+          <div class="el-slot-row" id="quickslot-row">
+            <button class="el-qslot" id="btn-qs-1" data-qs="1" title="[1] Intermediate HP Potion — Restores +3,500 HP">
+              <span class="el-slot-key">1</span>
+              <img src="/staging/assets/ui/icon_potion_hp.png" alt="HP Potion" />
+              <span class="el-slot-qty" id="qs-qty-1">99</span>
+              <span class="skill-cd"></span>
+            </button>
+            <button class="el-qslot" id="btn-qs-2" data-qs="2" title="[2] Intermediate MP Potion — Restores +100 MP">
+              <span class="el-slot-key">2</span>
+              <img src="/staging/assets/ui/icon_potion_mp.png" alt="MP Potion" />
+              <span class="el-slot-qty" id="qs-qty-2">99</span>
+              <span class="skill-cd"></span>
+            </button>
+            <button class="el-qslot" id="btn-qs-3" data-qs="3" title="[3] Complete Recovery Potion — Full HP & 300 MP + Reset CDs">
+              <span class="el-slot-key">3</span>
+              <img src="/staging/assets/ui/icon_potion_complete.png" alt="Complete Recovery" />
+              <span class="el-slot-qty" id="qs-qty-3">25</span>
+              <span class="skill-cd"></span>
+            </button>
+            <button class="el-qslot" id="btn-qs-4" data-qs="4" title="[4] Advanced Mana Potion — Restores +150 MP">
+              <span class="el-slot-key">4</span>
+              <img src="/staging/assets/ui/icon_potion_mana_adv.png" alt="Advanced Mana" />
+              <span class="el-slot-qty" id="qs-qty-4">50</span>
+              <span class="skill-cd"></span>
+            </button>
+            <button class="el-qslot" id="btn-qs-5" data-qs="5" title="[5] El Shard (Mystery) — Elemental Surge (+50 MP)">
+              <span class="el-slot-key">5</span>
+              <img src="/staging/assets/ui/icon_el_shard.png" alt="El Shard" />
+              <span class="el-slot-qty" id="qs-qty-5">15</span>
+              <span class="skill-cd"></span>
+            </button>
+            <button class="el-qslot" id="btn-qs-6" data-qs="6" title="[6] Resurrection Stone — Emergency Full Recovery">
+              <span class="el-slot-key">6</span>
+              <img src="/staging/assets/ui/icon_resurrection_stone.png" alt="Resurrection Stone" />
+              <span class="el-slot-qty" id="qs-qty-6">10</span>
+              <span class="skill-cd"></span>
+            </button>
+          </div>
         </div>
       </div>
 
-      <div class="el-bar-group">
-        <div class="el-bar-label">
-          <span>Skill Slot A</span>
-          <span id="combat-line" style="color:#fef08a;">Ready</span>
+      <!-- Authentic 4x2 Stacked Skill Slot A/B Bar (DLG_GAME_SKILL_SLOT_NEW) -->
+      <div class="el-dock-panel">
+        <div class="el-side-col">
+          <button id="btn-swap-slot" class="el-swap-btn" title="Swap Skill Slot A ↔ B (Space)">
+            <span id="swap-bar-label" style="position:absolute;top:2px;right:3px;font-size:9px;background:rgba(0,0,0,0.72);padding:0 3px;border-radius:3px;">A</span>
+          </button>
+          <button id="btn-awake" class="el-awake-btn" title="Awakening — +50 MP · 30s Aura (Left Ctrl)">
+            <img src="/staging/assets/ui/evolution_icon.png" alt="Awaken" />
+            <span>CTRL</span>
+          </button>
         </div>
-        <div class="el-slot-row" id="skill-grid">
-          <button class="el-sslot" id="btn-sk-1" data-slot="1" data-cost="10" title="Kick — 10 MP · 10s CD (Key Q)">
-            <span class="el-slot-key">Q</span>
-            <img class="el-skill-icon" src="/staging/assets/ui/icon_kick.png" alt="Kick" />
-            <span class="el-slot-sub">10</span>
-            <span class="skill-cd"></span>
-          </button>
-          <button class="el-sslot" id="btn-sk-2" data-slot="2" data-cost="100" title="Mega Slash — 100 MP · 5s CD (Key E)">
-            <span class="el-slot-key">E</span>
-            <img class="el-skill-icon" src="/staging/assets/ui/icon_mega_slash.png" alt="Mega Slash" />
-            <span class="el-slot-sub">100</span>
-            <span class="skill-cd"></span>
-          </button>
-          <button class="el-sslot" id="btn-sk-3" data-slot="3" data-cost="100" title="Assault Slash — 100 MP · 5s CD (Key R)">
-            <span class="el-slot-key">R</span>
-            <img class="el-skill-icon" src="/staging/assets/ui/icon_assault_slash.png" alt="Assault Slash" />
-            <span class="el-slot-sub">100</span>
-            <span class="skill-cd"></span>
-          </button>
-          <button class="el-sslot" id="btn-sk-4" data-slot="4" data-cost="200" title="Flame Geyser — 200 MP · 10s CD (Key T)">
-            <span class="el-slot-key">T</span>
-            <img class="el-skill-icon" src="/staging/assets/ui/icon_flame_geyser.png" alt="Flame Geyser" />
-            <span class="el-slot-sub">200</span>
-            <span class="skill-cd"></span>
-          </button>
-          <button class="el-sslot" id="btn-sk-5" data-slot="5" data-cost="250" title="Unlimited Blade — 250 MP · 30s CD (Key F)">
-            <span class="el-slot-key">F</span>
-            <img class="el-skill-icon" src="/staging/assets/ui/icon_unlimited_blade.png" alt="Unlimited Blade" />
-            <span class="el-slot-sub">250</span>
-            <span class="skill-cd"></span>
-          </button>
-          <button class="el-sslot" id="btn-sk-6" data-slot="6" data-cost="0" title="Awakening — +50 MP · 30s Aura · 12s CD (Key C)">
-            <span class="el-slot-key">C</span>
-            <img class="el-skill-icon" src="/staging/assets/ui/evolution_icon.png" alt="Awakening" style="object-fit:contain;background:#2a0b12;padding:4px;" />
-            <span class="el-slot-sub">+50</span>
-            <span class="skill-cd"></span>
-          </button>
+
+        <div class="el-bar-group">
+          <div class="el-bar-label" style="gap:8px;">
+            <span id="skill-bar-title">Slot A</span>
+            <span id="combat-line" style="color:#fef08a;">Ready</span>
+          </div>
+          <div class="el-skill-stack" id="skill-grid">
+            <!-- Top Row: Skill Slot B (Slots 5..8 -> Q, W, E, R) -->
+            <div class="el-skill-row inactive-row" id="skill-row-b">
+              <button class="el-sslot" id="btn-sk-5" data-slot="5" data-cost="10" title="Kick — 10 MP · 10s CD">
+                <span class="el-slot-key" id="sk-key-5">Q</span>
+                <img class="el-skill-icon" src="/staging/assets/ui/icon_kick.png" alt="Kick" />
+                <span class="el-slot-sub">10</span>
+                <span class="skill-cd"></span>
+              </button>
+              <button class="el-sslot" id="btn-sk-6" data-slot="6" data-cost="175" title="Fatal Fury — 175 MP · 10s CD">
+                <span class="el-slot-key" id="sk-key-6">W</span>
+                <img class="el-skill-icon" src="/staging/assets/ui/icon_fatal_fury.png" alt="Fatal Fury" />
+                <span class="el-slot-sub">175</span>
+                <span class="skill-cd"></span>
+              </button>
+              <button class="el-sslot" id="btn-sk-7" data-slot="7" data-cost="250" title="Armageddon Blade — 250 MP · 30s CD">
+                <span class="el-slot-key" id="sk-key-7">E</span>
+                <img class="el-skill-icon" src="/staging/assets/ui/icon_armageddon_blade.png" alt="Armageddon Blade" />
+                <span class="el-slot-sub">250</span>
+                <span class="skill-cd"></span>
+              </button>
+              <button class="el-sslot" id="btn-sk-8" data-slot="8" data-cost="200" title="Rising Slash — 200 MP · 10s CD">
+                <span class="el-slot-key" id="sk-key-8">R</span>
+                <img class="el-skill-icon" src="/staging/assets/ui/icon_rising_slash.png" alt="Rising Slash" />
+                <span class="el-slot-sub">200</span>
+                <span class="skill-cd"></span>
+              </button>
+            </div>
+            <!-- Bottom Row: Skill Slot A (Slots 1..4 -> A, S, D, C) -->
+            <div class="el-skill-row active-row" id="skill-row-a">
+              <button class="el-sslot" id="btn-sk-1" data-slot="1" data-cost="100" title="Mega Slash — 100 MP · 5s CD">
+                <span class="el-slot-key" id="sk-key-1">A</span>
+                <img class="el-skill-icon" src="/staging/assets/ui/icon_mega_slash.png" alt="Mega Slash" />
+                <span class="el-slot-sub">100</span>
+                <span class="skill-cd"></span>
+              </button>
+              <button class="el-sslot" id="btn-sk-2" data-slot="2" data-cost="100" title="Assault Slash — 100 MP · 5s CD">
+                <span class="el-slot-key" id="sk-key-2">S</span>
+                <img class="el-skill-icon" src="/staging/assets/ui/icon_assault_slash.png" alt="Assault Slash" />
+                <span class="el-slot-sub">100</span>
+                <span class="skill-cd"></span>
+              </button>
+              <button class="el-sslot" id="btn-sk-3" data-slot="3" data-cost="200" title="Flame Geyser — 200 MP · 10s CD">
+                <span class="el-slot-key" id="sk-key-3">D</span>
+                <img class="el-skill-icon" src="/staging/assets/ui/icon_flame_geyser.png" alt="Flame Geyser" />
+                <span class="el-slot-sub">200</span>
+                <span class="skill-cd"></span>
+              </button>
+              <button class="el-sslot" id="btn-sk-4" data-slot="4" data-cost="250" title="Unlimited Blade — 250 MP · 30s CD">
+                <span class="el-slot-key" id="sk-key-4">C</span>
+                <img class="el-skill-icon" src="/staging/assets/ui/icon_unlimited_blade.png" alt="Unlimited Blade" />
+                <span class="el-slot-sub">250</span>
+                <span class="skill-cd"></span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- BOTTOM-RIGHT: Authentic Elsword System Menu Bar -->
+    <!-- BOTTOM-RIGHT: Authentic Elsword System Menu Bar (DLG_Menu_Button_New1) -->
     <div id="el-menu-bar">
-      <button class="el-menu-btn" id="menu-char" data-win="win-char"><span class="k">U</span><span>Char</span></button>
-      <button class="el-menu-btn" id="menu-skill" data-win="win-skill"><span class="k">K</span><span>Skills</span></button>
-      <button class="el-menu-btn" id="menu-server" data-win="win-server"><span class="k">N</span><span>Server</span></button>
-      <button class="el-menu-btn" id="menu-help" data-win="win-help"><span class="k">H</span><span>Guide</span></button>
+      <button class="el-menu-btn" id="menu-char" data-win="win-char" title="Character Status (U)">
+        <img src="/staging/assets/ui/menu_myinfo.png" alt="Char" />
+        <span class="k">U Char</span>
+      </button>
+      <button class="el-menu-btn" id="menu-bag" data-win="win-bag" title="Item Bag / Inventory (I)">
+        <img src="/staging/assets/ui/icon_eq_weapon.png" alt="Bag" />
+        <span class="k">I Bag</span>
+      </button>
+      <button class="el-menu-btn" id="menu-skill" data-win="win-skill" title="Skill Tree & Combos (K)">
+        <img src="/staging/assets/ui/icon_mega_slash.png" alt="Skills" />
+        <span class="k">K Skill</span>
+      </button>
+      <button class="el-menu-btn" id="menu-quest" data-win="win-quest" title="Quest Log (L)">
+        <img src="/staging/assets/ui/menu_quest.png" alt="Quest" />
+        <span class="k">L Quest</span>
+      </button>
+      <button class="el-menu-btn" id="menu-server" data-win="win-server" title="Community / Production Server (O)">
+        <img src="/staging/assets/ui/menu_community.png" alt="Server" />
+        <span class="k">O Net</span>
+      </button>
+      <button class="el-menu-btn" id="menu-help" data-win="win-help" title="Key Config & Options (H / F1)">
+        <img src="/staging/assets/ui/menu_option.png" alt="Keys" />
+        <span class="k">H Keys</span>
+      </button>
     </div>
 
     <!-- BOTTOM EDGE: Full-Width Authentic Elsword EXP & ED Bar -->
@@ -207,7 +279,149 @@
       </div>
     </div>
 
-    <!-- FLOATING WINDOW: Production Server Connection (N) -->
+    <!-- FLOATING WINDOW: Authentic Item Bag / Inventory (I) -->
+    <div id="win-bag" class="el-window" style="width: 560px;">
+      <div class="el-win-head">
+        <span>Item Bag &amp; Equipment — Elsword (I)</span>
+        <button class="el-win-close" data-close="win-bag">×</button>
+      </div>
+      <div class="el-win-body">
+        <div class="el-bag-layout">
+          <div class="el-paperdoll" title="Equipped Swordman Starter Set">
+            <img class="el-paperdoll-art" src="/staging/assets/ui/standing_elsword.png" alt="Elsword Standing" />
+            <div class="el-eq-slot" style="top:12px; left:8px;" data-eq="hair"><img src="/staging/assets/ui/icon_eq_hair.png" alt="Hair" /><span class="lbl">Hair</span></div>
+            <div class="el-eq-slot" style="top:58px; left:8px;" data-eq="top"><img src="/staging/assets/ui/icon_eq_top.png" alt="Top" /><span class="lbl">Top</span></div>
+            <div class="el-eq-slot" style="top:104px; left:8px;" data-eq="bottom"><img src="/staging/assets/ui/icon_eq_bottom.png" alt="Bottom" /><span class="lbl">Bottom</span></div>
+            <div class="el-eq-slot" style="top:150px; left:8px;" data-eq="gloves"><img src="/staging/assets/ui/icon_eq_gloves.png" alt="Gloves" /><span class="lbl">Gloves</span></div>
+            <div class="el-eq-slot" style="top:196px; left:8px;" data-eq="shoes"><img src="/staging/assets/ui/icon_eq_shoes.png" alt="Shoes" /><span class="lbl">Shoes</span></div>
+            <div class="el-eq-slot" style="top:12px; right:8px;" data-eq="weapon"><img src="/staging/assets/ui/icon_eq_weapon.png" alt="Weapon" /><span class="lbl">Weapon</span></div>
+            <div class="el-eq-slot" style="top:58px; right:8px;" data-eq="ring"><img src="/staging/assets/ui/icon_eq_ring.png" alt="Ring" /><span class="lbl">Ring</span></div>
+          </div>
+
+          <div>
+            <div class="el-inv-tabs" id="inv-tabs">
+              <button class="el-inv-tab active" data-inv="consume">Consume</button>
+              <button class="el-inv-tab" data-inv="equip">Equip</button>
+              <button class="el-inv-tab" data-inv="material">Material</button>
+              <button class="el-inv-tab" data-inv="quest">Quest</button>
+              <button class="el-inv-tab" data-inv="special">Special</button>
+            </div>
+            <div class="el-inv-grid" id="inv-grid"></div>
+            <div class="el-inv-detail" id="inv-detail">
+              <b>Item Bag</b> — Click any consumable item to use immediately, or press <b>1–6</b> on QuickSlots.
+            </div>
+            <div class="el-inv-footer">
+              <span>Bag Slots: <b id="inv-count">12 / 24</b></span>
+              <span>ED: <b id="inv-ed-val" style="color:#fde047;">10,000</b></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- FLOATING WINDOW: Character Status (U) -->
+    <div id="win-char" class="el-window" style="width: 400px;">
+      <div class="el-win-head">
+        <span>Character Status — Elsword (U)</span>
+        <button class="el-win-close" data-close="win-char">×</button>
+      </div>
+      <div class="el-win-body">
+        <div style="display:flex;gap:12px;align-items:center;margin-bottom:8px;">
+          <img src="/staging/assets/ui/standing_elsword.png" alt="Elsword" style="width:76px;height:86px;object-fit:contain;" />
+          <div>
+            <div id="char-line" style="font-size:14px;font-weight:800;color:#fef08a;">Elsword (Swordman · Lv.1)</div>
+            <div style="font-size:11px;color:#cbd5e1;">Ruben Village · 68-Bone KSM + 31 KAC Clips</div>
+            <div id="char-pos-detail" style="font-size:11px;color:#93c5fd;">Pos: (2700, 68, 0) · Line #6</div>
+          </div>
+        </div>
+        <div class="el-combo-row"><span>Max HP / Max MP</span><b><span id="char-hp-stat">11,250</span> / 300</b></div>
+        <div class="el-combo-row"><span>Physical Attack / Defense</span><b>1,420 / 680</b></div>
+        <div class="el-combo-row"><span>Magical Attack / Defense</span><b>980 / 540</b></div>
+        <div class="el-combo-row"><span>Critical / Action Speed</span><b>12.0% / 100%</b></div>
+        <div class="el-combo-row"><span>Walk / Dash Speed</span><b>500 / 750</b></div>
+        <div class="el-combo-row"><span>Way of the Sword</span><b id="char-wos-stat">Vitality Aura</b></div>
+      </div>
+    </div>
+
+    <!-- FLOATING WINDOW: Skill Tree & Command List (K) -->
+    <div id="win-skill" class="el-window" style="width: 460px;">
+      <div class="el-win-head">
+        <span>Swordman Skill Tree &amp; Slot A/B (K)</span>
+        <button class="el-win-close" data-close="win-skill">×</button>
+      </div>
+      <div class="el-win-body" style="max-height:70vh;overflow-y:auto;">
+        <div style="font-size:11px;font-weight:800;color:#fde047;margin-bottom:4px;">Skill Slot A — Keys A · S · D · C</div>
+        <div class="el-skill-list">
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_mega_slash.png" alt="Mega Slash" />
+            <div class="meta"><b>[A] Mega Slash</b> (Special Active · 100 MP · 5s CD)<br />Heavy forward broadsword cleave with shockwave.</div>
+            <button class="el-btn" data-cast="1">Cast</button>
+          </div>
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_assault_slash.png" alt="Assault Slash" />
+            <div class="meta"><b>[S] Assault Slash</b> (Special Active · 100 MP · 5s CD)<br />High-speed piercing dash slash along the 2.5D rail.</div>
+            <button class="el-btn" data-cast="2">Cast</button>
+          </div>
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_flame_geyser.png" alt="Flame Geyser" />
+            <div class="meta"><b>[D] Flame Geyser</b> (Special Active · 200 MP · 10s CD)<br />Slams ground to erupt 3 blazing flame pillars ahead.</div>
+            <button class="el-btn" data-cast="3">Cast</button>
+          </div>
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_unlimited_blade.png" alt="Unlimited Blade" />
+            <div class="meta"><b>[C] Unlimited Blade</b> (Special Active · 250 MP · 30s CD)<br />7-hit relentless blade storm rushing forward.</div>
+            <button class="el-btn" data-cast="4">Cast</button>
+          </div>
+        </div>
+        <div style="font-size:11px;font-weight:800;color:#7dd3fc;margin:8px 0 4px;">Skill Slot B — Keys Q · W · E · R (or Space Swap)</div>
+        <div class="el-skill-list">
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_kick.png" alt="Kick" />
+            <div class="meta"><b>[Q] Kick</b> (Active · 10 MP · 10s CD)<br />Quick knockdown kick forward along the rail.</div>
+            <button class="el-btn sec" data-cast="5">Cast</button>
+          </div>
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_fatal_fury.png" alt="Fatal Fury" />
+            <div class="meta"><b>[W] Fatal Fury</b> (Special Active · 175 MP · 10s CD)<br />Rapid multi-slash barrage ending in a launcher.</div>
+            <button class="el-btn" data-cast="6">Cast</button>
+          </div>
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_armageddon_blade.png" alt="Armageddon Blade" />
+            <div class="meta"><b>[E] Armageddon Blade</b> (Special Active · 250 MP · 30s CD)<br />Manifests a colossal aura blade sweeping the field.</div>
+            <button class="el-btn" data-cast="7">Cast</button>
+          </div>
+          <div class="el-skill-item">
+            <img src="/staging/assets/ui/icon_rising_slash.png" alt="Rising Slash" />
+            <div class="meta"><b>[R] Rising Slash</b> (Special Active · 200 MP · 10s CD)<br />Summons rising energy swords along the 2.5D rail.</div>
+            <button class="el-btn" data-cast="8">Cast</button>
+          </div>
+        </div>
+        <div style="margin-top:8px;font-size:11px;font-weight:800;color:#fde047;">Basic Sword Commands</div>
+        <div class="el-combo-row">
+          <span>4-Hit Slash</span>
+          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /></span>
+        </div>
+        <div class="el-combo-row">
+          <span>Heavy Launcher</span>
+          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_x.png" /></span>
+        </div>
+        <div class="el-combo-row">
+          <span>3-Hit Heavy Cleave</span>
+          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_x.png" /><img src="/staging/assets/ui/icon_x.png" /><img src="/staging/assets/ui/icon_x.png" /></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- FLOATING WINDOW: Authentic Quest Log (L) -->
+    <div id="win-quest" class="el-window" style="width: 410px;">
+      <div class="el-win-head">
+        <span>Ruben Village Quest Log (L)</span>
+        <button class="el-win-close" data-close="win-quest">×</button>
+      </div>
+      <div class="el-win-body" id="quest-list"></div>
+    </div>
+
+    <!-- FLOATING WINDOW: Community & Production Server Connection (O / N) -->
     <div id="win-server" class="el-window">
       <div class="el-win-head">
         <span>Production Rust Server (127.0.0.1:8080)</span>
@@ -228,91 +442,24 @@
       </div>
     </div>
 
-    <!-- FLOATING WINDOW: Character Info (U) -->
-    <div id="win-char" class="el-window">
+    <!-- FLOATING WINDOW: Authentic Key Config & Options (H / F1) -->
+    <div id="win-help" class="el-window" style="width: 420px;">
       <div class="el-win-head">
-        <span>Character Info — Elsword</span>
-        <button class="el-win-close" data-close="win-char">×</button>
-      </div>
-      <div class="el-win-body">
-        <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px;">
-          <img src="/staging/assets/ui/portrait_elsword.png" alt="Elsword" style="width:64px;height:66px;object-fit:contain;" />
-          <div>
-            <div id="char-line" style="font-size:13px;font-weight:800;color:#fef08a;">Elsword (Swordman · Lv.1)</div>
-            <div style="font-size:11px;color:#cbd5e1;">Ruben Village · 68-Bone KSM + 28 KAC Clips</div>
-            <div id="char-pos-detail" style="font-size:11px;color:#93c5fd;">Pos: (2700, 68, 0) · Line #6</div>
-          </div>
-        </div>
-        <div class="el-combo-row"><span>Max HP</span><b id="char-hp-stat">11,250</b></div>
-        <div class="el-combo-row"><span>Max MP</span><b>300</b></div>
-        <div class="el-combo-row"><span>Walk / Dash Speed</span><b>500 / 750</b></div>
-        <div class="el-combo-row"><span>Way of the Sword</span><b id="char-wos-stat">Vitality Aura</b></div>
-      </div>
-    </div>
-
-    <!-- FLOATING WINDOW: Skill Tree & Combo Commands (K) -->
-    <div id="win-skill" class="el-window" style="width:430px;">
-      <div class="el-win-head">
-        <span>Swordman Skills &amp; Command List (K)</span>
-        <button class="el-win-close" data-close="win-skill">×</button>
-      </div>
-      <div class="el-win-body">
-        <div class="el-skill-list">
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_kick.png" alt="Kick" />
-            <div class="meta"><b>[Q] Kick</b> (Active · 10 MP · 10s CD)<br />Quick knockdown kick forward along the rail.</div>
-            <button class="el-btn sec" data-cast="1">Cast</button>
-          </div>
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_mega_slash.png" alt="Mega Slash" />
-            <div class="meta"><b>[E] Mega Slash</b> (Special Active · 100 MP · 5s CD)<br />Heavy forward broadsword cleave with shockwave.</div>
-            <button class="el-btn" data-cast="2">Cast</button>
-          </div>
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_assault_slash.png" alt="Assault Slash" />
-            <div class="meta"><b>[R] Assault Slash</b> (Special Active · 100 MP · 5s CD)<br />High-speed piercing dash slash along the 2.5D rail.</div>
-            <button class="el-btn" data-cast="3">Cast</button>
-          </div>
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_flame_geyser.png" alt="Flame Geyser" />
-            <div class="meta"><b>[T] Flame Geyser</b> (Special Active · 200 MP · 10s CD)<br />Slams ground to erupt 3 blazing flame pillars ahead.</div>
-            <button class="el-btn" data-cast="4">Cast</button>
-          </div>
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_unlimited_blade.png" alt="Unlimited Blade" />
-            <div class="meta"><b>[F] Unlimited Blade</b> (Special Active · 250 MP · 30s CD)<br />7-hit relentless blade storm rushing forward.</div>
-            <button class="el-btn" data-cast="5">Cast</button>
-          </div>
-        </div>
-        <div style="margin-top:8px;font-size:11px;font-weight:800;color:#fde047;">Basic Sword Combos</div>
-        <div class="el-combo-row">
-          <span>4-Hit Slash</span>
-          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /></span>
-        </div>
-        <div class="el-combo-row">
-          <span>Heavy Launcher</span>
-          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_x.png" /></span>
-        </div>
-        <div class="el-combo-row">
-          <span>3-Hit Heavy Cleave</span>
-          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_x.png" /><img src="/staging/assets/ui/icon_x.png" /><img src="/staging/assets/ui/icon_x.png" /></span>
-        </div>
-      </div>
-    </div>
-
-    <!-- FLOATING WINDOW: Controls & KAC Clip Preview (H) -->
-    <div id="win-help" class="el-window">
-      <div class="el-win-head">
-        <span>Controls &amp; KAC Clip Preview (H)</span>
+        <span>Elsword Key Config &amp; Options (H / F1)</span>
         <button class="el-win-close" data-close="win-help">×</button>
       </div>
       <div class="el-win-body">
-        <div class="el-combo-row"><span>Move / Dash / Jump</span><b>A·D / ←·→ · Shift · Space</b></div>
-        <div class="el-combo-row"><span>Basic Combos</span><b>Z (Slash) · X (Heavy)</b></div>
-        <div class="el-combo-row"><span>Skills / Awakening</span><b>Q · E · R · T · F · C</b></div>
-        <div class="el-combo-row"><span>MP Potion / LineMap Rail</span><b>0 (Refill) · L (Rail)</b></div>
-        <div class="el-combo-row"><span>Windows</span><b>U (Char) · K (Skills) · N (Server) · Esc</b></div>
-        <div style="margin-top:8px;font-size:11px;color:#fde047;font-weight:700;">Field KAC Clip Preview (Keys 1–7)</div>
+        <div class="el-combo-row"><span>Walk / Double-Tap Dash / Jump</span><b>← · → · ←←/→→ (or Shift) · ↑</b></div>
+        <div class="el-combo-row"><span>Basic Sword Combos</span><b>Z (Slash) · X (Heavy)</b></div>
+        <div class="el-combo-row"><span>Skill Slot A (Primary)</span><b>A · S · D · C</b></div>
+        <div class="el-combo-row"><span>Skill Slot B / Swap A↔B</span><b>Q · W · E · R · Space</b></div>
+        <div class="el-combo-row"><span>Awakening (Boost)</span><b>Left Ctrl</b></div>
+        <div class="el-combo-row"><span>Consumable QuickSlots</span><b>1 · 2 · 3 · 4 · 5 · 6</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>U Char · I Bag · K Skill · L Quest · O Net · Esc</b></div>
+        <div class="el-win-row" style="margin-top:8px;">
+          <button id="btn-toggle-rail" class="el-btn sec">Toggle 2.5D LineMap Rail (`)</button>
+        </div>
+        <div style="margin-top:8px;font-size:11px;color:#fde047;font-weight:700;">Field KAC Clip Preview</div>
         <div id="clip-bar" class="el-win-row" style="flex-wrap:wrap;"></div>
       </div>
     </div>

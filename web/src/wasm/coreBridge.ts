@@ -78,7 +78,9 @@ export interface PlayerInput {
   attack_z?: boolean;
   attack_x?: boolean;
   skill_slot?: number;
+  awake?: boolean;
   refill_mp?: boolean;
+  mp_delta?: number;
   root_motion_dx?: number;
 }
 
@@ -96,7 +98,7 @@ export interface PlayerPose {
   udp_state: number;
   mp: number;
   max_mp: number;
-  cooldowns: [number, number, number, number, number, number];
+  cooldowns: [number, number, number, number, number, number, number, number];
   awakened_secs: number;
   attack_active: boolean;
   hit_triggered: boolean;
