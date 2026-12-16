@@ -216,6 +216,7 @@ async function bootstrap(): Promise<void> {
     if (nextPose) pose = nextPose;
 
     renderer.update(pose, dt);
+    skillAudio.update(pose);
     hud.update(pose, dt);
 
     if (now - lastNetSync >= 200) {

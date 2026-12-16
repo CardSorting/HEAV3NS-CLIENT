@@ -372,4 +372,43 @@ fn parity_swordman_combos_and_skill_activations() {
         .unwrap();
     assert_eq!(awk.anim_clip, "BoostPower");
     assert!(awk.awakened_secs > 29.0);
+
+    // 5. Verify Armageddon Blade activates persistent 20s buff (15s + 5s Awakened) that PERSISTS after cast ends
+    for _ in 0..70 {
+        client
+            .step_player(&PlayerInput {
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let ab = client
+        .step_player(&PlayerInput {
+            skill_slot: 7,
+            refill_mp: true,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(ab.anim_clip, "SP3a_ArmageddonBlade");
+    assert!((ab.anim_speed - 1.3).abs() < 1e-4);
+    assert!((ab.armageddon_secs - 20.0).abs() < 0.01);
+
+    // Run through the entire 2.8s / 1.3 = 2.15s cast + 2.0s of walking/idle afterward
+    let mut after_ab = ab;
+    for _ in 0..210 {
+        after_ab = client
+            .step_player(&PlayerInput {
+                move_x: 1,
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    assert_eq!(after_ab.anim_clip, "Walk");
+    assert!(
+        after_ab.armageddon_secs > 17.0 && after_ab.armageddon_secs < 19.5,
+        "Armageddon Blade buff must persist across movement/combos after cast ends (got {:.2}s)",
+        after_ab.armageddon_secs
+    );
 }

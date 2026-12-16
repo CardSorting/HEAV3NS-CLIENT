@@ -117,12 +117,29 @@ class TestKacAndPipeline(unittest.TestCase):
             self.assertTrue(sp.is_file(), f"Missing extracted UI sprite {sp}")
 
         fx_manifest = json.loads((STAGING_DIR / manifest["artifacts"]["fx_manifest"]["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(fx_manifest["schema_version"], 2)
         self.assertGreaterEqual(fx_manifest["fx_count"], 15)
-        self.assertGreaterEqual(fx_manifest["sfx_count"], 9)
+        self.assertEqual(fx_manifest["sfx_count"], 25)
         for req_fx in ("mega_slash", "assault_slash", "flame_geyser", "flame_geyser_land", "fatal_fury", "armageddon_blade", "rising_slash_blades", "rising_slash_square", "magnum_blade_fire", "double_slash", "shockwave"):
             self.assertIn(req_fx, fx_manifest["fx"])
             fp = STAGING_DIR / fx_manifest["fx"][req_fx]["path"]
             self.assertTrue(fp.is_file(), f"Missing extracted 3D skill effect GLB {fp}")
+
+        # Verify compiled KOG XMeshPlayer templets, EffectSets, SkillTimelines, and SlashTrace coordinates
+        self.assertIn("ArmagedonBlade", fx_manifest["templets"])
+        self.assertTrue(fx_manifest["templets"]["ArmagedonBlade"]["loop"])
+        self.assertEqual(fx_manifest["templets"]["ArmagedonBlade"]["play_count"], 999999)
+        self.assertEqual(fx_manifest["templets"]["FlameGeyserLand"]["blend"], "normal")
+        self.assertEqual(fx_manifest["templets"]["MegaSlashBackDust"]["blend"], "normal")
+        self.assertEqual(fx_manifest["templets"]["FlameGeyser"]["blend"], "additive")
+        self.assertEqual(fx_manifest["templets"]["FlameGeyser"]["initial_size"], [1.3, 2.0, 1.3])
+        arm_es = fx_manifest["effect_sets"]["EffectSet_ARMAGEDON_BLADE"]["effects"][0]
+        self.assertEqual(arm_es["bone_name"], "Dummy1_Rhand")
+        self.assertTrue(arm_es["trace_matrix"])
+        self.assertEqual(fx_manifest["slash_trace"]["bone_name"], "Dummy1_Rhand")
+        self.assertGreater(fx_manifest["slash_trace"]["armageddon_start"][2], 600.0)
+        self.assertGreater(fx_manifest["slash_trace"]["normal_start"][2], 150.0)
+        self.assertGreaterEqual(len(fx_manifest["skill_timelines"]["SP3a_ArmageddonBlade"]["sounds"]), 6)
 
         # Regression checks: animated 3D skill FX have real glTF animations, real UVs, and ZERO hitbox dummy cubes
         def load_fx_gltf(fx_key: str) -> dict:
@@ -132,6 +149,7 @@ class TestKacAndPipeline(unittest.TestCase):
 
         arm = load_fx_gltf("armageddon_blade")
         self.assertEqual(len(arm["meshes"]), 1, "ArmageddonBlade must strip ATTACK_LINE hitbox cubes")
+        self.assertEqual(arm["nodes"][0]["scale"], [1.0, 1.0, 1.0], "ArmageddonBlade must export in native Dummy1_Rhand bone space")
         self.assertGreaterEqual(len(arm.get("animations", [])), 1)
         rsb = load_fx_gltf("rising_slash_blades")
         self.assertEqual(len(rsb["meshes"]), 4, "RisingSlash_Blade01 must keep 4 swords and strip 8 hitbox cubes")

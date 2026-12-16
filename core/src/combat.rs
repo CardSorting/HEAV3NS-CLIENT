@@ -519,9 +519,10 @@ impl CombatAction {
                 cancel_end: 2.800,
                 next_z: None,
                 next_x: None,
-                hit_windows: &[(0.45, 0.70), (1.68, 1.92)],
-                shake_times: &[0.50, 1.70],
-                shake_strength: 0.95,
+                // Exact Elsword_SwordMan.lua:7598 ATTACK_TIME0 = { 1.68, 1.85 }
+                hit_windows: &[(1.68, 1.85)],
+                shake_times: &[0.31, 0.975, 1.68],
+                shake_strength: 1.0,
                 mp_gain: 0.0,
                 is_skill: true,
                 is_special_active: true,
@@ -576,6 +577,9 @@ pub struct CombatState {
     pub cooldowns: [f32; SKILL_SLOT_COUNT],
     pub awake_cooldown: f32,
     pub awakened_secs: f32,
+    /// Persistent Armageddon Blade weapon-buff duration (NewSkillTempletVer2.lua: 15s, +5s Awakened).
+    pub armageddon_secs: f32,
+    pub armageddon_max_secs: f32,
     pub hit_count: u32,
     pub fired_hit_mask: u16,
     pub fired_shake_mask: u16,
@@ -606,6 +610,8 @@ impl CombatState {
             cooldowns: [0.0; SKILL_SLOT_COUNT],
             awake_cooldown: 0.0,
             awakened_secs: 0.0,
+            armageddon_secs: 0.0,
+            armageddon_max_secs: 15.0,
             hit_count: 0,
             fired_hit_mask: 0,
             fired_shake_mask: 0,
@@ -632,6 +638,12 @@ impl CombatState {
         }
         if action == CombatAction::SkillAwakening {
             self.awakened_secs = 30.0;
+        }
+        if action == CombatAction::SkillArmageddonBlade {
+            // NewSkillTempletVer2.lua:2052: "Duration: 15 sec. (Awakening +5 sec.)"
+            let dur = if self.awakened_secs > 0.0 { 20.0 } else { 15.0 };
+            self.armageddon_max_secs = dur;
+            self.armageddon_secs = dur;
         }
     }
 
@@ -669,6 +681,11 @@ impl CombatState {
         }
         if self.awakened_secs > 0.0 {
             self.awakened_secs = (self.awakened_secs - dt).max(0.0);
+        }
+        // Armageddon Blade buff timer counts down AFTER its cast animation finishes so the player
+        // receives the full 15s (or 20s Awakened) of persistent extended-blade combat.
+        if self.armageddon_secs > 0.0 && self.active != Some(CombatAction::SkillArmageddonBlade) {
+            self.armageddon_secs = (self.armageddon_secs - dt).max(0.0);
         }
         if self.active.is_none() {
             self.mp = (self.mp + PASSIVE_MP_REGEN_PER_SEC * dt).min(MAX_MP);

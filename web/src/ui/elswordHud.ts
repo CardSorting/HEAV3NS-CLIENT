@@ -76,6 +76,10 @@ export class ElswordHud {
   ];
   private readonly wosFill = $<HTMLDivElement>("el-wos-fill");
   private readonly wosLabel = $<HTMLDivElement>("el-wos-label");
+  private readonly buffArmageddon = $<HTMLDivElement>("buff-armageddon");
+  private readonly buffArmageddonSec = $<HTMLSpanElement>("buff-armageddon-sec");
+  private readonly buffAwakening = $<HTMLDivElement>("buff-awakening");
+  private readonly buffAwakeningSec = $<HTMLSpanElement>("buff-awakening-sec");
   private readonly charWosStat = $<HTMLElement>("char-wos-stat");
   private readonly charHpStat = $<HTMLElement>("char-hp-stat");
   private readonly charLine = $<HTMLDivElement>("char-line");
@@ -511,15 +515,26 @@ export class ElswordHud {
       this.questProgress.awakened = true;
       this.awakeBadge.style.display = "inline-block";
       this.awakeBadge.textContent = `AWAKENED ${pose.awakened_secs.toFixed(0)}s`;
+      this.buffAwakening.classList.add("active");
+      this.buffAwakeningSec.textContent = `${Math.ceil(pose.awakened_secs)}s`;
       const lit = Math.ceil((pose.awakened_secs / 30.0) * 3);
       this.beads.forEach((b, i) => {
         b.src = i < lit ? `/staging/assets/ui/ell_${i + 1}.png` : "/staging/assets/ui/ell_gray.png";
       });
     } else {
       this.awakeBadge.style.display = "none";
+      this.buffAwakening.classList.remove("active");
       this.beads.forEach((b, i) => {
         b.src = `/staging/assets/ui/ell_${i + 1}.png`;
       });
+    }
+
+    if (pose.armageddon_secs > 0) {
+      this.buffArmageddon.classList.add("active");
+      this.buffArmageddon.classList.toggle("hyper", pose.awakened_secs > 0);
+      this.buffArmageddonSec.textContent = `${Math.ceil(pose.armageddon_secs)}s`;
+    } else {
+      this.buffArmageddon.classList.remove("active");
     }
 
     // Track walk quest progress

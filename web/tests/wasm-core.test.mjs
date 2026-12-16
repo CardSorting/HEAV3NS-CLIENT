@@ -140,4 +140,18 @@ test("compiled elsword_client_core.wasm runs SwordMan Z/X combos and skill activ
   assert.ok(p.mp <= 105 && p.mp >= 95, `Expected ~100 MP remaining, got ${p.mp}`);
   assert.ok(p.cooldowns[2] > 9.9, `Expected ~10s CD, got ${p.cooldowns[2]}`);
   assert.ok(p.pos[0] > xBefore + 20, "Expected 2.5D rail root motion advance");
+
+  // Finish Flame Geyser, refill MP, cast Armageddon Blade (Slot B #7 -> E key), and verify 15s persistence across Walk & ComboZ1
+  for (let i = 0; i < 110; i++) p = step({});
+  assert.equal(p.anim_clip, "Wait2");
+  p = step({ skill_slot: 7, refill_mp: true });
+  assert.equal(p.anim_clip, "SP3a_ArmageddonBlade");
+  assert.ok(Math.abs(p.anim_speed - 1.3) < 1e-4, `Expected ANIM_SPEED 1.3, got ${p.anim_speed}`);
+  assert.ok(p.armageddon_secs >= 14.9, `Expected 15s Armageddon buff, got ${p.armageddon_secs}`);
+  for (let i = 0; i < 140; i++) p = step({ move_x: 1 });
+  assert.equal(p.anim_clip, "Walk");
+  assert.ok(p.armageddon_secs > 12.0, `Armageddon buff must persist after cast ends (got ${p.armageddon_secs}s)`);
+  p = step({ attack_z: true });
+  assert.equal(p.anim_clip, "ComboZ1");
+  assert.ok(p.armageddon_secs > 12.0, "Armageddon buff must persist into subsequent Z combos");
 });

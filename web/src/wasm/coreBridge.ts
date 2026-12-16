@@ -92,6 +92,7 @@ export interface PlayerPose {
   is_right: boolean;
   anim_clip: string;
   anim_time: number;
+  anim_speed: number;
   anim_loop: boolean;
   action_seq: number;
   tangent: [number, number, number];
@@ -100,6 +101,8 @@ export interface PlayerPose {
   max_mp: number;
   cooldowns: [number, number, number, number, number, number, number, number];
   awakened_secs: number;
+  armageddon_secs: number;
+  armageddon_max_secs: number;
   attack_active: boolean;
   hit_triggered: boolean;
   hit_count: number;

@@ -121,6 +121,7 @@ export class ElswordRenderer {
 
     this.scene.add(wrapper);
     this.playerRoot = wrapper;
+    this.skillFx.attachCharacterRig(gltf.scene);
     if (this.skillFx.loadedCount > 0) {
       this.attachRealAwakeningAura();
     }
@@ -168,12 +169,13 @@ export class ElswordRenderer {
     }
   }
 
-  playClip(name: string, loop = true, forceRestart = false, startTime = 0): void {
+  playClip(name: string, loop = true, forceRestart = false, startTime = 0, timeScale = 1.0): void {
     if (!forceRestart && this.activeClip === name) return;
     const next = this.actions.get(name);
     if (!next) return;
     const prev = this.actions.get(this.activeClip);
     next.reset();
+    next.timeScale = timeScale;
     if (loop) {
       next.setLoop(THREE.LoopRepeat, Infinity);
       next.clampWhenFinished = false;
@@ -206,12 +208,12 @@ export class ElswordRenderer {
         const restarted = pose.action_seq !== this.activeActionSeq || desiredClip !== this.activeClip;
         if (restarted) {
           this.activeActionSeq = pose.action_seq;
-          this.playClip(desiredClip, false, true, pose.anim_time);
+          this.playClip(desiredClip, false, true, pose.anim_time, pose.anim_speed || 1.0);
           this.skillFx.onActionStart(pose, wx, wy, wz, yaw);
           this.onActionStarted?.(desiredClip);
         }
       } else {
-        this.playClip(desiredClip, true, false);
+        this.playClip(desiredClip, true, false, 0, 1.0);
       }
     }
 
@@ -220,8 +222,11 @@ export class ElswordRenderer {
       // Keep one-shot combat/skill KAC clip tightly synchronized to Rust state machine clip-time (respecting ANIM_START_TIME & ANIM_SPEED)
       if (!this.overrideClip && !pose.anim_loop && this.activeClip === desiredClip) {
         const act = this.actions.get(desiredClip);
-        if (act && Math.abs(act.time - pose.anim_time) > 0.03) {
-          act.time = Math.min(pose.anim_time, act.getClip().duration);
+        if (act) {
+          act.timeScale = pose.anim_speed || 1.0;
+          if (Math.abs(act.time - pose.anim_time) > 0.03) {
+            act.time = Math.min(pose.anim_time, act.getClip().duration);
+          }
         }
       }
     }
@@ -230,16 +235,22 @@ export class ElswordRenderer {
       this.playerRoot.position.set(wx, wy, wz);
       // Orient Elsword's local +X forward axis strictly along the 2.5D LineMap rail tangent
       this.playerRoot.rotation.y = yaw;
+      this.playerRoot.updateMatrixWorld(true);
     }
 
     if (this.auraObj && this.auraLight) {
       const awake = pose.awakened_secs > 0;
+      const arma = pose.armageddon_secs > 0;
       this.auraObj.visible = awake;
       if (awake) {
         const pulse = 0.85 + 0.14 * Math.sin(performance.now() * 0.012);
         this.auraObj.scale.set(pulse, 0.65, pulse);
         this.auraObj.rotation.y += dt * 3.0;
+        this.auraLight.color.setHex(0xff3b2f);
         this.auraLight.intensity = 2.4 + 0.6 * Math.sin(performance.now() * 0.015);
+      } else if (arma) {
+        this.auraLight.color.setHex(0xffb444);
+        this.auraLight.intensity = 1.8 + 0.4 * Math.sin(performance.now() * 0.014);
       } else {
         this.auraLight.intensity = 0;
       }
@@ -252,7 +263,7 @@ export class ElswordRenderer {
       this.shakeAmp = Math.max(this.shakeAmp, pose.camera_shake * 0.24);
       this.shakeTimer = 0.22;
     }
-    this.skillFx.update(dt);
+    this.skillFx.update(dt, pose, wx, wy, wz, yaw);
 
     // 2.5D side-scroller camera perpendicular to the LineMap rail tangent
     const rx = pose.tangent[0];
