@@ -1,0 +1,280 @@
+//! Modular Elsword Swordman combat, 8-slot skill factory catalog, persistent buff & Awakening state machine.
+
+pub mod combos;
+pub mod skills;
+pub mod types;
+
+pub use skills::SKILL_SLOTS;
+pub use types::{
+    ActionSpec, CombatAction, CombatStepOutput, SkillSlotSpec, MAX_MP, PASSIVE_MP_REGEN_PER_SEC,
+    SKILL_SLOT_COUNT,
+};
+
+impl CombatAction {
+    /// Authentic `ANIM_START_TIME` from `Elsword_SwordMan.lua` (`SP1a_AssaultSlash = 0.2`).
+    pub const fn anim_start(self) -> f32 {
+        match self {
+            Self::SkillAssaultSlash => 0.20,
+            _ => 0.0,
+        }
+    }
+
+    /// Authentic `ANIM_SPEED` from `Elsword_SwordMan.lua` (`SP3a_ArmageddonBlade = 1.3`).
+    pub const fn anim_speed(self) -> f32 {
+        match self {
+            Self::SkillArmageddonBlade => 1.3,
+            _ => 1.0,
+        }
+    }
+
+    /// Factory lookup resolving combo & skill `ActionSpec` definitions across modular tables.
+    pub const fn spec(self) -> ActionSpec {
+        if let Some(s) = combos::combo_spec(self) {
+            return s;
+        }
+        if let Some(s) = skills::skill_spec(self) {
+            return s;
+        }
+        unreachable!()
+    }
+}
+
+pub struct CombatState {
+    pub active: Option<CombatAction>,
+    pub elapsed: f32,
+    pub action_seq: u32,
+    pub buffered_z: bool,
+    pub buffered_x: bool,
+    pub mp: f32,
+    pub cooldowns: [f32; SKILL_SLOT_COUNT],
+    pub awake_cooldown: f32,
+    pub awakened_secs: f32,
+    /// Persistent Armageddon Blade weapon-buff duration (NewSkillTempletVer2.lua: 15s, +5s Awakened).
+    pub armageddon_secs: f32,
+    pub armageddon_max_secs: f32,
+    pub hit_count: u32,
+    pub fired_hit_mask: u16,
+    pub fired_shake_mask: u16,
+}
+
+impl Default for CombatState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CombatState {
+    pub fn new() -> Self {
+        Self {
+            active: None,
+            elapsed: 0.0,
+            action_seq: 0,
+            buffered_z: false,
+            buffered_x: false,
+            mp: MAX_MP,
+            cooldowns: [0.0; SKILL_SLOT_COUNT],
+            awake_cooldown: 0.0,
+            awakened_secs: 0.0,
+            armageddon_secs: 0.0,
+            armageddon_max_secs: 15.0,
+            hit_count: 0,
+            fired_hit_mask: 0,
+            fired_shake_mask: 0,
+        }
+    }
+
+    pub fn refill_resources(&mut self) {
+        self.mp = MAX_MP;
+        self.cooldowns = [0.0; SKILL_SLOT_COUNT];
+        self.awake_cooldown = 0.0;
+    }
+
+    fn start_action(&mut self, action: CombatAction) {
+        let spec = action.spec();
+        self.active = Some(action);
+        self.elapsed = action.anim_start();
+        self.action_seq = self.action_seq.wrapping_add(1);
+        self.buffered_z = false;
+        self.buffered_x = false;
+        self.fired_hit_mask = 0;
+        self.fired_shake_mask = 0;
+        if spec.mp_gain > 0.0 {
+            self.mp = (self.mp + spec.mp_gain).min(MAX_MP);
+        }
+        if action == CombatAction::SkillAwakening {
+            self.awakened_secs = 30.0;
+        }
+        if action == CombatAction::SkillArmageddonBlade {
+            let dur = if self.awakened_secs > 0.0 { 20.0 } else { 15.0 };
+            self.armageddon_max_secs = dur;
+            self.armageddon_secs = dur;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(
+        &mut self,
+        dt: f32,
+        on_ground: bool,
+        dashing: bool,
+        attack_z: bool,
+        attack_x: bool,
+        skill_slot: u8,
+        awake: bool,
+        refill_mp: bool,
+        mp_delta: f32,
+    ) -> CombatStepOutput {
+        let mut notice = String::new();
+        let mut camera_shake = 0.0f32;
+        let mut hit_triggered = false;
+
+        if refill_mp {
+            self.refill_resources();
+            notice = "Complete Recovery — 300/300 MP & cooldowns reset".to_string();
+        } else if mp_delta > 0.0 {
+            self.mp = (self.mp + mp_delta).min(MAX_MP);
+        }
+
+        for cd in &mut self.cooldowns {
+            if *cd > 0.0 {
+                *cd = (*cd - dt).max(0.0);
+            }
+        }
+        if self.awake_cooldown > 0.0 {
+            self.awake_cooldown = (self.awake_cooldown - dt).max(0.0);
+        }
+        if self.awakened_secs > 0.0 {
+            self.awakened_secs = (self.awakened_secs - dt).max(0.0);
+        }
+        if self.armageddon_secs > 0.0 && self.active != Some(CombatAction::SkillArmageddonBlade) {
+            self.armageddon_secs = (self.armageddon_secs - dt).max(0.0);
+        }
+        if self.active.is_none() {
+            self.mp = (self.mp + PASSIVE_MP_REGEN_PER_SEC * dt).min(MAX_MP);
+        }
+
+        let busy_with_skill = self.active.map(|a| a.spec().is_skill).unwrap_or(false);
+
+        if awake {
+            if busy_with_skill {
+                notice = "Skill in progress — wait before Awakening".to_string();
+            } else if !on_ground {
+                notice = "Awakening requires grounded stance".to_string();
+            } else if self.awake_cooldown > 0.0 {
+                notice = format!("Awakening on cooldown ({:.1}s)", self.awake_cooldown);
+            } else {
+                self.awake_cooldown = 12.0;
+                self.start_action(CombatAction::SkillAwakening);
+                notice = "Activated Awakening! (+50 MP, 30s Aura)".to_string();
+            }
+        } else if (1..=SKILL_SLOT_COUNT as u8).contains(&skill_slot) {
+            let slot_idx = (skill_slot - 1) as usize;
+            let s = SKILL_SLOTS[slot_idx];
+            if busy_with_skill {
+                notice = format!("Skill in progress — wait before activating {}", s.name);
+            } else if !on_ground {
+                notice = format!("{} requires grounded stance", s.name);
+            } else if self.cooldowns[slot_idx] > 0.0 {
+                notice = format!("{} on cooldown ({:.1}s)", s.name, self.cooldowns[slot_idx]);
+            } else if self.mp + 1e-3 < s.mp_cost {
+                notice = format!(
+                    "Insufficient MP for {} (need {:.0}, have {:.0})",
+                    s.name, s.mp_cost, self.mp
+                );
+            } else {
+                self.mp = (self.mp - s.mp_cost).max(0.0);
+                self.cooldowns[slot_idx] = s.cooldown;
+                self.start_action(s.action);
+                notice = format!(
+                    "Activated {} (-{:.0} MP, {:.0}s CD)",
+                    s.name, s.mp_cost, s.cooldown
+                );
+            }
+        } else if let Some(cur) = self.active {
+            if !cur.spec().is_skill {
+                if attack_z {
+                    self.buffered_z = true;
+                }
+                if attack_x {
+                    self.buffered_x = true;
+                }
+            }
+        } else if attack_z {
+            let next = if !on_ground {
+                CombatAction::JumpAttackZ
+            } else if dashing {
+                CombatAction::DashComboZ1
+            } else {
+                CombatAction::ComboZ1
+            };
+            self.start_action(next);
+        } else if attack_x {
+            let next = if !on_ground {
+                CombatAction::JumpAttackX
+            } else if dashing {
+                CombatAction::DashAttackX
+            } else {
+                CombatAction::ComboX1
+            };
+            self.start_action(next);
+        }
+
+        let mut attack_active = false;
+        if let Some(cur) = self.active {
+            let spec = cur.spec();
+            self.elapsed += dt * cur.anim_speed();
+
+            if spec.air_only && on_ground {
+                self.active = None;
+                self.elapsed = 0.0;
+            } else {
+                let mut chained = false;
+                if self.elapsed >= spec.cancel_start && self.elapsed <= spec.cancel_end {
+                    if self.buffered_x {
+                        if let Some(nx) = spec.next_x {
+                            self.start_action(nx);
+                            chained = true;
+                        }
+                    }
+                    if !chained && self.buffered_z {
+                        if let Some(nz) = spec.next_z {
+                            self.start_action(nz);
+                            chained = true;
+                        }
+                    }
+                }
+
+                if !chained {
+                    if self.elapsed >= spec.duration {
+                        self.active = None;
+                        self.elapsed = 0.0;
+                    } else {
+                        for (i, &(t0, t1)) in spec.hit_windows.iter().enumerate() {
+                            if self.elapsed >= t0 && self.elapsed <= t1 {
+                                attack_active = true;
+                                if (self.fired_hit_mask & (1u16 << i)) == 0 {
+                                    self.fired_hit_mask |= 1u16 << i;
+                                    self.hit_count = self.hit_count.wrapping_add(1);
+                                    hit_triggered = true;
+                                }
+                            }
+                        }
+                        for (i, &st) in spec.shake_times.iter().enumerate() {
+                            if self.elapsed >= st && (self.fired_shake_mask & (1u16 << i)) == 0 {
+                                self.fired_shake_mask |= 1u16 << i;
+                                camera_shake = camera_shake.max(spec.shake_strength);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        CombatStepOutput {
+            attack_active,
+            camera_shake,
+            notice,
+            hit_triggered,
+        }
+    }
+}
