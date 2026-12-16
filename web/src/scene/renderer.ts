@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { LineSegmentInput, PlayerPose } from "../wasm/coreBridge";
+import { compute25DCharacterYaw } from "./orientation";
 
 export class ElswordRenderer {
   public readonly renderer: THREE.WebGLRenderer;
@@ -152,12 +153,8 @@ export class ElswordRenderer {
 
     if (this.playerRoot) {
       this.playerRoot.position.set(wx, wy, wz);
-      // Orient Elsword along the 2.5D LineMap tangent (LH tangent -> RH tangent)
-      const tx = pose.tangent[0] * (pose.is_right ? 1 : -1);
-      const tz = -pose.tangent[2] * (pose.is_right ? 1 : -1);
-      // Character forward is +Z in glTF after LH->RH conversion (or +X facing right along rail)
-      const yaw = Math.atan2(tx, tz);
-      this.playerRoot.rotation.y = yaw;
+      // Orient Elsword's local +X forward axis strictly along the 2.5D LineMap rail tangent
+      this.playerRoot.rotation.y = compute25DCharacterYaw(pose.tangent, pose.is_right);
     }
 
     // 2.5D side-scroller camera perpendicular to the LineMap rail tangent
