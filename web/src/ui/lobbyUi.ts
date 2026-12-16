@@ -11,7 +11,7 @@ import { LobbyStage3D } from "../lobby/lobbyStage3d";
 import type { LobbyManifest, LobbyScreenMode, SavedLobbyCharacter } from "../lobby/types";
 
 export interface LobbyCallbacks {
-  onEnterWorld: (char: SavedLobbyCharacter) => void;
+  onEnterWorld: (char: SavedLobbyCharacter) => void | Promise<void>;
   onCharacterCreated?: (char: SavedLobbyCharacter) => void;
   onModeChanged?: (mode: LobbyScreenMode) => void;
   onOpenServerModal: () => void;
@@ -27,6 +27,7 @@ export class LobbyController {
   private bgImgEl: HTMLImageElement | null = null;
   private chromeEl: HTMLElement | null = null;
   private serverStatus: "disconnected" | "connecting" | "online" = "disconnected";
+  private enteringWorld = false;
 
   constructor(rootEl: HTMLElement, cb: LobbyCallbacks) {
     this.rootEl = rootEl;
@@ -104,12 +105,27 @@ export class LobbyController {
     }
   }
 
-  public enterWorldWithSelected(): void {
-    if (!this.state) return;
+  public async enterWorldWithSelected(): Promise<void> {
+    if (!this.state || this.enteringWorld) return;
     const sel = this.state.getSelectedCharacter();
     if (!sel) return;
-    this.openScreen("world");
-    this.cb.onEnterWorld(sel);
+    await this.enterWorld(sel);
+  }
+
+  private async enterWorld(char: SavedLobbyCharacter): Promise<void> {
+    if (this.enteringWorld) return;
+    this.enteringWorld = true;
+    this.render();
+    try {
+      // Strictly await full 3D character, skill, audio, and Cut-In swap BEFORE closing the lobby overlay!
+      await this.cb.onEnterWorld(char);
+      this.openScreen("world");
+    } finally {
+      this.enteringWorld = false;
+      if (this.state && this.state.screen !== "world") {
+        this.render();
+      }
+    }
   }
 
   public render(): void {
@@ -169,12 +185,11 @@ export class LobbyController {
         this.stage?.playReadyAction();
       },
       onStartGame: (char) => {
-        this.openScreen("world");
-        this.cb.onEnterWorld(char);
+        void this.enterWorld(char);
       },
       onOpenServerModal: () => {
         this.cb.onOpenServerModal();
       },
-    });
+    }, this.enteringWorld);
   }
 }

@@ -6,11 +6,13 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { CharacterRuntimeProfile } from "../characters/types";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import type { LineSegmentInput, PlayerPose } from "../wasm/coreBridge";
 import {
   applyElswordCharacterShader,
   createContactShadowMesh,
+  disposeShadedObjectTree,
   type ElswordShaderGlobals,
 } from "./characterShaders";
 import { EquipmentVisualManager, type GearManifest } from "./equipmentVisuals";
@@ -47,6 +49,11 @@ export class ElswordRenderer {
   private lastGroundY = 0.68;
 
   private playerRoot: THREE.Group | null = null;
+  private activeProfile: CharacterRuntimeProfile | null = null;
+  private activeCharacterId = "";
+  private readonly characterGlbCache = new Map<string, ArrayBuffer>();
+  private inFlightCharacter: { id: string; promise: Promise<string[]> } | null = null;
+  private characterLoadSeq = 0;
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
   public clipNames: string[] = [];
@@ -188,10 +195,94 @@ export class ElswordRenderer {
     return stats.finalMeshCount;
   }
 
-  async loadCharacterGlb(buffer: ArrayBuffer): Promise<string[]> {
+  getActiveCharacterId(): string {
+    return this.activeCharacterId;
+  }
+
+  getActiveCharacterProfile(): CharacterRuntimeProfile | null {
+    return this.activeProfile;
+  }
+
+  /** Hot-swaps the active playable 3D hero in Ruben Village using a `CharacterFactory` profile. */
+  async switchPlayableCharacter(profile: CharacterRuntimeProfile): Promise<string[]> {
+    this.activeProfile = profile;
+    this.skillFx.applyCharacterProfile(profile);
+    this.equipmentVisuals.applyCharacterProfile(profile);
+
+    if (this.activeCharacterId === profile.id && this.playerRoot) {
+      return this.clipNames;
+    }
+    if (this.inFlightCharacter && this.inFlightCharacter.id === profile.id) {
+      return this.inFlightCharacter.promise;
+    }
+    const seq = ++this.characterLoadSeq;
+    const job = (async () => {
+      let buf = this.characterGlbCache.get(profile.id);
+      if (!buf) {
+        const resp = await fetch(profile.meshes.fieldGlbUrl);
+        if (!resp.ok) {
+          throw new Error(
+            `Failed to fetch field GLB for '${profile.id}': ${profile.meshes.fieldGlbUrl} (${resp.status})`
+          );
+        }
+        buf = await resp.arrayBuffer();
+        this.characterGlbCache.set(profile.id, buf);
+      }
+      if (seq !== this.characterLoadSeq) return this.clipNames;
+      return this.loadCharacterGlb(buf.slice(0), profile, seq);
+    })().finally(() => {
+      if (this.inFlightCharacter?.id === profile.id) {
+        this.inFlightCharacter = null;
+      }
+    });
+    this.inFlightCharacter = { id: profile.id, promise: job };
+    return job;
+  }
+
+  async loadCharacterGlb(
+    buffer: ArrayBuffer,
+    profileOrId: CharacterRuntimeProfile | string = "elsword",
+    expectedSeq?: number
+  ): Promise<string[]> {
+    const profile = typeof profileOrId === "string" ? null : profileOrId;
+    const characterId = typeof profileOrId === "string" ? profileOrId : profileOrId.id;
+    const seq = expectedSeq ?? ++this.characterLoadSeq;
+    if (!this.characterGlbCache.has(characterId)) {
+      this.characterGlbCache.set(characterId, buffer.slice(0));
+    }
     const gltf = await this.loader.parseAsync(buffer, "");
+    if (seq !== this.characterLoadSeq) return this.clipNames;
+
+    const prevPos = this.playerRoot ? this.playerRoot.position.clone() : null;
+    const prevRotY = this.playerRoot ? this.playerRoot.rotation.y : 0;
+
+    // Cleanly dispose previous hero rig, mixer, and aura mesh before mounting the newly selected hero
+    if (this.mixer) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.mixer.getRoot());
+      this.mixer = null;
+    }
+    if (this.playerRoot) {
+      disposeShadedObjectTree(this.playerRoot);
+      this.playerRoot = null;
+    }
+    this.auraObj = null;
+    this.auraLight = null;
+    this.activeClip = "";
+    this.activeActionSeq = -1;
+    this.overrideClip = null;
+
+    this.activeCharacterId = characterId;
+    if (profile) {
+      this.activeProfile = profile;
+      this.skillFx.applyCharacterProfile(profile);
+    }
     const wrapper = new THREE.Group();
-    wrapper.name = "Elsword_Player";
+    wrapper.name = `Player_${characterId}`;
+    if (prevPos) {
+      wrapper.position.copy(prevPos);
+      wrapper.rotation.y = prevRotY;
+    }
     const meshesToUpgrade: (THREE.Mesh | THREE.SkinnedMesh)[] = [];
     gltf.scene.traverse((obj) => {
       if ((obj as THREE.SkinnedMesh).isSkinnedMesh || (obj as THREE.Mesh).isMesh) {
@@ -217,7 +308,7 @@ export class ElswordRenderer {
     this.scene.add(wrapper);
     this.playerRoot = wrapper;
     this.skillFx.attachCharacterRig(gltf.scene);
-    this.equipmentVisuals.attachCharacterRig(gltf.scene);
+    this.equipmentVisuals.attachCharacterRig(gltf.scene, profile ?? undefined);
     if (this.skillFx.loadedCount > 0) {
       this.attachRealAwakeningAura();
     }
@@ -231,7 +322,10 @@ export class ElswordRenderer {
       this.actions.set(clip.name, act);
       this.clipNames.push(clip.name);
     }
-    this.playClip("Wait", true, true);
+    const idleClip = this.actions.has("Wait") ? "Wait" : (this.actions.has("Wait2") ? "Wait2" : this.clipNames[0] ?? "");
+    if (idleClip) {
+      this.playClip(idleClip, true, true);
+    }
     return this.clipNames;
   }
 

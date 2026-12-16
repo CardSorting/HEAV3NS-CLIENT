@@ -1,0 +1,119 @@
+/**
+ * Canonical domain contracts for HEAV3NS-CLIENT's Modular Character Factory (`web/src/characters/`).
+ *
+ * Centralizes every character's identity, 3D mesh/motion URLs, 8-slot skill loadout,
+ * voice bank, 3D FX policy, and runtime capabilities into one typed `CharacterRuntimeProfile`
+ * so renderer, audio, FX, equipment visuals, and HUD stay 100% decoupled from hero-ID branching.
+ */
+import type { LobbyCharacterTemplate } from "../lobby/types.ts";
+import type { EquippedSlotInfo } from "../ui/skillTreeUi.ts";
+
+export type CharacterId =
+  | "elsword"
+  | "aisha"
+  | "rena"
+  | "raven"
+  | "eve"
+  | "chung"
+  | "ara"
+  | "elesis";
+
+export type CharacterArchetype =
+  | "swordsman"
+  | "mage"
+  | "archer"
+  | "taker"
+  | "nasod"
+  | "guardian"
+  | "martial-artist"
+  | "claymore-knight";
+
+export interface CharacterMeshProfile {
+  lobbyGlbUrl: string;
+  fieldGlbUrl: string;
+  combatMetaUrl: string | null;
+  bgUrl: string;
+  buttonUrl: string;
+  buttonOverUrl: string;
+  portraitUrl: string;
+  cutinUrl: string;
+  boneCount: number;
+  waitClip: string;
+  readyClip: string;
+}
+
+export interface CharacterSkillEntry {
+  slot: number;
+  skillId: number;
+  canonClip: string;
+  name: string;
+  mpCost: number;
+  cooldown: number;
+  iconUrl: string;
+  voiceUrl: string;
+}
+
+export interface CharacterSkillProfile {
+  slots: CharacterSkillEntry[];
+  equippedSlots: EquippedSlotInfo[];
+  clipToDisplayName: Record<string, string>;
+}
+
+export interface CharacterVoiceProfile {
+  useElswordTimeline: boolean;
+  awakeUrl: string;
+  attackUrls: string[];
+  skillVoiceByClip: Record<string, string>;
+}
+
+export interface CharacterFxProfile {
+  mode: "elsword-kog-registry" | "hero-accent-burst";
+  accentHex: string;
+  accentRgb: [number, number, number];
+  weaponAttachBone: string;
+  supportsArmageddonBuff: boolean;
+}
+
+export interface CharacterCapabilities {
+  playableInField: boolean;
+  supportsGearManifestSwap: boolean;
+  supportsSkillTreeCustomEquip: boolean;
+  supportsArmageddonBuff: boolean;
+  hasCustomCutinByClip: boolean;
+}
+
+export interface CharacterRuntimeProfile {
+  readonly id: string;
+  readonly archetype: CharacterArchetype;
+  readonly unitClass: number;
+  readonly unitClassKey: string;
+  readonly name: string;
+  readonly title: string;
+  readonly defaultClassTitle: string;
+  readonly weaponLabel: string;
+  readonly accentHex: string;
+  readonly meshes: CharacterMeshProfile;
+  readonly skills: CharacterSkillProfile;
+  readonly voices: CharacterVoiceProfile;
+  readonly fx: CharacterFxProfile;
+  readonly capabilities: CharacterCapabilities;
+}
+
+export interface CharacterModuleSpec {
+  readonly id: CharacterId | string;
+  readonly archetype: CharacterArchetype;
+  readonly defaultClassTitle: string;
+  readonly weaponAttachBone: string;
+  readonly portraitOverrideUrl?: string;
+  readonly fxMode: "elsword-kog-registry" | "hero-accent-burst";
+  readonly useElswordAudioTimeline: boolean;
+  readonly supportsGearManifestSwap: boolean;
+  readonly supportsSkillTreeCustomEquip: boolean;
+  readonly supportsArmageddonBuff: boolean;
+  readonly hasCustomCutinByClip: boolean;
+}
+
+export type CharacterProfileBuilder = (
+  tpl: LobbyCharacterTemplate,
+  baseUrl: string
+) => CharacterRuntimeProfile;

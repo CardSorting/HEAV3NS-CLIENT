@@ -13,6 +13,7 @@ import type {
 } from "./types.ts";
 
 const STORAGE_KEY = "heav3ns_lobby_roster_v1";
+const SELECTED_STORAGE_KEY = "heav3ns_lobby_selected_v1";
 const NICK_RE = /^[\p{L}\p{N}_-]{2,12}$/u;
 
 export const MAX_CHARACTER_SLOTS = 6;
@@ -63,7 +64,27 @@ export class LobbyState {
     if (this.roster.length === 0) {
       this.seedDefaultStarter();
     }
-    this.selectedUid = this.roster[0]?.uid ?? "";
+    const savedSel = this.loadSelectedUid();
+    this.selectedUid =
+      this.roster.find((c) => c.uid === savedSel)?.uid ?? this.roster[0]?.uid ?? "";
+  }
+
+  private loadSelectedUid(): string {
+    if (!this.persist || typeof window === "undefined" || !window.localStorage) return "";
+    try {
+      return window.localStorage.getItem(SELECTED_STORAGE_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  }
+
+  private saveSelectedUid(): void {
+    if (!this.persist || typeof window === "undefined" || !window.localStorage) return;
+    try {
+      window.localStorage.setItem(SELECTED_STORAGE_KEY, this.selectedUid);
+    } catch {
+      // Non-fatal
+    }
   }
 
   private seedDefaultStarter(): void {
@@ -152,6 +173,7 @@ export class LobbyState {
     if (!found) return null;
     this.selectedUid = found.uid;
     this.feedbackMessage = "";
+    this.saveSelectedUid();
     return found;
   }
 
@@ -201,6 +223,7 @@ export class LobbyState {
     this.feedbackMessage = `Created ${created.nickname} (${tpl.name} · ${created.classTitle})!`;
     this.feedbackKind = "ok";
     this.saveRoster();
+    this.saveSelectedUid();
     return { ok: true, character: created };
   }
 
@@ -217,6 +240,7 @@ export class LobbyState {
       this.screen = "create";
     }
     this.saveRoster();
+    this.saveSelectedUid();
     return { ok: true };
   }
 }

@@ -8,6 +8,7 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { CharacterRuntimeProfile } from "../characters/types";
 import type { PlayerPose } from "../wasm/coreBridge";
 import { evalColorTimeline, evalSizeTimeline, resolveKogTemplet } from "../skills/kogCurves";
 import { PersistentArmageddonBladeController } from "../skills/persistentBuffs";
@@ -85,6 +86,10 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   private readonly armageddonBuff = new PersistentArmageddonBladeController();
 
   private rhandBone: THREE.Object3D | null = null;
+  private fxMode: "elsword-kog-registry" | "hero-accent-burst" = "elsword-kog-registry";
+  private supportsArmageddonBuff = true;
+  private weaponAttachBone = "Dummy1_Rhand";
+  private heroAccentRgb: [number, number, number] | null = null;
   public manifest: FxManifest | null = null;
   public loadedCount = 0;
   private maxActiveFx = 48;
@@ -160,14 +165,33 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     return manifest;
   }
 
+  applyCharacterProfile(profile: CharacterRuntimeProfile): void {
+    this.fxMode = profile.fx.mode;
+    this.supportsArmageddonBuff = profile.fx.supportsArmageddonBuff;
+    this.weaponAttachBone = profile.fx.weaponAttachBone || "Dummy1_Rhand";
+    this.heroAccentRgb =
+      profile.fx.mode === "elsword-kog-registry" ? null : [...profile.fx.accentRgb];
+    this.scheduled.length = 0;
+    if (!this.supportsArmageddonBuff) {
+      this.armageddonBuff.dispose();
+    } else if (this.rhandBone && this.templates.size > 0) {
+      this.mountPersistentBuffs();
+    }
+  }
+
   attachCharacterRig(characterRoot: THREE.Object3D): void {
     const boneName =
-      this.manifest?.effect_sets?.EffectSet_ARMAGEDON_BLADE?.effects?.[0]?.bone_name ?? "Dummy1_Rhand";
-    const found = characterRoot.getObjectByName(boneName) ?? null;
+      this.weaponAttachBone ||
+      this.manifest?.effect_sets?.EffectSet_ARMAGEDON_BLADE?.effects?.[0]?.bone_name ||
+      "Dummy1_Rhand";
+    const found =
+      characterRoot.getObjectByName(boneName) ?? characterRoot.getObjectByName("Dummy1_Rhand") ?? null;
     this.rhandBone = found;
     this.slashTrace.attachBone(found);
-    if (found && this.templates.size > 0) {
+    if (found && this.templates.size > 0 && this.supportsArmageddonBuff) {
       this.mountPersistentBuffs();
+    } else {
+      this.armageddonBuff.dispose();
     }
   }
 
@@ -351,11 +375,45 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
   onActionStart(pose: PlayerPose, wx: number, wy: number, wz: number, yaw: number): void {
     this.scheduled.length = 0;
+    if (this.fxMode !== "elsword-kog-registry") {
+      const ctx = buildFrameContext(pose, wx, wy, wz, yaw);
+      const tint = this.heroAccentRgb
+        ? new THREE.Color(this.heroAccentRgb[0], this.heroAccentRgb[1], this.heroAccentRgb[2]).getHex()
+        : 0xfde047;
+      if (pose.is_special_active || pose.anim_clip.startsWith("SP") || pose.anim_clip.startsWith("SI_")) {
+        this.spawnRaw("shockwave", {
+          pos: new THREE.Vector3(wx + ctx.tx * 0.45, wy + 0.14, wz + ctx.tz * 0.45),
+          rotY: yaw,
+          tint,
+          opacity: 0.85,
+          lifetime: 0.55,
+          startScale: [0.35, 0.35, 0.35],
+          endScale: [1.55, 0.85, 1.55],
+        });
+      }
+      return;
+    }
     const handler = this.registry.resolve(pose.anim_clip);
     handler?.onActionStart?.(this, buildFrameContext(pose, wx, wy, wz, yaw));
   }
 
   onHitTriggered(pose: PlayerPose, wx: number, wy: number, wz: number, yaw: number): void {
+    if (this.fxMode !== "elsword-kog-registry") {
+      const ctx = buildFrameContext(pose, wx, wy, wz, yaw);
+      const tint = this.heroAccentRgb
+        ? new THREE.Color(this.heroAccentRgb[0], this.heroAccentRgb[1], this.heroAccentRgb[2]).getHex()
+        : 0xfde047;
+      this.spawnRaw("hit_spark", {
+        pos: new THREE.Vector3(wx + ctx.tx * 0.95, wy + 0.9, wz + ctx.tz * 0.95),
+        rotY: yaw,
+        tint,
+        opacity: 0.9,
+        lifetime: 0.28,
+        startScale: [0.45, 0.45, 0.45],
+        endScale: [1.15, 1.15, 1.15],
+      });
+      return;
+    }
     const handler = this.registry.resolve(pose.anim_clip);
     handler?.onHitTriggered?.(this, buildFrameContext(pose, wx, wy, wz, yaw));
   }
@@ -384,7 +442,9 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       }
     }
 
-    this.armageddonBuff.update(dt, pose, this.manifest);
+    if (this.supportsArmageddonBuff) {
+      this.armageddonBuff.update(dt, pose, this.manifest);
+    }
 
     const timeline = this.manifest?.skill_timelines?.[pose.anim_clip];
     const inSkillTrace =
@@ -398,12 +458,14 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         pose.anim_clip.startsWith("DashAttack") ||
         pose.anim_clip.startsWith("JumpAttack")) &&
       pose.anim_time >= 0.06;
+    const effectiveTraceColor =
+      this.fxMode === "elsword-kog-registry" ? customWeaponTraceColor : this.heroAccentRgb;
     this.slashTrace.update(
       dt,
       inSkillTrace || inComboTrace,
-      this.armageddonBuff.isActive,
+      this.supportsArmageddonBuff && this.armageddonBuff.isActive,
       ctx.awakened,
-      customWeaponTraceColor
+      effectiveTraceColor
     );
 
     for (let i = this.active.length - 1; i >= 0; i--) {

@@ -32,6 +32,25 @@ export class PersistentArmageddonBladeController implements PersistentBuffContro
   private active = false;
   private remainingSecs = 0;
 
+  dispose(): void {
+    if (this.mixer) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.mixer.getRoot());
+      this.mixer = null;
+    }
+    if (this.anchor) {
+      this.anchor.removeFromParent();
+      this.anchor = null;
+    }
+    for (const m of this.mats) {
+      m.dispose();
+    }
+    this.mats = [];
+    this.bone = null;
+    this.active = false;
+    this.remainingSecs = 0;
+  }
+
   get isActive(): boolean {
     return this.active;
   }
@@ -41,6 +60,9 @@ export class PersistentArmageddonBladeController implements PersistentBuffContro
    * (0,0,0) pos / (0,0,0) rot / (1,1,1) scale — zero rotation hacks!
    */
   mount(bone: THREE.Object3D, cloneFn: (key: string) => MeshCloneResult | null): void {
+    if (this.anchor && this.bone !== bone) {
+      this.dispose();
+    }
     this.bone = bone;
     if (this.anchor) return;
     const built = cloneFn("armageddon_blade");

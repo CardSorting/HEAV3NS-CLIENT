@@ -4,6 +4,21 @@
 
 export type LobbyScreenMode = "select" | "create" | "world";
 
+export interface LobbySkillSpec {
+  slot: number;
+  canonClip: string;
+  name: string;
+  mpCost: number;
+  cooldown: number;
+  icon: string;
+  voice: string;
+}
+
+export interface LobbyVoiceBank {
+  awake: string;
+  attack: string[];
+}
+
 export interface LobbyCharacterTemplate {
   id: string;
   unitClass: number;
@@ -25,6 +40,12 @@ export interface LobbyCharacterTemplate {
   lobbyGlb: string;
   lobbyGlbBytes: number;
   lobbyGlbSha256: string;
+  fieldGlb: string;
+  fieldGlbBytes: number;
+  combatMeta?: string;
+  cutinImage: string;
+  skills?: LobbySkillSpec[];
+  voices?: LobbyVoiceBank;
   bones: number;
   waitClip: string;
   readyClip: string;

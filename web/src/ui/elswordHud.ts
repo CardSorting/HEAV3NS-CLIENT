@@ -7,6 +7,7 @@
  *   cutinBanner, minimap, chatBox, questLog, windowManager.
  */
 import type { CashShopDeliveredBagItem } from "../cashshop/types.ts";
+import type { CharacterRuntimeProfile } from "../characters/types.ts";
 import { HudEventBus } from "../hud/hudEventBus.ts";
 import { createDefaultHudWidgetFactory, type HudWidgetFactory } from "../hud/hudWidgetFactory.ts";
 import type {
@@ -16,6 +17,7 @@ import type {
   HudWidget,
   HudWidgetId,
 } from "../hud/types.ts";
+import type { CutinWidget } from "../hud/widgets/combatOverlayWidgets.ts";
 import type { QuickSlotWidget, SkillHotbarWidget } from "../hud/widgets/hotbarWidgets.ts";
 import type { StatusPlateWidget } from "../hud/widgets/statusPlateWidget.ts";
 import type { WindowManagerWidget } from "../hud/widgets/utilityWidgets.ts";
@@ -101,17 +103,21 @@ export class ElswordHud {
     this.inventory?.setEd(unit.ed);
   }
 
-  public setLobbyCharacterIdentity(
+  public applyCharacterProfile(
+    profile: CharacterRuntimeProfile,
     nickname: string,
     classTitle: string,
-    level: number,
-    portraitUrl: string
+    level: number
   ): void {
-    this.getWidget<StatusPlateWidget>("statusPlate")?.setCharacterIdentity(
+    this.getWidget<StatusPlateWidget>("statusPlate")?.applyCharacterProfile(
+      profile,
       nickname,
       classTitle,
-      level,
-      portraitUrl
+      level
+    );
+    this.getWidget<CutinWidget>("cutinBanner")?.applyCharacterProfile(profile);
+    this.getWidget<SkillHotbarWidget>("skillHotbar")?.setClipDisplayNames(
+      profile.skills.clipToDisplayName
     );
   }
 

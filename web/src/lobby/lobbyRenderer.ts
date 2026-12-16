@@ -53,7 +53,8 @@ export function renderLobbyChrome(
   state: LobbyState,
   baseUrl: string,
   serverStatus: "disconnected" | "connecting" | "online",
-  actions: LobbyDomActions
+  actions: LobbyDomActions,
+  enteringWorld = false
 ): void {
   const activeTpl: LobbyCharacterTemplate = state.getActivePreviewTemplate();
   const desiredBg = activeTpl.bgImage ? `${baseUrl}/${activeTpl.bgImage}` : "";
@@ -263,10 +264,10 @@ export function renderLobbyChrome(
           </div>
           <div class="lob-slot-list">${slotCards.join("")}</div>
           <div class="lob-select-footer">
-            <button type="button" class="lob-cta-primary start" data-action="start-game" ${!sel ? "disabled" : ""}>
-              ▶ Start Game${sel ? ` — ${escapeHtml(sel.nickname)}` : ""}
+            <button type="button" class="lob-cta-primary start" data-action="start-game" ${!sel || enteringWorld ? "disabled" : ""}>
+              ${enteringWorld ? `Loading ${escapeHtml(sel?.nickname ?? "Hero")} into Ruben Village...` : `▶ Start Game${sel ? ` — ${escapeHtml(sel.nickname)}` : ""}`}
             </button>
-            <button type="button" class="lob-cta-sec" data-action="go-create" ${state.roster.length >= MAX_CHARACTER_SLOTS ? "disabled" : ""}>
+            <button type="button" class="lob-cta-sec" data-action="go-create" ${enteringWorld || state.roster.length >= MAX_CHARACTER_SLOTS ? "disabled" : ""}>
               ＋ Create New Character
             </button>
           </div>

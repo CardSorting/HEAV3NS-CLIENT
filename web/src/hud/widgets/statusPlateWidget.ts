@@ -1,6 +1,7 @@
 /**
  * Top-Left Character Status Plate, Buff Bar, Way of the Sword & Character Modal Stats Widget.
  */
+import type { CharacterRuntimeProfile } from "../../characters/types.ts";
 import type { ComputedCharacterStats, ConsumeMutationResult } from "../../inventory/types.ts";
 import type { PlayerPose, UnitSummary } from "../../wasm/coreBridge.ts";
 import type { HudContext, HudWidget } from "../types.ts";
@@ -43,6 +44,8 @@ export class StatusPlateWidget implements HudWidget {
   private curHp = 11250;
   private wosBalance = -35;
   private walkedNotified = false;
+  private supportsArmageddonBuff = true;
+  private clipToSkillName = new Map<string, string>();
 
   public mount(ctx: HudContext): void {
     this.ctx = ctx;
@@ -117,18 +120,20 @@ export class StatusPlateWidget implements HudWidget {
     this.edVal.textContent = u.ed.toLocaleString();
   }
 
-  public setCharacterIdentity(
+  public applyCharacterProfile(
+    profile: CharacterRuntimeProfile,
     nickname: string,
     classTitle: string,
-    level: number,
-    portraitUrl: string
+    level: number
   ): void {
+    this.supportsArmageddonBuff = profile.capabilities.supportsArmageddonBuff;
+    this.clipToSkillName = new Map(Object.entries(profile.skills.clipToDisplayName));
     this.charNameEl.textContent = nickname;
     if (this.classTagEl) this.classTagEl.textContent = classTitle;
     this.lvTagEl.textContent = `Lv.${level}`;
     this.charLine.textContent = `${nickname} (${classTitle} · Lv.${level})`;
     if (this.portraitImgEl) {
-      this.portraitImgEl.src = portraitUrl;
+      this.portraitImgEl.src = profile.meshes.portraitUrl;
       this.portraitImgEl.alt = nickname;
     }
   }
@@ -187,7 +192,7 @@ export class StatusPlateWidget implements HudWidget {
       });
     }
 
-    if (pose.armageddon_secs > 0) {
+    if (pose.armageddon_secs > 0 && this.supportsArmageddonBuff) {
       this.buffArmageddon.classList.add("active");
       this.buffArmageddon.classList.toggle("hyper", pose.awakened_secs > 0);
       this.buffArmageddonSec.textContent = `${Math.ceil(pose.armageddon_secs)}s`;
@@ -214,8 +219,13 @@ export class StatusPlateWidget implements HudWidget {
     this.charWosStat.textContent = isDestruction ? "Destruction Aura (Red)" : "Vitality Aura (Blue)";
 
     if (pose.activation_notice) {
+      let notice = pose.activation_notice;
+      const heroSkillName = this.clipToSkillName.get(pose.anim_clip);
+      if (heroSkillName && pose.active_action_name && heroSkillName !== pose.active_action_name) {
+        notice = notice.replace(pose.active_action_name, heroSkillName);
+      }
       this.ctx.bus.emit("chat:append", {
-        line: `[COMBAT] ${pose.activation_notice}`,
+        line: `[COMBAT] ${notice}`,
         category: "combat",
       });
     }

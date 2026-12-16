@@ -4,6 +4,7 @@
  *   - `CutinWidget`: Left-side Special Active anime cut-in banner (HQ_CutIn_Elsword_1/2/3)
  *   - `MinimapWidget`: Top-right Ruben Village minimap live player marker
  */
+import type { CharacterRuntimeProfile } from "../../characters/types.ts";
 import type { PlayerPose } from "../../wasm/coreBridge.ts";
 import type { HudContext, HudWidget } from "../types.ts";
 
@@ -88,6 +89,9 @@ export class CutinWidget implements HudWidget {
 
   private lastCutinSeq = -1;
   private cutinTimer = 0;
+  private hasCustomCutinByClip = true;
+  private customCutinUrl = "";
+  private clipToSkillName = new Map<string, string>();
 
   public mount(ctx: HudContext): void {
     this.ctx = ctx;
@@ -96,15 +100,25 @@ export class CutinWidget implements HudWidget {
     this.cutinTitle = $<HTMLDivElement>("el-cutin-title");
   }
 
+  public applyCharacterProfile(profile: CharacterRuntimeProfile): void {
+    this.hasCustomCutinByClip = profile.capabilities.hasCustomCutinByClip;
+    this.customCutinUrl = profile.meshes.cutinUrl;
+    this.clipToSkillName = new Map(Object.entries(profile.skills.clipToDisplayName));
+  }
+
   public update(pose: PlayerPose, dt: number): void {
     if (pose.is_special_active && pose.action_seq !== this.lastCutinSeq) {
       this.lastCutinSeq = pose.action_seq;
+      const displayName = this.clipToSkillName.get(pose.anim_clip) ?? pose.active_action_name;
       this.ctx.bus.emit("skill:specialActive", {
         clip: pose.anim_clip,
-        actionName: pose.active_action_name,
+        actionName: displayName,
       });
-      this.cutinArt.src = CUTIN_BY_CLIP[pose.anim_clip] ?? "/staging/assets/ui/cutin_elsword_1.png";
-      this.cutinTitle.textContent = `${pose.active_action_name}!`;
+      this.cutinArt.src =
+        !this.hasCustomCutinByClip && this.customCutinUrl
+          ? this.customCutinUrl
+          : CUTIN_BY_CLIP[pose.anim_clip] ?? this.customCutinUrl ?? "/staging/assets/ui/cutin_elsword_1.png";
+      this.cutinTitle.textContent = `${displayName}!`;
       this.cutinBox.classList.add("show");
       this.cutinTimer = 1.25;
     }

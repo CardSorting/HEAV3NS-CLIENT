@@ -11,6 +11,7 @@ into gitignored `staging/assets/lobby/` (Decision 04).
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -25,6 +26,251 @@ from glb_writer import export_skinned_character_glb
 from kom import KomIndex
 from ksm import KsmFile, parse_ksm
 from ui_extractor import parse_tet_rects
+
+
+FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
+    "elsword": {
+        "reuseFieldGlb": "elsword_swordman.glb",
+        "reuseCombatMeta": "elsword_combat_meta.json",
+        "cutinTex": "HQ_CutIn_Elsword_1.dds",
+        "awakeVoice": "ElswordPVoice_WaitStartRoar.ogg",
+        "attackVoices": ["ElswordPVoice_Shout01.ogg", "ElswordPVoice_Shout02.ogg"],
+        "skills": [
+            (1, "SP1a_MegaSlash", "Mega Slash", 100, 5, "DLG_SKILL_ElswordActive_01.tga", "SI_A_ES_MEGASLASH", "ElswordVoice_MegaSlash.ogg"),
+            (2, "SP1a_AssaultSlash", "Assault Slash", 100, 5, "DLG_SKILL_ElswordActive_01.tga", "SI_A_ES_ASSAULT_SLASH", "ElswordVoice_AssaultSlash.ogg"),
+            (3, "SP2a_FlameGeyser", "Flame Geyser", 200, 10, "DLG_SKILL_ElswordActive_01.tga", "SI_SA_ES_FLAME_GEYSER", "ElswordVoice_FlameGeyser.ogg"),
+            (4, "SP3a_UnlimitedBlade", "Unlimited Blade", 250, 30, "DLG_SKILL_ElswordActive_01.tga", "SI_SA_ES_UNLIMITED_BLADE", "ElswordVoice_UnlimitedBlade.ogg"),
+            (5, "SI_A_ES_KICK", "Kick", 30, 6, "DLG_SKILL_ElswordActive_01.tga", "SI_A_ES_KICK", "ElswordPVoice_Shout01.ogg"),
+            (6, "SP2a_FatalFury", "Fatal Fury", 175, 10, "DLG_SKILL_ElswordActive_01.tga", "SI_SA_ES_FATAL_FURY", "ElswordVoice_FatalFury.ogg"),
+            (7, "SP3a_ArmageddonBlade", "Armageddon Blade", 250, 30, "DLG_SKILL_ElswordActive_01.tga", "SI_SA_ESK_ARMAGEDON_BLADE", "ElswordVoice_Armageddon_blade.ogg"),
+            (8, "SP2a_RisingSlash", "Rising Slash", 200, 10, "DLG_SKILL_ElswordActive_01.tga", "SI_SA_EMK_RISING_SLASH", "ElswordVoice_RisingSlash.ogg"),
+        ],
+    },
+    "aisha": {
+        "fieldMotion": "Motion_Arme_Field.x",
+        "combatMotion": "Motion_Arme.x",
+        "cutinTex": "HQ_CutIn_Aisha_1.dds",
+        "awakeVoice": "AishaVoice_EM_Start.ogg",
+        "attackVoices": ["AishaVoice_ImpactHammer1.ogg", "AishaVoice_ImpactHammer2.ogg", "AishaVoice_BlindAttack.ogg"],
+        "skills": [
+            (1, "SP1a_MegaSlash", "Chain Fireball", 100, 7, "DLG_SKILL_AishaActive_01.tga", "SI_A_AV_CHAIN_FIRE_BALL", "AishaVoice_ChainFireBall.ogg"),
+            (2, "SP1a_AssaultSlash", "Binding Circle", 100, 12, "DLG_SKILL_AishaActive_01.tga", "SI_A_AV_BINDING_CIRCLE", "AishaVoice_BindingCircle.ogg"),
+            (3, "SP2a_FlameGeyser", "Gust Screw", 200, 9, "DLG_SKILL_AishaActive_01.tga", "SI_SA_AV_GUST_SCREW", "AishaVoice_GustScrew.ogg"),
+            (4, "SP3a_UnlimitedBlade", "Meteor Call", 250, 18, "DLG_SKILL_AishaActive_01.tga", "SI_SA_AV_GUST_STORM", "AishaVoice_MeteoCall.ogg"),
+            (5, "SI_A_ES_KICK", "Flame Wave", 30, 4, "DLG_SKILL_AishaActive_03.tga", "SI_A_AV_FIRE_ROAD", "AishaVoice_BlazeStep.ogg"),
+            (6, "SP2a_FatalFury", "Lightning Bolt", 200, 9, "DLG_SKILL_AishaActive_01.tga", "SI_SA_AV_LIGHTNING_BOLT", "AishaVoice_LightningBolt.ogg"),
+            (7, "SP3a_ArmageddonBlade", "Gust Storm", 300, 18, "DLG_SKILL_AishaActive_01.tga", "SI_SA_AV_GUST_STORM", "AishaVoice_GustStorm.ogg"),
+            (8, "SP2a_RisingSlash", "Circle Flame", 150, 9, "DLG_SKILL_AishaActive_03.tga", "SI_SA_AV_ICE_STORM", "AishaVoice_InfernalWave.ogg"),
+        ],
+        "clipMap": {
+            "Wait": "Wait3",
+            "ComboZ1": "ComboZ1", "ComboZ2": "ComboZ2", "ComboZ3": "ComboZ3", "ComboZ4": "ComboZ4Upa", "ComboZ4a": "ComboZ3Up",
+            "ComboX1": "ComboX1", "ComboX2": "ComboX2", "ComboX3": "ComboX3", "ComboX3a": "ComboX4",
+            "DashComboZ1": "DashComboZ1", "DashComboZ2": "DashComboZ2", "DashAttackX": "DashAttackX",
+            "JumpAttackZ": "JumpAttackZ", "JumpAttackX": "JumpAttackX", "BoostPower": "BoostPower",
+            "SP1a_MegaSlash": "SP1a_ChainFireBall",
+            "SP1a_AssaultSlash": "SP1a_BindingCircle",
+            "SP2a_FlameGeyser": "SP2a_GustScrew",
+            "SP3a_UnlimitedBlade": "SP3a_MeteoCall",
+            "SI_A_ES_KICK": "SI_A_AV_FIRE_ROAD",
+            "SP2a_FatalFury": "SP2a_LightningBolts",
+            "SP3a_ArmageddonBlade": "SP3a_GustStorm",
+            "SP2a_RisingSlash": "SI_A_AV_CIRCLE_FLAME",
+        },
+    },
+    "rena": {
+        "fieldMotion": "Motion_Lire_Field.x",
+        "combatMotion": "Motion_Lire.x",
+        "cutinTex": "HQ_CutIn_Lena_1.dds",
+        "awakeVoice": "LenaVoice_Start1.ogg",
+        "attackVoices": ["LenaVoice_Shout01.ogg", "LenaVoice_Shout02.ogg", "LenaVoice_Shout03.ogg"],
+        "skills": [
+            (1, "SP1a_MegaSlash", "Assault Kick", 70, 6, "DLG_SKILL_LenaActive_01.tga", "SI_A_LE_ASSAULT_KICK", "LenaVoice_AssaultKick.ogg"),
+            (2, "SP1a_AssaultSlash", "Rail Stinger", 100, 7, "DLG_SKILL_LenaActive_01.tga", "SI_A_LE_RAIL_STINGER", "LenaVoice_RailStinger.ogg"),
+            (3, "SP2a_FlameGeyser", "Multiple Stinger", 200, 9, "DLG_SKILL_LenaActive_01.tga", "SI_SA_LE_MULTIPLE_STINGER", "LenaVoice_MultipleStinger.ogg"),
+            (4, "SP3a_UnlimitedBlade", "Aero Tornado", 300, 18, "DLG_SKILL_LenaActive_01.tga", "SI_SA_LE_AERO_TORNADO", "LenaVoice_AeroTornado.ogg"),
+            (5, "SI_A_ES_KICK", "Backflip Shot", 30, 5, "DLG_SKILL_LenaActive_01.tga", "SI_A_LE_BACKJUMP_SHOT", "LenaVoice_BackTumblingShot_01.ogg"),
+            (6, "SP2a_FatalFury", "Perfect Storm", 200, 9, "DLG_SKILL_LenaActive_01.tga", "SI_SA_LE_PERFECT_STORM", "LenaVoice_PerfectStorm.ogg"),
+            (7, "SP3a_ArmageddonBlade", "Phoenix Strike", 250, 20, "DLG_SKILL_LenaActive_01.tga", "SI_SA_LE_PHOENIX_STRIKE", "LenaVoice_PhoenixStrike.ogg"),
+            (8, "SP2a_RisingSlash", "Rising Falcon", 100, 6, "DLG_SKILL_LenaActive_03.tga", "SI_A_LE_RISING_FALCON", "LenaVoice_CrescentKick.ogg"),
+        ],
+        "clipMap": {
+            "Wait": "Wait3",
+            "ComboZ1": "ComboZ1", "ComboZ2": "ComboZ2", "ComboZ3": "ComboZ3", "ComboZ4": "ComboZ4", "ComboZ4a": "ComboZ4a",
+            "ComboX1": "ComboX1", "ComboX2": "ComboX2", "ComboX3": "ComboX3", "ComboX3a": "ComboX4",
+            "DashComboZ1": "DashComboZ1", "DashComboZ2": "DashComboZ2", "DashAttackX": "DashAttackX",
+            "JumpAttackZ": "JumpAttackZ", "JumpAttackX": "JumpAttackX", "BoostPower": "BoostPower",
+            "SP1a_MegaSlash": "SP1a_AssaultKick",
+            "SP1a_AssaultSlash": "SP1a_PierceArrow",
+            "SP2a_FlameGeyser": "SP2a_DivisonBlast",
+            "SP3a_UnlimitedBlade": "SP3a_AeroTornado",
+            "SI_A_ES_KICK": "SI_A_LE_BACKJUMP_SHOT",
+            "SP2a_FatalFury": "SP2a_PerfectStorm",
+            "SP3a_ArmageddonBlade": "SP3a_StrafePhoenix",
+            "SP2a_RisingSlash": "SI_A_LSR_ENTANGLE",
+        },
+    },
+    "raven": {
+        "fieldMotion": "Motion_Raven_Field.x",
+        "combatMotion": "Motion_Raven.x",
+        "cutinTex": "HQ_CutIn_Raven_1.dds",
+        "awakeVoice": "RavenVoice_BloodyAccel.ogg",
+        "attackVoices": ["RavenVoice_Shout01.ogg", "RavenVoice_Shout02.ogg", "RavenVoice_Shout03.ogg"],
+        "skills": [
+            (1, "SP1a_MegaSlash", "Maximum Cannon", 70, 6, "DLG_SKILL_RavenActive_01.tga", "SI_A_RF_MAXIMUM_CANNON", "RavenVoice_MaximumCanon.ogg"),
+            (2, "SP1a_AssaultSlash", "Earth Break", 100, 7, "DLG_SKILL_RavenActive_01.tga", "SI_A_RF_EARTH_BREAKER", "RavenVoice_EarthBreaker.ogg"),
+            (3, "SP2a_FlameGeyser", "Cannon Blade", 200, 9, "DLG_SKILL_RavenActive_01.tga", "SI_SA_RF_CANNON_BLADE", "RavenVoice_CanonBlade.ogg"),
+            (4, "SP3a_UnlimitedBlade", "Seven Burst", 300, 18, "DLG_SKILL_RavenActive_01.tga", "SI_SA_RF_SEVEN_BURST", "RavenVoice_SevenBurst.ogg"),
+            (5, "SI_A_ES_KICK", "Breaking Fist", 30, 4, "DLG_SKILL_RavenActive_02.tga", "SI_A_RF_BREAKING_FIST", "RavenVoice_BreakingFist_1.ogg"),
+            (6, "SP2a_FatalFury", "Power Assault", 150, 8, "DLG_SKILL_RavenActive_01.tga", "SI_SA_RF_POWER_ASSAULT", "RavenVoice_PowerAssault.ogg"),
+            (7, "SP3a_ArmageddonBlade", "Magnum Blaster", 250, 15, "DLG_SKILL_RavenActive_03.tga", "SI_A_RF_MEGADRILL_BREAK", "RavenVoice_MagnumBlaster.ogg"),
+            (8, "SP2a_RisingSlash", "Ground Impact", 100, 6, "DLG_SKILL_RavenActive_02.tga", "SI_A_RF_GROUND_IMPACT", "RavenVoice_MegadrillBreak.ogg"),
+        ],
+        "clipMap": {
+            "Wait": "Wait3",
+            "ComboZ1": "ComboZ1", "ComboZ2": "ComboZ2", "ComboZ3": "ComboZ3", "ComboZ4": "ComboZ4", "ComboZ4a": "ComboZ4a",
+            "ComboX1": "ComboX1", "ComboX2": "ComboX2", "ComboX3": "ComboX3", "ComboX3a": "ComboX3",
+            "DashComboZ1": "DashComboZ1", "DashComboZ2": "DashComboZ2", "DashAttackX": "DashAttackX",
+            "JumpAttackZ": "JumpAttackZ", "JumpAttackX": "JumpAttackX", "BoostPower": "BoostPower",
+            "SP1a_MegaSlash": "SP1a_MaximumCanon",
+            "SP1a_AssaultSlash": "SP1a_EarthBreaker",
+            "SP2a_FlameGeyser": "SP2a_CanonBlade",
+            "SP3a_UnlimitedBlade": "SP3a_SevenBurst",
+            "SI_A_ES_KICK": "SI_A_RF_BREAKING_FIST",
+            "SP2a_FatalFury": "SP2a_PowerAssault",
+            "SP3a_ArmageddonBlade": "SP3a_MagnumBlaster",
+            "SP2a_RisingSlash": "SI_A_RRF_GROUND_IMPACT",
+        },
+    },
+    "eve": {
+        "fieldMotion": "Motion_EVE_Field.x",
+        "combatMotion": "Motion_EVE.x",
+        "cutinTex": "HQ_CutIn_Eve_1.dds",
+        "awakeVoice": "EveVoice_EnergeticHeart1.ogg",
+        "attackVoices": ["EveVoice_Shout01.ogg", "EveVoice_Shout02.ogg", "EveVoice_PhotonBlink_1.ogg"],
+        "skills": [
+            (1, "SP1a_MegaSlash", "Illusion Strike", 70, 6, "DLG_SKILL_EveActive_01.tga", "SI_A_EN_ILLUSION_STRIKE", "EveVoice_SP1_IllusionStrike.ogg"),
+            (2, "SP1a_AssaultSlash", "Dimension Link - Century", 100, 8, "DLG_SKILL_EveActive_01.tga", "SI_A_EN_DIMENSION_LINK_SENTRY", "EveVoice_SP1_DimensionLink.ogg"),
+            (3, "SP2a_FlameGeyser", "Illusion Stinger", 200, 9, "DLG_SKILL_EveActive_01.tga", "SI_SA_EN_ILLUSION_STINGER", "EveVoice_SP2_IllusionStinger.ogg"),
+            (4, "SP3a_UnlimitedBlade", "Generate Black Hole", 300, 21, "DLG_SKILL_EveActive_01.tga", "SI_SA_EN_GENERATE_BLACKHOLE", "EveVoice_SP3_GenerateBlackHole.ogg"),
+            (5, "SI_A_ES_KICK", "Mega Electronball", 30, 5, "DLG_SKILL_EveActive_04.tga", "SI_A_EN_ILLUSION_RAY", "EveVoice_MegaElectronBall.ogg"),
+            (6, "SP2a_FatalFury", "Dimension Link - Blader", 200, 9, "DLG_SKILL_EveActive_01.tga", "SI_SA_EN_DIMENSION_LINK_BLADER", "EveVoice_SP2_DimensionLinkBlader.ogg"),
+            (7, "SP3a_ArmageddonBlade", "Dimension Link - Guardian", 300, 18, "DLG_SKILL_EveActive_01.tga", "SI_SA_EN_DIMENSION_LINK_GUARDIAN", "EveVoice_SP3_DimensionLinkGuardian.ogg"),
+            (8, "SP2a_RisingSlash", "Metal Dust Aura", 100, 8, "DLG_SKILL_EveActive_03.tga", "SI_A_EEL_SPECTRO_EL_CRYSTAL", "EveVoice_MetalDustAura.ogg"),
+        ],
+        "clipMap": {
+            "Wait": "Wait3",
+            "ComboZ1": "ComboZ1", "ComboZ2": "ComboZ2", "ComboZ3": "ComboZ3", "ComboZ4": "ComboZ4", "ComboZ4a": "ComboZ4a",
+            "ComboX1": "ComboX1", "ComboX2": "ComboX2", "ComboX3": "ComboX3", "ComboX3a": "ComboX4Front",
+            "DashComboZ1": "DashAttackZ", "DashComboZ2": "DashAttackZ", "DashAttackX": "DashAttackX",
+            "JumpAttackZ": "JumpAttackZ", "JumpAttackX": "JumpAttackX", "BoostPower": "BoostPower",
+            "SP1a_MegaSlash": "SP1a_IllusionStrike",
+            "SP1a_AssaultSlash": "SP1a_DimensionLink",
+            "SP2a_FlameGeyser": "SP2a_IllusionStinger",
+            "SP3a_UnlimitedBlade": "SP3a_GenerateBlackHole",
+            "SI_A_ES_KICK": "SI_A_EN_MEGA_ELECTRONBALL",
+            "SP2a_FatalFury": "SP2a_DimensionLinkBlader",
+            "SP3a_ArmageddonBlade": "SP3a_DimensionLinkGuardian",
+            "SP2a_RisingSlash": "SI_A_EEG_METAL_DUST_AURA",
+        },
+    },
+    "chung": {
+        "fieldMotion": "Motion_CHUNG_Field.x",
+        "combatMotion": "Motion_CHUNG.x",
+        "cutinTex": "HQ_CutIn_Chung_normal.dds",
+        "awakeVoice": "ChungVoice_BoostPower.ogg",
+        "attackVoices": ["ChungVoice_CannonStrike1.ogg", "ChungVoice_CannonStrike2.ogg", "ChungVoice_Guard.ogg"],
+        "skills": [
+            (1, "SP1a_MegaSlash", "Brutal Swing", 100, 7, "DLG_SKILL_ChungActive_01.tga", "SI_A_CC_BRUTAL_SWING", "ChungVoice_BrutalSwing.ogg"),
+            (2, "SP1a_AssaultSlash", "Reload Cannon", 25, 4, "DLG_SKILL_ChungActive_01.tga", "SI_A_CC_RELOAD_CANNON", "ChungVoice_CannonStrikeB1.ogg"),
+            (3, "SP2a_FlameGeyser", "Gigantic Impact", 250, 18, "DLG_SKILL_ChungActive_01.tga", "SI_SA_CC_GIGANTIC_IMPACT", "ChungVoice_GiganticImpact.ogg"),
+            (4, "SP3a_UnlimitedBlade", "Aceldama", 300, 18, "DLG_SKILL_ChungActive_01.tga", "SI_SA_CC_ACELDAMA", "ChungVoice_Aceldama.ogg"),
+            (5, "SI_A_ES_KICK", "Head Shot", 25, 5, "DLG_SKILL_ChungActive_02.tga", "SI_A_CSG_HEAD_SHOT", "ChungVoice_HeadShot.ogg"),
+            (6, "SP2a_FatalFury", "Detonation", 100, 7, "DLG_SKILL_ChungActive_01.tga", "SI_A_CC_DETONATION", "ChungVoice_Detonation.ogg"),
+            (7, "SP3a_ArmageddonBlade", "Artillery Strike", 300, 20, "DLG_SKILL_ChungActive_01.tga", "SI_SA_CC_LUNATIC_BLOW", "ChungVoice_ArtilleryStrike.ogg"),
+            (8, "SP2a_RisingSlash", "Impact Detonation", 80, 7, "DLG_SKILL_ChungActive_04.tga", "SI_A_CC_IMPACT_DETONATION", "ChungVoice_BurstWolf.ogg"),
+        ],
+        "clipMap": {
+            "Wait": "Wait3",
+            "ComboZ1": "ComboZ1", "ComboZ2": "ComboZ2", "ComboZ3": "ComboZ3", "ComboZ4": "ComboZ4", "ComboZ4a": "ComboZ4a_Finish",
+            "ComboX1": "ComboX1", "ComboX2": "ComboX2", "ComboX3": "ComboX3", "ComboX3a": "ComboX3a",
+            "DashComboZ1": "DashComboZ1", "DashComboZ2": "DashComboZ1", "DashAttackX": "DashAttackX",
+            "JumpAttackZ": "JumpAttackZ", "JumpAttackX": "JumpAttackX", "BoostPower": "BoostPower",
+            "SP1a_MegaSlash": "SI_SA_CHUNG_BRUTAL_SWING",
+            "SP1a_AssaultSlash": "SI_A_CHUNG_RELOAD_CANNON",
+            "SP2a_FlameGeyser": "SI_SA_CHUNG_GIGANTIC_IMPACT_Landing",
+            "SP3a_UnlimitedBlade": "SI_SA_CHUNG_ACELDAMA",
+            "SI_A_ES_KICK": "SI_A_CHUNG_AIMMING_SHOT_Canter",
+            "SP2a_FatalFury": "SI_SA_CHUNG_DETONATION_End",
+            "SP3a_ArmageddonBlade": "SI_SA_CDC_ARTILLERY_STRIKE_FIRE",
+            "SP2a_RisingSlash": "SI_A_CHUNG_IMPACT_DETONATION_Finish",
+        },
+    },
+    "ara": {
+        "fieldMotion": "Motion_ARA_Field.x",
+        "combatMotion": "Motion_ARA.x",
+        "cutinTex": "HQ_CutIn_Ara_Rage.dds",
+        "awakeVoice": "AraVoice_BoostPower.ogg",
+        "attackVoices": ["AraVoice_Breaking1.ogg", "AraVoice_Breaking2.ogg", "AraVoice_HighSpeed.ogg"],
+        "skills": [
+            (1, "SP1a_MegaSlash", "Force Spear", 40, 4, "DLG_SKILL_Ara_Active_01.tga", "SI_A_AM_FORCE_SPEAR", "AraVoice_ForceSpear1.ogg"),
+            (2, "SP1a_AssaultSlash", "Quick Thrust", 30, 8, "DLG_SKILL_Ara_Active_02.tga", "SI_A_AM_QUICK_PIERCING", "AraVoice_PullingPierce1.ogg"),
+            (3, "SP2a_FlameGeyser", "Wind Wedge", 100, 7, "DLG_SKILL_Ara_Active_01.tga", "SI_A_AM_WIND_WEDGE", "AraVoice_HellOfTornado1.ogg"),
+            (4, "SP3a_UnlimitedBlade", "Falling Dragon", 250, 21, "DLG_SKILL_Ara_Active_01.tga", "SI_SA_AM_FALLING_DRAGON", "AraVoice_FallingDragon1.ogg"),
+            (5, "SI_A_ES_KICK", "Energy Absorption", 30, 7, "DLG_SKILL_Ara_Active_01.tga", "SI_A_AM_GAIN_FORCE", "AraVoice_GainForce1.ogg"),
+            (6, "SP2a_FatalFury", "Tempest Dance", 90, 8, "DLG_SKILL_Ara_Active_01.tga", "SI_SA_AM_TEMPEST_DANCE", "AraVoice_MoonLightCrescent1.ogg"),
+            (7, "SP3a_ArmageddonBlade", "Shadoweave", 250, 18, "DLG_SKILL_Ara_Active_01.tga", "SI_SA_AM_SHADOW_KNOT", "AraVoice_ShadowKnot1.ogg"),
+            (8, "SP2a_RisingSlash", "Shadow Press", 100, 7, "DLG_SKILL_Ara_Active_01.tga", "SI_A_AM_SHADOW_RISING", "AraVoice_ShadowRising1.ogg"),
+        ],
+        "clipMap": {
+            "Wait": "Wait3",
+            "ComboZ1": "ComboZ", "ComboZ2": "ComboZZ", "ComboZ3": "ComboZZZ", "ComboZ4": "ComboZZZZ", "ComboZ4a": "ComboZZX",
+            "ComboX1": "ComboX", "ComboX2": "ComboXX", "ComboX3": "ComboXXX", "ComboX3a": "ComboXXXloopX_End",
+            "DashComboZ1": "Dash_Combo_Z", "DashComboZ2": "Dash_Combo_Z", "DashAttackX": "Dash_Combo_X",
+            "JumpAttackZ": "Jump_Attack_Z", "JumpAttackX": "Jump_Attack_X", "BoostPower": "BoostPower",
+            "SP1a_MegaSlash": "SI_A_ARA_FORCE_SPEAR",
+            "SP1a_AssaultSlash": "SI_A_ARA_QUICK_PIERCING",
+            "SP2a_FlameGeyser": "SI_SA_ARA_WIND_WEDGE_End",
+            "SP3a_UnlimitedBlade": "SI_SA_ARA_FALLING_DRAGON",
+            "SI_A_ES_KICK": "SI_A_ARA_TIGER_CLAW_End",
+            "SP2a_FatalFury": "SI_SA_ARA_TEMPEST_DANCE_End",
+            "SP3a_ArmageddonBlade": "SI_SA_ARA_SHADOW_KNOT_End",
+            "SP2a_RisingSlash": "SI_SA_ARA_SHADOW_RISING_End",
+        },
+    },
+    "elesis": {
+        "fieldMotion": "Motion_EL_Field.x",
+        "combatMotion": "Motion_EL.x",
+        "cutinTex": "HQ_CutIn_Elesis.dds",
+        "awakeVoice": "ElesisVoice_Start1.ogg",
+        "attackVoices": ["ElesisVoice_Shout01.ogg", "ElesisVoice_Shout02.ogg", "ElesisVoice_Shout03.ogg"],
+        "skills": [
+            (1, "SP1a_MegaSlash", "Mega Slash", 100, 7, "DLG_SKILL_ELESIS_Active_01.tga", "SI_A_EL_MEGA_SLASH", "ElesisVoice_MegaSlash.ogg"),
+            (2, "SP1a_AssaultSlash", "Sonic Assault", 100, 7, "DLG_SKILL_ELESIS_Active_01.tga", "SI_A_EL_SONIC_ASSAULT_SLASH", "ElesisVoice_SonicAssault.ogg"),
+            (3, "SP2a_FlameGeyser", "Wild Shock", 150, 8, "DLG_SKILL_ELESIS_Active_02.tga", "SI_SA_EL_WILD_SHOCK", "ElesisVoice_WildShock.ogg"),
+            (4, "SP3a_UnlimitedBlade", "Unlimited Blade", 250, 15, "DLG_SKILL_ELESIS_Active_01.tga", "SI_SA_EL_UNLIMITED_BLADE", "ElesisVoice_UnlimitedBlade01.ogg"),
+            (5, "SI_A_ES_KICK", "Kick", 30, 6, "DLG_SKILL_ELESIS_Active_01.tga", "SI_A_EL_KICK", "ElesisVoice_Shout05.ogg"),
+            (6, "SP2a_FatalFury", "Power Burster", 150, 8, "DLG_SKILL_ELESIS_Active_01.tga", "SI_SA_EL_POWER_BURSTER", "ElesisVoice_PowerBuster.ogg"),
+            (7, "SP3a_ArmageddonBlade", "Mega Burster", 250, 15, "DLG_SKILL_ELESIS_Active_01.tga", "SI_SA_EL_MEGA_BURSTER", "ElesisVoice_MegaBuster01.ogg"),
+            (8, "SP2a_RisingSlash", "Rushing Sword", 80, 6, "DLG_SKILL_ELESIS_Active_01.tga", "SI_A_EL_RUSHING_SWORD", "ElesisVoice_DodgeAndSlash_Attack.ogg"),
+        ],
+        "clipMap": {
+            "Wait": "Wait3",
+            "ComboZ1": "Combo_Z", "ComboZ2": "Combo_ZZ", "ComboZ3": "Combo_ZZZ", "ComboZ4": "Combo_ZZZZ", "ComboZ4a": "Combo_ZZZX",
+            "ComboX1": "Combo_X", "ComboX2": "Combo_XX", "ComboX3": "Combo_XXX", "ComboX3a": "Combo_XXZ",
+            "DashComboZ1": "Dash_Combo_Z", "DashComboZ2": "Dash_Combo_ZZ", "DashAttackX": "Dash_Combo_X",
+            "JumpAttackZ": "JumpAttackZ", "JumpAttackX": "JumpAttackX", "BoostPower": "BoostPower",
+            "SP1a_MegaSlash": "SI_A_EL_MEGA_SLASH",
+            "SP1a_AssaultSlash": "SI_A_EL_SONIC_ASSAULT",
+            "SP2a_FlameGeyser": "SI_SA_EL_WILD_SHOCK",
+            "SP3a_UnlimitedBlade": "SI_SA_EL_UNLIMITED_BLADE",
+            "SI_A_ES_KICK": "SI_A_EL_KICK",
+            "SP2a_FatalFury": "SI_SA_EL_POWER_BURSTER",
+            "SP3a_ArmageddonBlade": "SI_SA_EL_MEGA_BURSTER",
+            "SP2a_RisingSlash": "SI_A_EL_RUSHING_SWORD",
+        },
+    },
+}
 
 
 CHARACTER_ROSTER: list[dict[str, Any]] = [
@@ -295,7 +541,11 @@ def _save_png(kom: KomIndex, tex_name: str, out_path: pathlib.Path, crop: tuple[
 
 def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pathlib.Path) -> dict[str, Any]:
     lobby_dir = out_dir / "lobby"
+    skills_dir = lobby_dir / "skills"
+    audio_dir = lobby_dir / "audio"
     lobby_dir.mkdir(parents=True, exist_ok=True)
+    skills_dir.mkdir(parents=True, exist_ok=True)
+    audio_dir.mkdir(parents=True, exist_ok=True)
 
     unit_lua = elsword_root / "ClientScript" / "Major" / "UnitTemplet.lua"
     item_lua = elsword_root / "ClientScript" / "Major" / "Item.lua"
@@ -327,8 +577,18 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
         lk = tet_name.lower()
         if lk not in tet_cache:
             raw = kom.read_bytes(tet_name)
-            tet_cache[lk] = parse_tet_rects(raw) if raw else {}
+            parsed = parse_tet_rects(raw) if raw else {}
+            tet_cache[lk] = {k.lower(): v for k, v in parsed.items()}
         return tet_cache[lk]
+
+    def save_ogg(ogg_name: str, dest: pathlib.Path) -> bool:
+        if not ogg_name:
+            return False
+        raw = kom.read_bytes(ogg_name)
+        if not raw:
+            return False
+        dest.write_bytes(raw)
+        return True
 
     characters_out: list[dict[str, Any]] = []
     glb_count = 0
@@ -348,70 +608,184 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
         rects = get_tet(btn_tet)
         btn_rel = ""
         btn_over_rel = ""
-        if key_norm in rects and _save_png(kom, btn_tex, lobby_dir / f"btn_{cid}.png", rects[key_norm]):
+        if key_norm.lower() in rects and _save_png(kom, btn_tex, lobby_dir / f"btn_{cid}.png", rects[key_norm.lower()]):
             btn_rel = f"lobby/btn_{cid}.png"
-        if key_over in rects and _save_png(kom, btn_tex, lobby_dir / f"btn_{cid}_over.png", rects[key_over]):
+        if key_over.lower() in rects and _save_png(kom, btn_tex, lobby_dir / f"btn_{cid}_over.png", rects[key_over.lower()]):
             btn_over_rel = f"lobby/btn_{cid}_over.png"
 
-        # Export complete 3D animated Lobby GLB for this character
+        # Export complete 3D animated Lobby GLB + Playable Field GLB + Cut-In PNG for this character
         glb_rel = ""
         glb_bytes = 0
         glb_sha = ""
+        field_glb_rel = ""
+        field_glb_bytes = 0
+        cutin_rel = ""
         wait_clip_name = ""
         ready_clip_name = ""
         bones_count = 0
 
-        if raw_ksm:
+        fcfg = FIELD_MOTION_CONFIG.get(cid, {})
+        cutin_tex = fcfg.get("cutinTex", "")
+        if cutin_tex and _save_png(kom, cutin_tex, lobby_dir / f"cutin_{cid}.png"):
+            cutin_rel = f"lobby/cutin_{cid}.png"
+
+        skin_parts: list[tuple[str, list]] = []
+        weapon_parts: list[tuple[str, str, list]] = []
+
+        part_slots = [
+            ("Hair", ut.get("basicHairItemID")),
+            ("Face", ut.get("basicFaceItemID")),
+            ("UpBody", ut.get("basicBodyItemID")),
+            ("LowBody", ut.get("basicLegItemID")),
+            ("Hand", ut.get("basicHandItemID")),
+            ("Foot", ut.get("basicFootItemID")),
+            ("LeftArm", ut.get("m_RavenLeftArmItemID")),
+            ("Weapon", ut.get("basicWeaponItemID")),
+        ]
+        for pname, iid in part_slots:
+            if not iid or iid not in items_by_id:
+                continue
+            imeta = items_by_id[iid]
+            mraw = kom.read_bytes(imeta["model"])
+            if not mraw or not mraw.startswith(b"xof "):
+                continue
+            try:
+                xms = parse_directx_x(mraw)
+            except Exception:
+                continue
+            if not xms:
+                continue
+            has_skin = any(xm.skin_weights and any(m.texture for m in xm.materials) for xm in xms)
+            if imeta["use_type"] == "UT_SKIN" and has_skin:
+                skin_parts.append((pname, xms))
+            else:
+                weapon_parts.append((pname, imeta["attach_bone"], xms))
+
+        if raw_ksm and skin_parts:
             ksm_full = parse_ksm(raw_ksm)
             bones_count = len(ksm_full.bones)
             ksm_trim, wait_clip_name, ready_clip_name = _pick_lobby_clips(ksm_full)
 
-            skin_parts: list[tuple[str, list]] = []
-            weapon_parts: list[tuple[str, str, list]] = []
+            glb = export_skinned_character_glb(
+                ksm_trim,
+                skin_parts,
+                weapon_parts,
+                kom.read_bytes,
+                scale_factor=0.01,
+            )
+            glb_path = lobby_dir / f"char_{cid}.glb"
+            glb_path.write_bytes(glb)
+            glb_rel = f"lobby/char_{cid}.glb"
+            glb_bytes = len(glb)
+            glb_sha = _sha256_bytes(glb)
+            glb_count += 1
 
-            part_slots = [
-                ("Hair", ut.get("basicHairItemID")),
-                ("Face", ut.get("basicFaceItemID")),
-                ("UpBody", ut.get("basicBodyItemID")),
-                ("LowBody", ut.get("basicLegItemID")),
-                ("Hand", ut.get("basicHandItemID")),
-                ("Foot", ut.get("basicFootItemID")),
-                ("LeftArm", ut.get("m_RavenLeftArmItemID")),
-                ("Weapon", ut.get("basicWeaponItemID")),
-            ]
-            for pname, iid in part_slots:
-                if not iid or iid not in items_by_id:
-                    continue
-                imeta = items_by_id[iid]
-                mraw = kom.read_bytes(imeta["model"])
-                if not mraw or not mraw.startswith(b"xof "):
-                    continue
-                try:
-                    xms = parse_directx_x(mraw)
-                except Exception:
-                    continue
-                if not xms:
-                    continue
-                has_skin = any(xm.skin_weights and any(m.texture for m in xm.materials) for xm in xms)
-                if imeta["use_type"] == "UT_SKIN" and has_skin:
-                    skin_parts.append((pname, xms))
-                else:
-                    weapon_parts.append((pname, imeta["attach_bone"], xms))
+        # Extract authentic per-hero skill icons (.tga/.tet), skill voicelines (.ogg), & attack/awake voices
+        skills_out: list[dict[str, Any]] = []
+        for slot_idx, canon_clip, s_name, s_mp, s_cd, s_tex, s_key, s_voice in fcfg.get("skills", []):
+            tet_name = pathlib.Path(s_tex).stem + ".tet"
+            s_rects = get_tet(tet_name)
+            icon_rel = ""
+            rect = s_rects.get(s_key.lower())
+            if rect and _save_png(kom, s_tex, skills_dir / f"{cid}_slot{slot_idx}.png", rect):
+                icon_rel = f"lobby/skills/{cid}_slot{slot_idx}.png"
+            voice_rel = ""
+            if save_ogg(s_voice, audio_dir / f"{cid}_slot{slot_idx}.ogg"):
+                voice_rel = f"lobby/audio/{cid}_slot{slot_idx}.ogg"
+            skills_out.append({
+                "slot": slot_idx,
+                "canonClip": canon_clip,
+                "name": s_name,
+                "mpCost": s_mp,
+                "cooldown": s_cd,
+                "icon": icon_rel,
+                "voice": voice_rel,
+            })
 
-            if skin_parts:
-                glb = export_skinned_character_glb(
-                    ksm_trim,
-                    skin_parts,
-                    weapon_parts,
-                    kom.read_bytes,
-                    scale_factor=0.01,
+        awake_voice_rel = ""
+        if save_ogg(fcfg.get("awakeVoice", ""), audio_dir / f"{cid}_awake.ogg"):
+            awake_voice_rel = f"lobby/audio/{cid}_awake.ogg"
+        attack_voices_rel: list[str] = []
+        for ai, av_name in enumerate(fcfg.get("attackVoices", []), start=1):
+            if save_ogg(av_name, audio_dir / f"{cid}_atk{ai}.ogg"):
+                attack_voices_rel.append(f"lobby/audio/{cid}_atk{ai}.ogg")
+
+        combat_meta_rel = ""
+        if fcfg.get("reuseCombatMeta"):
+            cm_rel = str(fcfg["reuseCombatMeta"])
+            if (out_dir / cm_rel).exists():
+                combat_meta_rel = cm_rel
+
+        # Build playable Field + Combat GLB (or reuse Elsword's existing 31-clip SwordMan GLB)
+        if fcfg.get("reuseFieldGlb"):
+            reuse_rel = str(fcfg["reuseFieldGlb"])
+            reuse_path = out_dir / reuse_rel
+            if reuse_path.exists():
+                field_glb_rel = reuse_rel
+                field_glb_bytes = reuse_path.stat().st_size
+        elif skin_parts and fcfg.get("fieldMotion") and fcfg.get("combatMotion"):
+            f_raw = kom.read_bytes(fcfg["fieldMotion"])
+            c_raw = kom.read_bytes(fcfg["combatMotion"])
+            if f_raw and c_raw:
+                ksm_field = parse_ksm(f_raw)
+                ksm_combat = parse_ksm(c_raw)
+                uniq_field = []
+                seen_fn: set[str] = set()
+                for c in ksm_field.clips:
+                    if c.name not in seen_fn:
+                        seen_fn.add(c.name)
+                        uniq_field.append(c)
+                ksm_field_clean = KsmFile(
+                    version=ksm_field.version,
+                    bounding_sphere=ksm_field.bounding_sphere,
+                    bones=ksm_field.bones,
+                    clips=uniq_field,
                 )
-                glb_path = lobby_dir / f"char_{cid}.glb"
-                glb_path.write_bytes(glb)
-                glb_rel = f"lobby/char_{cid}.glb"
-                glb_bytes = len(glb)
-                glb_sha = _sha256_bytes(glb)
-                glb_count += 1
+                combat_by_name = {c.name: c for c in ksm_combat.clips}
+                mapped_combat = []
+                for canon_name, src_name in fcfg.get("clipMap", {}).items():
+                    src_clip = combat_by_name.get(src_name)
+                    if src_clip is not None:
+                        mapped_combat.append(dataclasses.replace(src_clip, name=canon_name))
+
+                # Extract per-hero authentic Bip01.x forward root-motion curves
+                bip01_idx = next((b.index for b in ksm_field_clean.bones if b.name == "Bip01"), 0)
+                hero_root_motion: dict[str, dict] = {}
+                for clip in mapped_combat:
+                    tps = clip.ticks_per_second if clip.ticks_per_second > 0 else 4800.0
+                    tr = next((t for t in clip.tracks if t.bone_index == bip01_idx), None)
+                    keys_x = []
+                    if tr and tr.trans_keys:
+                        x0 = tr.trans_keys[0][1][0]
+                        for tick, (tx, _ty, _tz) in tr.trans_keys:
+                            keys_x.append([round(tick / tps, 5), round(tx - x0, 3)])
+                    hero_root_motion[clip.name] = {
+                        "duration_seconds": round(clip.duration_seconds, 5),
+                        "root_motion_x": keys_x,
+                    }
+                cm_path = lobby_dir / f"combat_meta_{cid}.json"
+                cm_path.write_text(json.dumps({"clips": hero_root_motion}, indent=2) + "\n", encoding="utf-8")
+                combat_meta_rel = f"lobby/combat_meta_{cid}.json"
+
+                field_glb = export_skinned_character_glb(
+                    ksm=ksm_field_clean,
+                    equipment_parts=skin_parts,
+                    weapon_parts=weapon_parts,
+                    tex_loader=kom.read_bytes,
+                    scale_factor=0.01,
+                    extra_clips=mapped_combat,
+                    strip_root_xz_clips={c.name for c in mapped_combat},
+                )
+                f_path = lobby_dir / f"field_{cid}.glb"
+                f_path.write_bytes(field_glb)
+                field_glb_rel = f"lobby/field_{cid}.glb"
+                field_glb_bytes = len(field_glb)
+                print(
+                    f"  [HERO ] {cid:8s}: {len(uniq_field)} field + {len(mapped_combat)} combat clips | "
+                    f"{sum(1 for s in skills_out if s['icon'])}/8 icons | "
+                    f"{sum(1 for s in skills_out if s['voice'])}/8 skill voices | "
+                    f"{len(attack_voices_rel)} atk + {'1' if awake_voice_rel else '0'} awake"
+                )
 
         characters_out.append(
             {
@@ -426,10 +800,19 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "stats": spec["stats"],
                 "paths": spec["paths"],
                 "summary": spec["summary"],
-                "playableInField": spec["playableInField"],
+                "playableInField": bool(field_glb_rel),
                 "lobbyGlb": glb_rel,
                 "lobbyGlbBytes": glb_bytes,
                 "lobbyGlbSha256": glb_sha,
+                "fieldGlb": field_glb_rel,
+                "fieldGlbBytes": field_glb_bytes,
+                "combatMeta": combat_meta_rel,
+                "cutinImage": cutin_rel,
+                "skills": skills_out,
+                "voices": {
+                    "awake": awake_voice_rel,
+                    "attack": attack_voices_rel,
+                },
                 "bones": bones_count,
                 "waitClip": wait_clip_name,
                 "readyClip": ready_clip_name,

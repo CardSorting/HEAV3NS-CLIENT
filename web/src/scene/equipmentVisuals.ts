@@ -15,6 +15,7 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { CharacterRuntimeProfile } from "../characters/types";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import {
   applyElswordCharacterShader,
@@ -85,6 +86,7 @@ export class EquipmentVisualManager {
   private readonly glbCache = new Map<string, ArrayBuffer>();
 
   private elswordRoot: THREE.Object3D | null = null;
+  private supportsGearManifestSwap = true;
   private readonly bonesByName = new Map<string, THREE.Bone>();
   private readonly defaultParts = new Map<string, THREE.Object3D>();
   private readonly mounted = new Map<string, MountedVisual>();
@@ -114,8 +116,15 @@ export class EquipmentVisualManager {
     }
   }
 
-  /** Attaches to Elsword's loaded GLB scene graph (`Elsword_Root` + 68 bones + default body/weapon parts). */
-  attachCharacterRig(gltfScene: THREE.Object3D): void {
+  public applyCharacterProfile(profile: CharacterRuntimeProfile): void {
+    this.supportsGearManifestSwap = profile.capabilities.supportsGearManifestSwap;
+  }
+
+  /** Attaches to the loaded character GLB scene graph (bones + default body/weapon parts). */
+  attachCharacterRig(gltfScene: THREE.Object3D, profile?: CharacterRuntimeProfile): void {
+    if (profile) {
+      this.supportsGearManifestSwap = profile.capabilities.supportsGearManifestSwap;
+    }
     this.clearAllMounted();
     this.bonesByName.clear();
     this.defaultParts.clear();
@@ -133,7 +142,7 @@ export class EquipmentVisualManager {
       }
     });
 
-    if (this.manifest) {
+    if (this.manifest && this.supportsGearManifestSwap) {
       void this.syncEquipped(this.lastEquipped);
     }
   }
@@ -230,6 +239,13 @@ export class EquipmentVisualManager {
   async syncEquipped(equipped: Partial<Record<EquipSlotId, InventoryItem>>): Promise<void> {
     this.lastEquipped = { ...equipped };
     if (!this.elswordRoot) return;
+    if (!this.supportsGearManifestSwap) {
+      this.clearAllMounted();
+      for (const name of this.defaultParts.keys()) {
+        this.setDefaultPartVisible(name, true);
+      }
+      return;
+    }
     const seq = ++this.syncSeq;
 
     interface DesiredMount {

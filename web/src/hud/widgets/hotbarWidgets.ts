@@ -94,6 +94,11 @@ export class SkillHotbarWidget implements HudWidget {
   private combatLine!: HTMLSpanElement;
   private readonly skillBtns: HTMLButtonElement[] = [];
   private slotToPlayable: number[] = [1, 2, 3, 4, 5, 6, 7, 8];
+  private clipToSkillName = new Map<string, string>();
+
+  public setClipDisplayNames(clipToName?: Record<string, string>): void {
+    this.clipToSkillName = new Map(Object.entries(clipToName ?? {}));
+  }
 
   public mount(ctx: HudContext): void {
     this.swapBarLabel = $<HTMLSpanElement>("swap-bar-label");
@@ -152,8 +157,9 @@ export class SkillHotbarWidget implements HudWidget {
   }
 
   public update(pose: PlayerPose, _dt: number): void {
-    const stateLabel = pose.active_action_name
-      ? `${pose.active_action_name}${pose.attack_active ? " [HIT]" : ""}`
+    const mappedName = this.clipToSkillName.get(pose.anim_clip) ?? pose.active_action_name;
+    const stateLabel = mappedName
+      ? `${mappedName}${pose.attack_active ? " [HIT]" : ""}`
       : pose.anim_clip;
     this.combatLine.textContent = `${stateLabel} · ${pose.hit_count} Hits`;
 

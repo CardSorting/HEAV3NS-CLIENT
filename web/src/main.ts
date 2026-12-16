@@ -7,6 +7,8 @@
  */
 import "./ui/elswordHud.css";
 import { SkillAudioPlayer } from "./audio/skillAudio";
+import { createDefaultCharacterFactory } from "./characters/characterFactory";
+import type { CharacterRuntimeProfile } from "./characters/types";
 import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
 import { ProductionWsTransport } from "./net/wsTransport";
@@ -22,7 +24,7 @@ import { CashShopController } from "./ui/cashShopUi";
 import { ElswordHud } from "./ui/elswordHud";
 import { InventoryController } from "./ui/inventoryUi";
 import { LobbyController } from "./ui/lobbyUi";
-import { SkillTreeController } from "./ui/skillTreeUi";
+import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
 import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
 
 const bootStart = performance.now();
@@ -101,6 +103,39 @@ async function bootstrap(): Promise<void> {
   input.onQuickSlot = (qs) => hud.useQuickSlot(qs);
 
   let skillTreeRef: SkillTreeController | null = null;
+  const characterFactory = createDefaultCharacterFactory();
+  const skillAudio = new SkillAudioPlayer();
+  const combatMetaCache = new Map<string, CombatMetaData | null>();
+  let activeCombatMeta: CombatMetaData | null = null;
+  let activeCharacterProfile: CharacterRuntimeProfile | null = null;
+  let customSkillTreeSlots: EquippedSlotInfo[] = [];
+
+  async function loadHeroCombatMeta(profile: CharacterRuntimeProfile): Promise<CombatMetaData | null> {
+    if (combatMetaCache.has(profile.id)) return combatMetaCache.get(profile.id) ?? null;
+    if (!profile.meshes.combatMetaUrl) {
+      combatMetaCache.set(profile.id, null);
+      return null;
+    }
+    try {
+      const resp = await fetch(profile.meshes.combatMetaUrl);
+      if (!resp.ok) {
+        combatMetaCache.set(profile.id, null);
+        return null;
+      }
+      const data = (await resp.json()) as CombatMetaData;
+      combatMetaCache.set(profile.id, data);
+      return data;
+    } catch {
+      combatMetaCache.set(profile.id, null);
+      return null;
+    }
+  }
+
+  let resolveWorldReady!: () => void;
+  const worldReadyPromise = new Promise<void>((res) => {
+    resolveWorldReady = res;
+  });
+
   document.getElementById("btn-toggle-touch")?.addEventListener("click", () => {
     const on = touchControls.toggleForceTouchMode();
     skillTreeRef?.syncLayoutMode();
@@ -124,15 +159,38 @@ async function bootstrap(): Promise<void> {
       }
       syncCombatBlock();
     },
-    onEnterWorld(char) {
-      const tpl = lobby.state?.getTemplate(char.characterId);
-      const portraitUrl =
-        char.characterId === "elsword" || !tpl?.buttonImage
-          ? "/staging/assets/ui/portrait_elsword.png"
-          : `/staging/assets/${tpl.buttonImage}`;
-      hud.setLobbyCharacterIdentity(char.nickname, char.classTitle, char.level, portraitUrl);
+    async onEnterWorld(char) {
+      // Single source of truth: build full hero profile via CharacterFactory
+      const profile = characterFactory.create(char.characterId);
+      activeCharacterProfile = profile;
+
+      // Strictly await world + selected hero's 3D field GLB & root-motion BEFORE closing Lobby!
+      const [, , heroMeta] = await Promise.all([
+        worldReadyPromise,
+        renderer.switchPlayableCharacter(profile),
+        loadHeroCombatMeta(profile),
+      ]);
+      activeCombatMeta = heroMeta;
+
+      if (profile.capabilities.supportsGearManifestSwap) {
+        void renderer.syncEquippedVisuals(inventory.state.getAllEquipped());
+      }
+
+      skillAudio.setActiveCharacterProfile(profile);
+      hud.applyCharacterProfile(profile, char.nickname, char.classTitle, char.level);
+
+      const slotsToApply =
+        profile.capabilities.supportsSkillTreeCustomEquip && customSkillTreeSlots.length === 8
+          ? customSkillTreeSlots
+          : profile.skills.equippedSlots;
+      if (slotsToApply.length === 8) {
+        hud.applyEquippedSlots(slotsToApply);
+        touchControls.applyEquippedSlots(slotsToApply);
+        input.setSlotBindings(slotsToApply.map((s) => s.playableSlot));
+      }
+
       hud.appendChat(
-        `[LOBBY] Entered Ruben Village as ${char.nickname} (${char.classTitle} · Lv.${char.level})`,
+        `[LOBBY] Entered Ruben Village as ${char.nickname} (${profile.name} · ${char.classTitle}) via CharacterFactory`,
         "system"
       );
     },
@@ -156,14 +214,24 @@ async function bootstrap(): Promise<void> {
 
   const lobbyManifestPromise = lobby.load("/staging/assets");
 
-  const [core, manifest] = await Promise.all([
+  const [core, manifest, lobbyManifest] = await Promise.all([
     WasmCoreBridge.load("/wasm/elsword_client_core.wasm"),
     loadVerifiedManifest("/staging/assets"),
+    lobbyManifestPromise,
   ]);
 
-  const [worldBuf, charBuf, linemapBuf, combatMetaBuf] = await Promise.all([
+  // Hydrate CharacterFactory with all 8 extracted KOM heroes
+  characterFactory.loadManifest(lobbyManifest, "/staging/assets");
+
+  // Preload the CURRENTLY SELECTED roster hero via CharacterFactory (zero blind Elsword preload!)
+  const initialSelected = lobby.state?.getSelectedCharacter();
+  const initialProfile = characterFactory.create(
+    initialSelected?.characterId ?? lobbyManifest.characters[0]?.id ?? "elsword"
+  );
+  activeCharacterProfile = initialProfile;
+
+  const [worldBuf, linemapBuf, combatMetaBuf] = await Promise.all([
     fetchVerifiedArtifact(manifest.artifacts.ruben_village),
-    fetchVerifiedArtifact(manifest.artifacts.elsword_swordman),
     fetchVerifiedArtifact(manifest.artifacts.ruben_village_linemap),
     manifest.artifacts.elsword_combat_meta
       ? fetchVerifiedArtifact(manifest.artifacts.elsword_combat_meta)
@@ -171,28 +239,36 @@ async function bootstrap(): Promise<void> {
   ]);
 
   const linemap = JSON.parse(new TextDecoder().decode(linemapBuf)) as LineMapData;
-  const combatMeta = combatMetaBuf
+  const elswordCombatMeta = combatMetaBuf
     ? (JSON.parse(new TextDecoder().decode(combatMetaBuf)) as CombatMetaData)
     : null;
+  combatMetaCache.set("elsword", elswordCombatMeta);
+  activeCombatMeta = await loadHeroCombatMeta(initialProfile);
 
   const [worldMeshes, clipNames, fxManifest] = await Promise.all([
     renderer.loadWorldGlb(worldBuf),
-    renderer.loadCharacterGlb(charBuf),
+    renderer.switchPlayableCharacter(initialProfile),
     renderer.loadSkillEffects("/staging/assets"),
     renderer.loadGearManifest("/staging/assets"),
   ]);
-  void renderer.syncEquippedVisuals(inventory.state.getAllEquipped());
-  const skillAudio = new SkillAudioPlayer();
+  if (initialProfile.capabilities.supportsGearManifestSwap) {
+    void renderer.syncEquippedVisuals(inventory.state.getAllEquipped());
+  }
   skillAudio.registerManifest(fxManifest, "/staging/assets");
+  skillAudio.setActiveCharacterProfile(initialProfile);
   renderer.onActionStarted = (clipName) => skillAudio.playForClip(clipName);
   renderer.buildLineMapOverlay(linemap.segments);
+  resolveWorldReady();
 
   // Authentic KOG Season-2 New Skill Tree (Desktop PC + Dedicated Mobile-First Adaptive Renderer)
   const skillTree = new SkillTreeController($<HTMLDivElement>("skill-tree-mount"), {
     onEquipChanged(slots) {
-      hud.applyEquippedSlots(slots);
-      touchControls.applyEquippedSlots(slots);
-      input.setSlotBindings(slots.map((s) => s.playableSlot));
+      customSkillTreeSlots = slots;
+      if (activeCharacterProfile?.capabilities.supportsSkillTreeCustomEquip) {
+        hud.applyEquippedSlots(slots);
+        touchControls.applyEquippedSlots(slots);
+        input.setSlotBindings(slots.map((s) => s.playableSlot));
+      }
     },
     onLog(msg) {
       hud.appendChat(msg, "system");
@@ -220,7 +296,6 @@ async function bootstrap(): Promise<void> {
     },
   });
   const csManifest = await cashShop.load("/staging/assets");
-  const lobbyManifest = await lobbyManifestPromise;
   input.onUnboundSkillKey = (idx) => {
     const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];
     hud.appendChat(
@@ -342,6 +417,7 @@ async function bootstrap(): Promise<void> {
     cashShop,
     inventory,
     lobby,
+    characterFactory,
   };
 
   let lastT = performance.now();
@@ -360,10 +436,10 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    // Sample authentic per-frame Bip01.x forward root-motion delta along the 2.5D rail
+    // Sample authentic per-frame Bip01.x forward root-motion delta along the 2.5D rail for the active hero
     const rmDx = !pose.anim_loop
-      ? sampleRootMotionX(combatMeta, pose.anim_clip, pose.anim_time + dt) -
-        sampleRootMotionX(combatMeta, pose.anim_clip, pose.anim_time)
+      ? sampleRootMotionX(activeCombatMeta, pose.anim_clip, pose.anim_time + dt) -
+        sampleRootMotionX(activeCombatMeta, pose.anim_clip, pose.anim_time)
       : 0;
 
     const sampled = input.sample(dt, rmDx);

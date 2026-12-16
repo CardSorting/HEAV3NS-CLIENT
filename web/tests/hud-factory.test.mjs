@@ -87,8 +87,8 @@ test("ElswordHud facade delegates mount, events, update, and dispose to factory-
         ctx.bus.on("stats:changed", ({ stats }) => events.push(`stats:${stats.maxHp}`));
         ctx.bus.on("chat:append", ({ line }) => events.push(`chat:${line}`));
       },
-      setCharacterIdentity(nick, cls, lv) {
-        lastIdentity = `${nick}:${cls}:${lv}`;
+      applyCharacterProfile(profile, nick, cls, lv) {
+        lastIdentity = `${profile.id}:${nick}:${cls}:${lv}`;
       },
       update(_pose, _dt) {
         updateTicks += 1;
@@ -141,12 +141,22 @@ test("ElswordHud facade delegates mount, events, update, and dispose to factory-
   });
   hud.appendChat("Factory online", "system");
   hud.toggleWindow("win-bag");
-  hud.setLobbyCharacterIdentity("Elesis", "Free Knight", 1, "/staging/assets/lobby/btn_elesis.png");
+  hud.applyCharacterProfile(
+    {
+      id: "elesis",
+      meshes: { portraitUrl: "/staging/assets/lobby/btn_elesis.png", cutinUrl: "/staging/assets/lobby/cutin_elesis.png" },
+      skills: { clipToDisplayName: { SP2a_FlameGeyser: "Wild Shock" } },
+      capabilities: { supportsArmageddonBuff: false, hasCustomCutinByClip: false },
+    },
+    "CrimsonRed",
+    "Free Knight",
+    1
+  );
   hud.update({}, 0.016);
 
   assert.deepEqual(events, ["stats:14500", "chat:Factory online"]);
   assert.equal(lastWindowToggle, "win-bag");
-  assert.equal(lastIdentity, "Elesis:Free Knight:1");
+  assert.equal(lastIdentity, "elesis:CrimsonRed:Free Knight:1");
   assert.equal(updateTicks, 1);
 
   hud.closeWindows();
