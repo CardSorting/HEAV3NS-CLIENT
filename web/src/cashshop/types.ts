@@ -1,0 +1,137 @@
+/**
+ * Canonical domain types for HEAV3NS-CLIENT's Factory-Pattern Cash Shop system.
+ * Mirrors KOG `KBillProductInfo` / `CashShopCategory.lua` and `elsword-rust` wire schema.
+ */
+
+export type CashShopMainTab =
+  | "hot"
+  | "fashion"
+  | "accessory"
+  | "usable"
+  | "setup"
+  | "package"
+  | "summon";
+
+export type CashShopArchetype =
+  | "costume"
+  | "accessory"
+  | "consumable"
+  | "setup"
+  | "package"
+  | "summon";
+
+export type CashShopSortMode = "featured" | "price_asc" | "price_desc" | "name";
+export type CashShopViewMode = "browse" | "cart" | "locker";
+
+export interface CashShopPackageComponent {
+  item_id: number;
+  name: string;
+}
+
+export interface CashShopProductSpec {
+  productNo: number;
+  productId: number;
+  name: string;
+  description: string;
+  categoryNo: number;
+  categoryLabel: string;
+  mainTab: Exclude<CashShopMainTab, "hot">;
+  salePrice: number;
+  realPrice: number;
+  period: number;
+  quantity: number;
+  isSale: boolean;
+  isHot: boolean;
+  isNew: boolean;
+  enableGift: boolean;
+  limitLevel: number;
+  unitType: string;
+  equipPos: string;
+  grade: string;
+  icon: string;
+  sourceImage: string;
+  packageItems: CashShopPackageComponent[];
+}
+
+export interface CashShopManifest {
+  schema_version: number;
+  default_kching_balance: number;
+  total_production_products: number;
+  total_production_packages: number;
+  total_lua_prices: number;
+  product_count: number;
+  icon_count: number;
+  products: CashShopProductSpec[];
+}
+
+export type BagDeliveryTab = "consume" | "equip" | "material" | "quest" | "special";
+
+export interface CashShopDeliveredBagItem {
+  id: string;
+  productId: number;
+  tab: BagDeliveryTab;
+  name: string;
+  icon: string;
+  qty: number;
+  desc: string;
+  hpRestore?: number;
+  mpRestore?: number;
+  fullRecovery?: boolean;
+  cdSecs?: number;
+  equipSlot?: string;
+}
+
+/** Factory-constructed product behavior handler contract. */
+export interface CashShopItemHandler {
+  readonly archetype: CashShopArchetype;
+  readonly badgeLabel: string;
+  readonly deliveryHint: string;
+  buildClaimDeliveries(
+    spec: CashShopProductSpec,
+    quantity: number,
+    baseUrl: string
+  ): CashShopDeliveredBagItem[];
+}
+
+/** Product instance materialized by `CashShopItemFactory`. */
+export interface CashShopCatalogItem {
+  readonly spec: CashShopProductSpec;
+  readonly handler: CashShopItemHandler;
+  readonly iconUrl: string;
+}
+
+export interface CashShopCartEntry {
+  productNo: number;
+  quantity: number;
+}
+
+export interface CashShopLockerEntry {
+  entryId: string;
+  transNo: number;
+  productNo: number;
+  productId: number;
+  name: string;
+  iconUrl: string;
+  categoryLabel: string;
+  archetype: CashShopArchetype;
+  quantity: number;
+  paidPrice: number;
+  claimed: boolean;
+  purchasedAt: number;
+}
+
+export interface CashShopPurchaseResult {
+  ok: boolean;
+  reason?: string;
+  totalCost?: number;
+  remainingBalance?: number;
+  entries?: CashShopLockerEntry[];
+}
+
+export interface CashShopClaimResult {
+  ok: boolean;
+  reason?: string;
+  entry?: CashShopLockerEntry;
+  deliveredItems?: CashShopDeliveredBagItem[];
+  summaryMessage?: string;
+}

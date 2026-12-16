@@ -18,6 +18,7 @@ import {
   type LineMapData,
 } from "./scene/assetLoader";
 import { ElswordRenderer } from "./scene/renderer";
+import { CashShopController } from "./ui/cashShopUi";
 import { ElswordHud } from "./ui/elswordHud";
 import { SkillTreeController } from "./ui/skillTreeUi";
 import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
@@ -52,7 +53,7 @@ async function bootstrap(): Promise<void> {
       hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
     },
     onWindowChange: (openWinId) => {
-      input.setCombatBlocked(openWinId === "win-skill");
+      input.setCombatBlocked(openWinId === "win-skill" || openWinId === "win-shop");
     },
   });
 
@@ -123,6 +124,23 @@ async function bootstrap(): Promise<void> {
   });
   skillTreeRef = skillTree;
   const stManifest = await skillTree.load("/staging/assets");
+
+  // Modular Factory-Pattern Elsword Cash Shop (M) synced live to Item Bag (I)
+  const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {
+    onDeliverToBag(items) {
+      hud.addPurchasedBagItems(items);
+    },
+    onLog(msg) {
+      hud.appendChat(msg, "system");
+    },
+    onOpenBag() {
+      hud.toggleWindow("win-bag");
+    },
+    onClose() {
+      hud.closeWindows();
+    },
+  });
+  const csManifest = await cashShop.load("/staging/assets");
   input.onUnboundSkillKey = (idx) => {
     const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];
     hud.appendChat(
@@ -223,6 +241,7 @@ async function bootstrap(): Promise<void> {
     fxCount: fxManifest.fx_count,
     sfxCount: fxManifest.sfx_count,
     skillTreeCount: stManifest.skill_count,
+    cashShopCount: csManifest.product_count,
     getPose: () => pose,
     hud,
     input,
@@ -231,6 +250,7 @@ async function bootstrap(): Promise<void> {
     renderer,
     skillAudio,
     skillTree,
+    cashShop,
   };
 
   let lastT = performance.now();

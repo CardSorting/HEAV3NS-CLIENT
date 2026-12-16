@@ -269,6 +269,10 @@
         <img src="/staging/assets/ui/icon_mega_slash.png" alt="Skills" />
         <span class="k">K Skill</span>
       </button>
+      <button class="el-menu-btn" id="menu-shop" data-win="win-shop" title="Elsword Cash Shop (M)">
+        <img src="/staging/assets/ui/menu_shop.png" alt="Shop" />
+        <span class="k">M Shop</span>
+      </button>
       <button class="el-menu-btn" id="menu-quest" data-win="win-quest" title="Quest Log (L)">
         <img src="/staging/assets/ui/menu_quest.png" alt="Quest" />
         <span class="k">L Quest</span>
@@ -326,6 +330,11 @@
           <img src="/staging/assets/ui/icon_mega_slash.png" alt="Skill Tree" />
           <span class="mdc-name">Skill Tree</span>
           <span class="mdc-key">K</span>
+        </button>
+        <button class="mob-drawer-card" type="button" data-mob-win="win-shop">
+          <img src="/staging/assets/ui/menu_shop.png" alt="Cash Shop" />
+          <span class="mdc-name">Cash Shop</span>
+          <span class="mdc-key">M</span>
         </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-quest">
           <img src="/staging/assets/ui/menu_quest.png" alt="Quest Log" />
@@ -513,6 +522,11 @@
         <button class="el-win-close" data-close="win-skill">×</button>
       </div>
       <div id="skill-tree-mount" class="kst-mount"></div>
+    </div>
+
+    <!-- FLOATING WINDOW: Factory-Pattern Elsword Cash Shop (M) -->
+    <div id="win-shop" class="el-window cs-window">
+      <div id="cashshop-mount" class="cs-mount"></div>
     </div>
 
     <!-- FLOATING WINDOW: Authentic Quest Log (L) -->

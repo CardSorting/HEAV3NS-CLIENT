@@ -9,6 +9,7 @@
  *   - Item Bag / Inventory (I) with paperdoll & 5-tab grid synced to QuickSlots
  *   - Live Ruben Village Quest Log (L), Character (U), Skill Tree (K), Server (O), Key Config (H)
  */
+import type { CashShopDeliveredBagItem } from "../cashshop/types";
 import type { PlayerPose, UnitSummary } from "../wasm/coreBridge";
 import type { EquippedSlotInfo } from "./skillTreeUi";
 
@@ -114,7 +115,15 @@ export class ElswordHud {
   private slotToPlayable: number[] = [1, 2, 3, 4, 5, 6, 7, 8];
   private readonly qsBtns: HTMLButtonElement[] = [];
   private readonly qsCooldowns = [0, 0, 0, 0, 0, 0];
-  private readonly windowIds = ["win-bag", "win-char", "win-skill", "win-quest", "win-server", "win-help"] as const;
+  private readonly windowIds = [
+    "win-bag",
+    "win-char",
+    "win-skill",
+    "win-shop",
+    "win-quest",
+    "win-server",
+    "win-help",
+  ] as const;
 
   private openWindowId: string | null = null;
   private activeChatTab = "all";
@@ -445,13 +454,37 @@ export class ElswordHud {
     }
   }
 
+  /** Delivers claimed Cash Shop items directly into the player's live Item Bag. */
+  addPurchasedBagItems(delivered: CashShopDeliveredBagItem[]): void {
+    for (const d of delivered) {
+      const existing = this.bagItems.find((it) => it.id === d.id);
+      if (existing) {
+        existing.qty += d.qty;
+      } else {
+        this.bagItems.unshift({
+          id: d.id,
+          tab: d.tab,
+          name: d.name,
+          icon: d.icon,
+          qty: d.qty,
+          desc: d.desc,
+          hpRestore: d.hpRestore,
+          mpRestore: d.mpRestore,
+          fullRecovery: d.fullRecovery,
+          cdSecs: d.cdSecs,
+        });
+      }
+    }
+    this.renderInventoryGrid();
+  }
+
   toggleWindow(id: string): void {
     const next = this.openWindowId === id ? null : id;
     this.openWindowId = next;
     for (const wid of this.windowIds) {
       $(wid).classList.toggle("open", wid === next);
     }
-    document.body.classList.toggle("skill-tree-open", next === "win-skill");
+    document.body.classList.toggle("skill-tree-open", next === "win-skill" || next === "win-shop");
     document.querySelectorAll<HTMLButtonElement>(".el-menu-btn[data-win]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.win === next);
     });
