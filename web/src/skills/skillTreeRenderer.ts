@@ -74,6 +74,9 @@ export function renderSkillTreeDom(
   const path = state.getActivePath();
   if (!path) return;
 
+  const prevTreeScroll = mountEl.querySelector<HTMLElement>(".kst-tree-scroll")?.scrollTop ?? 0;
+  const prevDescScroll = mountEl.querySelector<HTMLElement>(".kst-desc-pane")?.scrollTop ?? 0;
+
   const remSp = state.getRemainingSp();
   const spentSp = state.getSpentSp();
   const pending = state.hasPendingChanges();
@@ -305,6 +308,11 @@ export function renderSkillTreeDom(
       <div class="kst-desc-pane">${detailHtml}</div>
     </div>
   `;
+
+  const nextTreeScroll = mountEl.querySelector<HTMLElement>(".kst-tree-scroll");
+  if (nextTreeScroll) nextTreeScroll.scrollTop = prevTreeScroll;
+  const nextDescScroll = mountEl.querySelector<HTMLElement>(".kst-desc-pane");
+  if (nextDescScroll) nextDescScroll.scrollTop = prevDescScroll;
 
   let draggingSkillId: number | null = null;
   mountEl.querySelectorAll<HTMLButtonElement>(".kst-path-tab").forEach((btn) => {

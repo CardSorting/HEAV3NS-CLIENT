@@ -62,8 +62,10 @@ async function bootstrap(): Promise<void> {
   };
   input.onQuickSlot = (qs) => hud.useQuickSlot(qs);
 
+  let skillTreeRef: SkillTreeController | null = null;
   document.getElementById("btn-toggle-touch")?.addEventListener("click", () => {
     const on = touchControls.toggleForceTouchMode();
+    skillTreeRef?.syncLayoutMode();
     hud.appendChat(`[UI] Mobile touch gamepad overlay: ${on ? "PINNED ON" : "AUTO"}`, "system");
   });
   document.getElementById("btn-mobile-chat")?.addEventListener("click", () => {
@@ -102,7 +104,7 @@ async function bootstrap(): Promise<void> {
   renderer.onActionStarted = (clipName) => skillAudio.playForClip(clipName);
   renderer.buildLineMapOverlay(linemap.segments);
 
-  // Authentic KOG Season-2 New Skill Tree (DLG_UI_Skill_Tree_New + DLG_UI_Skill_Desc)
+  // Authentic KOG Season-2 New Skill Tree (Desktop PC + Dedicated Mobile-First Adaptive Renderer)
   const skillTree = new SkillTreeController($<HTMLDivElement>("skill-tree-mount"), {
     onEquipChanged(slots) {
       hud.applyEquippedSlots(slots);
@@ -115,7 +117,11 @@ async function bootstrap(): Promise<void> {
     onLog(msg) {
       hud.appendChat(msg, "system");
     },
+    onClose() {
+      hud.closeWindows();
+    },
   });
+  skillTreeRef = skillTree;
   const stManifest = await skillTree.load("/staging/assets");
   input.onUnboundSkillKey = (idx) => {
     const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];

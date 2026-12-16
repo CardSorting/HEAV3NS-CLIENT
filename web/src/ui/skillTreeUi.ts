@@ -1,11 +1,18 @@
 /**
- * Slim Skill Tree UI Facade (`SkillTreeController`).
+ * Adaptive Skill Tree UI Facade (`SkillTreeController`).
  *
- * Composes the pure `SkillTreeState` store (`web/src/skills/skillTreeState.ts`) with the
- * KOG Season-2 DOM renderer (`web/src/skills/skillTreeRenderer.ts`), preserving the exact
- * public API consumed by `main.ts` and `ElswordHud`.
+ * Composes the pure `SkillTreeState` store (`web/src/skills/skillTreeState.ts`) with:
+ *   - Desktop (> 1024px): Authentic KOG Season-2 PC renderer (`skillTreeRenderer.ts`)
+ *   - Mobile (`body.mobile-ui` / touch / compact): Dedicated Mobile-First renderer (`mobileSkillTreeRenderer.ts`)
+ *
+ * Switches cleanly and synchronously on resize or touch-mode toggle with zero state loss.
  */
-import { renderSkillTreeDom } from "../skills/skillTreeRenderer";
+import type { MobileTreeFilter } from "../skills/mobileSkillTreeModel";
+import {
+  renderMobileSkillTreeDom,
+  type MobileSkillTreeUiState,
+} from "../skills/mobileSkillTreeRenderer";
+import { renderSkillTreeDom, type SkillTreeDomActions } from "../skills/skillTreeRenderer";
 import { HUD_SLOT_KEYS, SkillTreeState, type SkillTreeStateSummary } from "../skills/skillTreeState";
 import type { EquippedSlotInfo, SkillTreeManifest } from "../skills/types";
 
@@ -15,16 +22,40 @@ export interface SkillTreeCallbacks {
   onEquipChanged: (slots: EquippedSlotInfo[]) => void;
   onCastPlayableSkill: (playableSlot: number) => void;
   onLog: (msg: string) => void;
+  onClose?: () => void;
 }
 
 export class SkillTreeController {
   private readonly mountEl: HTMLElement;
   private readonly cb: SkillTreeCallbacks;
   private state: SkillTreeState | null = null;
+  private lastRenderedMobile: boolean | null = null;
+  private mobileUiState: MobileSkillTreeUiState = {
+    filter: "all",
+    inspectorSheetOpen: false,
+  };
 
   constructor(mountEl: HTMLElement, cb: SkillTreeCallbacks) {
     this.mountEl = mountEl;
     this.cb = cb;
+    window.addEventListener("resize", () => this.syncLayoutMode());
+  }
+
+  private isMobileLayout(): boolean {
+    return (
+      document.body.classList.contains("mobile-ui") ||
+      window.innerWidth <= 1024 ||
+      window.innerHeight <= 540
+    );
+  }
+
+  public syncLayoutMode(): void {
+    if (!this.state) return;
+    const isMob = this.isMobileLayout();
+    if (this.lastRenderedMobile !== isMob) {
+      this.mobileUiState.inspectorSheetOpen = false;
+      this.render();
+    }
   }
 
   async load(baseUrl = "/staging/assets"): Promise<SkillTreeManifest> {
@@ -50,12 +81,22 @@ export class SkillTreeController {
   public render(): void {
     const st = this.state;
     if (!st) return;
-    renderSkillTreeDom(this.mountEl, st, {
+
+    const isMob = this.isMobileLayout();
+    this.lastRenderedMobile = isMob;
+
+    const baseActions: SkillTreeDomActions = {
       onSelectPath: (pathId) => {
-        if (st.selectPath(pathId)) this.render();
+        if (st.selectPath(pathId)) {
+          this.mobileUiState.inspectorSheetOpen = false;
+          this.render();
+        }
       },
       onSelectSkill: (skillId) => {
         st.selectedSkillId = skillId;
+        if (isMob) {
+          this.mobileUiState.inspectorSheetOpen = true;
+        }
         this.render();
       },
       onLearn: (skillId) => {
@@ -104,6 +145,26 @@ export class SkillTreeController {
         st.viewMode = st.viewMode === "commands" ? "tree" : "commands";
         this.render();
       },
-    });
+    };
+
+    if (isMob) {
+      renderMobileSkillTreeDom(this.mountEl, st, this.mobileUiState, {
+        ...baseActions,
+        onSetFilter: (filter: MobileTreeFilter) => {
+          this.mobileUiState.filter = filter;
+          this.render();
+        },
+        onSetInspectorSheetOpen: (open: boolean) => {
+          this.mobileUiState.inspectorSheetOpen = open;
+          this.render();
+        },
+        onCloseModal: () => {
+          this.mobileUiState.inspectorSheetOpen = false;
+          this.cb.onClose?.();
+        },
+      });
+    } else {
+      renderSkillTreeDom(this.mountEl, st, baseActions);
+    }
   }
 }

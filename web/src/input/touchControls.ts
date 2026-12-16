@@ -208,6 +208,7 @@ export class MobileTouchControls {
   toggleForceTouchMode(): boolean {
     this.forceTouchMode = !this.forceTouchMode;
     this.syncLayoutMode();
+    window.dispatchEvent(new Event("resize"));
     return this.forceTouchMode;
   }
 
