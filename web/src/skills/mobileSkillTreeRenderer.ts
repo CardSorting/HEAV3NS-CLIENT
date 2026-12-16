@@ -297,20 +297,6 @@ export function renderMobileSkillTreeDom(
     `;
   }
 
-  const miniDockHtml = [...slotGroups.barA, ...slotGroups.barB]
-    .map(
-      (slot) => `<button
-        type="button"
-        class="mst-dock-orb${slot.isSelected ? " active" : ""}${slot.bar === "B" ? " bar-b" : ""}"
-        data-dock-skill="${slot.skillId}"
-        title="Slot ${slot.bar} [${slot.key}] — ${slot.name}"
-      >
-        <img src="${slot.iconUrl}" alt="${slot.name}" />
-        <span class="mst-dock-key">${slot.key}</span>
-      </button>`
-    )
-    .join("");
-
   mountEl.innerHTML = `<div class="mst-shell${uiState.inspectorSheetOpen ? " sheet-open" : ""}">
     <header class="mst-header">
       <div class="mst-path-scroll">${pathTabsHtml}</div>
@@ -343,7 +329,9 @@ export function renderMobileSkillTreeDom(
         }
         <div class="mst-tree-scroll">${treeContentHtml}</div>
         <footer class="mst-bottom-bar">
-          <div class="mst-dock-strip" aria-label="Equipped Skill Slots A and B">${miniDockHtml}</div>
+          <div class="mst-sp-summary">
+            Spent <b>${spentSp}</b> SP${pending ? ` <span class="mst-unsaved-txt">· Unsaved</span>` : ""}
+          </div>
           <div class="mst-sp-actions">
             <button type="button" class="mst-act-btn apply${pending ? " ready" : ""}" data-action="apply" ${pending ? "" : "disabled"}>Apply</button>
             <button type="button" class="mst-act-btn cancel" data-action="cancel" ${pending ? "" : "disabled"}>Undo</button>
@@ -390,13 +378,6 @@ export function renderMobileSkillTreeDom(
     btn.onclick = () => {
       const sid = Number(btn.dataset.skillId);
       actions.onSelectSkill(sid);
-    };
-  });
-
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-dock-skill]").forEach((btn) => {
-    btn.onclick = () => {
-      const sid = Number(btn.dataset.dockSkill);
-      if (sid) actions.onSelectSkill(sid);
     };
   });
 

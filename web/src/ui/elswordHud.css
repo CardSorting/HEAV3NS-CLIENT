@@ -2096,7 +2096,7 @@ body.mobile-ui #skill-tree-mount {
 }
 .mst-node.selected .mst-node-name { color: #fef08a; }
 
-/* Bottom Loadout & SP Action Bar */
+/* Bottom SP Summary & Action Bar */
 .mst-bottom-bar {
   display: flex;
   align-items: center;
@@ -2107,56 +2107,19 @@ body.mobile-ui #skill-tree-mount {
   border-top: 1px solid rgba(255, 255, 255, 0.12);
   flex-shrink: 0;
 }
-.mst-dock-strip {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 3px 2px 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  min-width: 0;
+.mst-sp-summary {
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 700;
+  white-space: nowrap;
 }
-.mst-dock-strip::-webkit-scrollbar { display: none; }
-.mst-dock-orb {
-  position: relative;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.28);
-  background: #090d16;
-  overflow: visible;
-  cursor: pointer;
-  flex-shrink: 0;
-  touch-action: manipulation;
-}
-.mst-dock-orb.bar-b { border-color: rgba(96, 165, 250, 0.55); }
-.mst-dock-orb.active {
-  border-color: #fde047;
-  box-shadow: 0 0 8px rgba(253, 224, 71, 0.65);
-}
-.mst-dock-orb img {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-  display: block;
-}
-.mst-dock-key {
-  position: absolute;
-  top: -3px;
-  left: -3px;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: rgba(8, 12, 22, 0.94);
-  color: #fef08a;
-  font-size: 7.5px;
+.mst-sp-summary b {
+  color: #f8fafc;
   font-weight: 900;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+.mst-unsaved-txt {
+  color: #f59e0b;
+  font-weight: 800;
 }
 
 .mst-sp-actions {
@@ -2537,13 +2500,10 @@ body.mobile-ui #skill-tree-mount {
     border-right: none;
   }
   .mst-bottom-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-    padding: 6px 8px;
+    gap: 8px;
+    padding: 6px 10px;
   }
-  .mst-dock-strip { justify-content: space-between; }
-  .mst-sp-actions { display: grid; grid-template-columns: 1.4fr 1fr 1fr; }
+  .mst-sp-actions { display: flex; gap: 6px; }
 
   .mst-sheet-backdrop {
     display: block;
