@@ -1,0 +1,100 @@
+/**
+ * Automated Node integration test exercising the actual compiled `elsword_client_core.wasm`
+ * binary (zero mocks) for KNC framing, UDP 0x16/0x1a round-trip, and Ruben LineMap physics.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WASM_PATH = path.resolve(
+  __dirname,
+  "../../core/target/wasm32-unknown-unknown/release/elsword_client_core.wasm"
+);
+const LINEMAP_PATH = path.resolve(__dirname, "../../staging/assets/ruben_village.linemap.json");
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+async function loadWasm() {
+  const bytes = fs.readFileSync(WASM_PATH);
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const ex = instance.exports;
+  const writeBytes = (u8) => {
+    const ptr = ex.wasm_alloc(u8.length || 1);
+    new Uint8Array(ex.memory.buffer, ptr, u8.length).set(u8);
+    return ptr;
+  };
+  const readOut = () =>
+    new Uint8Array(ex.memory.buffer, ex.wasm_last_out_ptr(), ex.wasm_last_out_len()).slice();
+  return { ex, writeBytes, readOut };
+}
+
+test("compiled elsword_client_core.wasm steps Ruben Village LineMap physics cleanly", async () => {
+  const { ex, writeBytes, readOut } = await loadWasm();
+  const linemap = JSON.parse(fs.readFileSync(LINEMAP_PATH, "utf-8"));
+  const segBytes = enc.encode(JSON.stringify(linemap.segments));
+  const pSeg = writeBytes(segBytes);
+  ex.session_load_linemap(
+    linemap.world_id,
+    pSeg,
+    segBytes.length,
+    linemap.spawn[0],
+    linemap.spawn[1],
+    linemap.spawn[2]
+  );
+  ex.wasm_free(pSeg, segBytes.length);
+  const p0 = JSON.parse(dec.decode(readOut()));
+  assert.equal(p0.anim_clip, "Wait2");
+  assert.equal(p0.on_ground, true);
+
+  // Step walk right 5 frames
+  let pose = p0;
+  for (let i = 0; i < 5; i++) {
+    const inp = enc.encode(JSON.stringify({ move_x: 1, sprint: false, jump: false, dt: 0.02 }));
+    const pIn = writeBytes(inp);
+    ex.session_step_player(pIn, inp.length);
+    ex.wasm_free(pIn, inp.length);
+    pose = JSON.parse(dec.decode(readOut()));
+  }
+  assert.equal(pose.anim_clip, "Walk");
+  assert.ok(pose.pos[0] > p0.pos[0] + 40, `Expected Elsword X to advance: ${pose.pos[0]} vs ${p0.pos[0]}`);
+});
+
+test("compiled elsword_client_core.wasm encodes & decodes CKTDNUDP 0x16/0x1a poses", async () => {
+  const { ex, writeBytes, readOut } = await loadWasm();
+  const cmd = enc.encode(
+    JSON.stringify({
+      cmd: "BroadcastPose",
+      unit_uid: 7777,
+      now_state: 2,
+      sub_state: 0,
+      pos: [2750.0, 68.122, 0.0],
+      line_index: 6,
+      hp: 10000.0,
+      mp: 300.0,
+      is_right: true,
+    })
+  );
+  const pCmd = writeBytes(cmd);
+  ex.session_build_udp(pCmd, cmd.length);
+  ex.wasm_free(pCmd, cmd.length);
+  const wire = readOut();
+  assert.equal(wire[0], 0x10);
+  assert.equal(wire[1], 0x16);
+
+  // Simulate relay outer-envelope stripping -> feed back into WASM decoder
+  const stripped = new Uint8Array(1 + (wire.length - 10));
+  stripped[0] = wire[1];
+  stripped.set(wire.subarray(10), 1);
+  const pIn = writeBytes(stripped);
+  ex.session_feed_udp(pIn, stripped.length);
+  ex.wasm_free(pIn, stripped.length);
+  const events = JSON.parse(dec.decode(readOut()));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "RemoteUserPose");
+  assert.equal(events[0].unit_uid, 7777);
+  assert.equal(events[0].now_state, 2);
+});

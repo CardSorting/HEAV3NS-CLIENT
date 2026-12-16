@@ -1,0 +1,89 @@
+"""Automated unit tests for HEAV3NS-CLIENT offline KOM/KSM/KAC/DirectX/GLB pipeline."""
+from __future__ import annotations
+
+import json
+import math
+import pathlib
+import struct
+import unittest
+
+from directx_x import parse_directx_x
+from glb_writer import d3dx_quat_to_gltf
+from kac import decode_kac, decode_kac_track
+from kom import KomIndex
+from ksm import parse_ksm
+
+KOM_DIR = pathlib.Path(r"c:\Users\media\Downloads\JoySwordCloud\client\data")
+STAGING_DIR = pathlib.Path(__file__).resolve().parents[2] / "staging" / "assets"
+
+
+class TestKacAndPipeline(unittest.TestCase):
+    def test_synthetic_kac_track_bitmask_decoding(self) -> None:
+        # Synthetic track: bone=9, 2 keys:
+        # key0: t=0.0, flags=0x78 (tx,ty,tz + quat)
+        # key1: t=160.0, flags=0x10 (ty only, bit7=0 -> emits all 3 channels with updated ty)
+        buf = bytearray()
+        buf.extend(struct.pack("<II", 9, 2))
+        buf.extend(struct.pack("<fB", 0.0, 0x78))
+        buf.extend(struct.pack("<fB", 160.0, 0x10))
+        # floats: tx=1, ty=2, tz=3, q=(0,0,0,1), then ty=5
+        buf.extend(struct.pack("<8f", 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 1.0, 5.0))
+        trk = decode_kac_track(bytes(buf))
+        self.assertEqual(trk.bone_index, 9)
+        self.assertEqual(len(trk.scale_keys), 2)
+        self.assertEqual(trk.scale_keys[0][1], (1.0, 1.0, 1.0))
+        self.assertEqual(trk.trans_keys[0][1], (1.0, 2.0, 3.0))
+        self.assertEqual(trk.trans_keys[1][1], (1.0, 5.0, 3.0))
+        self.assertEqual(trk.rot_keys[1][1], (0.0, 0.0, 0.0, 1.0))
+
+    def test_d3dx_quat_to_gltf_preserves_unit_norm_and_handedness(self) -> None:
+        gq = d3dx_quat_to_gltf((0.5, 0.5, 0.5, 0.5))
+        self.assertAlmostEqual(sum(x * x for x in gq), 1.0, places=6)
+        self.assertEqual(gq, (0.5, 0.5, -0.5, 0.5))
+
+    @unittest.skipUnless(KOM_DIR.is_dir(), "local KOM custody dir not present")
+    def test_real_motion_elsword_field_ksm_and_kac(self) -> None:
+        idx = KomIndex(KOM_DIR)
+        raw = idx.read_bytes("Motion_Elsword_Field.x")
+        self.assertIsNotNone(raw)
+        ksm = parse_ksm(raw)
+        self.assertEqual(len(ksm.bones), 68)
+        self.assertEqual(ksm.bones[0].name, "Scene_Root")
+        self.assertEqual(ksm.bones[1].name, "Bip01")
+        clip_names = [c.name for c in ksm.clips]
+        self.assertEqual(clip_names, ["Wait2", "Dash", "DashJump", "JumpDown", "JumpUp", "Walk", "Ride_1"])
+        walk = next(c for c in ksm.clips if c.name == "Walk")
+        self.assertAlmostEqual(walk.duration_seconds, 0.733333, places=3)
+
+    @unittest.skipUnless(KOM_DIR.is_dir(), "local KOM custody dir not present")
+    def test_real_directx_mszip_and_txt_equipment_parse(self) -> None:
+        idx = KomIndex(KOM_DIR)
+        upbody = parse_directx_x(idx.read_bytes("Mesh_ElSword_Basic_UpBody_Sorted.x"))
+        self.assertGreater(len(upbody), 0)
+        self.assertTrue(any(len(m.skin_weights) > 0 for m in upbody))
+        hair = parse_directx_x(idx.read_bytes("Mesh_ElSword_Basic_Hair_Sorted.x"))
+        self.assertGreater(len(hair), 0)
+        self.assertTrue(any(len(m.skin_weights) > 0 and len(m.positions) > 50 for m in hair))
+
+    @unittest.skipUnless((STAGING_DIR / "manifest.json").is_file(), "staging assets not built yet")
+    def test_staged_glbs_have_valid_glb_header_and_kac_clips(self) -> None:
+        manifest = json.loads((STAGING_DIR / "manifest.json").read_text(encoding="utf-8"))
+        for key in ("elsword_swordman", "ruben_village"):
+            info = manifest["artifacts"][key]
+            p = STAGING_DIR / info["path"]
+            data = p.read_bytes()
+            magic, ver, total = struct.unpack_from("<3I", data, 0)
+            self.assertEqual(magic, 0x46546C67)
+            self.assertEqual(ver, 2)
+            self.assertEqual(total, len(data))
+            jlen, jtype = struct.unpack_from("<2I", data, 12)
+            self.assertEqual(jtype, 0x4E4F534A)
+            gltf = json.loads(data[20 : 20 + jlen].decode("utf-8"))
+            self.assertGreater(len(gltf["meshes"]), 0)
+            if key == "elsword_swordman":
+                self.assertEqual(len(gltf["skins"]), 6)
+                self.assertEqual(len(gltf["animations"]), 7)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,32 @@
+# Decision 04: Compiled browser assets stay outside Git
+staging/
+*.glb
+*.gltf
+*.ktx2
+*.kom
+*.dds
+*.tga
+*.ogg
+*.wav
+
+# Rust build outputs
+core/target/
+**/target/
+
+# Web / Node build outputs & dependencies
+web/node_modules/
+web/dist/
+web/public/wasm/*.wasm
+web/public/staging/
+*.tsbuildinfo
+
+# Python caches
+**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

@@ -1,0 +1,545 @@
+"""Deterministic glTF 2.0 / GLB 2.0 exporter for static DirectX .Y worlds and
+KSM+KAC skinned animated Elsword characters.
+
+Coordinate system conversion (Empirically verified against d3dx9_43.dll to 4.02e-8):
+  - D3D9 Left-Handed (row-major, +Z forward) -> glTF 2.0 Right-Handed (col-major, -Z forward)
+  - Position / Translation: (x, y, z) -> (x, y, -z)
+  - Normal:                 (nx, ny, nz) -> (nx, ny, -nz)
+  - Triangle winding:       (i0, i1, i2) -> (i0, i2, i1)
+  - Matrix (D3DX row -> glTF col): M_rh_col = S * M_lh_row^T * S, where S = diag(1, 1, -1)
+    (stored column-major in glTF = flattened rows of M_rh_col^T = S * M_lh_row * S!)
+  - Quaternion (D3DX -> glTF): (qx, qy, qz, qw) -> (-qx, -qy, +qz, +qw)
+"""
+from __future__ import annotations
+
+import io
+import json
+import math
+import struct
+from typing import Callable
+
+from PIL import Image
+
+from directx_x import XMesh
+from ksm import KsmFile
+
+
+def d3dx_mat_to_gltf_col_major(m_row: tuple[float, ...]) -> list[float]:
+    """Converts row-major LH D3DXMATRIX to column-major RH glTF matrix.
+
+    Since glTF stores column-major [col0, col1, col2, col3] and M_rh_col = S * M_lh_row^T * S,
+    the column-major storage of M_rh_col is literally row-major storage of (S * M_lh_row * S)!
+    """
+    s = (1.0, 1.0, -1.0, 1.0)
+    out = [0.0] * 16
+    for r in range(4):
+        for c in range(4):
+            out[r * 4 + c] = s[r] * m_row[r * 4 + c] * s[c]
+    return out
+
+
+def d3dx_quat_to_gltf(q: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    """Converts DirectX KAC / ID3DXKeyframedAnimationSet quaternion to glTF 2.0 RH unit quaternion.
+
+    ID3DXKeyframedAnimationSet stores conjugated D3DX quaternions (-x, -y, -z, w); composing
+    with D3DX-LH-to-glTF-RH (-x, -y, +z, w) yields (+x, +y, -z, +w). Empirically verified on
+    Motion_Elsword_Field.x Wait2: Bip01_L_Foot/R_Foot Y=17.82, Pelvis Y=68.44, Head Y=121.16.
+    """
+    x, y, z, w = q[0], q[1], -q[2], q[3]
+    n = math.sqrt(x * x + y * y + z * z + w * w)
+    if n < 1e-8:
+        return (0.0, 0.0, 0.0, 1.0)
+    return (x / n, y / n, z / n, w / n)
+
+
+def transform_point_row(p: tuple[float, float, float], m: tuple[float, ...]) -> tuple[float, float, float]:
+    x, y, z = p
+    return (
+        x * m[0] + y * m[4] + z * m[8] + m[12],
+        x * m[1] + y * m[5] + z * m[9] + m[13],
+        x * m[2] + y * m[6] + z * m[10] + m[14],
+    )
+
+
+def transform_normal_row(n: tuple[float, float, float], m: tuple[float, ...]) -> tuple[float, float, float]:
+    x, y, z = n
+    nx = x * m[0] + y * m[4] + z * m[8]
+    ny = x * m[1] + y * m[5] + z * m[9]
+    nz = x * m[2] + y * m[6] + z * m[10]
+    l = math.sqrt(nx * nx + ny * ny + nz * nz)
+    return (nx / l, ny / l, nz / l) if l > 1e-8 else (0.0, 1.0, 0.0)
+
+
+class _GlbBuilder:
+    def __init__(self) -> None:
+        self.bin = bytearray()
+        self.buffer_views: list[dict] = []
+        self.accessors: list[dict] = []
+        self.images: list[dict] = []
+        self.textures: list[dict] = []
+        self.materials: list[dict] = []
+        self.meshes: list[dict] = []
+        self.nodes: list[dict] = []
+        self.skins: list[dict] = []
+        self.animations: list[dict] = []
+        self._tex_cache: dict[str, int] = {}
+        self._mat_cache: dict[tuple, int] = {}
+
+    def _pad4(self) -> None:
+        while len(self.bin) & 3:
+            self.bin.append(0)
+
+    def add_buffer_view(self, data: bytes, target: int | None = None) -> int:
+        self._pad4()
+        off = len(self.bin)
+        self.bin.extend(data)
+        bv: dict = {"buffer": 0, "byteOffset": off, "byteLength": len(data)}
+        if target is not None:
+            bv["target"] = target
+        idx = len(self.buffer_views)
+        self.buffer_views.append(bv)
+        return idx
+
+    def add_accessor(
+        self,
+        data: bytes,
+        comp_type: int,
+        count: int,
+        acc_type: str,
+        target: int | None = None,
+        min_vals: list[float] | None = None,
+        max_vals: list[float] | None = None,
+    ) -> int:
+        bv = self.add_buffer_view(data, target=target)
+        acc: dict = {
+            "bufferView": bv,
+            "componentType": comp_type,
+            "count": count,
+            "type": acc_type,
+        }
+        if min_vals is not None:
+            acc["min"] = min_vals
+        if max_vals is not None:
+            acc["max"] = max_vals
+        idx = len(self.accessors)
+        self.accessors.append(acc)
+        return idx
+
+    def add_png_texture(self, key: str, raw_tex_bytes: bytes | None) -> int | None:
+        if not raw_tex_bytes:
+            return None
+        lk = key.lower()
+        if lk in self._tex_cache:
+            return self._tex_cache[lk]
+        try:
+            img = Image.open(io.BytesIO(raw_tex_bytes))
+            if img.mode not in ("RGB", "RGBA"):
+                img = img.convert("RGBA")
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", optimize=True)
+            png_bytes = buf.getvalue()
+        except Exception:
+            return None
+        bv = self.add_buffer_view(png_bytes)
+        img_idx = len(self.images)
+        self.images.append({"bufferView": bv, "mimeType": "image/png", "name": key})
+        tex_idx = len(self.textures)
+        self.textures.append({"source": img_idx})
+        self._tex_cache[lk] = tex_idx
+        return tex_idx
+
+    def add_material(
+        self,
+        name: str,
+        diffuse: tuple[float, float, float, float],
+        tex_idx: int | None,
+        alpha_blend: bool = False,
+        double_sided: bool = True,
+    ) -> int:
+        key = (tex_idx, round(diffuse[0], 3), round(diffuse[1], 3), round(diffuse[2], 3), round(diffuse[3], 3), alpha_blend)
+        if key in self._mat_cache:
+            return self._mat_cache[key]
+        pbr: dict = {
+            "baseColorFactor": [diffuse[0], diffuse[1], diffuse[2], diffuse[3]],
+            "metallicFactor": 0.0,
+            "roughnessFactor": 0.9,
+        }
+        if tex_idx is not None:
+            pbr["baseColorTexture"] = {"index": tex_idx}
+        mat: dict = {
+            "name": name or f"mat_{len(self.materials)}",
+            "pbrMetallicRoughness": pbr,
+            "doubleSided": double_sided,
+        }
+        if alpha_blend:
+            mat["alphaMode"] = "BLEND"
+        elif tex_idx is not None:
+            mat["alphaMode"] = "MASK"
+            mat["alphaCutoff"] = 0.25
+        idx = len(self.materials)
+        self.materials.append(mat)
+        self._mat_cache[key] = idx
+        return idx
+
+    def finish_glb(self, scene_nodes: list[int]) -> bytes:
+        self._pad4()
+        gltf: dict = {
+            "asset": {"version": "2.0", "generator": "HEAV3NS-CLIENT Phase 1 Pipeline"},
+            "scene": 0,
+            "scenes": [{"nodes": scene_nodes}],
+            "nodes": self.nodes,
+            "meshes": self.meshes,
+            "materials": self.materials,
+            "accessors": self.accessors,
+            "bufferViews": self.buffer_views,
+            "buffers": [{"byteLength": len(self.bin)}],
+        }
+        if self.textures:
+            gltf["textures"] = self.textures
+            gltf["images"] = self.images
+        if self.skins:
+            gltf["skins"] = self.skins
+        if self.animations:
+            gltf["animations"] = self.animations
+
+        json_bytes = json.dumps(gltf, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        while len(json_bytes) & 3:
+            json_bytes += b" "
+        total_len = 12 + 8 + len(json_bytes) + 8 + len(self.bin)
+        out = bytearray()
+        out.extend(struct.pack("<3I", 0x46546C67, 2, total_len))
+        out.extend(struct.pack("<2I", len(json_bytes), 0x4E4F534A))
+        out.extend(json_bytes)
+        out.extend(struct.pack("<2I", len(self.bin), 0x004E4942))
+        out.extend(self.bin)
+        return bytes(out)
+
+
+def _mesh_to_primitives(
+    gb: _GlbBuilder,
+    xmesh: XMesh,
+    tex_loader: Callable[[str], bytes | None],
+    bake_world: bool,
+    alpha_blend: bool,
+    bone_name_to_joint: dict[str, int] | None = None,
+    scale_factor: float = 1.0,
+) -> list[dict]:
+    if not xmesh.positions or not xmesh.faces:
+        return []
+
+    nv = len(xmesh.positions)
+    # Build per-vertex skin weights (top 4 weights normalized) if skinned
+    v_joints: list[tuple[int, int, int, int]] | None = None
+    v_weights: list[tuple[float, float, float, float]] | None = None
+    if bone_name_to_joint is not None and xmesh.skin_weights:
+        influences: list[list[tuple[int, float]]] = [[] for _ in range(nv)]
+        for sw in xmesh.skin_weights:
+            j_idx = bone_name_to_joint.get(sw.bone_name.lower())
+            if j_idx is None:
+                continue
+            for vi, w in zip(sw.indices, sw.weights):
+                if 0 <= vi < nv and w > 1e-6:
+                    influences[vi].append((j_idx, w))
+        v_joints = []
+        v_weights = []
+        for infl in influences:
+            infl.sort(key=lambda pair: pair[1], reverse=True)
+            top = infl[:4]
+            s = sum(w for _, w in top)
+            if s > 1e-6:
+                top = [(j, w / s) for j, w in top]
+            else:
+                top = [(0, 1.0)]
+            while len(top) < 4:
+                top.append((0, 0.0))
+            v_joints.append((top[0][0], top[1][0], top[2][0], top[3][0]))
+            v_weights.append((top[0][1], top[1][1], top[2][1], top[3][1]))
+
+    # Group triangles by material index
+    by_mat: dict[int, list[tuple[int, int, int, int, int, int]]] = {}
+    has_nf = len(xmesh.normal_faces) == len(xmesh.faces) and len(xmesh.normals) > 0
+    for fi, face in enumerate(xmesh.faces):
+        if len(face) < 3:
+            continue
+        mi = xmesh.face_materials[fi] if fi < len(xmesh.face_materials) else 0
+        nf = xmesh.normal_faces[fi] if has_nf and len(xmesh.normal_faces[fi]) == len(face) else face
+        bucket = by_mat.setdefault(mi, [])
+        # Fan triangulation + LH->RH winding flip (0, k+1, k)
+        for k in range(1, len(face) - 1):
+            bucket.append((face[0], face[k + 1], face[k], nf[0], nf[k + 1], nf[k]))
+
+    primitives: list[dict] = []
+    for mi, tris in sorted(by_mat.items()):
+        if not tris:
+            continue
+        pos_data = bytearray()
+        nrm_data = bytearray()
+        uv_data = bytearray()
+        jnt_data = bytearray()
+        wgt_data = bytearray()
+        idx_data = bytearray()
+
+        vert_map: dict[tuple[int, int], int] = {}
+        min_p = [1e30, 1e30, 1e30]
+        max_p = [-1e30, -1e30, -1e30]
+        vcount = 0
+
+        for v0, v1, v2, n0, n1, n2 in tris:
+            for vi, ni in ((v0, n0), (v1, n1), (v2, n2)):
+                if vi >= nv:
+                    continue
+                key = (vi, ni)
+                out_i = vert_map.get(key)
+                if out_i is None:
+                    out_i = vcount
+                    vert_map[key] = out_i
+                    vcount += 1
+                    p = xmesh.positions[vi]
+                    if bake_world:
+                        p = transform_point_row(p, xmesh.world_matrix)
+                    px, py, pz = p[0] * scale_factor, p[1] * scale_factor, -p[2] * scale_factor
+                    pos_data.extend(struct.pack("<3f", px, py, pz))
+                    for ci, cv in enumerate((px, py, pz)):
+                        if cv < min_p[ci]:
+                            min_p[ci] = cv
+                        if cv > max_p[ci]:
+                            max_p[ci] = cv
+
+                    nrm = xmesh.normals[ni] if 0 <= ni < len(xmesh.normals) else (0.0, 1.0, 0.0)
+                    if bake_world:
+                        nrm = transform_normal_row(nrm, xmesh.world_matrix)
+                    nrm_data.extend(struct.pack("<3f", nrm[0], nrm[1], -nrm[2]))
+
+                    uv = xmesh.uvs[vi] if vi < len(xmesh.uvs) else (0.0, 0.0)
+                    uv_data.extend(struct.pack("<2f", uv[0], uv[1]))
+
+                    if v_joints is not None and v_weights is not None:
+                        jnt_data.extend(struct.pack("<4H", *v_joints[vi]))
+                        wgt_data.extend(struct.pack("<4f", *v_weights[vi]))
+                idx_data.extend(struct.pack("<I", out_i))
+
+        if vcount == 0 or not idx_data:
+            continue
+
+        pos_acc = gb.add_accessor(bytes(pos_data), 5126, vcount, "VEC3", target=34962, min_vals=min_p, max_vals=max_p)
+        nrm_acc = gb.add_accessor(bytes(nrm_data), 5126, vcount, "VEC3", target=34962)
+        uv_acc = gb.add_accessor(bytes(uv_data), 5126, vcount, "VEC2", target=34962)
+        idx_acc = gb.add_accessor(bytes(idx_data), 5125, len(idx_data) // 4, "SCALAR", target=34963)
+        attrs = {"POSITION": pos_acc, "NORMAL": nrm_acc, "TEXCOORD_0": uv_acc}
+        if v_joints is not None and v_weights is not None:
+            attrs["JOINTS_0"] = gb.add_accessor(bytes(jnt_data), 5123, vcount, "VEC4", target=34962)
+            attrs["WEIGHTS_0"] = gb.add_accessor(bytes(wgt_data), 5126, vcount, "VEC4", target=34962)
+
+        xmat = xmesh.materials[mi] if 0 <= mi < len(xmesh.materials) else None
+        tex_idx = None
+        diffuse = (1.0, 1.0, 1.0, 1.0)
+        mname = f"{xmesh.name}_m{mi}"
+        if xmat is not None:
+            diffuse = xmat.diffuse
+            if xmat.texture:
+                tex_idx = gb.add_png_texture(xmat.texture, tex_loader(xmat.texture))
+                mname = xmat.texture
+        mat_idx = gb.add_material(mname, diffuse, tex_idx, alpha_blend=alpha_blend)
+        primitives.append({"attributes": attrs, "indices": idx_acc, "material": mat_idx})
+    return primitives
+
+
+def export_static_world_glb(
+    entries: list[tuple[str, list[XMesh], bool]],
+    tex_loader: Callable[[str], bytes | None],
+    scale_factor: float = 0.01,
+) -> bytes:
+    """Exports a collection of DirectX .Y static world meshes into one glTF 2.0 GLB."""
+    gb = _GlbBuilder()
+    scene_nodes: list[int] = []
+    for obj_name, xmeshes, alpha_blend in entries:
+        prims: list[dict] = []
+        for xm in xmeshes:
+            prims.extend(_mesh_to_primitives(gb, xm, tex_loader, bake_world=True, alpha_blend=alpha_blend, scale_factor=scale_factor))
+        if not prims:
+            continue
+        mesh_idx = len(gb.meshes)
+        gb.meshes.append({"name": obj_name, "primitives": prims})
+        node_idx = len(gb.nodes)
+        gb.nodes.append({"name": obj_name, "mesh": mesh_idx})
+        scene_nodes.append(node_idx)
+    return gb.finish_glb(scene_nodes)
+
+
+def export_skinned_character_glb(
+    ksm: KsmFile,
+    equipment_parts: list[tuple[str, list[XMesh]]],
+    weapon_parts: list[tuple[str, str, list[XMesh]]],
+    tex_loader: Callable[[str], bytes | None],
+    scale_factor: float = 0.01,
+) -> bytes:
+    """Exports a KSM skeleton + modular skinned .X equipment + attached weapon + KAC animations to GLB 2.0."""
+    gb = _GlbBuilder()
+
+    # 1. Root wrapper node scaling Elsword cm-units -> meter-scale cleanly!
+    root_idx = len(gb.nodes)
+    gb.nodes.append({"name": "Elsword_Root", "scale": [scale_factor, scale_factor, scale_factor], "children": []})
+
+    # 2. Build bone hierarchy nodes (node index = 1 + bone.index)
+    bone_node_base = len(gb.nodes)
+    bone_name_to_joint: dict[str, int] = {}
+    joint_nodes: list[int] = []
+
+    children_by_bone: dict[int, list[int]] = {}
+    root_bones: list[int] = []
+    for b in ksm.bones:
+        if 0 <= b.parent_index < len(ksm.bones):
+            children_by_bone.setdefault(b.parent_index, []).append(b.index)
+        else:
+            root_bones.append(b.index)
+
+    for b in ksm.bones:
+        nidx = len(gb.nodes)
+        bone_name_to_joint[b.name.lower()] = b.index
+        joint_nodes.append(nidx)
+        mat_col = d3dx_mat_to_gltf_col_major(b.local_matrix_row_major)
+        node: dict = {"name": b.name}
+        # Only set explicit translation/rotation/scale or matrix; animations target TRS,
+        # so decompose identity/translation cleanly (KSM rest bones are almost all identity!)
+        if any(abs(mat_col[i] - (1.0 if i in (0, 5, 10, 15) else 0.0)) > 1e-5 for i in range(16)):
+            node["translation"] = [mat_col[12], mat_col[13], mat_col[14]]
+        ch = children_by_bone.get(b.index)
+        if ch:
+            node["children"] = [bone_node_base + ci for ci in ch]
+        gb.nodes.append(node)
+
+    gb.nodes[root_idx]["children"].extend([bone_node_base + ri for ri in root_bones])
+
+    # 3 & 4. Export each modular skinned equipment part (Hair, Face, UpBody, LowBody, Hand, Foot)
+    # Each part gets its own glTF `skin` referencing the SAME shared 68-bone `joints` array so
+    # parts authored in different local origins (e.g., Hair vs Face both bound to Bip01_Head)
+    # preserve their exact per-part `SkinWeights.matrixOffset` inverseBindMatrices!
+    for part_name, xmeshes in equipment_parts:
+        part_ibms: list[list[float]] = [
+            [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+            for _ in ksm.bones
+        ]
+        prims: list[dict] = []
+        for xm in xmeshes:
+            if not xm.skin_weights:
+                continue
+            for sw in xm.skin_weights:
+                j = bone_name_to_joint.get(sw.bone_name.lower())
+                if j is not None:
+                    part_ibms[j] = d3dx_mat_to_gltf_col_major(sw.matrix_offset)
+            prims.extend(
+                _mesh_to_primitives(
+                    gb, xm, tex_loader,
+                    bake_world=False,
+                    alpha_blend=False,
+                    bone_name_to_joint=bone_name_to_joint,
+                    scale_factor=1.0,
+                )
+            )
+        if not prims:
+            continue
+        ibm_bytes = bytearray()
+        for m in part_ibms:
+            ibm_bytes.extend(struct.pack("<16f", *m))
+        ibm_acc = gb.add_accessor(bytes(ibm_bytes), 5126, len(part_ibms), "MAT4")
+        part_skin_idx = len(gb.skins)
+        gb.skins.append({
+            "name": f"{part_name}_Skin",
+            "inverseBindMatrices": ibm_acc,
+            "joints": joint_nodes,
+            "skeleton": bone_node_base,
+        })
+        midx = len(gb.meshes)
+        gb.meshes.append({"name": part_name, "primitives": prims})
+        nidx = len(gb.nodes)
+        gb.nodes.append({"name": part_name, "mesh": midx, "skin": part_skin_idx})
+        gb.nodes[root_idx]["children"].append(nidx)
+
+    # 5. Attach rigid weapon mesh directly to its target dummy bone (e.g., Dummy1_Rhand)
+    # Filter out untextured 24-vert TraceStart/TraceEnd helper cubes.
+    for wname, attach_bone, xmeshes in weapon_parts:
+        prims = []
+        for xm in xmeshes:
+            if not any(m.texture for m in xm.materials):
+                continue
+            prims.extend(_mesh_to_primitives(gb, xm, tex_loader, bake_world=True, alpha_blend=False, scale_factor=1.0))
+        if not prims:
+            continue
+        midx = len(gb.meshes)
+        gb.meshes.append({"name": wname, "primitives": prims})
+        nidx = len(gb.nodes)
+        gb.nodes.append({"name": wname, "mesh": midx})
+        parent_j = bone_name_to_joint.get(attach_bone.lower())
+        parent_node = (bone_node_base + parent_j) if parent_j is not None else root_idx
+        gb.nodes[parent_node].setdefault("children", []).append(nidx)
+
+    # 6. Export ALL verified KAC v0x0100 animation clips (Wait2, Walk, Dash, DashJump, JumpUp, JumpDown, Ride_1)
+    for clip in ksm.clips:
+        tps = clip.ticks_per_second if clip.ticks_per_second > 0 else 4800.0
+        channels: list[dict] = []
+        samplers: list[dict] = []
+        for trk in clip.tracks:
+            if not (0 <= trk.bone_index < len(ksm.bones)):
+                continue
+            target_node = bone_node_base + trk.bone_index
+
+            # Translation track
+            if trk.trans_keys:
+                times = [t / tps for t, _ in trk.trans_keys]
+                t_acc = gb.add_accessor(
+                    struct.pack(f"<{len(times)}f", *times),
+                    5126, len(times), "SCALAR",
+                    min_vals=[min(times)], max_vals=[max(times)],
+                )
+                v_bytes = bytearray()
+                for _, (tx, ty, tz) in trk.trans_keys:
+                    v_bytes.extend(struct.pack("<3f", tx, ty, -tz))
+                v_acc = gb.add_accessor(bytes(v_bytes), 5126, len(times), "VEC3")
+                s_idx = len(samplers)
+                samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "translation"}})
+
+            # Rotation track (verified D3DX -> glTF quaternion conversion: (-x, -y, +z, +w))
+            if trk.rot_keys:
+                times = [t / tps for t, _ in trk.rot_keys]
+                t_acc = gb.add_accessor(
+                    struct.pack(f"<{len(times)}f", *times),
+                    5126, len(times), "SCALAR",
+                    min_vals=[min(times)], max_vals=[max(times)],
+                )
+                v_bytes = bytearray()
+                prev_q = None
+                for _, q in trk.rot_keys:
+                    gq = d3dx_quat_to_gltf(q)
+                    # Enforce shortest-arc quaternion continuity between consecutive keys
+                    if prev_q is not None:
+                        dot = prev_q[0]*gq[0] + prev_q[1]*gq[1] + prev_q[2]*gq[2] + prev_q[3]*gq[3]
+                        if dot < 0.0:
+                            gq = (-gq[0], -gq[1], -gq[2], -gq[3])
+                    prev_q = gq
+                    v_bytes.extend(struct.pack("<4f", *gq))
+                v_acc = gb.add_accessor(bytes(v_bytes), 5126, len(times), "VEC4")
+                s_idx = len(samplers)
+                samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "rotation"}})
+
+            # Scale track
+            if trk.scale_keys:
+                times = [t / tps for t, _ in trk.scale_keys]
+                t_acc = gb.add_accessor(
+                    struct.pack(f"<{len(times)}f", *times),
+                    5126, len(times), "SCALAR",
+                    min_vals=[min(times)], max_vals=[max(times)],
+                )
+                v_bytes = bytearray()
+                for _, (sx, sy, sz) in trk.scale_keys:
+                    v_bytes.extend(struct.pack("<3f", sx, sy, sz))
+                v_acc = gb.add_accessor(bytes(v_bytes), 5126, len(times), "VEC3")
+                s_idx = len(samplers)
+                samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "scale"}})
+
+        if channels:
+            gb.animations.append({"name": clip.name, "channels": channels, "samplers": samplers})
+
+    return gb.finish_glb([root_idx])

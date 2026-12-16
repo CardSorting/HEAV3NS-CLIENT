@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>HEAV3NS-CLIENT — Browser-Native Elsword (Phase 1 Proof)</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: #0c1320; font-family: "Segoe UI", system-ui, sans-serif; color: #eef4ff; }
+      #viewport { position: fixed; inset: 0; width: 100%; height: 100%; }
+      .panel {
+        position: fixed; background: rgba(11, 18, 32, 0.84); border: 1px solid rgba(120, 175, 255, 0.28);
+        border-radius: 10px; backdrop-filter: blur(8px); padding: 10px 12px; font-size: 12px; line-height: 1.45;
+      }
+      #hud-top { top: 12px; left: 12px; min-width: 310px; }
+      #hud-top h1 { font-size: 14px; font-weight: 700; color: #7cc4ff; letter-spacing: 0.4px; margin-bottom: 4px; }
+      #hud-net { top: 12px; right: 12px; width: 320px; }
+      #hud-chat { bottom: 12px; left: 12px; width: 390px; }
+      #chat-log { height: 118px; overflow-y: auto; margin-bottom: 6px; padding: 6px; background: rgba(5, 9, 18, 0.65); border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+      #hud-controls { bottom: 12px; right: 12px; width: 290px; font-size: 11px; color: #b7c8e6; }
+      .row { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
+      input {
+        flex: 1; background: rgba(6, 11, 20, 0.9); border: 1px solid rgba(120, 175, 255, 0.35);
+        border-radius: 6px; padding: 5px 8px; color: #eef4ff; font-size: 12px;
+      }
+      button {
+        background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 5px 10px;
+        font-size: 12px; font-weight: 600; cursor: pointer;
+      }
+      button:hover { background: #3b82f6; }
+      button.sec { background: #334155; }
+      button.sec:hover { background: #475569; }
+      .badge { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; background: #1e293b; color: #94a3b8; }
+      .badge.ok { background: #14532d; color: #86efac; }
+      .badge.warn { background: #713f12; color: #fde047; }
+      .stat { color: #cbd5e1; }
+      .stat b { color: #f8fafc; }
+    </style>
+  </head>
+  <body>
+    <canvas id="viewport"></canvas>
+
+    <div id="hud-top" class="panel">
+      <h1>HEAV3NS-CLIENT <span id="boot-badge" class="badge warn">BOOTING</span></h1>
+      <div class="stat" id="char-line">Character: <b>Elsword (Offline Preview)</b></div>
+      <div class="stat" id="pose-line">Pos: <b>—</b> | Line: <b>—</b> | Anim: <b>Wait2</b></div>
+      <div class="stat" id="perf-line">FPS: <b>—</b> | Boot: <b>—</b> | WASM: <b>—</b></div>
+    </div>
+
+    <div id="hud-net" class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="color:#93c5fd;">Production Rust Server (127.0.0.1:8080)</strong>
+        <span id="net-badge" class="badge">DISCONNECTED</span>
+      </div>
+      <div class="row">
+        <input id="inp-user" value="heav3ns_browser_p1" placeholder="username" />
+        <input id="inp-pass" type="password" value="Phase1Proof!2026" placeholder="password" />
+      </div>
+      <div class="row">
+        <button id="btn-connect">Connect &amp; Login</button>
+        <button id="btn-bf" class="sec">Join BattleField</button>
+        <button id="btn-udp" class="sec">UDP Sync</button>
+      </div>
+      <div class="stat" id="net-stats" style="margin-top:6px;">TX: <b>0</b> | RX: <b>0</b> | UDP: <b>0</b></div>
+    </div>
+
+    <div id="hud-chat" class="panel">
+      <div id="chat-log"></div>
+      <div class="row">
+        <input id="inp-chat" placeholder="Press Enter to send real KNC 0x0088 chat..." />
+        <button id="btn-chat">Send</button>
+      </div>
+    </div>
+
+    <div id="hud-controls" class="panel">
+      <div><b>Controls</b> (Zero x2.exe · Real KOM + KAC):</div>
+      <div><code>A / D</code> or <code>← / →</code> Walk · <code>Shift</code> Dash · <code>Space</code> Jump</div>
+      <div><code>1–7</code> Play KAC Clip · <code>L</code> Toggle LineMap Rail</div>
+      <div id="clip-bar" class="row" style="flex-wrap:wrap;margin-top:6px;"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
