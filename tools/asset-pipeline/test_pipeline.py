@@ -82,7 +82,13 @@ class TestKacAndPipeline(unittest.TestCase):
             self.assertGreater(len(gltf["meshes"]), 0)
             if key == "elsword_swordman":
                 self.assertEqual(len(gltf["skins"]), 6)
-                self.assertEqual(len(gltf["animations"]), 7)
+                self.assertEqual(len(gltf["animations"]), 28)
+                anim_names = {a["name"] for a in gltf["animations"]}
+                for expected in ("Wait2", "Walk", "Dash", "ComboZ1", "ComboZ4", "ComboX1", "ComboX3", "SP1a_MegaSlash", "SP1a_AssaultSlash", "SP2a_FlameGeyser", "SP3a_UnlimitedBlade", "SI_A_ES_KICK", "BoostPower"):
+                    self.assertIn(expected, anim_names)
+        combat_meta = json.loads((STAGING_DIR / manifest["artifacts"]["elsword_combat_meta"]["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(len(combat_meta["clips"]), 21)
+        self.assertGreater(combat_meta["clips"]["SP3a_UnlimitedBlade"]["root_motion_x"][-1][1], 500.0)
 
 
 if __name__ == "__main__":

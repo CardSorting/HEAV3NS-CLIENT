@@ -33,6 +33,32 @@ ELSWORD_WEAPON_PARTS = [
 ]
 
 ELSWORD_MOTION_FILE = "Motion_Elsword_Field.x"
+ELSWORD_COMBAT_MOTION_FILE = "Motion_Elsword_SwordMan.x"
+
+# Authentic Elsword Swordman combat & skill KAC clips merged onto the identical 68-bone skeleton
+ELSWORD_COMBAT_CLIPS = [
+    "Wait",
+    "ComboZ1",
+    "ComboZ2",
+    "ComboZ3",
+    "ComboZ4",
+    "ComboZ4a",
+    "ComboX1",
+    "ComboX2",
+    "ComboX3",
+    "ComboX3a",
+    "DashComboZ1",
+    "DashComboZ2",
+    "DashAttackX",
+    "JumpAttackZ",
+    "JumpAttackX",
+    "SI_A_ES_KICK",
+    "SP1a_MegaSlash",
+    "SP1a_AssaultSlash",
+    "SP2a_FlameGeyser",
+    "SP3a_UnlimitedBlade",
+    "BoostPower",
+]
 
 
 def parse_ruben_world_lua(lua_path: pathlib.Path) -> list[tuple[str, bool]]:
@@ -121,10 +147,34 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
         })
         return raw
 
-    # 1. Build Elsword Swordman animated GLB (KSM + 6 skinned parts + rigid weapon + 7 KAC clips)
+    # 1. Build Elsword Swordman animated GLB (KSM + 6 skinned parts + rigid weapon + 7 field + 21 combat/skill KAC clips)
     ksm_raw = load_with_prov(ELSWORD_MOTION_FILE)
     ksm = parse_ksm(ksm_raw)
     print(f"Parsed {ELSWORD_MOTION_FILE}: {len(ksm.bones)} bones, {len(ksm.clips)} KAC clips ({[c.name for c in ksm.clips]})")
+
+    combat_raw = load_with_prov(ELSWORD_COMBAT_MOTION_FILE)
+    ksm_combat = parse_ksm(combat_raw)
+    if [b.name for b in ksm_combat.bones] != [b.name for b in ksm.bones]:
+        raise RuntimeError("Bone hierarchy mismatch between Motion_Elsword_Field.x and Motion_Elsword_SwordMan.x")
+    combat_by_name = {c.name: c for c in ksm_combat.clips}
+    selected_combat_clips = [combat_by_name[name] for name in ELSWORD_COMBAT_CLIPS if name in combat_by_name]
+    print(f"Merged {ELSWORD_COMBAT_MOTION_FILE}: {len(selected_combat_clips)} combat/skill clips")
+
+    # Extract authentic Bip01.x forward root-motion curves (cm vs seconds) before stripping horizontal root drift
+    bip01_idx = next(b.index for b in ksm.bones if b.name == "Bip01")
+    combat_root_motion: dict[str, dict] = {}
+    for clip in selected_combat_clips:
+        tps = clip.ticks_per_second if clip.ticks_per_second > 0 else 4800.0
+        tr = next((t for t in clip.tracks if t.bone_index == bip01_idx), None)
+        keys_x = []
+        if tr and tr.trans_keys:
+            x0 = tr.trans_keys[0][1][0]
+            for tick, (tx, _ty, _tz) in tr.trans_keys:
+                keys_x.append([round(tick / tps, 5), round(tx - x0, 3)])
+        combat_root_motion[clip.name] = {
+            "duration_seconds": round(clip.duration_seconds, 5),
+            "root_motion_x": keys_x,
+        }
 
     skin_parts = []
     for label, fname in ELSWORD_SKIN_PARTS:
@@ -146,10 +196,17 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
         weapon_parts=weapon_parts,
         tex_loader=idx.read_bytes,
         scale_factor=0.01,
+        extra_clips=selected_combat_clips,
+        strip_root_xz_clips={c.name for c in selected_combat_clips},
     )
     elsword_path = out_dir / "elsword_swordman.glb"
     elsword_path.write_bytes(elsword_glb)
     print(f"Wrote {elsword_path} ({len(elsword_glb):,} B)")
+
+    combat_meta_bytes = (json.dumps({"clips": combat_root_motion}, indent=2) + "\n").encode("utf-8")
+    combat_meta_path = out_dir / "elsword_combat_meta.json"
+    combat_meta_path.write_bytes(combat_meta_bytes)
+    print(f"Wrote {combat_meta_path} ({len(combat_root_motion)} combat clip root-motion curves)")
 
     # 2. Build Ruben Village static world GLB + LineMap JSON
     ruben_lua = script_dir / "World" / "NewVillage" / "ruben_village.lua"
@@ -203,8 +260,14 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
                 "bones": len(ksm.bones),
                 "animations": [
                     {"name": c.name, "duration_seconds": round(c.duration_seconds, 5), "tracks": len(c.tracks)}
-                    for c in ksm.clips
+                    for c in (list(ksm.clips) + selected_combat_clips)
                 ],
+            },
+            "elsword_combat_meta": {
+                "path": "elsword_combat_meta.json",
+                "bytes": len(combat_meta_bytes),
+                "sha256": sha256_bytes(combat_meta_bytes),
+                "clip_count": len(combat_root_motion),
             },
             "ruben_village": {
                 "path": "ruben_village.glb",

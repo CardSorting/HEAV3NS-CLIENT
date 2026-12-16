@@ -19,9 +19,36 @@ export interface AssetManifest {
   world_scale: number;
   artifacts: {
     elsword_swordman: AssetArtifactMeta;
+    elsword_combat_meta?: AssetArtifactMeta;
     ruben_village: AssetArtifactMeta;
     ruben_village_linemap: AssetArtifactMeta;
   };
+}
+
+export interface CombatClipMeta {
+  duration_seconds: number;
+  root_motion_x: [number, number][];
+}
+
+export interface CombatMetaData {
+  clips: Record<string, CombatClipMeta>;
+}
+
+export function sampleRootMotionX(meta: CombatMetaData | null, clipName: string, timeSec: number): number {
+  const keys = meta?.clips[clipName]?.root_motion_x;
+  if (!keys || keys.length === 0) return 0;
+  if (timeSec <= keys[0][0]) return keys[0][1];
+  const last = keys[keys.length - 1];
+  if (timeSec >= last[0]) return last[1];
+  for (let i = 1; i < keys.length; i++) {
+    const [t1, x1] = keys[i];
+    if (timeSec <= t1) {
+      const [t0, x0] = keys[i - 1];
+      const span = Math.max(t1 - t0, 1e-6);
+      return x0 + ((timeSec - t0) / span) * (x1 - x0);
+    }
+  }
+  return last[1];
 }
 
 export interface LineMapData {

@@ -75,6 +75,11 @@ export interface PlayerInput {
   sprint: boolean;
   jump: boolean;
   dt: number;
+  attack_z?: boolean;
+  attack_x?: boolean;
+  skill_slot?: number;
+  refill_mp?: boolean;
+  root_motion_dx?: number;
 }
 
 export interface PlayerPose {
@@ -84,7 +89,22 @@ export interface PlayerPose {
   on_ground: boolean;
   is_right: boolean;
   anim_clip: string;
+  anim_time: number;
+  anim_loop: boolean;
+  action_seq: number;
   tangent: [number, number, number];
+  udp_state: number;
+  mp: number;
+  max_mp: number;
+  cooldowns: [number, number, number, number, number, number];
+  awakened_secs: number;
+  attack_active: boolean;
+  hit_triggered: boolean;
+  hit_count: number;
+  camera_shake: number;
+  active_action_name: string;
+  is_special_active: boolean;
+  activation_notice: string;
 }
 
 interface WasmExports {

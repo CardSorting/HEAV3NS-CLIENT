@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod client_session;
+pub mod combat;
 pub mod domain;
 pub mod knc_security;
 pub mod udp_relay;

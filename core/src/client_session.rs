@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::combat::{CombatState, CombatStepOutput, MAX_MP, SKILL_SLOT_COUNT};
 use crate::domain::companion_nav::{LineSegment, WorldLineMapGraph, WorldSpawnPoint};
 use crate::domain::companion_physics::{CharacterPhysicsPriors, CompanionKinematics};
 use crate::knc_security::{
@@ -216,12 +217,22 @@ pub struct LineSegmentInput {
     pub end: [f32; 3],
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlayerInput {
     pub move_x: i8, // -1 left, 0 idle, +1 right
     pub sprint: bool,
     pub jump: bool,
     pub dt: f32,
+    #[serde(default)]
+    pub attack_z: bool,
+    #[serde(default)]
+    pub attack_x: bool,
+    #[serde(default)]
+    pub skill_slot: u8, // 0 = none, 1..6 = Kick/MegaSlash/AssaultSlash/FlameGeyser/UnlimitedBlade/Awakening
+    #[serde(default)]
+    pub refill_mp: bool,
+    #[serde(default)]
+    pub root_motion_dx: f32, // per-frame Bip01.x delta (Elsword cm) along facing direction
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,7 +243,22 @@ pub struct PlayerPose {
     pub on_ground: bool,
     pub is_right: bool,
     pub anim_clip: String,
+    pub anim_time: f32,
+    pub anim_loop: bool,
+    pub action_seq: u32,
     pub tangent: [f32; 3],
+    pub udp_state: u8,
+    pub mp: f32,
+    pub max_mp: f32,
+    pub cooldowns: [f32; SKILL_SLOT_COUNT],
+    pub awakened_secs: f32,
+    pub attack_active: bool,
+    pub hit_triggered: bool,
+    pub hit_count: u32,
+    pub camera_shake: f32,
+    pub active_action_name: String,
+    pub is_special_active: bool,
+    pub activation_notice: String,
 }
 
 pub struct ClientSession {
@@ -244,6 +270,7 @@ pub struct ClientSession {
     world_graph: Option<WorldLineMapGraph>,
     phys: CharacterPhysicsPriors,
     kin: Option<CompanionKinematics>,
+    combat: CombatState,
 }
 
 impl Default for ClientSession {
@@ -268,6 +295,7 @@ impl ClientSession {
             world_graph: None,
             phys: CharacterPhysicsPriors::default(),
             kin: None,
+            combat: CombatState::new(),
         }
     }
 
@@ -736,13 +764,19 @@ impl ClientSession {
             line_index: start_line as i32,
         };
         let kin = CompanionKinematics::at_spawn(&spawn);
-        let pose = self.pose_from_kin(&graph, &kin, false, false);
+        let idle_combat = CombatStepOutput {
+            attack_active: false,
+            camera_shake: 0.0,
+            notice: String::new(),
+            hit_triggered: false,
+        };
+        let pose = self.pose_from_kin(&graph, &kin, false, false, &idle_combat);
         self.world_graph = Some(graph);
         self.kin = Some(kin);
         pose
     }
 
-    /// Steps player 2.5D LineMap physics for one frame using `CharacterPhysicsPriors` (`Elsword_SwordMan.lua`).
+    /// Steps player 2.5D LineMap physics & Elsword Swordman combat/skill state for one frame.
     pub fn step_player(&mut self, input: &PlayerInput) -> Option<PlayerPose> {
         let graph = self.world_graph.as_ref()?;
         let kin = self.kin.as_mut()?;
@@ -760,34 +794,73 @@ impl ClientSession {
         let tz = dz / horiz_len;
 
         let moving = input.move_x != 0;
-        if input.move_x > 0 {
-            kin.is_right = true;
-        } else if input.move_x < 0 {
-            kin.is_right = false;
+        let was_dashing = moving && input.sprint && kin.on_ground;
+
+        // Allow facing flip before starting a fresh attack/skill (locked once an attack/skill is in progress)
+        if self.combat.active.is_none() {
+            if input.move_x > 0 {
+                kin.is_right = true;
+            } else if input.move_x < 0 {
+                kin.is_right = false;
+            }
         }
 
-        if input.jump && kin.on_ground {
+        let combat_out = self.combat.step(
+            dt,
+            kin.on_ground,
+            was_dashing,
+            input.attack_z,
+            input.attack_x,
+            input.skill_slot,
+            input.refill_mp,
+        );
+
+        let in_ground_combat = self
+            .combat
+            .active
+            .map(|a| !a.spec().air_only)
+            .unwrap_or(false);
+
+        if !in_ground_combat && input.jump && kin.on_ground {
             let dir = [tx * (input.move_x as f32), tz * (input.move_x as f32)];
             kin.trigger_jump(&self.phys, input.sprint, dir);
         }
 
         if kin.on_ground {
-            let speed = if !moving {
-                0.0
-            } else if input.sprint {
-                self.phys.run_speed
+            if in_ground_combat {
+                // Advance strictly along the 2.5D LineMap rail by authentic Bip01.x root motion
+                let face_sign = if kin.is_right { 1.0 } else { -1.0 };
+                let rm = input.root_motion_dx.clamp(-120.0, 120.0);
+                kin.vel_x = tx * (rm / dt) * face_sign;
+                kin.vel_z = tz * (rm / dt) * face_sign;
+                kin.vel_y = 0.0;
+                if rm.abs() > 1e-4 {
+                    let next_x = kin.pos[0] + tx * rm * face_sign;
+                    let next_z = kin.pos[2] + tz * rm * face_sign;
+                    let (seg_idx, snapped_pos) =
+                        project_along_rail(graph, kin.line_index, [next_x, kin.pos[1], next_z]);
+                    kin.line_index = seg_idx;
+                    kin.pos = snapped_pos;
+                }
             } else {
-                self.phys.walk_speed
-            };
-            let sign = input.move_x as f32;
-            kin.vel_x = tx * speed * sign;
-            kin.vel_z = tz * speed * sign;
-            kin.vel_y = 0.0;
-            let next_x = kin.pos[0] + kin.vel_x * dt;
-            let next_z = kin.pos[2] + kin.vel_z * dt;
-            let (seg_idx, snapped_pos) = project_along_rail(graph, kin.line_index, [next_x, kin.pos[1], next_z]);
-            kin.line_index = seg_idx;
-            kin.pos = snapped_pos;
+                let speed = if !moving {
+                    0.0
+                } else if input.sprint {
+                    self.phys.run_speed
+                } else {
+                    self.phys.walk_speed
+                };
+                let sign = input.move_x as f32;
+                kin.vel_x = tx * speed * sign;
+                kin.vel_z = tz * speed * sign;
+                kin.vel_y = 0.0;
+                let next_x = kin.pos[0] + kin.vel_x * dt;
+                let next_z = kin.pos[2] + kin.vel_z * dt;
+                let (seg_idx, snapped_pos) =
+                    project_along_rail(graph, kin.line_index, [next_x, kin.pos[1], next_z]);
+                kin.line_index = seg_idx;
+                kin.pos = snapped_pos;
+            }
         } else {
             // Air control + authentic G_ACCEL = 4000, MAX_G_SPEED = -2000
             if moving {
@@ -814,7 +887,7 @@ impl ClientSession {
         }
 
         let kin_copy = *kin;
-        Some(self.pose_from_kin(graph, &kin_copy, moving, input.sprint))
+        Some(self.pose_from_kin(graph, &kin_copy, moving, input.sprint, &combat_out))
     }
 
     fn pose_from_kin(
@@ -823,6 +896,7 @@ impl ClientSession {
         kin: &CompanionKinematics,
         moving: bool,
         sprint: bool,
+        combat_out: &CombatStepOutput,
     ) -> PlayerPose {
         let seg = graph
             .segments
@@ -838,25 +912,39 @@ impl ClientSession {
         } else {
             [1.0, 0.0, 0.0]
         };
-        let anim_clip = if !kin.on_ground {
-            if kin.vel_y > 0.0 {
-                if sprint {
-                    "DashJump"
+
+        let (anim_clip, anim_time, anim_loop, udp_state, active_action_name, is_special_active) =
+            if let Some(action) = self.combat.active {
+                let sp = action.spec();
+                (
+                    sp.clip_name,
+                    self.combat.elapsed,
+                    false,
+                    sp.udp_state,
+                    sp.display_name.to_string(),
+                    sp.is_special_active,
+                )
+            } else if !kin.on_ground {
+                let clip = if kin.vel_y > 0.0 {
+                    if sprint {
+                        "DashJump"
+                    } else {
+                        "JumpUp"
+                    }
                 } else {
-                    "JumpUp"
+                    "JumpDown"
+                };
+                (clip, 0.0, true, 4, String::new(), false)
+            } else if moving {
+                if sprint {
+                    ("Dash", 0.0, true, 3, String::new(), false)
+                } else {
+                    ("Walk", 0.0, true, 2, String::new(), false)
                 }
             } else {
-                "JumpDown"
-            }
-        } else if moving {
-            if sprint {
-                "Dash"
-            } else {
-                "Walk"
-            }
-        } else {
-            "Wait2"
-        };
+                ("Wait2", 0.0, true, 1, String::new(), false)
+            };
+
         PlayerPose {
             pos: kin.pos,
             vel: [kin.vel_x, kin.vel_y, kin.vel_z],
@@ -864,7 +952,22 @@ impl ClientSession {
             on_ground: kin.on_ground,
             is_right: kin.is_right,
             anim_clip: anim_clip.to_string(),
+            anim_time,
+            anim_loop,
+            action_seq: self.combat.action_seq,
             tangent,
+            udp_state,
+            mp: self.combat.mp,
+            max_mp: MAX_MP,
+            cooldowns: self.combat.cooldowns,
+            awakened_secs: self.combat.awakened_secs,
+            attack_active: combat_out.attack_active,
+            hit_triggered: combat_out.hit_triggered,
+            hit_count: self.combat.hit_count,
+            camera_shake: combat_out.camera_shake,
+            active_action_name,
+            is_special_active,
+            activation_notice: combat_out.notice.clone(),
         }
     }
 }

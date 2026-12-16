@@ -372,6 +372,8 @@ def export_skinned_character_glb(
     weapon_parts: list[tuple[str, str, list[XMesh]]],
     tex_loader: Callable[[str], bytes | None],
     scale_factor: float = 0.01,
+    extra_clips: list | None = None,
+    strip_root_xz_clips: set[str] | None = None,
 ) -> bytes:
     """Exports a KSM skeleton + modular skinned .X equipment + attached weapon + KAC animations to GLB 2.0."""
     gb = _GlbBuilder()
@@ -473,11 +475,23 @@ def export_skinned_character_glb(
         parent_node = (bone_node_base + parent_j) if parent_j is not None else root_idx
         gb.nodes[parent_node].setdefault("children", []).append(nidx)
 
-    # 6. Export ALL verified KAC v0x0100 animation clips (Wait2, Walk, Dash, DashJump, JumpUp, JumpDown, Ride_1)
-    for clip in ksm.clips:
+    # 6. Export ALL verified KAC v0x0100 animation clips (field movement + merged SwordMan combat/skill clips)
+    all_clips = list(ksm.clips)
+    seen_clip_names = {c.name for c in all_clips}
+    if extra_clips:
+        for ec in extra_clips:
+            if ec.name not in seen_clip_names:
+                all_clips.append(ec)
+                seen_clip_names.add(ec.name)
+
+    bip01_bone_idx = bone_name_to_joint.get("bip01", -1)
+    strip_set = strip_root_xz_clips or set()
+
+    for clip in all_clips:
         tps = clip.ticks_per_second if clip.ticks_per_second > 0 else 4800.0
         channels: list[dict] = []
         samplers: list[dict] = []
+        strip_this_clip = clip.name in strip_set
         for trk in clip.tracks:
             if not (0 <= trk.bone_index < len(ksm.bones)):
                 continue
@@ -492,8 +506,14 @@ def export_skinned_character_glb(
                     min_vals=[min(times)], max_vals=[max(times)],
                 )
                 v_bytes = bytearray()
+                strip_xz = strip_this_clip and trk.bone_index == bip01_bone_idx
                 for _, (tx, ty, tz) in trk.trans_keys:
-                    v_bytes.extend(struct.pack("<3f", tx, ty, -tz))
+                    if strip_xz:
+                        # Preserve authentic vertical hop/slam (ty); forward rail lunge is applied
+                        # via the 2.5D LineMap physics engine using exported root_motion_x curves.
+                        v_bytes.extend(struct.pack("<3f", 0.0, ty, 0.0))
+                    else:
+                        v_bytes.extend(struct.pack("<3f", tx, ty, -tz))
                 v_acc = gb.add_accessor(bytes(v_bytes), 5126, len(times), "VEC3")
                 s_idx = len(samplers)
                 samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})

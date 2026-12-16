@@ -207,9 +207,8 @@ fn parity_ruben_linemap_2_5d_movement_and_jump_arc() {
         last = client
             .step_player(&PlayerInput {
                 move_x: 1,
-                sprint: false,
-                jump: false,
                 dt: 0.02,
+                ..Default::default()
             })
             .unwrap();
     }
@@ -220,10 +219,9 @@ fn parity_ruben_linemap_2_5d_movement_and_jump_arc() {
     // Jump and verify ballistic rise & landing on segment 6
     let jump_start = client
         .step_player(&PlayerInput {
-            move_x: 0,
-            sprint: false,
             jump: true,
             dt: 0.02,
+            ..Default::default()
         })
         .unwrap();
     assert!(!jump_start.on_ground);
@@ -235,10 +233,8 @@ fn parity_ruben_linemap_2_5d_movement_and_jump_arc() {
     for _ in 0..60 {
         cur = client
             .step_player(&PlayerInput {
-                move_x: 0,
-                sprint: false,
-                jump: false,
                 dt: 0.02,
+                ..Default::default()
             })
             .unwrap();
         if cur.pos[1] > max_y {
@@ -248,4 +244,105 @@ fn parity_ruben_linemap_2_5d_movement_and_jump_arc() {
     assert!(max_y > 300.0, "expected Elsword jump apex > 300, got {max_y}");
     assert!(cur.on_ground, "expected Elsword to land cleanly on LineMap");
     assert!((cur.pos[1] - 68.122).abs() < 1.0);
+}
+
+#[test]
+fn parity_swordman_combos_and_skill_activations() {
+    let segs = vec![LineSegmentInput {
+        line_num: 6,
+        line_type: 0,
+        before_line: -1,
+        next_line: -1,
+        start: [2000.0, 68.122, 0.0],
+        end: [4000.0, 68.122, 0.0],
+    }];
+    let mut client = ClientSession::new();
+    let p0 = client.load_linemap(20000, &segs, [2500.0, 68.122, 0.0]);
+    assert_eq!(p0.mp, 300.0);
+
+    // 1. Trigger Z-combo chain: Z1 -> buffered Z2 -> Z3 -> ZZZX (ComboZ4a)
+    let mut p = client
+        .step_player(&PlayerInput {
+            attack_z: true,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(p.anim_clip, "ComboZ1");
+    assert!(!p.anim_loop);
+
+    // Advance into hit window and buffer Z2
+    let mut saw_hit = false;
+    for step in 0..15 {
+        p = client
+            .step_player(&PlayerInput {
+                attack_z: step == 5,
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+        if p.attack_active {
+            saw_hit = true;
+        }
+        if p.anim_clip == "ComboZ2" {
+            break;
+        }
+    }
+    assert!(saw_hit, "ComboZ1 should enter authentic ATTACK_TIME hit window");
+    assert_eq!(p.anim_clip, "ComboZ2");
+
+    // 2. Cancel basic combo directly into Mega Slash (slot 2: 100 MP, 5s CD) + 2.5D rail root motion
+    let start_x = p.pos[0];
+    let p_skill = client
+        .step_player(&PlayerInput {
+            skill_slot: 2,
+            root_motion_dx: 25.0,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(p_skill.anim_clip, "SP1a_MegaSlash");
+    assert!(p_skill.is_special_active);
+    assert!((p_skill.mp - 200.0).abs() < 1.0);
+    assert!(p_skill.cooldowns[1] > 4.9);
+    assert!(p_skill.pos[0] > start_x + 20.0, "root motion should advance along 2.5D rail");
+
+    // Advance Mega Slash to completion and verify camera shake fires
+    let mut saw_shake = false;
+    let mut cur = p_skill;
+    for _ in 0..90 {
+        cur = client
+            .step_player(&PlayerInput {
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+        if cur.camera_shake > 0.5 {
+            saw_shake = true;
+        }
+    }
+    assert!(saw_shake, "Mega Slash must fire CAMERA_CRASH_TIME shake");
+    assert_eq!(cur.anim_clip, "Wait2");
+
+    // 3. Verify Unlimited Blade (250 MP) is rejected when MP < 250, then succeeds after Refill MP
+    let rej = client
+        .step_player(&PlayerInput {
+            skill_slot: 5,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(rej.anim_clip, "Wait2");
+    assert!(rej.activation_notice.contains("Insufficient MP"));
+
+    let ub = client
+        .step_player(&PlayerInput {
+            skill_slot: 5,
+            refill_mp: true,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(ub.anim_clip, "SP3a_UnlimitedBlade");
+    assert!((ub.mp - 50.0).abs() < 1.0);
 }

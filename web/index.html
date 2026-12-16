@@ -4,21 +4,25 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
-    <title>HEAV3NS-CLIENT — Browser-Native Elsword (Phase 1 Proof)</title>
+    <title>HEAV3NS-CLIENT — Browser-Native Elsword</title>
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       html, body { width: 100%; height: 100%; overflow: hidden; background: #0c1320; font-family: "Segoe UI", system-ui, sans-serif; color: #eef4ff; }
       #viewport { position: fixed; inset: 0; width: 100%; height: 100%; }
       .panel {
-        position: fixed; background: rgba(11, 18, 32, 0.84); border: 1px solid rgba(120, 175, 255, 0.28);
+        position: fixed; background: rgba(11, 18, 32, 0.86); border: 1px solid rgba(120, 175, 255, 0.28);
         border-radius: 10px; backdrop-filter: blur(8px); padding: 10px 12px; font-size: 12px; line-height: 1.45;
       }
       #hud-top { top: 12px; left: 12px; min-width: 310px; }
       #hud-top h1 { font-size: 14px; font-weight: 700; color: #7cc4ff; letter-spacing: 0.4px; margin-bottom: 4px; }
       #hud-net { top: 12px; right: 12px; width: 320px; }
-      #hud-chat { bottom: 12px; left: 12px; width: 390px; }
-      #chat-log { height: 118px; overflow-y: auto; margin-bottom: 6px; padding: 6px; background: rgba(5, 9, 18, 0.65); border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
-      #hud-controls { bottom: 12px; right: 12px; width: 290px; font-size: 11px; color: #b7c8e6; }
+      #hud-chat { bottom: 12px; left: 12px; width: 340px; }
+      #chat-log { height: 112px; overflow-y: auto; margin-bottom: 6px; padding: 6px; background: rgba(5, 9, 18, 0.65); border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+      #hud-combat {
+        bottom: 12px; left: 50%; transform: translateX(-50%);
+        width: 560px; max-width: calc(100vw - 700px); min-width: 470px;
+      }
+      #hud-controls { bottom: 12px; right: 12px; width: 255px; font-size: 11px; color: #b7c8e6; }
       .row { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
       input {
         flex: 1; background: rgba(6, 11, 20, 0.9); border: 1px solid rgba(120, 175, 255, 0.35);
@@ -34,15 +38,53 @@
       .badge { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; background: #1e293b; color: #94a3b8; }
       .badge.ok { background: #14532d; color: #86efac; }
       .badge.warn { background: #713f12; color: #fde047; }
+      .badge.hot { background: #7f1d1d; color: #fecaca; }
       .stat { color: #cbd5e1; }
       .stat b { color: #f8fafc; }
+
+      /* MP bar + Skill hotbar */
+      .mp-wrap { position: relative; height: 14px; background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 7px; overflow: hidden; margin: 5px 0 8px; }
+      #mp-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #0284c7, #38bdf8); transition: width 0.08s linear; }
+      #mp-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; text-shadow: 0 1px 2px #000; }
+      .skill-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
+      .skill-btn {
+        position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        padding: 6px 3px; border-radius: 7px; background: linear-gradient(180deg, #1e293b, #0f172a);
+        border: 1px solid rgba(148, 163, 184, 0.35); color: #f8fafc; font-size: 10px; line-height: 1.15; min-height: 50px;
+      }
+      .skill-btn:hover { border-color: #60a5fa; background: linear-gradient(180deg, #273549, #172554); }
+      .skill-btn.special { border-color: rgba(251, 146, 60, 0.65); }
+      .skill-btn.active-now { border-color: #facc15; box-shadow: 0 0 12px rgba(250, 204, 21, 0.65); }
+      .skill-btn.oom { opacity: 0.48; }
+      .skill-key { font-size: 9px; font-weight: 800; color: #7dd3fc; background: rgba(2, 6, 23, 0.75); padding: 1px 4px; border-radius: 3px; margin-bottom: 2px; }
+      .skill-name { font-weight: 700; text-align: center; }
+      .skill-cost { font-size: 9px; color: #93c5fd; margin-top: 1px; }
+      .skill-cd {
+        position: absolute; inset: 0; border-radius: 6px; background: rgba(2, 6, 23, 0.78);
+        display: none; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; color: #fde047;
+      }
+      .skill-btn.on-cd .skill-cd { display: flex; }
+
+      /* Special Active cut-in banner */
+      #skill-banner {
+        position: fixed; top: 82px; left: 50%; transform: translateX(-50%) scale(0.92);
+        padding: 8px 28px; border-radius: 999px;
+        background: linear-gradient(90deg, rgba(185, 28, 28, 0.92), rgba(234, 88, 12, 0.94), rgba(185, 28, 28, 0.92));
+        border: 2px solid #fde047; box-shadow: 0 0 28px rgba(239, 68, 68, 0.75);
+        font-size: 20px; font-weight: 900; letter-spacing: 1.5px; text-transform: uppercase;
+        color: #fff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+        pointer-events: none; opacity: 0; transition: opacity 0.14s ease, transform 0.14s ease;
+      }
+      #skill-banner.show { opacity: 1; transform: translateX(-50%) scale(1); }
     </style>
   </head>
   <body>
     <canvas id="viewport"></canvas>
 
+    <div id="skill-banner">MEGA SLASH!</div>
+
     <div id="hud-top" class="panel">
-      <h1>HEAV3NS-CLIENT <span id="boot-badge" class="badge warn">BOOTING</span></h1>
+      <h1>HEAV3NS-CLIENT <span id="boot-badge" class="badge warn">BOOTING</span> <span id="awake-badge" class="badge" style="display:none;">AWAKENED</span></h1>
       <div class="stat" id="char-line">Character: <b>Elsword (Offline Preview)</b></div>
       <div class="stat" id="pose-line">Pos: <b>—</b> | Line: <b>—</b> | Anim: <b>Wait2</b></div>
       <div class="stat" id="perf-line">FPS: <b>—</b> | Boot: <b>—</b> | WASM: <b>—</b></div>
@@ -73,11 +115,33 @@
       </div>
     </div>
 
+    <div id="hud-combat" class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="stat" id="combat-line">Combat: <b>Ready</b> | Hits: <b>0</b></div>
+        <button id="btn-refill-mp" class="sec" style="padding:2px 8px;font-size:10px;">Refill MP &amp; CD (0)</button>
+      </div>
+      <div class="mp-wrap">
+        <div id="mp-fill"></div>
+        <div id="mp-text">300 / 300 MP</div>
+      </div>
+      <div class="skill-grid" id="skill-grid">
+        <button class="skill-btn" id="btn-atk-z" data-atk="z"><span class="skill-key">Z</span><span class="skill-name">Slash</span><span class="skill-cost">+12 MP</span></button>
+        <button class="skill-btn" id="btn-atk-x" data-atk="x"><span class="skill-key">X</span><span class="skill-name">Heavy</span><span class="skill-cost">+14 MP</span></button>
+        <button class="skill-btn" id="btn-sk-1" data-slot="1" data-cost="10"><span class="skill-key">Q</span><span class="skill-name">Kick</span><span class="skill-cost">10 MP</span><span class="skill-cd"></span></button>
+        <button class="skill-btn special" id="btn-sk-2" data-slot="2" data-cost="100"><span class="skill-key">E</span><span class="skill-name">Mega Slash</span><span class="skill-cost">100 MP</span><span class="skill-cd"></span></button>
+        <button class="skill-btn special" id="btn-sk-3" data-slot="3" data-cost="100"><span class="skill-key">R</span><span class="skill-name">Assault</span><span class="skill-cost">100 MP</span><span class="skill-cd"></span></button>
+        <button class="skill-btn special" id="btn-sk-4" data-slot="4" data-cost="200"><span class="skill-key">T</span><span class="skill-name">Flame Gysr</span><span class="skill-cost">200 MP</span><span class="skill-cd"></span></button>
+        <button class="skill-btn special" id="btn-sk-5" data-slot="5" data-cost="250"><span class="skill-key">F</span><span class="skill-name">Unlim Blade</span><span class="skill-cost">250 MP</span><span class="skill-cd"></span></button>
+        <button class="skill-btn special" id="btn-sk-6" data-slot="6" data-cost="0"><span class="skill-key">C</span><span class="skill-name">Awaken</span><span class="skill-cost">+50 MP</span><span class="skill-cd"></span></button>
+      </div>
+    </div>
+
     <div id="hud-controls" class="panel">
-      <div><b>Controls</b> (Zero x2.exe · Real KOM + KAC):</div>
-      <div><code>A / D</code> or <code>← / →</code> Walk · <code>Shift</code> Dash · <code>Space</code> Jump</div>
-      <div><code>1–7</code> Play KAC Clip · <code>L</code> Toggle LineMap Rail</div>
-      <div id="clip-bar" class="row" style="flex-wrap:wrap;margin-top:6px;"></div>
+      <div><b>Controls</b> (Real KOM + KAC):</div>
+      <div><code>A/D</code> or <code>←/→</code> Walk · <code>Shift</code> Dash · <code>Space</code> Jump</div>
+      <div><code>Z</code> Combo (Z-Z-Z-Z / ZZZX) · <code>X</code> Heavy (X-X-X / XXZ)</div>
+      <div><code>Q E R T F C</code> Skills · <code>0</code> Refill · <code>L</code> Rail</div>
+      <div id="clip-bar" class="row" style="flex-wrap:wrap;margin-top:5px;"></div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

@@ -98,3 +98,46 @@ test("compiled elsword_client_core.wasm encodes & decodes CKTDNUDP 0x16/0x1a pos
   assert.equal(events[0].unit_uid, 7777);
   assert.equal(events[0].now_state, 2);
 });
+
+test("compiled elsword_client_core.wasm runs SwordMan Z/X combos and skill activations", async () => {
+  const { ex, writeBytes, readOut } = await loadWasm();
+  const linemap = JSON.parse(fs.readFileSync(LINEMAP_PATH, "utf-8"));
+  const segBytes = enc.encode(JSON.stringify(linemap.segments));
+  const pSeg = writeBytes(segBytes);
+  ex.session_load_linemap(
+    linemap.world_id,
+    pSeg,
+    segBytes.length,
+    linemap.spawn[0],
+    linemap.spawn[1],
+    linemap.spawn[2]
+  );
+  ex.wasm_free(pSeg, segBytes.length);
+
+  const step = (input) => {
+    const bytes = enc.encode(JSON.stringify({ move_x: 0, sprint: false, jump: false, dt: 0.02, ...input }));
+    const ptr = writeBytes(bytes);
+    ex.session_step_player(ptr, bytes.length);
+    ex.wasm_free(ptr, bytes.length);
+    return JSON.parse(dec.decode(readOut()));
+  };
+
+  // Z-combo: Z1 -> buffered Z2
+  let p = step({ attack_z: true });
+  assert.equal(p.anim_clip, "ComboZ1");
+  assert.equal(p.anim_loop, false);
+  for (let i = 0; i < 14; i++) {
+    p = step({ attack_z: i === 6 });
+    if (p.anim_clip === "ComboZ2") break;
+  }
+  assert.equal(p.anim_clip, "ComboZ2");
+
+  // Activate Flame Geyser (slot 4: 200 MP, 10s CD) with root motion
+  const xBefore = p.pos[0];
+  p = step({ skill_slot: 4, root_motion_dx: 30.0 });
+  assert.equal(p.anim_clip, "SP2a_FlameGeyser");
+  assert.equal(p.is_special_active, true);
+  assert.ok(p.mp <= 105 && p.mp >= 95, `Expected ~100 MP remaining, got ${p.mp}`);
+  assert.ok(p.cooldowns[3] > 9.9, `Expected ~10s CD, got ${p.cooldowns[3]}`);
+  assert.ok(p.pos[0] > xBefore + 20, "Expected 2.5D rail root motion advance");
+});
