@@ -14,9 +14,12 @@ export interface LobbySkillSpec {
   voice: string;
 }
 
-export interface LobbyVoiceBank {
-  awake: string;
-  attack: string[];
+export interface LobbyAudioCueSpec {
+  time: number;
+  path: string;
+  ogg: string;
+  isVoice: boolean;
+  rate: number;
 }
 
 export interface LobbyCharacterTemplate {
@@ -45,7 +48,7 @@ export interface LobbyCharacterTemplate {
   combatMeta?: string;
   cutinImage: string;
   skills?: LobbySkillSpec[];
-  voices?: LobbyVoiceBank;
+  audioTimelines?: Record<string, LobbyAudioCueSpec[]>;
   bones: number;
   waitClip: string;
   readyClip: string;

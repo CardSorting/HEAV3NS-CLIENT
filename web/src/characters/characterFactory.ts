@@ -20,7 +20,6 @@ const FALLBACK_SPEC: CharacterModuleSpec = {
   defaultClassTitle: "Adventurer",
   weaponAttachBone: "Dummy1_Rhand",
   fxMode: "hero-accent-burst",
-  useElswordAudioTimeline: false,
   supportsGearManifestSwap: false,
   supportsSkillTreeCustomEquip: false,
   supportsArmageddonBuff: false,

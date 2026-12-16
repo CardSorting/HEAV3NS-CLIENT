@@ -56,11 +56,10 @@ test("KOM lobby_manifest.json has all 8 original characters with real GLB & spri
     assert.ok(fs.statSync(glbFile).size > 200_000, `${c.id} lobby GLB must contain real mesh+motion data`);
     assert.ok(fs.statSync(fieldGlbFile).size > 1_000_000, `${c.id} field GLB must contain full field+combat clips`);
 
-    // Verify all 8 authentic per-hero skills, KOM icons, KOM skill voicelines, awake/attack voices, and combatMeta
+    // Verify all 8 authentic per-hero skills, KOM icons, Lua audio timelines, and combatMeta
     assert.equal(c.skills?.length, 8, `${c.id} must define all 8 hero skills`);
     assert.ok(c.combatMeta && fs.existsSync(path.join(STAGING_ASSETS, c.combatMeta)), `${c.id} must have combatMeta JSON`);
-    assert.ok(c.voices?.awake && fs.existsSync(path.join(STAGING_ASSETS, c.voices.awake)), `${c.id} must have awake voice .ogg`);
-    assert.ok((c.voices?.attack?.length ?? 0) >= 2, `${c.id} must have >= 2 attack shout voices`);
+    assert.ok(c.audioTimelines && Object.keys(c.audioTimelines).length >= 18, `${c.id} must have extracted Lua audioTimelines`);
     for (const sk of c.skills) {
       assert.ok(sk.icon && fs.existsSync(path.join(STAGING_ASSETS, sk.icon)), `${c.id} slot ${sk.slot} missing KOM icon`);
       assert.ok(sk.voice && fs.existsSync(path.join(STAGING_ASSETS, sk.voice)), `${c.id} slot ${sk.slot} missing KOM voice .ogg`);

@@ -1,10 +1,13 @@
 /**
- * Automated unit tests for the Modular Character Factory (`web/src/characters/`):
+ * Automated unit tests for the Modular Character Factory (`web/src/characters/`)
+ * and Pure Lua `SOUND_PLAY` Multi-Hero Audio Invariants (`SkillAudioPlayer`):
  *   1. All 8 El Search Party modules registered with distinct archetypes & capabilities
- *   2. Hydrated `CharacterRuntimeProfile` for all 8 heroes (meshes, field GLBs, 8 skills,
- *      KOM icons, KOM voicelines, FX mode, capabilities)
- *   3. Custom hero module registration (extensibility without modifying renderer/HUD/audio)
- *   4. `SkillAudioPlayer` driven strictly by `CharacterRuntimeProfile.voices`
+ *   2. Custom 9th hero registration without modifying renderer/HUD/audio
+ *   3. STRICT AUDIO INVARIANTS across all 8 heroes × 23 combat/skill clips:
+ *      - Zero named skill voicelines ever leak onto standard Z/X/Dash/Jump attacks
+ *      - Zero voice spam on pure-weapon Z1/Z2 openers (Elsword, Elesis, Aisha, Rena, Raven, Eve, Chung)
+ *      - Zero cross-hero voice leakage (every voice OGG belongs strictly to its own hero!)
+ *      - Every extracted OGG exists on disk, and SkillAudioPlayer fires cues ONCE at exact Lua timestamps
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -19,11 +22,42 @@ import {
 } from "../src/characters/characterFactory.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MANIFEST_PATH = path.resolve(__dirname, "../../staging/assets/lobby_manifest.json");
+const STAGING_ASSETS = path.resolve(__dirname, "../../staging/assets");
+const MANIFEST_PATH = path.join(STAGING_ASSETS, "lobby_manifest.json");
 
 function loadManifest() {
   return JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
 }
+
+const HERO_VOICE_PREFIXES = {
+  elsword: ["elswordvoice_", "elswordpvoice_"],
+  aisha: ["aishavoice_", "sound_arme_"],
+  rena: ["lenavoice_"],
+  raven: ["ravenvoice_"],
+  eve: ["evevoice_"],
+  chung: ["chungvoice_"],
+  ara: ["aravoice_"],
+  elesis: ["elesisvoice_"],
+};
+
+const BASIC_ATTACK_CLIPS = [
+  "ComboZ1",
+  "ComboZ2",
+  "ComboZ3",
+  "ComboZ4",
+  "ComboZ4a",
+  "ComboX1",
+  "ComboX2",
+  "ComboX3",
+  "ComboX3a",
+  "DashComboZ1",
+  "DashComboZ2",
+  "DashAttackX",
+  "JumpAttackZ",
+  "JumpAttackX",
+];
+
+const PURE_WEAPON_Z1_Z2_HEROES = ["elsword", "aisha", "rena", "raven", "eve", "chung", "elesis"];
 
 test("CharacterFactory registers all 8 hero modules and hydrates complete CharacterRuntimeProfiles", () => {
   const factory = createDefaultCharacterFactory();
@@ -42,20 +76,16 @@ test("CharacterFactory registers all 8 hero modules and hydrates complete Charac
   const profiles = factory.createAll();
   assert.equal(profiles.length, 8);
 
-  // Elsword profile declares KOG registry FX, Elsword audio timeline, and GearManifest swap
   const elsword = factory.create("elsword");
   assert.equal(elsword.archetype, "swordsman");
   assert.equal(elsword.fx.mode, "elsword-kog-registry");
-  assert.equal(elsword.voices.useElswordTimeline, true);
   assert.equal(elsword.capabilities.supportsGearManifestSwap, true);
   assert.equal(elsword.capabilities.supportsArmageddonBuff, true);
   assert.equal(elsword.meshes.portraitUrl, "/staging/assets/ui/portrait_elsword.png");
 
-  // Elesis & Aisha profiles declare hero-accent FX, isolated voice banks, and own KOM assets
   const elesis = factory.create("elesis");
   assert.equal(elesis.archetype, "claymore-knight");
   assert.equal(elesis.fx.mode, "hero-accent-burst");
-  assert.equal(elesis.voices.useElswordTimeline, false);
   assert.equal(elesis.capabilities.supportsGearManifestSwap, false);
   assert.equal(elesis.capabilities.supportsArmageddonBuff, false);
   assert.equal(elesis.meshes.fieldGlbUrl, "/staging/assets/lobby/field_elesis.glb");
@@ -70,11 +100,9 @@ test("CharacterFactory registers all 8 hero modules and hydrates complete Charac
   assert.equal(aisha.skills.clipToDisplayName["SP1a_MegaSlash"], "Chain Fireball");
   assert.equal(aisha.meshes.cutinUrl, "/staging/assets/lobby/cutin_aisha.png");
 
-  // Rena uses left-hand weapon bone (`Dummy1_Lhand`) for her longbow
   const rena = factory.create("rena");
   assert.equal(rena.fx.weaponAttachBone, "Dummy1_Lhand");
 
-  // Cached object identity on repeated create()
   assert.strictEqual(factory.create("elesis"), elesis);
   assert.throws(() => factory.create("unknown_hero"), /no manifest template/i);
 });
@@ -99,7 +127,6 @@ test("CharacterFactory supports registering a 9th hero module without touching r
     defaultClassTitle: "Tracer",
     weaponAttachBone: "Dummy1_Rhand",
     fxMode: "hero-accent-burst",
-    useElswordAudioTimeline: false,
     supportsGearManifestSwap: false,
     supportsSkillTreeCustomEquip: false,
     supportsArmageddonBuff: false,
@@ -111,31 +138,116 @@ test("CharacterFactory supports registering a 9th hero module without touching r
   assert.equal(add.id, "add");
   assert.equal(add.archetype, "nasod");
   assert.equal(add.fx.accentHex, "#8b5cf6");
-  assert.equal(add.voices.useElswordTimeline, false);
 });
 
-test("SkillAudioPlayer resolves hero-specific KOM voicelines strictly from CharacterRuntimeProfile", () => {
+test("STRICT AUDIO INVARIANTS: zero skill voicelines on Z/X attacks, zero cross-hero voice leakage, all OGGs on disk", () => {
+  const manifest = loadManifest();
+  const factory = createDefaultCharacterFactory().loadManifest(manifest, "/staging/assets");
+
+  for (const profile of factory.createAll()) {
+    const allowedPrefixes = HERO_VOICE_PREFIXES[profile.id];
+    assert.ok(allowedPrefixes, `Missing voice prefix spec for ${profile.id}`);
+
+    // 1. Every single OGG in every clip timeline must exist on disk & voice cues must belong strictly to THIS hero
+    for (const [clipName, cues] of Object.entries(profile.voices.timelines)) {
+      for (const cue of cues) {
+        const rel = cue.url.replace(/^\/staging\/assets\//, "");
+        assert.equal(
+          fs.existsSync(path.join(STAGING_ASSETS, rel)),
+          true,
+          `${profile.id}::${clipName} missing audio file ${rel}`
+        );
+        if (cue.isVoice) {
+          const lo = cue.ogg.toLowerCase();
+          assert.equal(
+            allowedPrefixes.some((p) => lo.startsWith(p)),
+            true,
+            `Cross-hero voice leak: ${profile.id}::${clipName} referenced '${cue.ogg}'`
+          );
+        }
+      }
+    }
+
+    // 2. Basic Z/X/Dash/Jump attacks MUST NEVER contain named skill voicelines — ONLY short grunts/shouts/reload
+    for (const atkClip of BASIC_ATTACK_CLIPS) {
+      const cues = profile.voices.timelines[atkClip] ?? [];
+      for (const cue of cues) {
+        if (cue.isVoice) {
+          const lo = cue.ogg.toLowerCase();
+          assert.equal(
+            lo.includes("shout") || lo.includes("reload"),
+            true,
+            `Forbidden skill voiceline '${cue.ogg}' on basic attack ${profile.id}::${atkClip}`
+          );
+        }
+      }
+    }
+
+    // 3. Pure-weapon Z1/Z2 openers must have ZERO voice cues (authentic KOG Lua behavior)
+    if (PURE_WEAPON_Z1_Z2_HEROES.includes(profile.id)) {
+      for (const opener of ["ComboZ1", "ComboZ2"]) {
+        const voiceCues = (profile.voices.timelines[opener] ?? []).filter((c) => c.isVoice);
+        assert.equal(
+          voiceCues.length,
+          0,
+          `${profile.id}::${opener} must have 0 voice cues (got ${voiceCues.map((c) => c.ogg).join(", ")})`
+        );
+      }
+    }
+
+    // 4. BoostPower (Awakening) must have ZERO misplaced voice cues
+    const awakeVoices = (profile.voices.timelines["BoostPower"] ?? []).filter((c) => c.isVoice);
+    assert.equal(awakeVoices.length, 0, `${profile.id}::BoostPower must not play misplaced speech`);
+  }
+});
+
+test("SkillAudioPlayer fires exact Lua SOUND_PLAY cues ONCE at exact timestamps (zero double-play)", () => {
   const factory = createDefaultCharacterFactory().loadManifest(loadManifest(), "/staging/assets");
   const audio = new SkillAudioPlayer();
+  audio.muted = true; // Record fired events without attempting headless WebAudio playback
 
-  const elesis = factory.create("elesis");
-  audio.setActiveCharacterProfile(elesis);
-  assert.equal(audio.getActiveCharacterId(), "elesis");
-  assert.equal(
-    audio.resolveVoiceUrlForClip("SP2a_FlameGeyser"),
-    "/staging/assets/lobby/audio/elesis_slot3.ogg"
+  // Elesis Z1: ONLY Slash.ogg at 0.10s, zero voice
+  audio.setActiveCharacterProfile(factory.create("elesis"));
+  audio.clearRecentEvents();
+  audio.update({ anim_loop: false, action_seq: 1, anim_clip: "ComboZ1", anim_time: 0.05 });
+  assert.equal(audio.getRecentEvents().length, 0);
+  audio.update({ anim_loop: false, action_seq: 1, anim_clip: "ComboZ1", anim_time: 0.12 });
+  assert.deepEqual(
+    audio.getRecentEvents().map((e) => [e.ogg, e.isVoice]),
+    [["Slash.ogg", false]]
   );
-  assert.equal(
-    audio.resolveVoiceUrlForClip("BoostPower"),
-    "/staging/assets/lobby/audio/elesis_awake.ogg"
+  // Calling update again on same action_seq must NOT double-fire
+  audio.update({ anim_loop: false, action_seq: 1, anim_clip: "ComboZ1", anim_time: 0.25 });
+  assert.equal(audio.getRecentEvents().length, 1);
+
+  // Elesis Wild Shock (SP2a_FlameGeyser): Energy.ogg (0.06s) -> ElesisVoice_WildShock.ogg (0.15s) -> Slash2.ogg (0.55s)
+  audio.clearRecentEvents();
+  audio.update({ anim_loop: false, action_seq: 2, anim_clip: "SP2a_FlameGeyser", anim_time: 0.08 });
+  audio.update({ anim_loop: false, action_seq: 2, anim_clip: "SP2a_FlameGeyser", anim_time: 0.20 });
+  audio.update({ anim_loop: false, action_seq: 2, anim_clip: "SP2a_FlameGeyser", anim_time: 0.60 });
+  assert.deepEqual(
+    audio.getRecentEvents().map((e) => [e.ogg, e.isVoice]),
+    [
+      ["Energy.ogg", false],
+      ["ElesisVoice_WildShock.ogg", true],
+      ["Slash2.ogg", false],
+    ]
   );
 
-  const aisha = factory.create("aisha");
-  audio.setActiveCharacterProfile(aisha);
-  assert.equal(audio.getActiveCharacterId(), "aisha");
-  assert.equal(
-    audio.resolveVoiceUrlForClip("SP1a_MegaSlash"),
-    "/staging/assets/lobby/audio/aisha_slot1.ogg"
+  // Aisha Z1: ONLY Stickslash1.ogg at 0.15s, zero voice (no Impact Hammer!)
+  audio.setActiveCharacterProfile(factory.create("aisha"));
+  audio.clearRecentEvents();
+  audio.update({ anim_loop: false, action_seq: 3, anim_clip: "ComboZ1", anim_time: 0.20 });
+  assert.deepEqual(
+    audio.getRecentEvents().map((e) => [e.ogg, e.isVoice]),
+    [["Stickslash1.ogg", false]]
   );
-  assert.match(audio.resolveVoiceUrlForClip("ComboZ1") ?? "", /\/lobby\/audio\/aisha_atk\d\.ogg$/);
+
+  // Aisha Chain Fireball (SP1a_MegaSlash): AishaVoice_ChainFireBall.ogg at 0.01s
+  audio.clearRecentEvents();
+  audio.update({ anim_loop: false, action_seq: 4, anim_clip: "SP1a_MegaSlash", anim_time: 0.05 });
+  assert.deepEqual(
+    audio.getRecentEvents().map((e) => [e.ogg, e.isVoice]),
+    [["AishaVoice_ChainFireBall.ogg", true]]
+  );
 });

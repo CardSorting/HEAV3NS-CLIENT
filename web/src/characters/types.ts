@@ -59,11 +59,17 @@ export interface CharacterSkillProfile {
   clipToDisplayName: Record<string, string>;
 }
 
+export interface CharacterAudioCue {
+  time: number;
+  url: string;
+  ogg: string;
+  isVoice: boolean;
+  rate: number;
+}
+
 export interface CharacterVoiceProfile {
-  useElswordTimeline: boolean;
-  awakeUrl: string;
-  attackUrls: string[];
-  skillVoiceByClip: Record<string, string>;
+  /** Authentic per-clip KOG Lua `SOUND_PLAY` cues keyed by canonical clip name. */
+  timelines: Record<string, CharacterAudioCue[]>;
 }
 
 export interface CharacterFxProfile {
@@ -106,7 +112,6 @@ export interface CharacterModuleSpec {
   readonly weaponAttachBone: string;
   readonly portraitOverrideUrl?: string;
   readonly fxMode: "elsword-kog-registry" | "hero-accent-burst";
-  readonly useElswordAudioTimeline: boolean;
   readonly supportsGearManifestSwap: boolean;
   readonly supportsSkillTreeCustomEquip: boolean;
   readonly supportsArmageddonBuff: boolean;

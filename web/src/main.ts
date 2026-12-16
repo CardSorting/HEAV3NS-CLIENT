@@ -254,9 +254,7 @@ async function bootstrap(): Promise<void> {
   if (initialProfile.capabilities.supportsGearManifestSwap) {
     void renderer.syncEquippedVisuals(inventory.state.getAllEquipped());
   }
-  skillAudio.registerManifest(fxManifest, "/staging/assets");
   skillAudio.setActiveCharacterProfile(initialProfile);
-  renderer.onActionStarted = (clipName) => skillAudio.playForClip(clipName);
   renderer.buildLineMapOverlay(linemap.segments);
   resolveWorldReady();
 

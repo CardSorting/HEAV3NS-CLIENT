@@ -7,6 +7,7 @@
 import type { LobbyCharacterTemplate } from "../lobby/types.ts";
 import type { EquippedSlotInfo } from "../ui/skillTreeUi.ts";
 import type {
+  CharacterAudioCue,
   CharacterModuleSpec,
   CharacterRuntimeProfile,
   CharacterSkillEntry,
@@ -41,7 +42,6 @@ export function buildCharacterRuntimeProfile(
   const slots: CharacterSkillEntry[] = [];
   const equippedSlots: EquippedSlotInfo[] = [];
   const clipToDisplayName: Record<string, string> = {};
-  const skillVoiceByClip: Record<string, string> = {};
 
   for (const sk of tpl.skills ?? []) {
     const iconUrl = sk.icon
@@ -70,10 +70,20 @@ export function buildCharacterRuntimeProfile(
     });
     if (sk.canonClip) {
       clipToDisplayName[sk.canonClip] = sk.name;
-      if (voiceUrl) {
-        skillVoiceByClip[sk.canonClip] = voiceUrl;
-      }
     }
+  }
+
+  const timelines: Record<string, CharacterAudioCue[]> = {};
+  for (const [clipName, rawCues] of Object.entries(tpl.audioTimelines ?? {})) {
+    timelines[clipName] = rawCues
+      .filter((c) => Boolean(c.path))
+      .map((c) => ({
+        time: c.time,
+        url: joinAssetUrl(baseUrl, c.path),
+        ogg: c.ogg,
+        isVoice: Boolean(c.isVoice),
+        rate: typeof c.rate === "number" ? c.rate : 100,
+      }));
   }
 
   const buttonUrl = joinAssetUrl(baseUrl, tpl.buttonImage);
@@ -112,10 +122,7 @@ export function buildCharacterRuntimeProfile(
       clipToDisplayName,
     },
     voices: {
-      useElswordTimeline: spec.useElswordAudioTimeline,
-      awakeUrl: joinAssetUrl(baseUrl, tpl.voices?.awake),
-      attackUrls: (tpl.voices?.attack ?? []).map((p) => joinAssetUrl(baseUrl, p)).filter(Boolean),
-      skillVoiceByClip,
+      timelines,
     },
     fx: {
       mode: spec.fxMode,

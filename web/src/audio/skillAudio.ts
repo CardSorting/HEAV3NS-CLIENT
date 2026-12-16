@@ -1,71 +1,65 @@
 /**
- * Multi-Hero Skill Voice & SFX Timeline Audio Player (`SkillAudioPlayer`).
+ * Pure Lua `SOUND_PLAY` Multi-Hero Audio Timeline Player (`SkillAudioPlayer`).
  *
- * Driven directly by `CharacterRuntimeProfile.voices` (produced by `CharacterFactory`):
- * - Heroes with `useElswordTimeline = true` fire exact `Elsword_SwordMan.lua` `SOUND_PLAY0..10` cues.
- * - Heroes with `useElswordTimeline = false` fire their own extracted KOM `.ogg` skill voicelines,
- *   Awakening voice, and attack shouts while strictly skipping Elsword's `voice_*` timeline keys.
+ * Driven 100% by each hero's authentic KOG `ClientScript/Major/<Hero>.lua` `SOUND_PLAY0..N`
+ * timelines via `CharacterRuntimeProfile.voices.timelines` — zero guessed slash SFX,
+ * zero skill voicelines leaking onto standard Z/X swings, zero cross-hero voice leakage,
+ * and zero double-firing.
  */
-import type { CharacterRuntimeProfile } from "../characters/types.ts";
-import type { FxManifest, KogSkillTimelineSpec } from "../scene/skillFxManager.ts";
+import type { CharacterAudioCue, CharacterRuntimeProfile } from "../characters/types.ts";
 import type { PlayerPose } from "../wasm/coreBridge.ts";
 
+export interface FiredAudioEvent {
+  actionSeq: number;
+  clip: string;
+  time: number;
+  ogg: string;
+  url: string;
+  isVoice: boolean;
+}
+
 export class SkillAudioPlayer {
-  private readonly urls = new Map<string, string>();
-  private readonly timelines = new Map<string, KogSkillTimelineSpec>();
   private activeProfile: CharacterRuntimeProfile | null = null;
   private lastActionSeq = -1;
   private firedMask = 0;
-  private heroVoiceFiredForSeq = -1;
-  private attackVoiceIdx = 0;
+  private skippedMask = 0;
+  private readonly recentLog: FiredAudioEvent[] = [];
   public muted = false;
-
-  registerManifest(manifest: FxManifest, baseUrl = "/staging/assets"): void {
-    for (const [key, meta] of Object.entries(manifest.sfx)) {
-      this.urls.set(key, `${baseUrl}/${meta.path}`);
-    }
-    this.timelines.clear();
-    if (manifest.skill_timelines) {
-      for (const [clip, tl] of Object.entries(manifest.skill_timelines)) {
-        this.timelines.set(clip, tl);
-      }
-    }
-  }
 
   setActiveCharacterProfile(profile: CharacterRuntimeProfile): void {
     this.activeProfile = profile;
     this.lastActionSeq = -1;
     this.firedMask = 0;
-    this.heroVoiceFiredForSeq = -1;
+    this.skippedMask = 0;
   }
 
   getActiveCharacterId(): string {
-    return this.activeProfile?.id ?? "elsword";
+    return this.activeProfile?.id ?? "";
   }
 
-  /** Resolves the exact hero voice URL for a given clip using the active `CharacterRuntimeProfile`. */
-  resolveVoiceUrlForClip(clipName: string, profile: CharacterRuntimeProfile | null = this.activeProfile): string | null {
-    if (!profile) return null;
-    if (clipName === "BoostPower") return profile.voices.awakeUrl || null;
-    const skillVoice = profile.voices.skillVoiceByClip[clipName];
-    if (skillVoice) return skillVoice;
-    if (
-      profile.voices.attackUrls.length > 0 &&
-      (clipName.startsWith("Combo") ||
-        clipName.startsWith("DashCombo") ||
-        clipName.startsWith("DashAttack") ||
-        clipName.startsWith("JumpAttack"))
-    ) {
-      return profile.voices.attackUrls[this.attackVoiceIdx % profile.voices.attackUrls.length];
-    }
-    return null;
+  /** Returns the exact Lua `SOUND_PLAY` cues for a clip on the active (or specified) hero. */
+  getCuesForClip(
+    clipName: string,
+    profile: CharacterRuntimeProfile | null = this.activeProfile
+  ): readonly CharacterAudioCue[] {
+    if (!profile) return [];
+    return profile.voices.timelines[clipName] ?? [];
   }
 
-  private playUrl(url: string, volume = 0.52): void {
-    if (this.muted || !url) return;
+  /** Diagnostic log of recently triggered audio cues (for automated verification). */
+  getRecentEvents(): readonly FiredAudioEvent[] {
+    return this.recentLog;
+  }
+
+  clearRecentEvents(): void {
+    this.recentLog.length = 0;
+  }
+
+  private playCue(cue: CharacterAudioCue): void {
+    if (this.muted || !cue.url) return;
     try {
-      const audio = new Audio(url);
-      audio.volume = volume;
+      const audio = new Audio(cue.url);
+      audio.volume = cue.isVoice ? 0.56 : 0.42;
       void audio.play().catch(() => {
         // Ignore browser autoplay policy rejection before first user gesture
       });
@@ -74,91 +68,43 @@ export class SkillAudioPlayer {
     }
   }
 
-  private playKey(key: string): void {
-    if (this.muted) return;
-    const url = this.urls.get(key);
-    if (!url) return;
-    this.playUrl(url, key.startsWith("voice_") ? 0.55 : 0.42);
-  }
-
-  /** Immediate cue trigger for basic swings, Awakening, and hero skill voices. */
-  playForClip(clipName: string): void {
-    if (this.muted) return;
-    const profile = this.activeProfile;
-
-    if (clipName === "BoostPower") {
-      this.playKey("energy");
-      if (profile?.voices.awakeUrl) {
-        this.playUrl(profile.voices.awakeUrl, 0.58);
-      }
-      return;
-    }
-
-    if (
-      clipName.startsWith("Combo") ||
-      clipName.startsWith("DashCombo") ||
-      clipName.startsWith("DashAttack") ||
-      clipName.startsWith("JumpAttack")
-    ) {
-      this.playKey(clipName.includes("X") || clipName.includes("4") ? "slash2" : "slash");
-      const shouts = profile?.voices.attackUrls ?? [];
-      if (shouts.length > 0) {
-        const idx = this.attackVoiceIdx++;
-        if (idx % 2 === 0 || clipName.includes("X") || clipName.includes("4")) {
-          this.playUrl(shouts[idx % shouts.length], 0.46);
-        }
-      }
-      return;
-    }
-
-    if (profile && !profile.voices.useElswordTimeline) {
-      const skillVoice = profile.voices.skillVoiceByClip[clipName];
-      if (skillVoice) {
-        this.playKey("energy");
-        this.playUrl(skillVoice, 0.58);
-      }
-    }
-  }
-
-  /** Advances per-frame skill audio cues cleanly according to `activeProfile.voices`. */
-  update(pose: PlayerPose): void {
-    if (this.muted || pose.anim_loop) return;
+  /**
+   * Advances exact KOG Lua `SOUND_PLAY` audio cues for the active hero every frame.
+   * Each cue fires at most once per `action_seq` at its exact `anim_time`, respecting `cue.rate`.
+   */
+  update(pose: PlayerPose, rng: () => number = Math.random): void {
+    if (pose.anim_loop || !this.activeProfile) return;
     if (pose.action_seq !== this.lastActionSeq) {
       this.lastActionSeq = pose.action_seq;
       this.firedMask = 0;
+      this.skippedMask = 0;
     }
 
-    const useElswordTimeline = this.activeProfile?.voices.useElswordTimeline ?? true;
-    if (!useElswordTimeline && this.activeProfile) {
-      if (this.heroVoiceFiredForSeq !== pose.action_seq) {
-        const voiceUrl = this.activeProfile.voices.skillVoiceByClip[pose.anim_clip];
-        if (voiceUrl) {
-          this.heroVoiceFiredForSeq = pose.action_seq;
-          this.playUrl(voiceUrl, 0.58);
-        }
-      }
-      const tl = this.timelines.get(pose.anim_clip);
-      if (!tl) return;
-      for (let i = 0; i < tl.sounds.length && i < 31; i++) {
-        const bit = 1 << i;
-        if ((this.firedMask & bit) === 0 && pose.anim_time >= tl.sounds[i].time) {
-          this.firedMask |= bit;
-          const key = tl.sounds[i].sfx_key;
-          if (!key.startsWith("voice_")) {
-            this.playKey(key);
-          }
-        }
-      }
-      return;
-    }
+    const cues = this.activeProfile.voices.timelines[pose.anim_clip];
+    if (!cues || cues.length === 0) return;
 
-    const tl = this.timelines.get(pose.anim_clip);
-    if (!tl) return;
-    for (let i = 0; i < tl.sounds.length && i < 31; i++) {
+    for (let i = 0; i < cues.length && i < 31; i++) {
       const bit = 1 << i;
-      if ((this.firedMask & bit) === 0 && pose.anim_time >= tl.sounds[i].time) {
+      if ((this.firedMask & bit) !== 0 || (this.skippedMask & bit) !== 0) continue;
+      const cue = cues[i];
+      if (pose.anim_time >= cue.time) {
+        if (cue.rate < 100 && rng() * 100 > cue.rate) {
+          this.skippedMask |= bit;
+          continue;
+        }
         this.firedMask |= bit;
-        this.playKey(tl.sounds[i].sfx_key);
+        this.playCue(cue);
+        this.recentLog.push({
+          actionSeq: pose.action_seq,
+          clip: pose.anim_clip,
+          time: cue.time,
+          ogg: cue.ogg,
+          url: cue.url,
+          isVoice: cue.isVoice,
+        });
+        if (this.recentLog.length > 40) {
+          this.recentLog.shift();
+        }
       }
     }
   }

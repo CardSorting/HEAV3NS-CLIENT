@@ -28,6 +28,105 @@ from ksm import KsmFile, parse_ksm
 from ui_extractor import parse_tet_rects
 
 
+CHARACTER_STATE_LUA: dict[str, str] = {
+    "elsword": "Elsword_SwordMan.lua",
+    "aisha": "Arme_VioletMage.lua",
+    "rena": "Lire_ElvenRanger.lua",
+    "raven": "RAVEN_FIGHTER.lua",
+    "eve": "Eve_Nasod.lua",
+    "chung": "Chung_Iron_Cannon.lua",
+    "ara": "Ara_Martial_Artist.lua",
+    "elesis": "ELESIS_KNIGHT.lua",
+}
+
+CANON_COMBAT_CLIPS: tuple[str, ...] = (
+    "ComboZ1",
+    "ComboZ2",
+    "ComboZ3",
+    "ComboZ4",
+    "ComboZ4a",
+    "ComboX1",
+    "ComboX2",
+    "ComboX3",
+    "ComboX3a",
+    "DashComboZ1",
+    "DashComboZ2",
+    "DashAttackX",
+    "JumpAttackZ",
+    "JumpAttackX",
+    "BoostPower",
+    "SP1a_MegaSlash",
+    "SP1a_AssaultSlash",
+    "SP2a_FlameGeyser",
+    "SP3a_UnlimitedBlade",
+    "SI_A_ES_KICK",
+    "SP2a_FatalFury",
+    "SP3a_ArmageddonBlade",
+    "SP2a_RisingSlash",
+)
+
+SKILL_CANON_CLIPS: set[str] = {
+    "SP1a_MegaSlash",
+    "SP1a_AssaultSlash",
+    "SP2a_FlameGeyser",
+    "SP3a_UnlimitedBlade",
+    "SI_A_ES_KICK",
+    "SP2a_FatalFury",
+    "SP3a_ArmageddonBlade",
+    "SP2a_RisingSlash",
+}
+
+
+def _is_voice_ogg(ogg_name: str) -> bool:
+    ln = ogg_name.lower()
+    return "voice_" in ln or "_shout" in ln
+
+
+def _parse_lua_sound_timelines(lua_path: pathlib.Path) -> dict[str, list[tuple[float, str, int]]]:
+    """Parses authentic KOG `SOUND_PLAY0..N` tables per `ANIM_NAME` from a character state Lua file.
+
+    Strips Lua comments, scans each state block up to the next `ANIM_NAME`, takes only the
+    first branch for each `SOUND_PLAY` index (preventing random-case double playback), and
+    deduplicates identical `(timestamp, ogg)` cues.
+    """
+    if not lua_path.is_file():
+        return {}
+    txt = lua_path.read_text(encoding="utf-8-sig", errors="replace")
+    txt = re.sub(r"--[^\n]*", "", txt)
+    out: dict[str, list[tuple[float, str, int]]] = {}
+    matches = list(re.finditer(r'ANIM_NAME\s*=\s*"([^"]+)"', txt))
+    for i, m in enumerate(matches):
+        an = m.group(1).strip()
+        if an in out:
+            continue
+        start = m.start()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(txt)
+        seg = txt[start : min(end, start + 3500)]
+        cues_by_slot: dict[int, tuple[float, str, int]] = {}
+        for sm in re.finditer(
+            r'SOUND_PLAY(\d*)\s*=\s*\{\s*([0-9.]+)\s*,\s*"([^"]+\.ogg)"(?:\s*,\s*(\d+))?',
+            seg,
+            re.I,
+        ):
+            slot_num = int(sm.group(1)) if sm.group(1) else 0
+            if slot_num in cues_by_slot:
+                continue
+            t = round(float(sm.group(2)), 4)
+            ogg = sm.group(3).strip()
+            rate = int(sm.group(4)) if sm.group(4) else 100
+            cues_by_slot[slot_num] = (t, ogg, rate)
+        if cues_by_slot:
+            dedup: list[tuple[float, str, int]] = []
+            seen_pair: set[tuple[float, str]] = set()
+            for t, ogg, rate in sorted(cues_by_slot.values(), key=lambda x: x[0]):
+                key = (round(t, 3), ogg.lower())
+                if key not in seen_pair:
+                    seen_pair.add(key)
+                    dedup.append((t, ogg, rate))
+            out[an] = dedup
+    return out
+
+
 FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
     "elsword": {
         "commonMotion": "Motion_Elsword_Common.x",
@@ -554,9 +653,29 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
     lobby_dir = out_dir / "lobby"
     skills_dir = lobby_dir / "skills"
     audio_dir = lobby_dir / "audio"
+    sfx_dir = audio_dir / "sfx"
     lobby_dir.mkdir(parents=True, exist_ok=True)
     skills_dir.mkdir(parents=True, exist_ok=True)
     audio_dir.mkdir(parents=True, exist_ok=True)
+    sfx_dir.mkdir(parents=True, exist_ok=True)
+    extracted_sfx_cache: dict[str, str] = {}
+
+    def ensure_sfx_ogg(ogg_name: str) -> str:
+        if not ogg_name:
+            return ""
+        lk = ogg_name.lower()
+        if lk in extracted_sfx_cache:
+            return extracted_sfx_cache[lk]
+        raw = kom.read_bytes(ogg_name)
+        if not raw:
+            extracted_sfx_cache[lk] = ""
+            return ""
+        safe_name = pathlib.Path(ogg_name).name
+        dest = sfx_dir / safe_name
+        dest.write_bytes(raw)
+        rel = f"lobby/audio/sfx/{safe_name}"
+        extracted_sfx_cache[lk] = rel
+        return rel
 
     unit_lua = elsword_root / "ClientScript" / "Major" / "UnitTemplet.lua"
     item_lua = elsword_root / "ClientScript" / "Major" / "Item.lua"
@@ -711,8 +830,9 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
             glb_sha = _sha256_bytes(glb)
             glb_count += 1
 
-        # Extract authentic per-hero skill icons (.tga/.tet), skill voicelines (.ogg), & attack/awake voices
+        # Extract authentic per-hero skill icons (.tga/.tet) & Lua-driven per-clip SOUND_PLAY timelines
         skills_out: list[dict[str, Any]] = []
+        skill_voice_by_canon: dict[str, str] = {}
         for slot_idx, canon_clip, s_name, s_mp, s_cd, s_tex, s_key, s_voice in fcfg.get("skills", []):
             tet_name = pathlib.Path(s_tex).stem + ".tet"
             s_rects = get_tet(tet_name)
@@ -720,9 +840,9 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
             rect = s_rects.get(s_key.lower())
             if rect and _save_png(kom, s_tex, skills_dir / f"{cid}_slot{slot_idx}.png", rect):
                 icon_rel = f"lobby/skills/{cid}_slot{slot_idx}.png"
-            voice_rel = ""
-            if save_ogg(s_voice, audio_dir / f"{cid}_slot{slot_idx}.ogg"):
-                voice_rel = f"lobby/audio/{cid}_slot{slot_idx}.ogg"
+            voice_rel = ensure_sfx_ogg(s_voice)
+            if voice_rel:
+                skill_voice_by_canon[canon_clip] = s_voice
             skills_out.append({
                 "slot": slot_idx,
                 "canonClip": canon_clip,
@@ -733,13 +853,50 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "voice": voice_rel,
             })
 
-        awake_voice_rel = ""
-        if save_ogg(fcfg.get("awakeVoice", ""), audio_dir / f"{cid}_awake.ogg"):
-            awake_voice_rel = f"lobby/audio/{cid}_awake.ogg"
-        attack_voices_rel: list[str] = []
-        for ai, av_name in enumerate(fcfg.get("attackVoices", []), start=1):
-            if save_ogg(av_name, audio_dir / f"{cid}_atk{ai}.ogg"):
-                attack_voices_rel.append(f"lobby/audio/{cid}_atk{ai}.ogg")
+        # Parse literal KOG Lua SOUND_PLAY cues for EVERY combo, awakening, and skill clip of this hero
+        lua_file = elsword_root / "ClientScript" / "Major" / CHARACTER_STATE_LUA.get(cid, "")
+        lua_timelines = _parse_lua_sound_timelines(lua_file)
+        clip_map = fcfg.get("clipMap", {})
+        audio_timelines_out: dict[str, list[dict[str, Any]]] = {}
+
+        for canon_clip in CANON_COMBAT_CLIPS:
+            src_clip = clip_map.get(canon_clip, canon_clip)
+            raw_cues = list(lua_timelines.get(src_clip, []))
+
+            # For multi-stage skills whose mapped clip is `_End`/`_Landing`/`_FIRE`, inherit the
+            # matching `_Start`/`_Ready` skill voice cue if the mapped clip had no voice of its own.
+            if canon_clip in SKILL_CANON_CLIPS:
+                has_voice = any(_is_voice_ogg(o) for _, o, _ in raw_cues)
+                if not has_voice:
+                    base_stem = re.sub(r"_(End|Landing|FIRE|Finish|Canter)$", "", src_clip)
+                    for suffix in ("_Start", "_Ready", "_READY", ""):
+                        partner = lua_timelines.get(base_stem + suffix, [])
+                        p_voices = [(t, o, r) for t, o, r in partner if _is_voice_ogg(o)]
+                        if p_voices:
+                            raw_cues.insert(0, (0.01, p_voices[0][1], 100))
+                            has_voice = True
+                            break
+                if not has_voice and canon_clip in skill_voice_by_canon:
+                    raw_cues.insert(0, (0.01, skill_voice_by_canon[canon_clip], 100))
+
+            cues_json: list[dict[str, Any]] = []
+            seen_cues: set[tuple[float, str]] = set()
+            for t, ogg, rate in sorted(raw_cues, key=lambda x: x[0]):
+                rel = ensure_sfx_ogg(ogg)
+                if not rel:
+                    continue
+                k = (round(t, 3), ogg.lower())
+                if k in seen_cues:
+                    continue
+                seen_cues.add(k)
+                cues_json.append({
+                    "time": round(t, 4),
+                    "path": rel,
+                    "ogg": ogg,
+                    "isVoice": _is_voice_ogg(ogg),
+                    "rate": rate,
+                })
+            audio_timelines_out[canon_clip] = cues_json
 
         combat_meta_rel = ""
         if fcfg.get("reuseCombatMeta"):
@@ -833,8 +990,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 print(
                     f"  [HERO ] {cid:8s}: {len(uniq_field)} field + {len(mapped_combat)} combat clips | "
                     f"{sum(1 for s in skills_out if s['icon'])}/8 icons | "
-                    f"{sum(1 for s in skills_out if s['voice'])}/8 skill voices | "
-                    f"{len(attack_voices_rel)} atk + {'1' if awake_voice_rel else '0'} awake"
+                    f"{sum(1 for cs in audio_timelines_out.values() if cs)}/{len(CANON_COMBAT_CLIPS)} Lua audio timelines"
                 )
 
         characters_out.append(
@@ -859,10 +1015,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "combatMeta": combat_meta_rel,
                 "cutinImage": cutin_rel,
                 "skills": skills_out,
-                "voices": {
-                    "awake": awake_voice_rel,
-                    "attack": attack_voices_rel,
-                },
+                "audioTimelines": audio_timelines_out,
                 "bones": bones_count,
                 "waitClip": wait_clip_name,
                 "readyClip": ready_clip_name,
