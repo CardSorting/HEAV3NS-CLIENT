@@ -1,15 +1,25 @@
 /**
- * Slim Item Bag & Equipment UI Controller (`InventoryController`).
+ * Dynamic Adaptive Item Bag & Equipment UI Controller (`InventoryController`).
  *
- * Bridges `InventoryState` + `renderInventoryDom` with `ElswordHud` (live HP/MP/Character stats,
- * QuickSlots 1..6, and Cash Shop item delivery).
+ * Dynamically switches between two purpose-built renderers based on live window size:
+ *   - Desktop (`> 920px` wide & `> 540px` tall): Full 3-column PC Item Bag (`renderInventoryDom`)
+ *   - Mobile (`<= 920px` wide or `<= 540px` tall or `body.mobile-ui`): Touch-first "Show, Don't Tell"
+ *     mobile application layout (`renderMobileInventoryDom`) with 4 visual category chips, pure icon
+ *     grid, icon-first gear paperdoll, and thumb-zone action sheet / side card.
  */
 import type { CashShopDeliveredBagItem } from "../cashshop/types";
 import { renderInventoryDom, type InventoryUiState } from "../inventory/inventoryRenderer";
 import { InventoryState } from "../inventory/inventoryState";
+import {
+  isMobileInventoryViewport,
+  renderMobileInventoryDom,
+  type MobileBagCategory,
+  type MobileInventoryUiState,
+} from "../inventory/mobileInventoryRenderer";
 import type {
   ComputedCharacterStats,
   ConsumeMutationResult,
+  EquipLayer,
   EquipSlotId,
   InventoryItem,
 } from "../inventory/types";
@@ -27,7 +37,9 @@ export class InventoryController {
   private readonly mountEl: HTMLElement;
   private readonly cb: InventoryCallbacks;
   public readonly state = new InventoryState();
-  private ui: InventoryUiState = {
+
+  private activeLayout: "desktop" | "mobile";
+  private desktopUi: InventoryUiState = {
     portraitPane: "bag",
     gearLayer: "equip",
     viewMode: "grid",
@@ -36,25 +48,65 @@ export class InventoryController {
     toastMessage: "",
     toastKind: "info",
   };
+  private mobileUi: MobileInventoryUiState = {
+    pane: "bag",
+    category: "all",
+    gearLayer: "equip",
+    sheetOpen: false,
+    toastMessage: "",
+    toastKind: "info",
+  };
 
   constructor(mountEl: HTMLElement, cb: InventoryCallbacks) {
     this.mountEl = mountEl;
     this.cb = cb;
+    this.activeLayout = isMobileInventoryViewport() ? "mobile" : "desktop";
     this.render();
     this.cb.onStatsChanged(this.state.computeStats());
     this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", () => this.syncLayoutMode());
+      window.addEventListener("orientationchange", () => this.syncLayoutMode());
+    }
+  }
+
+  public getLayoutMode(): "desktop" | "mobile" {
+    return this.activeLayout;
+  }
+
+  /** Dynamically switches between Desktop and Mobile-First Bag UI when window size crosses breakpoints. */
+  public syncLayoutMode(): void {
+    const want: "desktop" | "mobile" = isMobileInventoryViewport() ? "mobile" : "desktop";
+    if (want !== this.activeLayout) {
+      this.activeLayout = want;
+      this.mobileUi.sheetOpen = false;
+      this.desktopUi.sheetOpen = false;
+      this.render();
+    }
+  }
+
+  private setToast(message: string, kind: "ok" | "err" | "info"): void {
+    this.desktopUi.toastMessage = message;
+    this.desktopUi.toastKind = kind;
+    this.mobileUi.toastMessage = message;
+    this.mobileUi.toastKind = kind;
   }
 
   public addDeliveredItems(delivered: CashShopDeliveredBagItem[]): void {
     const added = this.state.addDeliveredItems(delivered);
     if (added.length > 0) {
-      this.ui.portraitPane = "bag";
-      this.ui.sheetOpen = false;
-      this.ui.toastMessage =
+      this.desktopUi.portraitPane = "bag";
+      this.desktopUi.sheetOpen = false;
+      this.mobileUi.pane = "bag";
+      this.mobileUi.category = added[0].tab === "costume" ? "style" : "all";
+      this.mobileUi.sheetOpen = false;
+      this.setToast(
         added.length === 1
-          ? `Added ${added[0].name} to Bag — tap to Equip!`
-          : `Added ${added.length} items to Bag — tap any item to Equip!`;
-      this.ui.toastKind = "ok";
+          ? `Added ${added[0].name} — tap to Equip!`
+          : `Added ${added.length} items to Bag!`,
+        "ok"
+      );
     }
     this.render();
   }
@@ -75,101 +127,154 @@ export class InventoryController {
     this.render();
   }
 
+  private handleEquip(id: string): void {
+    const res = this.state.equipItem(id);
+    if (res.ok && res.equippedItem && res.stats) {
+      if (res.layer) {
+        this.desktopUi.gearLayer = res.layer;
+        this.mobileUi.gearLayer = res.layer;
+      }
+      const swapMsg = res.swappedOutItem ? ` (swapped ${res.swappedOutItem.name})` : "";
+      const layerTag = res.layer === "costume" ? "Costume" : "Equipment";
+      const msg = `Equipped ${res.equippedItem.name} to ${layerTag}${swapMsg}`;
+      this.setToast(msg, "ok");
+      this.desktopUi.sheetOpen = false;
+      this.mobileUi.sheetOpen = false;
+      this.cb.onStatsChanged(res.stats);
+      this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
+      this.cb.onLog(`[EQUIP] ${msg}`);
+    } else if (res.reason) {
+      this.setToast(res.reason, "err");
+    }
+    this.render();
+  }
+
+  private handleUnequip(slot: EquipSlotId): void {
+    const res = this.state.unequipSlot(slot);
+    if (res.ok && res.unequippedItem && res.stats) {
+      const msg = `Unequipped ${res.unequippedItem.name}`;
+      this.setToast(msg, "info");
+      this.desktopUi.sheetOpen = false;
+      this.mobileUi.sheetOpen = false;
+      this.cb.onStatsChanged(res.stats);
+      this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
+      this.cb.onLog(`[EQUIP] ${msg} → Returned to Bag.`);
+    } else if (res.reason) {
+      this.setToast(res.reason, "err");
+    }
+    this.render();
+  }
+
+  private handleUse(id: string): void {
+    const res = this.state.useConsumable(id);
+    if (res.ok && res.item) {
+      this.setToast(`Used ${res.item.name} (×${res.item.qty} left)`, "ok");
+      this.cb.onItemConsumed(res);
+    } else if (res.reason) {
+      this.setToast(res.reason, "err");
+    }
+    this.render();
+  }
+
   public render(): void {
-    renderInventoryDom(this.mountEl, this.state, this.ui, {
+    if (this.activeLayout === "mobile") {
+      renderMobileInventoryDom(this.mountEl, this.state, this.mobileUi, {
+        onSelectPane: (pane) => {
+          this.mobileUi.pane = pane;
+          this.mobileUi.sheetOpen = false;
+          this.render();
+        },
+        onSelectCategory: (category: MobileBagCategory) => {
+          this.mobileUi.category = category;
+          this.mobileUi.sheetOpen = false;
+          this.render();
+        },
+        onSelectGearLayer: (layer: EquipLayer) => {
+          this.mobileUi.gearLayer = layer;
+          this.mobileUi.sheetOpen = false;
+          this.render();
+        },
+        onSelectBagItem: (id) => {
+          this.state.selectBagItem(id);
+          this.mobileUi.sheetOpen = true;
+          this.render();
+        },
+        onSelectEquippedSlot: (slot) => {
+          this.state.selectEquippedSlot(slot);
+          this.mobileUi.sheetOpen = true;
+          this.render();
+        },
+        onTapEmptySlot: (layer) => {
+          this.mobileUi.pane = "bag";
+          this.mobileUi.category = layer === "costume" ? "style" : "gear";
+          this.mobileUi.sheetOpen = false;
+          this.render();
+        },
+        onEquipItem: (id) => this.handleEquip(id),
+        onUnequipSlot: (slot) => this.handleUnequip(slot),
+        onUseItem: (id) => this.handleUse(id),
+        onOpenShop: () => {
+          this.mobileUi.sheetOpen = false;
+          this.cb.onOpenShop();
+        },
+        onSetSheetOpen: (open) => {
+          this.mobileUi.sheetOpen = open;
+          this.render();
+        },
+        onCloseModal: () => {
+          this.mobileUi.sheetOpen = false;
+          this.cb.onClose();
+        },
+      });
+      return;
+    }
+
+    renderInventoryDom(this.mountEl, this.state, this.desktopUi, {
       onSelectTab: (tab) => {
         this.state.activeTab = tab;
-        this.ui.sheetOpen = false;
+        this.desktopUi.sheetOpen = false;
         this.render();
       },
       onSelectPortraitPane: (pane) => {
-        this.ui.portraitPane = pane;
-        this.ui.sheetOpen = false;
+        this.desktopUi.portraitPane = pane;
+        this.desktopUi.sheetOpen = false;
         this.render();
       },
       onSelectGearLayer: (layer) => {
-        this.ui.gearLayer = layer;
+        this.desktopUi.gearLayer = layer;
         this.render();
       },
       onSetViewMode: (mode) => {
-        this.ui.viewMode = mode;
+        this.desktopUi.viewMode = mode;
         this.render();
       },
       onSetSearchQuery: (query) => {
-        this.ui.searchQuery = query;
+        this.desktopUi.searchQuery = query;
         this.render();
       },
       onSelectBagItem: (id) => {
         this.state.selectBagItem(id);
-        this.ui.sheetOpen = true;
+        this.desktopUi.sheetOpen = true;
         this.render();
       },
       onSelectEquippedSlot: (slot) => {
         this.state.selectEquippedSlot(slot);
-        this.ui.sheetOpen = true;
+        this.desktopUi.sheetOpen = true;
         this.render();
       },
-      onEquipItem: (id) => {
-        const res = this.state.equipItem(id);
-        if (res.ok && res.equippedItem && res.stats) {
-          if (res.layer) {
-            this.ui.gearLayer = res.layer;
-          }
-          const swapMsg = res.swappedOutItem
-            ? ` (returned ${res.swappedOutItem.name} to Bag)`
-            : "";
-          const layerTag = res.layer === "costume" ? "Costume" : "Equipment";
-          const msg = `Equipped ${res.equippedItem.name} to ${layerTag}${swapMsg}!`;
-          this.ui.toastMessage = msg;
-          this.ui.toastKind = "ok";
-          this.ui.sheetOpen = false;
-          this.cb.onStatsChanged(res.stats);
-          this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
-          this.cb.onLog(`[EQUIP] ${msg}`);
-        } else if (res.reason) {
-          this.ui.toastMessage = res.reason;
-          this.ui.toastKind = "err";
-        }
-        this.render();
-      },
-      onUnequipSlot: (slot: EquipSlotId) => {
-        const res = this.state.unequipSlot(slot);
-        if (res.ok && res.unequippedItem && res.stats) {
-          const msg = `Unequipped ${res.unequippedItem.name} → Returned to Bag.`;
-          this.ui.toastMessage = msg;
-          this.ui.toastKind = "info";
-          this.ui.sheetOpen = false;
-          this.cb.onStatsChanged(res.stats);
-          this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
-          this.cb.onLog(`[EQUIP] ${msg}`);
-        } else if (res.reason) {
-          this.ui.toastMessage = res.reason;
-          this.ui.toastKind = "err";
-        }
-        this.render();
-      },
-      onUseItem: (id) => {
-        const res = this.state.useConsumable(id);
-        if (res.ok && res.item) {
-          this.ui.toastMessage = `Used ${res.item.name} (${res.item.qty} left).`;
-          this.ui.toastKind = "ok";
-          this.cb.onItemConsumed(res);
-        } else if (res.reason) {
-          this.ui.toastMessage = res.reason;
-          this.ui.toastKind = "err";
-        }
-        this.render();
-      },
+      onEquipItem: (id) => this.handleEquip(id),
+      onUnequipSlot: (slot) => this.handleUnequip(slot),
+      onUseItem: (id) => this.handleUse(id),
       onOpenShop: () => {
-        this.ui.sheetOpen = false;
+        this.desktopUi.sheetOpen = false;
         this.cb.onOpenShop();
       },
       onSetSheetOpen: (open) => {
-        this.ui.sheetOpen = open;
+        this.desktopUi.sheetOpen = open;
         this.render();
       },
       onCloseModal: () => {
-        this.ui.sheetOpen = false;
+        this.desktopUi.sheetOpen = false;
         this.cb.onClose();
       },
     });

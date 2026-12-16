@@ -96,6 +96,7 @@ async function bootstrap(): Promise<void> {
   document.getElementById("btn-toggle-touch")?.addEventListener("click", () => {
     const on = touchControls.toggleForceTouchMode();
     skillTreeRef?.syncLayoutMode();
+    inventory.syncLayoutMode();
     hud.appendChat(`[UI] Mobile touch gamepad overlay: ${on ? "PINNED ON" : "AUTO"}`, "system");
   });
   document.getElementById("btn-mobile-chat")?.addEventListener("click", () => {

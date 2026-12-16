@@ -13,6 +13,10 @@ import { createDefaultCashShopFactory } from "../src/cashshop/cashShopFactory.ts
 import { CashShopState } from "../src/cashshop/cashShopState.ts";
 import { filterBagItemsByQuery } from "../src/inventory/inventoryRenderer.ts";
 import { InventoryState } from "../src/inventory/inventoryState.ts";
+import {
+  filterMobileBagItems,
+  isMobileInventoryViewport,
+} from "../src/inventory/mobileInventoryRenderer.ts";
 import { resolveEquipSlot } from "../src/inventory/slotResolver.ts";
 
 const MANIFEST_PATH = path.resolve(
@@ -110,4 +114,27 @@ test("filterBagItemsByQuery matches item names, slot labels, and stat chips case
 
   const critMatches = filterBagItemsByQuery(all, "crit");
   assert.ok(critMatches.length >= 2);
+});
+
+test("mobile Item Bag dynamically selects viewport mode and consolidates 7 tabs into 4 visual categories", () => {
+  // Desktop viewport -> desktop layout
+  assert.equal(isMobileInventoryViewport(1280, 720, false), false);
+  assert.equal(isMobileInventoryViewport(1440, 900, false), false);
+
+  // Mobile portrait, mobile landscape, compact tablet, or pinned mobile-ui -> mobile layout
+  assert.equal(isMobileInventoryViewport(390, 844, false), true);
+  assert.equal(isMobileInventoryViewport(844, 390, false), true);
+  assert.equal(isMobileInventoryViewport(920, 700, false), true);
+  assert.equal(isMobileInventoryViewport(1280, 720, true), true);
+
+  // Consolidated 4-category filter covers 100% of bag items without overlap
+  const inv = new InventoryState();
+  const all = inv.getAllBagItems();
+  const style = filterMobileBagItems(all, "style");
+  const gear = filterMobileBagItems(all, "gear");
+  const items = filterMobileBagItems(all, "items");
+  assert.equal(filterMobileBagItems(all, "all").length, all.length);
+  assert.equal(style.length + gear.length + items.length, all.length);
+  assert.ok(gear.every((i) => i.tab === "equip"));
+  assert.ok(items.every((i) => ["consume", "special", "material", "quest"].includes(i.tab)));
 });
