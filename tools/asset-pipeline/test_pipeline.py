@@ -167,6 +167,19 @@ class TestKacAndPipeline(unittest.TestCase):
             for p in m["primitives"]:
                 self.assertIn("TEXCOORD_0", p["attributes"], "MegaSlash must preserve real UVs")
 
+        # Verify authentic KOG New Skill Tree manifest, icons, previews, and chrome sprites
+        st_manifest = json.loads((STAGING_DIR / manifest["artifacts"]["skill_tree_manifest"]["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(len(st_manifest["paths"]), 3)
+        self.assertGreaterEqual(st_manifest["skill_count"], 50)
+        self.assertGreaterEqual(st_manifest["icon_count"], 50)
+        self.assertGreaterEqual(st_manifest["preview_count"], 35)
+        self.assertGreaterEqual(st_manifest["chrome_count"], 30)
+        # Verify Armageddon Blade (1005) & Rising Slash (1009) have extracted icon + preview screenshot
+        for sid in ("1005", "1009", "1001", "1200", "1002"):
+            sk = st_manifest["skills"][sid]
+            self.assertTrue((STAGING_DIR / sk["icon"]).is_file(), f"Missing skill icon for {sid}")
+            self.assertTrue((STAGING_DIR / sk["preview"]).is_file(), f"Missing skill preview screenshot for {sid}")
+
 
 if __name__ == "__main__":
     unittest.main()

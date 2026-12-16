@@ -10,6 +10,7 @@
  *   - Live Ruben Village Quest Log (L), Character (U), Skill Tree (K), Server (O), Key Config (H)
  */
 import type { PlayerPose, UnitSummary } from "../wasm/coreBridge";
+import type { EquippedSlotInfo } from "./skillTreeUi";
 
 const RUBEN_MIN_X = 488.0;
 const RUBEN_MAX_X = 5644.0;
@@ -109,6 +110,7 @@ export class ElswordHud {
   private readonly questList = $<HTMLDivElement>("quest-list");
 
   private readonly skillBtns: HTMLButtonElement[] = [];
+  private slotToPlayable: number[] = [1, 2, 3, 4, 5, 6, 7, 8];
   private readonly qsBtns: HTMLButtonElement[] = [];
   private readonly qsCooldowns = [0, 0, 0, 0, 0, 0];
   private readonly windowIds = ["win-bag", "win-char", "win-skill", "win-quest", "win-server", "win-help"] as const;
@@ -429,6 +431,26 @@ export class ElswordHud {
       .join("");
   }
 
+  applyEquippedSlots(slots: EquippedSlotInfo[]): void {
+    const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];
+    for (const s of slots) {
+      const btn = this.skillBtns[s.hudSlotIndex];
+      if (!btn) continue;
+      this.slotToPlayable[s.hudSlotIndex] = s.playableSlot;
+      btn.dataset.cost = String(Math.round(s.mpCost));
+      btn.title = `[${keys[s.hudSlotIndex]}] ${s.name}${s.mpCost > 0 ? ` (${Math.round(s.mpCost)} MP)` : ""}`;
+      const img = btn.querySelector("img");
+      if (img) {
+        img.src = s.iconUrl;
+        img.alt = s.name;
+      }
+      const mpEl = btn.querySelector(".skill-mp");
+      if (mpEl) {
+        mpEl.textContent = s.mpCost > 0 ? String(Math.round(s.mpCost)) : "0";
+      }
+    }
+  }
+
   toggleWindow(id: string): void {
     const next = this.openWindowId === id ? null : id;
     this.openWindowId = next;
@@ -579,7 +601,8 @@ export class ElswordHud {
 
     for (let i = 0; i < this.skillBtns.length; i++) {
       const btn = this.skillBtns[i];
-      const cd = pose.cooldowns[i] ?? 0;
+      const playableIdx = (this.slotToPlayable[i] ?? 0) - 1;
+      const cd = playableIdx >= 0 ? (pose.cooldowns[playableIdx] ?? 0) : 0;
       const cost = Number(btn.dataset.cost ?? "0");
       const cdEl = btn.querySelector(".skill-cd") as HTMLSpanElement;
       if (cd > 0.05) {

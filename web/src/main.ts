@@ -18,6 +18,7 @@ import {
 } from "./scene/assetLoader";
 import { ElswordRenderer } from "./scene/renderer";
 import { ElswordHud } from "./ui/elswordHud";
+import { SkillTreeController } from "./ui/skillTreeUi";
 import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
 
 const bootStart = performance.now();
@@ -39,7 +40,7 @@ async function bootstrap(): Promise<void> {
   const renderer = new ElswordRenderer($<HTMLCanvasElement>("viewport"), 0.01);
 
   const hud = new ElswordHud({
-    onSkill: (slot) => input.queueSkill(slot),
+    onSkill: (hudSlot) => input.triggerHudSlot(hudSlot),
     onAwake: () => input.queueAwake(),
     onSwapSkillBar: () => input.swapSkillBar(),
     onRefillMp: () => input.queueRefillMp(),
@@ -86,6 +87,28 @@ async function bootstrap(): Promise<void> {
   skillAudio.registerManifest(fxManifest, "/staging/assets");
   renderer.onActionStarted = (clipName) => skillAudio.playForClip(clipName);
   renderer.buildLineMapOverlay(linemap.segments);
+
+  // Authentic KOG Season-2 New Skill Tree (DLG_UI_Skill_Tree_New + DLG_UI_Skill_Desc)
+  const skillTree = new SkillTreeController($<HTMLDivElement>("skill-tree-mount"), {
+    onEquipChanged(slots) {
+      hud.applyEquippedSlots(slots);
+      input.setSlotBindings(slots.map((s) => s.playableSlot));
+    },
+    onCastPlayableSkill(playableSlot) {
+      input.queueSkill(playableSlot);
+    },
+    onLog(msg) {
+      hud.appendChat(msg, "system");
+    },
+  });
+  const stManifest = await skillTree.load("/staging/assets");
+  input.onUnboundSkillKey = (idx) => {
+    const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];
+    hud.appendChat(
+      `[SKILL] Slot [${keys[idx]}] holds a preview-only skill — equip a 3D LIVE skill in Skill Tree (K) to cast.`,
+      "system"
+    );
+  };
 
   let pose: PlayerPose = core.loadLineMap(linemap.world_id, linemap.segments, linemap.spawn);
   const bootMs = Math.round(performance.now() - bootStart);
@@ -177,12 +200,14 @@ async function bootstrap(): Promise<void> {
     clipNames,
     fxCount: fxManifest.fx_count,
     sfxCount: fxManifest.sfx_count,
+    skillTreeCount: stManifest.skill_count,
     getPose: () => pose,
     hud,
     input,
     net,
     renderer,
     skillAudio,
+    skillTree,
   };
 
   let lastT = performance.now();

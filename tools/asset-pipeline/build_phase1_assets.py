@@ -19,6 +19,7 @@ from glb_writer import export_skinned_character_glb, export_static_world_glb
 from kom import KomIndex
 from ksm import parse_ksm
 from skill_fx_extractor import extract_skill_fx_and_sfx
+from skill_tree_extractor import extract_skill_tree_data_and_sprites
 from ui_extractor import extract_ui_sprites
 
 ELSWORD_SKIN_PARTS = [
@@ -263,6 +264,14 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
         f"{fx_manifest['sfx_count']} authentic OGG skill audio clips"
     )
 
+    # 2d. Extract complete authentic KOG New Skill Tree data, icons, previews, and UI chrome sprites
+    st_manifest, st_manifest_bytes = extract_skill_tree_data_and_sprites(idx, script_dir, out_dir, load_with_prov)
+    print(
+        f"Extracted authentic Elsword Skill Tree: {st_manifest['skill_count']} skills, "
+        f"{st_manifest['icon_count']} icons, {st_manifest['preview_count']} screenshots, "
+        f"{st_manifest['chrome_count']} UI chrome sprites"
+    )
+
     # 3. Write versioned, SHA-256 content-hashed manifest.json (Decision 04)
     manifest = {
         "schema_version": 1,
@@ -310,6 +319,15 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
                 "sha256": sha256_bytes(fx_manifest_bytes),
                 "fx_count": fx_manifest["fx_count"],
                 "sfx_count": fx_manifest["sfx_count"],
+            },
+            "skill_tree_manifest": {
+                "path": "skill_tree_manifest.json",
+                "bytes": len(st_manifest_bytes),
+                "sha256": sha256_bytes(st_manifest_bytes),
+                "skill_count": st_manifest["skill_count"],
+                "icon_count": st_manifest["icon_count"],
+                "preview_count": st_manifest["preview_count"],
+                "chrome_count": st_manifest["chrome_count"],
             },
         },
         "source_provenance_count": len(provenance),

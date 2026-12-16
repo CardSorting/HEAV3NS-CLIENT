@@ -354,73 +354,13 @@
       </div>
     </div>
 
-    <!-- FLOATING WINDOW: Skill Tree & Command List (K) -->
-    <div id="win-skill" class="el-window" style="width: 460px;">
+    <!-- FLOATING WINDOW: Authentic KOG Season-2 New Skill Tree (DLG_UI_Skill_Tree_New + DLG_UI_Skill_Desc) (K) -->
+    <div id="win-skill" class="el-window kst-window">
       <div class="el-win-head">
-        <span>Swordman Skill Tree &amp; Slot A/B (K)</span>
+        <span>Skill Tree — Elsword (K)</span>
         <button class="el-win-close" data-close="win-skill">×</button>
       </div>
-      <div class="el-win-body" style="max-height:70vh;overflow-y:auto;">
-        <div style="font-size:11px;font-weight:800;color:#fde047;margin-bottom:4px;">Skill Slot A — Keys A · S · D · C</div>
-        <div class="el-skill-list">
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_mega_slash.png" alt="Mega Slash" />
-            <div class="meta"><b>[A] Mega Slash</b> (Special Active · 100 MP · 5s CD)<br />Heavy forward broadsword cleave with shockwave.</div>
-            <button class="el-btn" data-cast="1">Cast</button>
-          </div>
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_assault_slash.png" alt="Assault Slash" />
-            <div class="meta"><b>[S] Assault Slash</b> (Special Active · 100 MP · 5s CD)<br />High-speed piercing dash slash along the 2.5D rail.</div>
-            <button class="el-btn" data-cast="2">Cast</button>
-          </div>
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_flame_geyser.png" alt="Flame Geyser" />
-            <div class="meta"><b>[D] Flame Geyser</b> (Special Active · 200 MP · 10s CD)<br />Slams ground to erupt 3 blazing flame pillars ahead.</div>
-            <button class="el-btn" data-cast="3">Cast</button>
-          </div>
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_unlimited_blade.png" alt="Unlimited Blade" />
-            <div class="meta"><b>[C] Unlimited Blade</b> (Special Active · 250 MP · 30s CD)<br />7-hit relentless blade storm rushing forward.</div>
-            <button class="el-btn" data-cast="4">Cast</button>
-          </div>
-        </div>
-        <div style="font-size:11px;font-weight:800;color:#7dd3fc;margin:8px 0 4px;">Skill Slot B — Keys Q · W · E · R (or Space Swap)</div>
-        <div class="el-skill-list">
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_kick.png" alt="Kick" />
-            <div class="meta"><b>[Q] Kick</b> (Active · 10 MP · 10s CD)<br />Quick knockdown kick forward along the rail.</div>
-            <button class="el-btn sec" data-cast="5">Cast</button>
-          </div>
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_fatal_fury.png" alt="Fatal Fury" />
-            <div class="meta"><b>[W] Fatal Fury</b> (Special Active · 175 MP · 10s CD)<br />Rapid multi-slash barrage ending in a launcher.</div>
-            <button class="el-btn" data-cast="6">Cast</button>
-          </div>
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_armageddon_blade.png" alt="Armageddon Blade" />
-            <div class="meta"><b>[E] Armageddon Blade</b> (Special Active · 250 MP · 30s CD)<br />Manifests a colossal aura blade sweeping the field.</div>
-            <button class="el-btn" data-cast="7">Cast</button>
-          </div>
-          <div class="el-skill-item">
-            <img src="/staging/assets/ui/icon_rising_slash.png" alt="Rising Slash" />
-            <div class="meta"><b>[R] Rising Slash</b> (Special Active · 200 MP · 10s CD)<br />Summons rising energy swords along the 2.5D rail.</div>
-            <button class="el-btn" data-cast="8">Cast</button>
-          </div>
-        </div>
-        <div style="margin-top:8px;font-size:11px;font-weight:800;color:#fde047;">Basic Sword Commands</div>
-        <div class="el-combo-row">
-          <span>4-Hit Slash</span>
-          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /></span>
-        </div>
-        <div class="el-combo-row">
-          <span>Heavy Launcher</span>
-          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_z.png" /><img src="/staging/assets/ui/icon_x.png" /></span>
-        </div>
-        <div class="el-combo-row">
-          <span>3-Hit Heavy Cleave</span>
-          <span class="el-combo-keys"><img src="/staging/assets/ui/icon_x.png" /><img src="/staging/assets/ui/icon_x.png" /><img src="/staging/assets/ui/icon_x.png" /></span>
-        </div>
-      </div>
+      <div id="skill-tree-mount" class="kst-mount"></div>
     </div>
 
     <!-- FLOATING WINDOW: Authentic Quest Log (L) -->
