@@ -135,12 +135,14 @@ export interface ClassComboOverride {
   cancel_end?: number;
   next_z?: string | null;
   next_x?: string | null;
+  anim_speed?: number;
   apply_anim_move?: boolean;
   speed_events?: [number, number, number, number][];
 }
 
 export interface BaseComboPhysicsOverride {
   slot: string;
+  anim_speed?: number;
   apply_anim_move: boolean;
   speed_events: [number, number, number, number][];
 }

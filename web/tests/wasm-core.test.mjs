@@ -603,3 +603,88 @@ test("Elesis & Blazing Heart KOG SPEED_TIME + Bip01 combo locomotion advances sm
   assert.ok(leapPeakDy > 80, `Leap Crash must launch upward > 80cm Y, got ${leapPeakDy.toFixed(1)}cm`);
   assert.ok(pose.pos[0] - leapX0 > 250, `Leap Crash must leap forward > 250cm X, got ${(pose.pos[0] - leapX0).toFixed(1)}cm`);
 });
+
+test("All-8-Hero KOG ANIM_SPEED & dash-inertia locomotion parity across 2nd-job classes", async () => {
+  const { ex, writeBytes, readOut } = await loadWasm();
+  const linemap = JSON.parse(fs.readFileSync(LINEMAP_PATH, "utf-8"));
+  const lobbyManifest = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../../staging/assets/lobby_manifest.json"), "utf-8")
+  );
+  const segBytes = enc.encode(JSON.stringify(linemap.segments));
+  const callJson = (fn, payload) => {
+    const bytes = enc.encode(JSON.stringify(payload));
+    const ptr = writeBytes(bytes);
+    fn(ptr, bytes.length);
+    ex.wasm_free(ptr, bytes.length);
+    return JSON.parse(dec.decode(readOut()));
+  };
+  const resetSpawn = () => {
+    const pS = writeBytes(segBytes);
+    ex.session_load_linemap(linemap.world_id, pS, segBytes.length, linemap.spawn[0], linemap.spawn[1], linemap.spawn[2]);
+    ex.wasm_free(pS, segBytes.length);
+    return JSON.parse(dec.decode(readOut()));
+  };
+
+  const loadClass = (heroId, scId) => {
+    const ch = lobbyManifest.characters.find((c) => c.id === heroId);
+    const sc = ch.secondClasses.find((s) => s.id === scId);
+    callJson(ex.session_set_hero_skills, {
+      slots: [],
+      combos: sc.combos.map((c) => ({
+        slot: c.slot,
+        clip_name: c.clipName,
+        name: c.name,
+        duration: c.duration,
+        cancel_start: c.cancelStart,
+        cancel_end: c.cancelEnd,
+        next_z: c.nextZ,
+        next_x: c.nextX,
+        anim_speed: c.animSpeed ?? 1.0,
+        apply_anim_move: c.applyAnimMove ?? true,
+        speed_events: c.speedEvents ?? [],
+      })),
+      base_combo_physics: Object.entries(ch.baseComboPhysics ?? {}).map(([slot, phys]) => ({
+        slot,
+        anim_speed: phys.animSpeed ?? 1.0,
+        apply_anim_move: phys.applyAnimMove,
+        speed_events: phys.speedEvents ?? [],
+      })),
+    });
+    return resetSpawn();
+  };
+
+  // 1. Verify authentic KOG ANIM_SPEED propagation: Elemental Master ComboX1 = 1.4x, Rune Slayer ComboX2 = 1.3x
+  loadClass("aisha", "elemental_master");
+  let p = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.02, attack_x: true });
+  assert.ok(Math.abs(p.anim_speed - 1.4) < 0.05, `Elemental Master ComboX1 must run at 1.4x KOG ANIM_SPEED (got ${p.anim_speed})`);
+
+  loadClass("elsword", "rune_slayer");
+  p = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.02, attack_x: true });
+  for (let i = 0; i < 40; i++) {
+    p = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.02, attack_x: i === 12 || i === 16 });
+    if (p.anim_clip === "CLS_rune_slayer_ComboX2") break;
+  }
+  assert.equal(p.anim_clip, "CLS_rune_slayer_ComboX2");
+  assert.ok(Math.abs(p.anim_speed - 1.3) < 0.05, `Rune Slayer ComboX2 must run at 1.3x KOG ANIM_SPEED (got ${p.anim_speed})`);
+
+  // 2. Verify Dash-Inertia prevents brick-wall stops across ALL 8 heroes on Dash+Z / Dash+X (even with 0 root_motion_dx)!
+  for (const [heroId, scId, btn] of [
+    ["elsword", "rune_slayer", "attack_z"],
+    ["aisha", "void_princess", "attack_z"],
+    ["rena", "night_watcher", "attack_z"],
+    ["raven", "veteran_commander", "attack_z"],
+    ["eve", "battle_seraph", "attack_x"],
+    ["chung", "deadly_chaser", "attack_x"],
+    ["ara", "yama_raja", "attack_z"],
+    ["elesis", "blazing_heart", "attack_x"],
+  ]) {
+    let pose = loadClass(heroId, scId);
+    const startX = pose.pos[0];
+    pose = callJson(ex.session_step_player, { move_x: 1, sprint: true, jump: false, dt: 0.02, [btn]: true });
+    for (let i = 0; i < 30 && !pose.anim_loop; i++) {
+      pose = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.02 });
+    }
+    const dx = pose.pos[0] - startX;
+    assert.ok(dx > 40, `${heroId}/${scId} dash combo (${btn}) MUST retain forward momentum > 40cm (got ${dx.toFixed(1)}cm)`);
+  }
+});

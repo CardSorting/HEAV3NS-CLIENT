@@ -107,7 +107,12 @@ export class ClassSkillFactory {
         clip_name: clipName,
         recovered,
         anim_start: isElsword && clipName === "SP1a_AssaultSlash" ? 0.2 : 0.0,
-        anim_speed: isElsword && clipName === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
+        anim_speed:
+          skPhys?.animSpeed && Math.abs(skPhys.animSpeed - 1.0) > 0.01
+            ? skPhys.animSpeed
+            : isElsword && clipName === "SP3a_ArmageddonBlade"
+              ? 1.3
+              : 1.0,
         apply_anim_move: skPhys ? skPhys.applyAnimMove : true,
         speed_events: skPhys ? skPhys.speedEvents : [],
       };
@@ -122,6 +127,7 @@ export class ClassSkillFactory {
       cancel_end: c.cancelEnd,
       next_z: c.nextZ ?? null,
       next_x: c.nextX ?? null,
+      anim_speed: c.animSpeed ?? 1.0,
       apply_anim_move: c.applyAnimMove ?? true,
       speed_events: c.speedEvents ?? [],
     }));
@@ -130,6 +136,7 @@ export class ClassSkillFactory {
       profile.skills.baseComboPhysics ?? {}
     ).map(([slot, phys]) => ({
       slot,
+      anim_speed: phys.animSpeed ?? 1.0,
       apply_anim_move: phys.applyAnimMove,
       speed_events: phys.speedEvents ?? [],
     }));

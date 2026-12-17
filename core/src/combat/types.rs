@@ -137,6 +137,8 @@ pub struct ClassComboOverride {
     pub next_z: Option<String>,
     #[serde(default)]
     pub next_x: Option<String>,
+    #[serde(default = "default_anim_speed")]
+    pub anim_speed: f32,
     #[serde(default = "default_true")]
     pub apply_anim_move: bool,
     /// Authentic KOG Lua `SPEED_TIME0..N` entries: `[speed_x_cm_s, speed_y_cm_s, trigger_time_s, mode]`.
@@ -147,6 +149,8 @@ pub struct ClassComboOverride {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BaseComboPhysicsOverride {
     pub slot: String,
+    #[serde(default = "default_anim_speed")]
+    pub anim_speed: f32,
     #[serde(default = "default_true")]
     pub apply_anim_move: bool,
     #[serde(default)]

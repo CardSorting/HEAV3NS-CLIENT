@@ -9,9 +9,9 @@ use elsword_client_core::client_session::{
     UdpEvent,
 };
 use elsword_client_core::knc_security::{
-    build_accept_connection_not, decrypt_inner, deserialize_event, serialize_event,
+    build_accept_connection_not, decrypt_inner, deserialize_event,
     try_encrypt_frame, KReader, KWriter, SecurityAssociation, DEFAULT_AUTH_KEY, DEFAULT_CRYPTO_KEY,
-    EVENT_ACCEPT_CONNECTION_NOT, EVENT_EGS_CHAT_REQ, EVENT_EGS_VERIFY_ACCOUNT_REQ,
+    EVENT_EGS_CHAT_REQ, EVENT_EGS_VERIFY_ACCOUNT_REQ,
 };
 use elsword_client_core::udp_relay::combat_sync_decoder::{
     decode_0x16_inner_frame, CombatSyncSubGroup,

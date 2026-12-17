@@ -585,39 +585,56 @@ def extract_skill_tree_data_and_sprites(
         recovered_ids = [
             sid for sid in class_skill_ids if skills_by_id[str(sid)]["recovery_status"] == "recovered"
         ]
-        # Build default 8-slot Lv.65 PvP loadout prioritizing this 2nd-job class's OWN recovered 1st/2nd-job skills!
-        class_job_recovered = [
-            sid for sid in recovered_ids
-            if str(skills_by_id[str(sid)].get("recovered_clip") or "").startswith("SK_")
-        ]
-        # Order class skills cleanly from snappy actives/100MP -> mid-tier 200MP -> 300MP finishers
-        class_job_recovered.sort(
-            key=lambda sid: (
-                int(skills_by_id[str(sid)].get("mp_cost", 100)),
-                int(sid),
-            )
-        )
-        base_by_slot: dict[int, int] = {}
-        for sid, (slot_num, _) in BASE_RECOVERED_BY_HERO.get(cid, {}).items():
-            if sid in recovered_ids:
-                base_by_slot[slot_num] = sid
-        default_equipped: list[int] = []
+        # Build balanced Lv.65 PvP 8-slot deck prioritizing this 2nd-job class's OWN signature SK_* skills:
+        # Slot A (A,S,D,C): [Fast Active/Catch, Mid 100-170MP SA, Heavy 180-240MP SA, 250-300MP Finisher]
+        # Slot B (Q,W,E,R): [Utility/Mobility (<=1 buff), Mid SA, Heavy SA, 250-300MP Finisher]
+        def _is_sk2(sid: int) -> bool:
+            return str(skills_by_id[str(sid)].get("recovered_clip") or "").startswith("SK_")
+
+        def _is_self_buff(sid: int) -> bool:
+            sk = skills_by_id[str(sid)]
+            return sk.get("hitbox_shape") == "self" or sk.get("combat_group") == "utility"
+
+        # Sort helper: strictly prefer this class's 2nd-job SK_* skills over shared base skills, then higher skill ID (2nd-job > 1st-job)
+        def _rank(sid: int) -> tuple[int, int, int]:
+            sk = skills_by_id[str(sid)]
+            return (0 if _is_sk2(sid) else 1, -int(sk.get("mp_cost", 0)), -int(sid))
+
+        dmg_skills = [sid for sid in recovered_ids if not _is_self_buff(sid)]
+        buff_skills = [sid for sid in recovered_ids if _is_self_buff(sid)]
+
+        finishers = sorted([s for s in dmg_skills if int(skills_by_id[str(s)].get("mp_cost", 0)) >= 250], key=_rank)
+        heavies = sorted([s for s in dmg_skills if 170 <= int(skills_by_id[str(s)].get("mp_cost", 0)) < 250], key=_rank)
+        mids = sorted([s for s in dmg_skills if 75 <= int(skills_by_id[str(s)].get("mp_cost", 0)) < 170], key=_rank)
+        fasts = sorted([s for s in dmg_skills if int(skills_by_id[str(s)].get("mp_cost", 0)) < 75], key=_rank)
+        utils = sorted(buff_skills, key=lambda s: (0 if _is_sk2(s) else 1, -int(s)))
+        all_dmg_ranked = sorted(dmg_skills, key=_rank)
+
         used: set[int] = set()
-        # Fill up to 8 slots with signature 1st/2nd-job class skills first (keeping iconic variety)
-        for sid in class_job_recovered:
-            if len(default_equipped) >= 8:
-                break
-            if sid not in used:
-                default_equipped.append(sid)
-                used.add(sid)
-        # Fill any remaining slots from verified base 1..8 skills
-        for slot_num in range(1, 9):
-            if len(default_equipped) >= 8:
-                break
-            cand = base_by_slot.get(slot_num)
-            if cand and cand not in used:
-                default_equipped.append(cand)
-                used.add(cand)
+        def _take(*pools: list[int]) -> int | None:
+            for pool in pools:
+                for sid in pool:
+                    if sid not in used:
+                        used.add(sid)
+                        return sid
+            for sid in recovered_ids:
+                if sid not in used:
+                    used.add(sid)
+                    return sid
+            return None
+
+        # Compose 8 balanced slots: [A=fast, S=mid, D=heavy, C=finisher, Q=util/fast, W=mid, E=heavy, R=finisher]
+        slot_plan = [
+            _take(fasts, mids, all_dmg_ranked),
+            _take(mids, heavies, fasts, all_dmg_ranked),
+            _take(heavies, finishers, mids, all_dmg_ranked),
+            _take(finishers, heavies, all_dmg_ranked),
+            _take(utils, fasts, mids, all_dmg_ranked),
+            _take(mids, fasts, heavies, all_dmg_ranked),
+            _take(heavies, finishers, mids, all_dmg_ranked),
+            _take(finishers, heavies, all_dmg_ranked),
+        ]
+        default_equipped: list[int] = [sid for sid in slot_plan if sid is not None]
         for sid in recovered_ids:
             if len(default_equipped) >= 8:
                 break

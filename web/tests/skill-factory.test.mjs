@@ -441,8 +441,54 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
     }
   }
   assertProjectileSpawns("elsword", "rune_slayer", ["CLS_rune_slayer_ComboX2", "CLS_rune_slayer_ComboX3", "CLS_rune_slayer_JumpAttackX2"], /Elsword_RS_Rune/, 10.0);
+  assertProjectileSpawns("aisha", "dimension_witch", ["CLS_dimension_witch_ComboX3", "CLS_dimension_witch_DashComboZ3", "CLS_dimension_witch_DashAttackX"], /FireBall/, 10.0);
+  assertProjectileSpawns("rena", "grand_archer", ["CLS_grand_archer_ComboZ3", "CLS_grand_archer_ComboZ4", "CLS_grand_archer_JumpAttackZ", "CLS_grand_archer_ComboX4"], /Arrow|PhoenixArrow/, 13.0);
   assertProjectileSpawns("chung", "deadly_chaser", ["CLS_deadly_chaser_ComboX1", "CLS_deadly_chaser_ComboZXXX", "CLS_deadly_chaser_DashAttackX2"], /Chung_DC_Bullet/, 15.0);
-  assertProjectileSpawns("raven", "veteran_commander", ["CLS_veteran_commander_ComboX1", "CLS_veteran_commander_ComboX3", "CLS_veteran_commander_JumpAttackX"], /FireBall|Raven_MagnumBlaster/, 10.0);
+  assertProjectileSpawns("chung", "tactical_trooper", ["CLS_tactical_trooper_ComboX1", "CLS_tactical_trooper_JumpAttackZ"], /CHUNG_ACELDAMA_SHELL/, 11.0);
+  assertProjectileSpawns("raven", "veteran_commander", ["CLS_veteran_commander_ComboX1", "CLS_veteran_commander_ComboX3", "CLS_veteran_commander_JumpAttackZ", "CLS_veteran_commander_JumpAttackX"], /FireBall|Raven_MagnumBlaster/, 10.0);
   assertProjectileSpawns("eve", "battle_seraph", ["CLS_battle_seraph_DashAttackX", "CLS_battle_seraph_ComboX3a"], /Wally_9th_RampageLaser|Eve_ElectronBall/, 12.0);
-  assertProjectileSpawns("ara", "yama_raja", ["CLS_yama_raja_ComboZX", "CLS_yama_raja_ComboZ4"], /Ara_ShadowKnot_Sphere/, 10.0);
+  assertProjectileSpawns("ara", "yama_raja", ["CLS_yama_raja_ComboZX", "CLS_yama_raja_ComboZ4", "CLS_yama_raja_JumpAttackZ"], /Ara_ShadowKnot_Sphere/, 10.0);
+
+  // Strict negative melee parity guard across ALL 8 heroes (KOG Lua MELEE_ATTACK=TRUE must spawn 0 projectiles!)
+  const strictMeleePairs = [
+    ["rena", "wind_sneaker", "CLS_wind_sneaker_DashAttackX"],
+    ["rena", "wind_sneaker", "CLS_wind_sneaker_DashAttackX2"],
+    ["chung", "iron_paladin", "CLS_iron_paladin_DashAttackX3"],
+    ["chung", "deadly_chaser", "CLS_deadly_chaser_ComboZX"],
+    ["chung", "tactical_trooper", "CLS_tactical_trooper_ComboZXX"],
+    ["ara", "sakra_devanam", "CLS_sakra_devanam_ComboZX"],
+  ];
+  for (const [heroId, classId, meleeClip] of strictMeleePairs) {
+    const reg = SkillFactory.createRegistryForHero(heroId, classId);
+    const h = reg.resolve(meleeClip);
+    assert.ok(h, `${classId} missing handler for ${meleeClip}`);
+    const spawned = [];
+    const scheduled = [];
+    const host = {
+      manifest: mergedManifest,
+      spawnRaw() {},
+      spawnTemplet(n, opts) { spawned.push({ name: n, opts }); },
+      scheduleAt(_s, _t, f) { scheduled.push(f); },
+    };
+    const ctx = {
+      pose: { anim_clip: meleeClip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
+      wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
+    };
+    h.onActionStart?.(host, ctx);
+    for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 0.25 } });
+    h.onHitTriggered?.(host, ctx);
+    const moving = spawned.filter((s) => Array.isArray(s.opts?.vel) && Math.hypot(...s.opts.vel) > 1.0);
+    assert.equal(moving.length, 0, `${classId}:${meleeClip} is KOG MELEE_ATTACK=TRUE and MUST NOT launch projectiles!`);
+  }
+
+  // Balanced Lv.65 PvP Default Deck Invariant across ALL 22 classes (no buff-spam / 0-Special-Active decks!)
+  for (const p of skillTreeManifest.paths) {
+    const skills = p.default_equipped.map((id) => skillTreeManifest.skills[String(id)]);
+    const buffCount = skills.filter((s) => s.hitbox_shape === "self" || s.combat_group === "utility").length;
+    const bigSaCount = skills.filter((s) => s.mp_cost >= 180 && s.hitbox_shape !== "self").length;
+    const sk2Count = skills.filter((s) => String(s.recovered_clip || "").startsWith("SK_")).length;
+    assert.ok(buffCount <= 2, `Class ${p.id} default deck has too many buffs (${buffCount}/8)`);
+    assert.ok(bigSaCount >= 2, `Class ${p.id} default deck needs >= 2 high-impact Special Actives (got ${bigSaCount}/8)`);
+    assert.ok(sk2Count >= 6, `Class ${p.id} default deck should feature >= 6/8 signature 2nd-job skills (got ${sk2Count}/8)`);
+  }
 });

@@ -99,6 +99,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   private rhandBone: THREE.Object3D | null = null;
   private activeHeroId = "elsword";
   private activeClassId: string | undefined;
+  private readonly skillImpactTimes = new Map<string, number>();
   private fxMode: "elsword-kog-registry" | "kog-skill-registry" | "hero-accent-burst" =
     "elsword-kog-registry";
   private supportsArmageddonBuff = true;
@@ -235,6 +236,16 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     this.activeClassId = secondClassId;
     this.fxMode = profile.fx.mode;
     this.registry = SkillFactory.createRegistryForHero(profile.id, secondClassId);
+    // Cleanly dispose any lingering FX/projectiles from the previous character so zero cross-hero bleed occurs
+    while (this.active.length > 0) {
+      this.evictAt(0);
+    }
+    this.skillImpactTimes.clear();
+    for (const [clip, phys] of Object.entries(profile.skills.skillPhysics ?? {})) {
+      if (typeof phys.impactTime === "number" && phys.impactTime >= 0.08) {
+        this.skillImpactTimes.set(clip, Math.min(0.55, Math.max(0.14, phys.impactTime)));
+      }
+    }
     this.supportsArmageddonBuff = profile.fx.supportsArmageddonBuff;
     this.supportsSlashTrace = profile.fx.supportsSlashTrace;
     this.weaponAttachBone = profile.fx.weaponAttachBone || "Dummy1_Rhand";
@@ -403,7 +414,11 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
       const maxColorT = tmpl.color_fades.reduce((mx, f) => Math.max(mx, f.to), 0);
       const animDur = tpl.duration > 0 ? tpl.duration / Math.max(0.1, timeScale) : 0.5;
-      const lifetime = opts.lifetimeOverride ?? Math.max(animDur, maxColorT) + 0.04;
+      const isMovingProj =
+        Boolean(opts.vel) &&
+        Math.hypot(opts.vel![0], opts.vel![1], opts.vel![2]) > 1.0;
+      const minFloor = isMovingProj ? 0.72 : 0.32;
+      const lifetime = opts.lifetimeOverride ?? Math.max(animDur, maxColorT, minFloor) + 0.04;
 
       const c0 = evalColorTimeline(tmpl.initial_color, tmpl.color_fades, 0);
       const s0 = evalSizeTimeline(tmpl.initial_size, tmpl.size_fades, 0);
@@ -506,7 +521,74 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   onActionStart(pose: PlayerPose, wx: number, wy: number, wz: number, yaw: number): void {
     this.scheduled.length = 0;
     const handler = this.registry.resolve(pose.anim_clip);
-    handler?.onActionStart?.(this, buildFrameContext(pose, wx, wy, wz, yaw));
+    if (!handler?.onActionStart) return;
+    const initCtx = buildFrameContext(pose, wx, wy, wz, yaw);
+
+    // For recovered 2nd-job SK_* skills whose handlers emit immediate non-buff FX at t=0,
+    // automatically defer those spawns to KOG Lua's exact ATTACK_TIME0 (re-evaluating live
+    // character position after SPEED_TIME lunges!) while leaving tracePlayer buffs & explicit scheduleAt intact.
+    if (pose.anim_clip.startsWith("SK_")) {
+      const impactDelay = this.skillImpactTimes.get(pose.anim_clip) ?? 0.24;
+      const deferred: Array<(liveCtx: SkillFrameContext) => void> = [];
+      let usedExplicitSchedule = false;
+      const proxyHost: SkillFxRuntimeHost = {
+        manifest: this.manifest,
+        spawnTemplet: (templetName, opts) => {
+          if (opts.tracePlayer) {
+            this.spawnTemplet(templetName, opts);
+          } else {
+            const relFwd =
+              (opts.pos.x - initCtx.wx) * initCtx.tx + (opts.pos.z - initCtx.wz) * initCtx.tz;
+            const relY = opts.pos.y - initCtx.wy;
+            deferred.push((liveCtx) => {
+              const livePos = opts.pos.clone();
+              livePos.set(
+                liveCtx.wx + liveCtx.tx * relFwd,
+                liveCtx.wy + relY,
+                liveCtx.wz + liveCtx.tz * relFwd
+              );
+              this.spawnTemplet(templetName, { ...opts, pos: livePos, rotY: liveCtx.yaw });
+            });
+          }
+        },
+        spawnRaw: (key, opts) => {
+          if (opts.tracePlayer) {
+            this.spawnRaw(key, opts);
+          } else {
+            const relFwd =
+              (opts.pos.x - initCtx.wx) * initCtx.tx + (opts.pos.z - initCtx.wz) * initCtx.tz;
+            const relY = opts.pos.y - initCtx.wy;
+            deferred.push((liveCtx) => {
+              const livePos = opts.pos.clone();
+              livePos.set(
+                liveCtx.wx + liveCtx.tx * relFwd,
+                liveCtx.wy + relY,
+                liveCtx.wz + liveCtx.tz * relFwd
+              );
+              this.spawnRaw(key, { ...opts, pos: livePos, rotY: liveCtx.yaw });
+            });
+          }
+        },
+        scheduleAt: (actionSeq, triggerTime, fire) => {
+          usedExplicitSchedule = true;
+          this.scheduleAt(actionSeq, triggerTime, fire);
+        },
+      };
+      handler.onActionStart(proxyHost, initCtx);
+      if (deferred.length > 0) {
+        if (usedExplicitSchedule) {
+          // Handler already owns its schedule — flush immediate wind-up FX right away
+          for (const fn of deferred) fn(initCtx);
+        } else {
+          this.scheduleAt(pose.action_seq, impactDelay, (liveCtx) => {
+            for (const fn of deferred) fn(liveCtx);
+          });
+        }
+      }
+      return;
+    }
+
+    handler.onActionStart(this, initCtx);
   }
 
   onHitTriggered(pose: PlayerPose, wx: number, wy: number, wz: number, yaw: number): void {

@@ -35,6 +35,10 @@ export interface LobbyComboPhysicsSpec {
   applyAnimMove: boolean;
   /** Authentic KOG Lua `SPEED_TIME0..N` entries: `[speedX_cm_s, speedY_cm_s, triggerTime_s, mode]`. */
   speedEvents: [number, number, number, number][];
+  /** Authentic KOG Lua `ANIM_SPEED` playback multiplier (default 1.0). */
+  animSpeed?: number;
+  /** Authentic KOG Lua `ATTACK_TIME0` first impact/release timestamp in seconds. */
+  impactTime?: number | null;
 }
 
 export interface LobbyClassComboSpec {
@@ -50,6 +54,7 @@ export interface LobbyClassComboSpec {
   sourceClips: string[];
   applyAnimMove?: boolean;
   speedEvents?: [number, number, number, number][];
+  animSpeed?: number;
 }
 
 export interface LobbySecondClassSpec {

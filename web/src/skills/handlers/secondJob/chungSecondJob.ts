@@ -71,11 +71,13 @@ export function createChungSecondJobHandlers(): SkillEffectHandler[] {
     makeHeroHandler("chung_sk_6012", ["SK_6012"], (h, c) => {
       h.spawnTemplet("CHUNG_Cannon_Effect03", { pos: forwardPos(c, 1.5, 1.0), rotY: c.yaw, scaleMult: [1.35, 1.35, 1.35], vel: [c.tx * 13, 0, c.tz * 13], awakened: c.awakened });
     }),
-    // 6013 Shooting Star
+    // 6013 Shooting Star (Deadly Chaser — 5-missile homing barrage + muzzle flash)
     makeHeroHandler("chung_sk_6013", ["SK_6013"], (h, c) => {
-      for (const delay of [0.25, 0.5, 0.75]) {
+      h.spawnTemplet("Chung_DC_Gunfire", { pos: forwardPos(c, 1.0, 1.3), rotY: c.yaw, scaleMult: [1.1, 1.1, 1.1], lifetimeOverride: 0.45, awakened: c.awakened });
+      for (const [delay, vy] of [[0.2, 2.2], [0.34, 1.2], [0.48, 2.6], [0.62, 0.8], [0.76, 1.8]] as const) {
         h.scheduleAt(c.pose.action_seq, delay, (cc) => {
-          h.spawnTemplet("CHUNG_ACELDAMA_SHELL_MainEffect", { pos: forwardPos(cc, 1.4, 1.25), rotY: cc.yaw, scaleMult: [1.25, 1.25, 1.25], vel: [cc.tx * 11, 1.5, cc.tz * 11], awakened: cc.awakened });
+          h.spawnTemplet("CHUNG_ACELDAMA_SHELL_MainEffect", { pos: forwardPos(cc, 1.35, 1.35), rotY: cc.yaw, scaleMult: [1.35, 1.35, 1.35], vel: [cc.tx * 12.5, vy, cc.tz * 12.5], lifetimeOverride: 0.92, awakened: cc.awakened });
+          h.spawnTemplet("CHUNG_Cannon_Effect02", { pos: forwardPos(cc, 1.05, 1.35), rotY: cc.yaw, scaleMult: [0.85, 0.85, 0.85], lifetimeOverride: 0.35, awakened: cc.awakened });
         });
       }
     }),

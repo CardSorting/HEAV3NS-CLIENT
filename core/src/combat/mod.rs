@@ -206,13 +206,15 @@ impl CombatState {
             if let Some(act) = CombatAction::from_combo_key(cov.slot.trim()) {
                 if let Some(cidx) = act.combo_slot_index() {
                     cov.duration = cov.duration.clamp(0.20, 6.0);
+                    cov.anim_speed = cov.anim_speed.clamp(0.5, 2.2);
                     self.combo_overrides[cidx] = Some(cov);
                 }
             }
         }
-        for bph in profile.base_combo_physics {
+        for mut bph in profile.base_combo_physics {
             if let Some(act) = CombatAction::from_combo_key(bph.slot.trim()) {
                 if let Some(cidx) = act.combo_slot_index() {
+                    bph.anim_speed = bph.anim_speed.clamp(0.5, 2.2);
                     self.base_combo_physics[cidx] = Some(bph);
                 }
             }
@@ -284,7 +286,16 @@ impl CombatState {
                 } else {
                     cov.clip_name.clone()
                 };
-                return (cov.duration, 0.0, 1.0, cov.name.clone(), clip);
+                return (cov.duration, 0.0, cov.anim_speed, cov.name.clone(), clip);
+            }
+            if let Some(bph) = &self.base_combo_physics[cidx] {
+                return (
+                    spec.duration,
+                    action.anim_start(),
+                    bph.anim_speed,
+                    spec.display_name.to_string(),
+                    spec.clip_name.to_string(),
+                );
             }
         }
         (
@@ -495,6 +506,10 @@ impl CombatState {
                 CombatAction::ComboZ1
             };
             self.start_action(next);
+            if dashing && on_ground && self.effective_action_physics(next).1.is_empty() {
+                self.combo_vel_x = 480.0;
+                self.combo_vel_drag = 1800.0;
+            }
         } else if attack_x {
             let next = if !on_ground {
                 CombatAction::JumpAttackX
@@ -504,6 +519,10 @@ impl CombatState {
                 CombatAction::ComboX1
             };
             self.start_action(next);
+            if dashing && on_ground && self.effective_action_physics(next).1.is_empty() {
+                self.combo_vel_x = 480.0;
+                self.combo_vel_drag = 1800.0;
+            }
         }
 
         let mut attack_active = false;

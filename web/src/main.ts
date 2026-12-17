@@ -188,7 +188,12 @@ async function bootstrap(): Promise<void> {
           clip_name: s.canonClip,
           recovered: true,
           anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
-          anim_speed: isElsword && s.canonClip === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
+          anim_speed:
+            skPhys?.animSpeed && Math.abs(skPhys.animSpeed - 1.0) > 0.01
+              ? skPhys.animSpeed
+              : isElsword && s.canonClip === "SP3a_ArmageddonBlade"
+                ? 1.3
+                : 1.0,
           apply_anim_move: skPhys ? skPhys.applyAnimMove : true,
           speed_events: skPhys ? skPhys.speedEvents : [],
         };
@@ -204,12 +209,14 @@ async function bootstrap(): Promise<void> {
         cancel_end: c.cancelEnd,
         next_z: c.nextZ ?? null,
         next_x: c.nextX ?? null,
+        anim_speed: c.animSpeed ?? 1.0,
         apply_anim_move: c.applyAnimMove ?? true,
         speed_events: c.speedEvents ?? [],
       })),
       base_combo_physics: Object.entries(profile.skills.baseComboPhysics ?? {}).map(
         ([slot, phys]) => ({
           slot,
+          anim_speed: phys.animSpeed ?? 1.0,
           apply_anim_move: phys.applyAnimMove,
           speed_events: phys.speedEvents ?? [],
         })

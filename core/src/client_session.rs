@@ -371,8 +371,8 @@ impl ClientSession {
                 if auth.len() == 8 && crypto.len() == 8 {
                     let mut auth_key = [0u8; 8];
                     let mut crypto_key = [0u8; 8];
-                    auth_key.copy_from_slice(&auth);
-                    crypto_key.copy_from_slice(&crypto);
+                    auth_key.copy_from_slice(auth);
+                    crypto_key.copy_from_slice(crypto);
                     self.session_sa = Some(SecurityAssociation {
                         spi,
                         auth_key,

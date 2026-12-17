@@ -279,6 +279,10 @@ def _parse_lua_combo_physics(
         seg = _extract_enclosing_state_block(txt, m.start())
         aam_m = re.search(r"\bAPPLY_ANIM_MOVE\s*=\s*(TRUE|FALSE)\b", seg, re.I)
         apply_anim_move = (aam_m.group(1).upper() != "FALSE") if aam_m else True
+        spd_m = re.search(r"\bANIM_SPEED\s*=\s*([0-9.]+)", seg, re.I)
+        anim_speed = max(0.5, min(2.2, float(spd_m.group(1)))) if spd_m else 1.0
+        atk_m = re.search(r"\bATTACK_TIME0?\s*=\s*\{\s*([0-9.]+)", seg, re.I)
+        impact_time = round(float(atk_m.group(1)), 4) if atk_m else None
 
         speed_by_slot: dict[int, list[float]] = {}
         for sm in re.finditer(
@@ -308,12 +312,14 @@ def _parse_lua_combo_physics(
 
         speed_events = sorted(speed_by_slot.values(), key=lambda ev: ev[2])
         # Prefer states that actually have SPEED_TIME or higher class-prefix priority
-        score = prio * 10 + (5 if speed_events else 0)
+        score = prio * 10 + (5 if speed_events else 0) + (2 if abs(anim_speed - 1.0) > 0.05 else 0)
         if an_key in out and score <= out_priority.get(an_key, -1):
             continue
         out[an_key] = {
             "applyAnimMove": apply_anim_move,
             "speedEvents": speed_events,
+            "animSpeed": round(anim_speed, 3),
+            "impactTime": impact_time,
         }
         out_priority[an_key] = score
     return out
@@ -1456,22 +1462,33 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
             if canon_clip in SKILL_CANON_CLIPS:
                 m_ev: list[list[float]] = []
                 m_aam = True
+                m_spd = 1.0
+                m_imp = None
                 for s_idx, s_name in enumerate(src_list):
                     p_info = lua_physics.get(s_name.lower())
                     if p_info:
                         if not p_info["applyAnimMove"]:
                             m_aam = False
+                        if s_idx == 0:
+                            m_spd = p_info.get("animSpeed", 1.0)
+                            m_imp = p_info.get("impactTime")
                         for ev in p_info["speedEvents"]:
                             m_ev.append([ev[0], ev[1], round(0.65 * s_idx + ev[2], 4), ev[3]])
                 m_ev.sort(key=lambda ev: ev[2])
-                if m_ev or not m_aam:
-                    skill_physics_out[canon_clip] = {"applyAnimMove": m_aam, "speedEvents": m_ev}
+                if m_ev or not m_aam or abs(m_spd - 1.0) > 0.05 or m_imp is not None:
+                    skill_physics_out[canon_clip] = {
+                        "applyAnimMove": m_aam,
+                        "speedEvents": m_ev,
+                        "animSpeed": m_spd,
+                        "impactTime": m_imp,
+                    }
                 continue
             p_info = lua_physics.get(src_list[0].lower())
-            if p_info and (p_info["speedEvents"] or not p_info["applyAnimMove"]):
+            if p_info and (p_info["speedEvents"] or not p_info["applyAnimMove"] or abs(p_info.get("animSpeed", 1.0) - 1.0) > 0.05):
                 base_combo_physics[canon_clip] = {
                     "applyAnimMove": p_info["applyAnimMove"],
                     "speedEvents": p_info["speedEvents"],
+                    "animSpeed": p_info.get("animSpeed", 1.0),
                 }
 
         for canon_clip in CANON_COMBAT_CLIPS:
@@ -1645,15 +1662,21 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                     if clip_obj.duration_seconds < 0.12:
                         continue
                     mapped_combat.append(clip_obj)
-                    # Merge authentic KOG Lua SPEED_TIME0..N physics across all skill stages!
+                    # Merge authentic KOG Lua SPEED_TIME0..N physics + ANIM_SPEED across all skill stages!
                     sk_speed_events: list[list[float]] = []
                     sk_aam = True
+                    sk_anim_spd = 1.0
+                    sk_imp = None
                     sk_offset = 0.0
-                    for part_obj, sn in zip(parts, [s for s in rec["clips"] if s in ex_by_name]):
+                    for idx_p, (part_obj, sn) in enumerate(zip(parts, [s for s in rec["clips"] if s in ex_by_name])):
                         p_info = lua_physics.get(sn.lower())
                         if p_info:
                             if not p_info["applyAnimMove"]:
                                 sk_aam = False
+                            if idx_p == 0:
+                                sk_anim_spd = p_info.get("animSpeed", 1.0)
+                            if sk_imp is None and p_info.get("impactTime") is not None:
+                                sk_imp = round(sk_offset + float(p_info["impactTime"]), 4)
                             for ev in p_info["speedEvents"]:
                                 sk_speed_events.append([
                                     ev[0],
@@ -1663,10 +1686,12 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                                 ])
                         sk_offset += float(part_obj.duration_seconds)
                     sk_speed_events.sort(key=lambda ev: ev[2])
-                    if sk_speed_events or not sk_aam:
+                    if sk_speed_events or not sk_aam or abs(sk_anim_spd - 1.0) > 0.05 or sk_imp is not None:
                         skill_physics_out[export_name] = {
                             "applyAnimMove": sk_aam,
                             "speedEvents": sk_speed_events,
+                            "animSpeed": sk_anim_spd,
+                            "impactTime": sk_imp,
                         }
                     recovered_skill_clips[str(rec["skill_id"])] = {
                         "skillId": int(rec["skill_id"]),
@@ -1770,6 +1795,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                                 "sourceClips": src_clips,
                                 "applyAnimMove": base_phys.get("applyAnimMove", True),
                                 "speedEvents": base_phys.get("speedEvents", []),
+                                "animSpeed": base_phys.get("animSpeed", 1.0),
                             })
                             continue
 
@@ -1785,15 +1811,18 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                         total_class_combo_clips += 1
                         dur_c = round(float(clip_obj.duration_seconds), 4)
 
-                        # Merge authentic KOG Lua SPEED_TIME0..N physics across all concatenated stages
+                        # Merge authentic KOG Lua SPEED_TIME0..N physics + ANIM_SPEED across all concatenated stages
                         merged_speed_events: list[list[float]] = []
                         merged_aam = True
+                        merged_anim_spd = 1.0
                         stage_offset = 0.0
-                        for part_obj, sn in zip(c_parts, [s for s in src_clips if s in ex_c]):
+                        for idx_cp, (part_obj, sn) in enumerate(zip(c_parts, [s for s in src_clips if s in ex_c])):
                             p_info = lua_physics.get(sn.lower())
                             if p_info:
                                 if not p_info["applyAnimMove"]:
                                     merged_aam = False
+                                if idx_cp == 0:
+                                    merged_anim_spd = p_info.get("animSpeed", 1.0)
                                 for ev in p_info["speedEvents"]:
                                     merged_speed_events.append([
                                         ev[0],
@@ -1817,6 +1846,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                             "sourceClips": src_clips,
                             "applyAnimMove": merged_aam,
                             "speedEvents": merged_speed_events,
+                            "animSpeed": merged_anim_spd,
                         })
 
                         # Extract authentic Lua SOUND_PLAY cues for this class combo (strictly NO skill voicelines!)

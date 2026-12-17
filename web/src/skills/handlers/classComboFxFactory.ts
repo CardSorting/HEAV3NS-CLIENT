@@ -399,6 +399,7 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
       ComboX2: [aishaOrb(0.18, false, 10.6)],
       ComboX3: [aishaOrb(0.2, true, 11.4)],
       ComboX4: [aishaOrb(0.18, true, 12.0), aishaOrb(0.32, true, 11.2)],
+      DashComboZ3: [aishaOrb(0.18, true, 11.4)],
       DashAttackX: [aishaOrb(0.16, true, 11.8)],
       JumpAttackX: [aishaOrb(0.14, false, 10.2, -4.5)],
     },
@@ -411,21 +412,10 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
     lightTemplet: "AeroTornado01",
     heavyTemplet: "PerfectStorm01",
     projectileSlots: {
+      // LWS_DashComboX2/X3 (`DashAttackX/X2`) are strict MELEE_ATTACK=TRUE kicks in Lire_ElvenRanger.lua!
       ComboX1: [renaArrow(0.16, false, 14.2)],
       ComboX2: [renaArrow(0.16, false, 14.5)],
       ComboX3: [renaArrow(0.18, true, 15.0)],
-      DashAttackX: [renaArrow(0.15, false, 14.8)],
-      DashAttackX2: [
-        {
-          delay: 0.16,
-          templet: "AeroTornado01",
-          fwd: 1.1,
-          height: 0.85,
-          speed: 10.2,
-          scale: 0.78,
-          lifetime: 0.68,
-        },
-      ],
       JumpAttackX: [renaArrow(0.13, false, 13.5, -4.8)],
     },
   },
@@ -435,6 +425,9 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
     lightTemplet: "Arrow",
     heavyTemplet: "GuidedArrow",
     projectileSlots: {
+      // LGA_ComboZ3a (`ZZX`), LGA_ComboZ5a (`ZZXX`), LGA_DashJumpAttackZ2 (`DJZX`) fire real arrows in Lire_ElvenRanger.lua!
+      ComboZ3: [renaArrow(0.16, false, 15.0)],
+      ComboZ4: [renaArrow(0.16, true, 15.6)],
       ComboX1: [renaArrow(0.14, false, 15.0)],
       ComboX2: [renaArrow(0.14, true, 15.5)],
       ComboX3: [renaArrow(0.16, true, 16.0), renaArrow(0.28, false, 15.2)],
@@ -452,6 +445,7 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
         },
       ],
       DashAttackX: [renaArrow(0.14, true, 15.8)],
+      JumpAttackZ: [renaArrow(0.13, true, 14.2, -4.6)],
       JumpAttackX: [renaArrow(0.12, true, 14.5, -5.0)],
     },
   },
@@ -628,6 +622,18 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
           speed: 11.8,
           scale: 0.88,
           lifetime: 0.76,
+        },
+      ],
+      JumpAttackZ: [
+        {
+          delay: 0.14,
+          templet: "FireBallShort",
+          fwd: 0.95,
+          height: 0.9,
+          speed: 10.2,
+          velY: -5.4,
+          scale: 0.82,
+          lifetime: 0.72,
         },
       ],
       JumpAttackX: [
@@ -827,17 +833,7 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
     lightTemplet: "CHUNG_BRUTAL_SWING_02",
     heavyTemplet: "CHUNG_GIGANTIC_IMPACT04",
     projectileSlots: {
-      DashAttackX3: [
-        {
-          delay: 0.22,
-          templet: "CHUNG_Cannon_Effect02",
-          fwd: 1.15,
-          height: 0.9,
-          speed: 10.5,
-          scale: 0.92,
-          lifetime: 0.65,
-        },
-      ],
+      // CIP_COMBO_DASH_XXXX (`DashAttackX3`) is strict MELEE_ATTACK=TRUE cannon slam in Chung_Iron_Cannon.lua!
       JumpAttackX: [
         {
           delay: 0.15,
@@ -858,10 +854,10 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
     lightTemplet: "CHUNG_BRUTAL_SWING_02",
     heavyTemplet: "Chung_DC_Gunfire",
     projectileSlots: {
+      // CDC_COMBO_ZZX (`ComboZX`) is strict MELEE_ATTACK=TRUE opener before ZZXX/ZZXXX Silver Shooter fire!
       ComboX1: [dcBullet(0.14, 16.5)],
       ComboX2: [dcBullet(0.14, 17.0), dcBullet(0.28, 17.0)],
       ComboX3: [dcBullet(0.16, 17.5), dcBullet(0.3, 17.5)],
-      ComboZX: [dcBullet(0.15, 16.8)],
       ComboZXX: [dcBullet(0.15, 17.2), dcBullet(0.28, 17.2)],
       ComboZXXX: [dcBullet(0.16, 17.8), dcBullet(0.28, 17.8), dcBullet(0.4, 18.0)],
       ComboXZ: [dcBullet(0.16, 17.0)],
@@ -877,6 +873,7 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
     lightTemplet: "CHUNG_Cannon_Effect01",
     heavyTemplet: "CHUNG_Detonation_End04",
     projectileSlots: {
+      // CSI_CTT_COMBO_ZZXX (`ComboZXX`) is strict MELEE_ATTACK=TRUE; CSI_CHG_DASH_JUMP_COMBO_ZX (`JumpAttackZ`) fires aerial mortar!
       ComboX1: [
         {
           delay: 0.18,
@@ -914,17 +911,6 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
           lifetime: 0.75,
         },
       ],
-      ComboZXX: [
-        {
-          delay: 0.2,
-          templet: "CHUNG_Detonation_End04",
-          fwd: 1.2,
-          height: 0.9,
-          speed: 11.5,
-          scale: 0.92,
-          lifetime: 0.78,
-        },
-      ],
       DashAttackX: [
         {
           delay: 0.16,
@@ -934,6 +920,18 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
           speed: 13.0,
           scale: 0.95,
           lifetime: 0.78,
+        },
+      ],
+      JumpAttackZ: [
+        {
+          delay: 0.14,
+          templet: "CHUNG_ACELDAMA_SHELL_MainEffect",
+          fwd: 1.0,
+          height: 0.95,
+          speed: 11.2,
+          velY: -5.4,
+          scale: 0.88,
+          lifetime: 0.76,
         },
       ],
     },
@@ -946,17 +944,7 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
     lightTemplet: "ARA_SA_PullingPierce_M02",
     heavyTemplet: "Ara_TempestDance_Blade",
     projectileSlots: {
-      ComboZX: [
-        {
-          delay: 0.18,
-          templet: "ARA_SA_PullingPierce_M02",
-          fwd: 1.1,
-          height: 0.95,
-          speed: 10.2,
-          scale: 0.88,
-          lifetime: 0.62,
-        },
-      ],
+      // ALH_ComboZZXX (`ComboZX`) is strict MELEE_ATTACK=TRUE spear lunge in Ara_Martial_Artist.lua!
       JumpAttackX2: [
         {
           delay: 0.16,
@@ -999,6 +987,19 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
           scale: 0.96,
           lifetime: 0.86,
           spinY: 7.0,
+        },
+      ],
+      JumpAttackZ: [
+        {
+          delay: 0.14,
+          templet: "Ara_ShadowKnot_Sphere",
+          fwd: 1.0,
+          height: 0.98,
+          speed: 10.6,
+          velY: -4.6,
+          scale: 0.84,
+          lifetime: 0.78,
+          spinY: 6.5,
         },
       ],
       JumpAttackX: [

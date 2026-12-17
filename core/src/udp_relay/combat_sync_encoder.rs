@@ -8,7 +8,7 @@ use flate2::write::ZlibEncoder;
 use flate2::Compression;
 
 use super::combat_sync_decoder::{
-    encode_user_sync_item, f16_bits_to_f32, NpcFullSyncItem, UserSyncFlags, UserSyncItem,
+    encode_user_sync_item, f16_bits_to_f32, UserSyncFlags, UserSyncItem,
     COMBAT_SYNC_BATCH_HEADER_BYTES, SUB_OP_USER_SYNC,
 };
 use super::protocol::{CLIENT_MAX_RX_DATAGRAM_BYTES, UDP_OP_COMBAT_SYNC_BATCH};
