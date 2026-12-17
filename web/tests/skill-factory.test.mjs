@@ -387,6 +387,7 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
     "elesis",
     "blazing_heart",
     [
+      "ComboZ4a",
       "ComboX1",
       "CLS_blazing_heart_ComboXZ",
       "CLS_blazing_heart_ComboXZZ",
@@ -397,8 +398,17 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
       "CLS_blazing_heart_JumpAttackX",
       "CLS_blazing_heart_DashComboZ2",
       "CLS_blazing_heart_DashComboZ3",
+      "SK_8841",
+      "SK_8842",
+      "SK_8843",
+      "SK_8844",
+      "SK_8845",
+      "SK_8846",
+      "SK_8847",
+      "SK_8848",
+      "SK_8849",
     ],
-    /Mesh_Elesis_SBH_Fire_Ball_Damage_M01|Elesis_SBH_BlazeWing/,
+    /FireBallBig|Mesh_Elesis_SBH_Fire_Ball_Damage_M01|Elesis_SBH_BlazeWing/,
     11.0
   );
   assertProjectileSpawns("elsword", "rune_slayer", ["CLS_rune_slayer_ComboX2", "CLS_rune_slayer_ComboX3", "CLS_rune_slayer_JumpAttackX2"], /Elsword_RS_Rune/, 10.0);

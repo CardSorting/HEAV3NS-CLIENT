@@ -585,23 +585,45 @@ def extract_skill_tree_data_and_sprites(
         recovered_ids = [
             sid for sid in class_skill_ids if skills_by_id[str(sid)]["recovery_status"] == "recovered"
         ]
-        # Build default 8-slot PvP loadout strictly from RECOVERED skills (base 1..8 first, then recovered 2nd-job)
+        # Build default 8-slot Lv.65 PvP loadout prioritizing this 2nd-job class's OWN recovered 1st/2nd-job skills!
+        class_job_recovered = [
+            sid for sid in recovered_ids
+            if str(skills_by_id[str(sid)].get("recovered_clip") or "").startswith("SK_")
+        ]
+        # Order class skills cleanly from snappy actives/100MP -> mid-tier 200MP -> 300MP finishers
+        class_job_recovered.sort(
+            key=lambda sid: (
+                int(skills_by_id[str(sid)].get("mp_cost", 100)),
+                int(sid),
+            )
+        )
         base_by_slot: dict[int, int] = {}
         for sid, (slot_num, _) in BASE_RECOVERED_BY_HERO.get(cid, {}).items():
             if sid in recovered_ids:
                 base_by_slot[slot_num] = sid
         default_equipped: list[int] = []
         used: set[int] = set()
+        # Fill up to 8 slots with signature 1st/2nd-job class skills first (keeping iconic variety)
+        for sid in class_job_recovered:
+            if len(default_equipped) >= 8:
+                break
+            if sid not in used:
+                default_equipped.append(sid)
+                used.add(sid)
+        # Fill any remaining slots from verified base 1..8 skills
         for slot_num in range(1, 9):
+            if len(default_equipped) >= 8:
+                break
             cand = base_by_slot.get(slot_num)
             if cand and cand not in used:
                 default_equipped.append(cand)
                 used.add(cand)
-            else:
-                pick = next((sid for sid in recovered_ids if sid not in used), None)
-                if pick is not None:
-                    default_equipped.append(pick)
-                    used.add(pick)
+        for sid in recovered_ids:
+            if len(default_equipped) >= 8:
+                break
+            if sid not in used:
+                default_equipped.append(sid)
+                used.add(sid)
 
         paths_out.append({
             "id": pid,

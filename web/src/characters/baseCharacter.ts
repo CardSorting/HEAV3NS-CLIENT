@@ -130,6 +130,7 @@ export function buildCharacterRuntimeProfile(
       awakeDuration:
         typeof tpl.awakeDuration === "number" && tpl.awakeDuration > 0.4 ? tpl.awakeDuration : 1.2,
       baseComboPhysics: tpl.baseComboPhysics ?? {},
+      skillPhysics: tpl.skillPhysics ?? {},
     },
     voices: {
       timelines,

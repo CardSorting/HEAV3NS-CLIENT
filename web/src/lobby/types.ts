@@ -100,6 +100,7 @@ export interface LobbyCharacterTemplate {
   fieldGlbBytes: number;
   combatMeta?: string;
   baseComboPhysics?: Record<string, LobbyComboPhysicsSpec>;
+  skillPhysics?: Record<string, LobbyComboPhysicsSpec>;
   cutinImage: string;
   awakeDuration?: number;
   skills?: LobbySkillSpec[];

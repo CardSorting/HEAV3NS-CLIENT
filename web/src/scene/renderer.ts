@@ -439,11 +439,17 @@ export class ElswordRenderer {
         next.time = Math.min(startTime, next.getClip().duration);
       }
     }
-    const fade = loop ? 0.1 : 0.04;
+    const fade = loop ? 0.08 : 0.025;
     if (prev && prev !== next) {
-      prev.enabled = true;
-      prev.fadeOut(fade);
-      next.fadeIn(fade).play();
+      if (!loop && prev.loop === THREE.LoopOnce) {
+        // Snap cleanly from one combat/skill clip to the next at full 1.0 weight with zero blend lag
+        prev.stop();
+        next.play();
+      } else {
+        prev.enabled = true;
+        prev.fadeOut(fade);
+        next.fadeIn(fade).play();
+      }
     } else {
       next.play();
     }

@@ -122,6 +122,8 @@ export interface HeroSkillSlotOverride {
   recovered?: boolean;
   anim_start?: number;
   anim_speed?: number;
+  apply_anim_move?: boolean;
+  speed_events?: [number, number, number, number][];
 }
 
 export interface ClassComboOverride {

@@ -60,6 +60,7 @@ export interface CharacterSkillProfile {
   clipToDisplayName: Record<string, string>;
   awakeDuration: number;
   baseComboPhysics: Record<string, LobbyComboPhysicsSpec>;
+  skillPhysics: Record<string, LobbyComboPhysicsSpec>;
 }
 
 export interface CharacterAudioCue {

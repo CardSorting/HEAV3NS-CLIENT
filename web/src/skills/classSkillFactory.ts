@@ -97,6 +97,7 @@ export class ClassSkillFactory {
       const recovered = Boolean(eq.recovered && clipName);
       const baseMatch = clipName ? baseByClip.get(clipName) : undefined;
       const duration = eq.duration && eq.duration > 0.15 ? eq.duration : (baseMatch?.duration ?? 1.5);
+      const skPhys = clipName ? profile.skills.skillPhysics?.[clipName] : undefined;
       return {
         slot: slotNum,
         name: eq.name,
@@ -107,6 +108,8 @@ export class ClassSkillFactory {
         recovered,
         anim_start: isElsword && clipName === "SP1a_AssaultSlash" ? 0.2 : 0.0,
         anim_speed: isElsword && clipName === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
+        apply_anim_move: skPhys ? skPhys.applyAnimMove : true,
+        speed_events: skPhys ? skPhys.speedEvents : [],
       };
     });
 

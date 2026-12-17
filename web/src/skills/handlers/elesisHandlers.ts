@@ -53,16 +53,33 @@ export class ElesisWildShockHandler implements SkillEffectHandler {
   readonly clipNames = ["SP2a_FlameGeyser"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    host.scheduleAt(ctx.pose.action_seq, 0.45, (c) => {
-      host.spawnTemplet("SA_SSK_SPIRAL_BLAST_M02", {
-        pos: fwdPos(c, 1.3, 0.55),
+    // Immediate ignition ring during claymore ground-slam wind-up so zero empty frames appear
+    host.spawnTemplet("SA_EL_MEGA_BURSTER_FIRE_CIRCLE", {
+      pos: fwdPos(ctx, 0.35, 0.12),
+      rotY: ctx.yaw,
+      scaleMult: [1.15, 1.15, 1.15],
+      lifetimeOverride: 0.65,
+    });
+    host.scheduleAt(ctx.pose.action_seq, 0.38, (c) => {
+      host.spawnTemplet("FireBallBig", {
+        pos: fwdPos(c, 1.25, 0.85),
         rotY: c.yaw,
-        vel: [c.tx * 5.8, 0, c.tz * 5.8],
+        scaleMult: [1.35, 1.35, 1.35],
+        vel: [c.tx * 12.5, 0, c.tz * 12.5],
+        spinY: 7.0,
+        lifetimeOverride: 0.9,
+      });
+      host.spawnTemplet("SA_SSK_SPIRAL_BLAST_M02", {
+        pos: fwdPos(c, 1.35, 0.55),
+        rotY: c.yaw,
+        scaleMult: [1.3, 1.3, 1.3],
+        vel: [c.tx * 9.5, 0, c.tz * 9.5],
       });
       host.spawnTemplet("SA_SSK_SPIRAL_BLAST_M08", {
         pos: fwdPos(c, 1.45, 0.55),
         rotY: c.yaw,
-        vel: [c.tx * 6.2, 0, c.tz * 6.2],
+        scaleMult: [1.2, 1.2, 1.2],
+        vel: [c.tx * 10.0, 0, c.tz * 10.0],
       });
     });
   }
@@ -167,11 +184,19 @@ export class ElesisRushingSwordHandler implements SkillEffectHandler {
   readonly clipNames = ["SP2a_RisingSlash"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    host.scheduleAt(ctx.pose.action_seq, 0.16, (c) => {
+    host.scheduleAt(ctx.pose.action_seq, 0.14, (c) => {
       host.spawnTemplet("Elsword_SI_SA_Sonic_Blade_Mesh01", {
-        pos: fwdPos(c, 1.1, 0.8),
+        pos: fwdPos(c, 1.15, 0.85),
         rotY: c.yaw,
-        vel: [c.tx * 6.5, 0, c.tz * 6.5],
+        scaleMult: [1.2, 1.2, 1.2],
+        vel: [c.tx * 10.5, 0, c.tz * 10.5],
+      });
+      host.spawnTemplet("FireBallBig", {
+        pos: fwdPos(c, 1.05, 0.9),
+        rotY: c.yaw,
+        scaleMult: [1.0, 1.0, 1.0],
+        vel: [c.tx * 12.0, 0, c.tz * 12.0],
+        lifetimeOverride: 0.75,
       });
     });
   }

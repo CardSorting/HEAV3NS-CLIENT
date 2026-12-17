@@ -177,17 +177,22 @@ async function bootstrap(): Promise<void> {
     }
     const isElsword = profile.id === "elsword";
     coreRef.setHeroSkills({
-      slots: profile.skills.slots.map((s) => ({
-        slot: s.slot,
-        name: s.name,
-        mp_cost: s.mpCost,
-        cooldown: s.cooldown,
-        duration: s.duration,
-        clip_name: s.canonClip,
-        recovered: true,
-        anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
-        anim_speed: isElsword && s.canonClip === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
-      })),
+      slots: profile.skills.slots.map((s) => {
+        const skPhys = profile.skills.skillPhysics?.[s.canonClip];
+        return {
+          slot: s.slot,
+          name: s.name,
+          mp_cost: s.mpCost,
+          cooldown: s.cooldown,
+          duration: s.duration,
+          clip_name: s.canonClip,
+          recovered: true,
+          anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
+          anim_speed: isElsword && s.canonClip === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
+          apply_anim_move: skPhys ? skPhys.applyAnimMove : true,
+          speed_events: skPhys ? skPhys.speedEvents : [],
+        };
+      }),
       awake_duration: profile.skills.awakeDuration,
       supports_armageddon_buff: profile.capabilities.supportsArmageddonBuff,
       combos: (classProfile?.combos ?? []).map((c) => ({
@@ -526,8 +531,9 @@ async function bootstrap(): Promise<void> {
     }
 
     // Sample authentic per-frame Bip01.x forward root-motion delta along the 2.5D rail for the active hero
+    const animDt = dt * (pose.anim_speed || 1.0);
     const rmDx = !pose.anim_loop
-      ? sampleRootMotionX(activeCombatMeta, pose.anim_clip, pose.anim_time + dt) -
+      ? sampleRootMotionX(activeCombatMeta, pose.anim_clip, pose.anim_time + animDt) -
         sampleRootMotionX(activeCombatMeta, pose.anim_clip, pose.anim_time)
       : 0;
 

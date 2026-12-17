@@ -330,7 +330,13 @@ impl CombatState {
         (spec.cancel_start, spec.cancel_end, spec.next_z, spec.next_x)
     }
 
-    pub fn effective_combo_physics(&self, action: CombatAction) -> (bool, &[[f32; 4]]) {
+    pub fn effective_action_physics(&self, action: CombatAction) -> (bool, &[[f32; 4]]) {
+        if let Some(sidx) = action.skill_slot_index() {
+            if let Some(ov) = &self.skill_overrides[sidx] {
+                return (ov.apply_anim_move, &ov.speed_events);
+            }
+            return (true, &[]);
+        }
         if let Some(cidx) = action.combo_slot_index() {
             if let Some(cov) = &self.combo_overrides[cidx] {
                 if !cov.speed_events.is_empty() {
@@ -544,9 +550,9 @@ impl CombatState {
                         self.elapsed = 0.0;
                         self.combo_vel_x = 0.0;
                     } else {
-                        // Authentic KOG Lua `SPEED_TIME0..N` physics impulses along facing rail tangent
+                        // Authentic KOG Lua `SPEED_TIME0..N` physics impulses for BOTH skills & combos
                         let (apply_anim_move, speed_events_len, triggered_events) = {
-                            let (aam, evs) = self.effective_combo_physics(cur);
+                            let (aam, evs) = self.effective_action_physics(cur);
                             let mut fired: [(usize, [f32; 4]); 4] = [(0, [0.0; 4]); 4];
                             let mut count = 0usize;
                             for (i, ev) in evs.iter().enumerate().take(16) {

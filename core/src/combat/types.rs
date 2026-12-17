@@ -116,6 +116,11 @@ pub struct HeroSkillSlotOverride {
     pub anim_start: f32,
     #[serde(default = "default_anim_speed")]
     pub anim_speed: f32,
+    #[serde(default = "default_true")]
+    pub apply_anim_move: bool,
+    /// Authentic KOG Lua `SPEED_TIME0..N` entries: `[speed_x_cm_s, speed_y_cm_s, trigger_time_s, mode]`.
+    #[serde(default)]
+    pub speed_events: Vec<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

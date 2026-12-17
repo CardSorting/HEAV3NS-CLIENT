@@ -508,4 +508,98 @@ test("Elesis & Blazing Heart KOG SPEED_TIME + Bip01 combo locomotion advances sm
     waltzDelta > 300,
     `Blazing Heart X->Z->Z->Z MUST advance forward (expected > 300cm, got ${waltzDelta.toFixed(1)}cm)`
   );
+
+  // 4. Elesis & Blazing Heart SKILL Locomotion Proof (Rushing Sword, Dodge & Slash, Scaldic Sword, Big Burst, Leap Crash)!
+  // Reset back to Ruben Village bridge spawn so sequential +500cm lunges stay on open rail.
+  const resetSpawn = () => {
+    const pS = writeBytes(segBytes);
+    pose = JSON.parse(
+      dec.decode(
+        (() => {
+          ex.session_load_linemap(
+            linemap.world_id,
+            pS,
+            segBytes.length,
+            linemap.spawn[0],
+            linemap.spawn[1],
+            linemap.spawn[2]
+          );
+          ex.wasm_free(pS, segBytes.length);
+          return readOut();
+        })()
+      )
+    );
+  };
+  const skillPhys = elesisCh.skillPhysics ?? {};
+  const testSkillSlots = [
+    { slot: 1, name: "Rushing Sword", mp_cost: 40, cooldown: 4, duration: 1.033, clip_name: "SP2a_RisingSlash", recovered: true },
+    { slot: 2, name: "Dodge & Slash", mp_cost: 30, cooldown: 5, duration: 1.567, clip_name: "SK_8809", recovered: true },
+    { slot: 3, name: "Scaldic Sword", mp_cost: 100, cooldown: 8, duration: 1.4, clip_name: "SK_8842", recovered: true },
+    { slot: 4, name: "Big Burst", mp_cost: 40, cooldown: 6, duration: 1.7, clip_name: "SK_8846", recovered: true },
+    { slot: 5, name: "Leap Crash", mp_cost: 40, cooldown: 6, duration: 1.7, clip_name: "SK_8849", recovered: true },
+  ].map((s) => ({
+    ...s,
+    apply_anim_move: skillPhys[s.clip_name]?.applyAnimMove ?? true,
+    speed_events: skillPhys[s.clip_name]?.speedEvents ?? [],
+  }));
+  callJson(ex.session_set_hero_skills, {
+    slots: testSkillSlots,
+    combos: [],
+    base_combo_physics: [],
+  });
+  resetSpawn();
+
+  // Slot 1: Rushing Sword (SPEED_TIME0 = 2300 cm/s -> MUST surge forward > 450 cm!)
+  stepWithRm({ refill_mp: true });
+  const rushX0 = pose.pos[0];
+  stepWithRm({ skill_slot: 1 });
+  assert.equal(pose.anim_clip, "SP2a_RisingSlash");
+  settleIdle();
+  assert.ok(pose.pos[0] - rushX0 > 450, `Rushing Sword must surge > 450cm, got ${(pose.pos[0] - rushX0).toFixed(1)}cm`);
+
+  // Slot 2: Dodge & Slash (SPEED_TIME = 2350 + 2500 cm/s -> MUST surge > 600 cm!)
+  resetSpawn();
+  stepWithRm({ refill_mp: true });
+  const dodgeX0 = pose.pos[0];
+  stepWithRm({ skill_slot: 2 });
+  assert.equal(pose.anim_clip, "SK_8809");
+  settleIdle();
+  assert.ok(pose.pos[0] - dodgeX0 > 600, `Dodge & Slash must surge > 600cm, got ${(pose.pos[0] - dodgeX0).toFixed(1)}cm`);
+
+  // Slot 3: Scaldic Sword (SPEED_TIME = 800, 1500, 750 cm/s -> MUST lunge > 400 cm!)
+  resetSpawn();
+  stepWithRm({ refill_mp: true });
+  const scaldX0 = pose.pos[0];
+  stepWithRm({ skill_slot: 3 });
+  assert.equal(pose.anim_clip, "SK_8842");
+  settleIdle();
+  assert.ok(pose.pos[0] - scaldX0 > 400, `Scaldic Sword must lunge > 400cm, got ${(pose.pos[0] - scaldX0).toFixed(1)}cm`);
+
+  // Slot 4: Big Burst (previously Bip01 = -27cm! Now SPEED_TIME 900 -> 500 -> -600 cm/s -> MUST surge forward mid-cast!)
+  resetSpawn();
+  stepWithRm({ refill_mp: true });
+  const burstX0 = pose.pos[0];
+  stepWithRm({ skill_slot: 4 });
+  assert.equal(pose.anim_clip, "SK_8846");
+  let burstPeakDx = 0;
+  for (let i = 0; i < 120 && !pose.anim_loop; i++) {
+    stepWithRm();
+    burstPeakDx = Math.max(burstPeakDx, pose.pos[0] - burstX0);
+  }
+  assert.ok(burstPeakDx > 180, `Big Burst must rush forward > 180cm mid-cast, got ${burstPeakDx.toFixed(1)}cm`);
+
+  // Slot 5: Leap Crash (SPEED_TIME = 2500 forward, 1000 upward -> MUST jump upward > +80cm Y AND surge forward!)
+  resetSpawn();
+  stepWithRm({ refill_mp: true });
+  const leapX0 = pose.pos[0];
+  const leapY0 = pose.pos[1];
+  stepWithRm({ skill_slot: 5 });
+  assert.equal(pose.anim_clip, "SK_8849");
+  let leapPeakDy = 0;
+  for (let i = 0; i < 140 && (!pose.anim_loop || !pose.on_ground); i++) {
+    stepWithRm();
+    leapPeakDy = Math.max(leapPeakDy, pose.pos[1] - leapY0);
+  }
+  assert.ok(leapPeakDy > 80, `Leap Crash must launch upward > 80cm Y, got ${leapPeakDy.toFixed(1)}cm`);
+  assert.ok(pose.pos[0] - leapX0 > 250, `Leap Crash must leap forward > 250cm X, got ${(pose.pos[0] - leapX0).toFixed(1)}cm`);
 });

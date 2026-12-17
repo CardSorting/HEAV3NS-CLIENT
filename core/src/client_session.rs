@@ -859,12 +859,12 @@ impl ClientSession {
                 // and/or KOG Lua `SPEED_TIME0..N` velocity impulses (zero standing-in-place!).
                 let face_sign = if kin.is_right { 1.0 } else { -1.0 };
                 let rm = if combat_out.use_root_motion {
-                    input.root_motion_dx.clamp(-120.0, 120.0)
+                    input.root_motion_dx.clamp(-150.0, 150.0)
                 } else {
                     0.0
                 };
-                let speed_dx = (combat_out.speed_impulse_x * dt).clamp(-120.0, 120.0);
-                let step_dx = (rm + speed_dx).clamp(-120.0, 120.0);
+                let speed_dx = (combat_out.speed_impulse_x * dt).clamp(-150.0, 150.0);
+                let step_dx = (rm + speed_dx).clamp(-150.0, 150.0);
                 kin.vel_x = tx * (step_dx / dt) * face_sign;
                 kin.vel_z = tz * (step_dx / dt) * face_sign;
                 kin.vel_y = 0.0;
