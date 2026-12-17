@@ -383,21 +383,16 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
     }
   };
 
+  // Strictly ONLY authentic KOG Blazing Heart projectile slots (XZZ, DashX/XX/XXX, JumpX + skills) fire projectiles!
   assertProjectileSpawns(
     "elesis",
     "blazing_heart",
     [
-      "ComboZ4a",
-      "ComboX1",
-      "CLS_blazing_heart_ComboXZ",
       "CLS_blazing_heart_ComboXZZ",
-      "CLS_blazing_heart_ComboXZZZ",
       "CLS_blazing_heart_DashAttackX",
       "CLS_blazing_heart_DashAttackX2",
       "CLS_blazing_heart_DashAttackX3",
       "CLS_blazing_heart_JumpAttackX",
-      "CLS_blazing_heart_DashComboZ2",
-      "CLS_blazing_heart_DashComboZ3",
       "SK_8841",
       "SK_8842",
       "SK_8843",
@@ -411,6 +406,40 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
     /FireBallBig|Mesh_Elesis_SBH_Fire_Ball_Damage_M01|Elesis_SBH_BlazeWing/,
     11.0
   );
+  // Strictly verify Blazing Heart melee claymore swings (`ComboX1/X2/X3`, `ComboZ4a`, `ComboXZ`, `ComboXZZZ`, `DashComboZ2/Z3`) spawn ZERO moving projectiles!
+  {
+    const bhReg = SkillFactory.createRegistryForHero("elesis", "blazing_heart");
+    for (const meleeClip of [
+      "ComboX1",
+      "ComboX2",
+      "ComboX3",
+      "ComboZ4a",
+      "CLS_blazing_heart_ComboXZ",
+      "CLS_blazing_heart_ComboXZZZ",
+      "CLS_blazing_heart_DashComboZ2",
+      "CLS_blazing_heart_DashComboZ3",
+    ]) {
+      const h = bhReg.resolve(meleeClip);
+      assert.ok(h, `blazing_heart missing melee handler for ${meleeClip}`);
+      const spawned = [];
+      const scheduled = [];
+      const host = {
+        manifest: mergedManifest,
+        spawnRaw() {},
+        spawnTemplet(n, opts) { spawned.push({ name: n, opts }); },
+        scheduleAt(_s, _t, f) { scheduled.push(f); },
+      };
+      const ctx = {
+        pose: { anim_clip: meleeClip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
+        wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
+      };
+      h.onActionStart?.(host, ctx);
+      for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 0.25 } });
+      h.onHitTriggered?.(host, ctx);
+      const moving = spawned.filter((s) => Array.isArray(s.opts?.vel) && Math.hypot(...s.opts.vel) > 1.0);
+      assert.equal(moving.length, 0, `Blazing Heart melee clip '${meleeClip}' MUST NOT launch projectiles!`);
+    }
+  }
   assertProjectileSpawns("elsword", "rune_slayer", ["CLS_rune_slayer_ComboX2", "CLS_rune_slayer_ComboX3", "CLS_rune_slayer_JumpAttackX2"], /Elsword_RS_Rune/, 10.0);
   assertProjectileSpawns("chung", "deadly_chaser", ["CLS_deadly_chaser_ComboX1", "CLS_deadly_chaser_ComboZXXX", "CLS_deadly_chaser_DashAttackX2"], /Chung_DC_Bullet/, 15.0);
   assertProjectileSpawns("raven", "veteran_commander", ["CLS_veteran_commander_ComboX1", "CLS_veteran_commander_ComboX3", "CLS_veteran_commander_JumpAttackX"], /FireBall|Raven_MagnumBlaster/, 10.0);
