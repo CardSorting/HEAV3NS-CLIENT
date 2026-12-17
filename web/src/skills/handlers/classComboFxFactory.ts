@@ -226,7 +226,7 @@ function renaArrow(delay: number, guided = false, speed = 14.5, velY = 0): Class
   };
 }
 
-/** Complete, verified 5-class combo FX & projectile specification table (1 iconic class per active hero). */
+/** Complete, verified 8-class combo FX & projectile specification table (5 PvP + 3 Town Showcase). */
 export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = {
   // --- ELSWORD ---
   lord_knight: {
@@ -257,6 +257,22 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
           lifetime: 0.56,
         },
       ],
+    },
+  },
+  // --- AISHA (Town Showcase) ---
+  elemental_master: {
+    classId: "elemental_master",
+    heroId: "aisha",
+    lightTemplet: "FireBallShort",
+    heavyTemplet: "Aisha_LIGHTNING_SHOWER_M01",
+    projectileSlots: {
+      ComboX1: [{ delay: 0.16, templet: "FireBallShort", fwd: 1.0, height: 1.05, speed: 12.2, scale: 0.95, lifetime: 0.78 }],
+      ComboX2: [{ delay: 0.18, templet: "FireBallShort", fwd: 1.05, height: 1.08, speed: 12.8, scale: 1.05, lifetime: 0.8 }],
+      ComboX3: [{ delay: 0.2, templet: "FireBallBig", fwd: 1.1, height: 1.1, speed: 13.0, scale: 1.15, lifetime: 0.85 }],
+      ComboX3a: [{ delay: 0.2, templet: "Aisha_LIGHTNING_SHOWER_M02", fwd: 1.2, height: 1.1, speed: 10.5, scale: 1.1, lifetime: 0.7 }],
+      ComboX4: [{ delay: 0.24, templet: "FireBallBig", fwd: 1.2, height: 1.05, speed: 13.2, scale: 1.28, lifetime: 0.88 }],
+      ComboXZZ: [{ delay: 0.2, templet: "Aisha_LIGHTNING_SHOWER_M01", fwd: 1.1, height: 0.95, speed: 11.0, scale: 1.05, lifetime: 0.72 }],
+      JumpAttackX: [{ delay: 0.14, templet: "FireBallShort", fwd: 1.0, height: 1.05, speed: 11.5, velY: -4.8, scale: 0.95, lifetime: 0.76 }],
     },
   },
   // --- RENA ---
@@ -302,6 +318,34 @@ export const CLASS_COMBO_FX_SPECS: Readonly<Record<string, ClassComboFxSpec>> = 
           lifetime: 0.64,
         },
       ],
+    },
+  },
+  // --- EVE (Town Showcase) ---
+  code_nemesis: {
+    classId: "code_nemesis",
+    heroId: "eve",
+    lightTemplet: "Mesh_Eve_DashAttackZ_Blade01",
+    heavyTemplet: "Mesh_Eve_Sp1aA_IllusionStrike01",
+    projectileSlots: {
+      ComboX1: [{ delay: 0.16, templet: "Eve_ElectronBall_Small", fwd: 1.0, height: 1.08, speed: 12.0, scale: 1.0, lifetime: 0.78 }],
+      ComboX2: [{ delay: 0.18, templet: "Eve_ElectronBall_Small", fwd: 1.05, height: 1.08, speed: 12.6, scale: 1.1, lifetime: 0.8 }],
+      ComboX3: [{ delay: 0.2, templet: "Eve_ElectronBall_Mega", fwd: 1.15, height: 1.08, speed: 12.0, scale: 1.15, lifetime: 0.85 }],
+      DashAttackX: [{ delay: 0.16, templet: "Eve_ElectronBall_Mega", fwd: 1.1, height: 1.05, speed: 12.4, scale: 1.1, lifetime: 0.8 }],
+      JumpAttackX: [{ delay: 0.14, templet: "Eve_ElectronBall_Small", fwd: 1.0, height: 1.05, speed: 11.2, velY: -4.6, scale: 1.0, lifetime: 0.75 }],
+    },
+  },
+  // --- CHUNG (Town Showcase) ---
+  iron_paladin: {
+    classId: "iron_paladin",
+    heroId: "chung",
+    lightTemplet: "CHUNG_BRUTAL_SWING_02",
+    heavyTemplet: "CHUNG_GIGANTIC_IMPACT04",
+    projectileSlots: {
+      ComboX1: [{ delay: 0.2, templet: "CHUNG_Cannon_Effect01", fwd: 1.15, height: 0.95, speed: 11.8, scale: 1.05, lifetime: 0.7 }],
+      ComboX2: [{ delay: 0.2, templet: "CHUNG_Cannon_Effect02", fwd: 1.2, height: 0.95, speed: 12.2, scale: 1.12, lifetime: 0.72 }],
+      ComboX3: [{ delay: 0.24, templet: "CHUNG_Detonation_End04", fwd: 1.25, height: 0.95, speed: 10.5, scale: 1.2, lifetime: 0.76 }],
+      ComboZX: [{ delay: 0.22, templet: "CHUNG_Detonation_End04", fwd: 1.3, height: 0.88, speed: 9.5, scale: 1.18, lifetime: 0.7 }],
+      JumpAttackX: [{ delay: 0.18, templet: "CHUNG_Cannon_Effect03", fwd: 1.1, height: 0.92, speed: 10.8, velY: -5.2, scale: 1.1, lifetime: 0.72 }],
     },
   },
   // --- ARA ---

@@ -5,6 +5,7 @@
  * (6 heroes × 2 paths), authentic KOG nickname validation, localStorage persistence, and automatic
  * migration/pruning of any legacy base-class or retired hero/path entries to valid Lv.65 PvP classes.
  */
+import { isCharacterPvpEligible } from "../characters/heroes/index.ts";
 import type {
   CreateCharacterResult,
   LobbyCharacterTemplate,
@@ -149,6 +150,7 @@ export class LobbyState {
     const isBaseClass = !ch.secondClassId || (tpl && ch.unitClass === tpl.unitClass);
     const isRetiredPath = Boolean(sc && ch.secondClassId && ch.secondClassId !== sc.id);
     const needsRebind = Boolean(sc && (isBaseClass || isRetiredPath));
+    const isEligible = isCharacterPvpEligible(ch.characterId, sc?.id ?? ch.secondClassId);
     return {
       ...ch,
       level: Math.max(PVP_START_LEVEL, ch.level || PVP_START_LEVEL),
@@ -156,7 +158,9 @@ export class LobbyState {
       unitClass: needsRebind && sc ? sc.unitClass : ch.unitClass,
       classTitle: needsRebind && sc ? sc.name : ch.classTitle,
       cutinImage: needsRebind && sc ? sc.cutinImage : (ch.cutinImage ?? sc?.cutinImage ?? tpl?.cutinImage),
-      location: ch.location === "Ruben Village" ? "PvP Arena · Ruben" : ch.location,
+      location: isEligible
+        ? (ch.location === "Ruben Village" ? "PvP Arena · Ruben" : ch.location)
+        : "Ruben Village · Town Only",
     };
   }
 
@@ -286,6 +290,7 @@ export class LobbyState {
       secondClassId ?? (charId === this.createTemplateId ? this.createSecondClassId : undefined);
     const sc = this.getSecondClass(tpl.id, desiredScId);
 
+    const isEligible = isCharacterPvpEligible(tpl.id, sc?.id);
     const created: SavedLobbyCharacter = {
       uid: `char_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
       characterId: tpl.id,
@@ -295,14 +300,16 @@ export class LobbyState {
       level: PVP_START_LEVEL,
       classTitle: sc?.name ?? tpl.paths[0] ?? tpl.title,
       cutinImage: sc?.cutinImage ?? tpl.cutinImage,
-      location: "PvP Arena · Ruben",
+      location: isEligible ? "PvP Arena · Ruben" : "Ruben Village · Town Only",
       createdAt: Date.now(),
     };
     this.roster.push(created);
     this.selectedUid = created.uid;
     this.nicknameDraft = "";
     this.screen = "select";
-    this.feedbackMessage = `Created Lv.${PVP_START_LEVEL} ${created.nickname} (${created.classTitle}) — All Skills Unlocked!`;
+    this.feedbackMessage = isEligible
+      ? `Created Lv.${PVP_START_LEVEL} ${created.nickname} (${created.classTitle}) — All Skills Unlocked!`
+      : `Created Lv.${PVP_START_LEVEL} ${created.nickname} (${created.classTitle}) — Town & Free-Roam Showcase (PvP Disabled).`;
     this.feedbackKind = "ok";
     this.saveRoster();
     this.saveSelectedUid();

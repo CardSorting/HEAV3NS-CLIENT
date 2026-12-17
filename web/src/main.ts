@@ -9,6 +9,11 @@ import "./ui/elswordHud.css";
 import { SkillAudioPlayer } from "./audio/skillAudio";
 import { createDefaultCharacterFactory } from "./characters/characterFactory";
 import { createDefaultClassFactory } from "./characters/classes/classFactory";
+import {
+  getCharacterPvpRestrictionReason,
+  isCharacterCombatEnabled,
+  isCharacterPvpEligible,
+} from "./characters/heroes/index";
 import type { CharacterRuntimeProfile } from "./characters/types";
 import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
@@ -111,6 +116,17 @@ async function bootstrap(): Promise<void> {
     hud.syncSkillBarDisplay(bar);
     touchControls.syncActiveBar(bar);
     hud.appendChat(`[SKILL] Switched primary A·S·D·C keys to Skill Slot ${bar}`, "system");
+  };
+  let lastVisualBlockNoticeAt = 0;
+  input.onCombatActionBlocked = () => {
+    const now = performance.now();
+    if (now - lastVisualBlockNoticeAt < 3000) return;
+    lastVisualBlockNoticeAt = now;
+    const label = activeCharacterProfile?.defaultClassTitle ?? "this character";
+    hud.appendChat(
+      `[VISUALS ONLY] Z/X attacks and skills are disabled for ${label}. Switch hero in Lobby for combat & PvP.`,
+      "system"
+    );
   };
 
   let skillTreeRef: SkillTreeController | null = null;
@@ -242,11 +258,14 @@ async function bootstrap(): Promise<void> {
 
   function applyLiveEquippedSlots(slots: EquippedSlotInfo[]): void {
     if (slots.length !== 8) return;
+    const combatEnabled = activeCharacterProfile ? activeCharacterProfile.capabilities.combatEnabled : true;
     hud.applyEquippedSlots(slots);
     touchControls.applyEquippedSlots(slots);
-    // Strict zero-fallback binding: only recovered skills receive a live WASM slot (1..8); unrecovered bind 0!
+    // Strict zero-fallback binding: visual-only heroes bind [0..0]; playable heroes bind only recovered skills!
     input.setSlotBindings(
-      slots.map((s, idx) => (s.recovered && s.recoveredClip ? idx + 1 : 0))
+      combatEnabled
+        ? slots.map((s, idx) => (s.recovered && s.recoveredClip ? idx + 1 : 0))
+        : [0, 0, 0, 0, 0, 0, 0, 0]
     );
     if (activeCharacterProfile) {
       syncCoreHeroSkills(activeCharacterProfile, slots);
@@ -285,6 +304,26 @@ async function bootstrap(): Promise<void> {
       const profile = characterFactory.create(char.characterId);
       activeCharacterProfile = profile;
       activeSecondClassId = char.secondClassId;
+      const combatEnabled =
+        profile.capabilities.combatEnabled &&
+        isCharacterCombatEnabled(char.characterId, char.secondClassId);
+      const pvpEligible =
+        profile.capabilities.pvpEligible &&
+        isCharacterPvpEligible(char.characterId, char.secondClassId);
+      const pvpRestrictionReason =
+        profile.capabilities.pvpRestrictionReason ??
+        getCharacterPvpRestrictionReason(char.characterId, char.secondClassId);
+
+      // Visual-only showcase lock: disable Z/X attacks, skills & awakening while preserving walk/dash/jump
+      input.setAttacksAndSkillsDisabled(!combatEnabled);
+      hud.setCombatActionsEnabled(combatEnabled, char.classTitle);
+      touchControls.setCombatActionsEnabled(combatEnabled);
+
+      // Anti-smuggling guard: if player was in a PvP Arena and switched to a Town-Only hero in Lobby,
+      // forcibly evacuate back to Ruben Village before spawning the restricted character!
+      if (!pvpEligible && pvpArenaRef?.getSnapshot()?.phase === "in_arena") {
+        await pvpArenaRef.returnToVillage();
+      }
 
       // Strictly await world + selected hero's 3D field GLB & root-motion BEFORE closing Lobby!
       const [, heroClips, heroMeta] = await Promise.all([
@@ -302,7 +341,28 @@ async function bootstrap(): Promise<void> {
       skillAudio.setActiveCharacterProfile(profile);
       const cutinOverride = char.cutinImage ? `/staging/assets/${char.cutinImage}` : undefined;
       hud.applyCharacterProfile(profile, char.nickname, char.classTitle, char.level, cutinOverride);
-      pvpArenaRef?.setFighterIdentity(char.nickname, char.classTitle);
+      pvpArenaRef?.setFighterIdentity(char.nickname, char.classTitle, {
+        pvpEligible,
+        restrictionReason: pvpRestrictionReason,
+      });
+
+      // Surface PvP restriction clearly on both Desktop & Mobile PvP buttons
+      const desktopPvpBtn = document.getElementById("menu-pvp");
+      if (desktopPvpBtn) {
+        desktopPvpBtn.classList.toggle("is-pvp-locked", !pvpEligible);
+        desktopPvpBtn.title = pvpEligible
+          ? "Official PvP Queue & Arena Stages (P)"
+          : `PvP Arena Disabled for ${char.classTitle} — Town & Free-Roam Only`;
+        const lbl = desktopPvpBtn.querySelector(".k");
+        if (lbl) lbl.textContent = pvpEligible ? "P Arena" : "🔒 No PvP";
+      }
+      const mobPvpBtn = document.getElementById("mob-btn-pvp");
+      if (mobPvpBtn) {
+        mobPvpBtn.classList.toggle("is-pvp-locked", !pvpEligible);
+        mobPvpBtn.title = pvpEligible
+          ? "Official PvP Queue & Arena Stages"
+          : `PvP Arena Disabled for ${char.classTitle}`;
+      }
 
       const deckSlots = skillTreeRef
         ? skillTreeRef.setActiveClass(char.characterId, char.secondClassId)
@@ -315,7 +375,9 @@ async function bootstrap(): Promise<void> {
       }
 
       hud.appendChat(
-        `[PVP] Entered Arena as Lv.${char.level} ${char.nickname} (${char.classTitle}) — All Skills Unlocked`,
+        pvpEligible
+          ? `[PVP] Entered Ruben Village as Lv.${char.level} ${char.nickname} (${char.classTitle}) — PvP Arena Ready`
+          : `[VISUALS ONLY] Entered Ruben Village as Lv.${char.level} ${char.nickname} (${char.classTitle}) — Visual Showcase Only (Z/X, Skills & PvP Disabled)`,
         "system"
       );
     },
@@ -591,6 +653,11 @@ async function bootstrap(): Promise<void> {
         pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
         setStageHeaderLabels("Ruben Village", "Ruben");
       },
+      onOpenLobby() {
+        hud.closeWindows();
+        touchControls.setMenuDrawerOpen(false);
+        lobby.openScreen("select");
+      },
       onOpenWindow() {
         if (!inLobby) hud.toggleWindow("win-pvp");
       },
@@ -609,7 +676,17 @@ async function bootstrap(): Promise<void> {
   pvpArenaRef = pvpArena;
   const pvpManifest = await pvpArena.load();
   if (initialSelected) {
-    pvpArena.setFighterIdentity(initialSelected.nickname, initialSelected.classTitle);
+    const initEligible = isCharacterPvpEligible(
+      initialSelected.characterId,
+      initialSelected.secondClassId
+    );
+    pvpArena.setFighterIdentity(initialSelected.nickname, initialSelected.classTitle, {
+      pvpEligible: initEligible,
+      restrictionReason: getCharacterPvpRestrictionReason(
+        initialSelected.characterId,
+        initialSelected.secondClassId
+      ),
+    });
   }
   document.getElementById("mob-btn-pvp")?.addEventListener("click", () => {
     if (!inLobby) hud.toggleWindow("win-pvp");
@@ -624,6 +701,9 @@ async function bootstrap(): Promise<void> {
   };
   input.onToggleWindow = (winId) => {
     if (inLobby && winId !== "win-server") return;
+    if (winId === "win-skill" && activeCharacterProfile && !activeCharacterProfile.capabilities.combatEnabled) {
+      return;
+    }
     hud.toggleWindow(winId);
   };
   input.onCloseWindows = () => hud.closeWindows();
@@ -734,6 +814,13 @@ async function bootstrap(): Promise<void> {
           : 0;
 
       const sampled = input.sample(dt, rmDx);
+      // Defense-in-depth WASM sanitizer: visual-only heroes can never dispatch Z/X, skills, or awakening.
+      if (activeCharacterProfile && !activeCharacterProfile.capabilities.combatEnabled) {
+        sampled.attack_z = false;
+        sampled.attack_x = false;
+        sampled.skill_slot = 0;
+        sampled.awake = false;
+      }
 
       // Authoritative Rust WASM `stepPlayer` owns hitstun lockout, ballistic aerial launch, air-juggle,
       // single ground bounce, dead-stop knockdown, and wake-up standup!

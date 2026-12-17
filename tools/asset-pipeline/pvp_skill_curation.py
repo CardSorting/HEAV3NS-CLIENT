@@ -23,35 +23,66 @@ from __future__ import annotations
 CURATION_POLICY_ID = "pvp-curated-10-per-class"
 MAX_PVP_MP_COST = 250
 
-# Exact 10 curated PvP skills per 2nd-job class:
+# Heroes & 2nd-job classes playable in Town / Free-Roam / Fashion / Skill Preview,
+# but strictly blocked from PvP Matchmaking & PvP Arena Stages until combat rework lands.
+PVP_RESTRICTED_HERO_IDS: frozenset[str] = frozenset({"aisha", "chung", "eve"})
+PVP_RESTRICTED_CLASS_IDS: frozenset[str] = frozenset({
+    "elemental_master",
+    "iron_paladin",
+    "code_nemesis",
+})
+PVP_RESTRICTION_REASON = (
+    "PvP Arena is disabled for this character (Town & Free-Roam Showcase only). "
+    "Switch to Elsword, Rena, Raven, Ara, or Elesis in Lobby to enter PvP."
+)
+
+# Exact 10 curated skills per 2nd-job class (8 iconic heroes × 1 class = 80 unique skills):
 #   index 0..7 = default_equipped (A, S, D, C, Q, W, E, R)
 #   index 8..9 = tactical matchup swaps
 CURATED_PVP_CLASS_PACKAGES: dict[str, list[int]] = {
-    # ── Elsword (Lord Knight) ────────────────────────────────────────────────
+    # ── Elsword (Lord Knight) — PvP Eligible ─────────────────────────────────
     "lord_knight": [
         1212, 1211, 1004, 1005,  # A: Rolling Smash, S: Sonic Blade, D: Spiral Blast, C: Armageddon Blade
         1205, 1209, 1007, 1008,  # Q: Roll, W: Armor Break, E: Windmill, R: Sandstorm
         1213, 1208,              # Swaps: Impact Smash, Air Slash
     ],
-    # ── Rena (Wind Sneaker) ──────────────────────────────────────────────────
+    # ── Aisha (Elemental Master) — Town & Free-Roam Only (PvP Disabled) ──────
+    "elemental_master": [
+        2200, 2206, 2001, 2004,  # A: Chain Fireball, S: Icicle Wave, D: Lightning Bolt, C: Magic Missile
+        2202, 2201, 2207, 2006,  # Q: Teleport, W: Binding Circle, E: Cyclone, R: Chain Lightning
+        2209, 2211,              # Swaps: Chain Burst, Water Cannon
+    ],
+    # ── Rena (Wind Sneaker) — PvP Eligible ───────────────────────────────────
     "wind_sneaker": [
         3207, 3206, 3004, 3005,  # A: Low Kick, S: Spinning Kick, D: Crescent Kick, C: Dive Kick Bombing
         3203, 3210, 3007, 3211,  # Q: Reflective Kick, W: Slide Double Kick, E: Sharp Fall, R: Assault Impact
         3208, 3212,              # Swaps: Middle Kick, Back Kick
     ],
-    # ── Raven (Blade Master) ─────────────────────────────────────────────────
+    # ── Raven (Blade Master) — PvP Eligible ──────────────────────────────────
     "blade_master": [
         4209, 4207, 4005, 4007,  # A: Finishing Slash, S: Berserker Blade, D: Shockwave - Cutter, C: Flying Impact
         4205, 4211, 4009, 4000,  # Q: Shadow Step, W: Wolf Fang, E: Giga Drive - Seismic Tremor, R: Power Assault
         4208, 4210,              # Swaps: Cut Tendon, Sonic Slash
     ],
-    # ── Ara (Sakra Devanam) ──────────────────────────────────────────────────
+    # ── Eve (Code: Nemesis) — Town & Free-Roam Only (PvP Disabled) ───────────
+    "code_nemesis": [
+        5213, 5208, 5004, 5007,  # A: Spear Burst, S: Hornet Sting - Explosion, D: Explosion Impact, C: Iron Scraps
+        5207, 5206, 5211, 5009,  # Q: Photon Flash, W: Tesla Shock, E: Atomic Blaster - Plasma Gun, R: Assault Spear - Judgement
+        5204, 5000,              # Swaps: Mega Electron Ball, Illusion Stinger
+    ],
+    # ── Chung (Iron Paladin) — Town & Free-Roam Only (PvP Disabled) ──────────
+    "iron_paladin": [
+        6208, 6206, 6005, 6010,  # A: Leap Attack, S: Steel Edge, D: Pandemonium - Chaos, C: Land Demolisher - Earthquake
+        6209, 6211, 6008, 6000,  # Q: Sudden Burster, W: Burst Wolf, E: Iron Howling, R: Lunatic Blow
+        6210, 6001,              # Swaps: Artillery Nova, Scare Chase
+    ],
+    # ── Ara (Sakra Devanam) — PvP Eligible ───────────────────────────────────
     "sakra_devanam": [
         7208, 7210, 7004, 7006,  # A: Tiger 1 Rock Smash, S: Dragon 3 Eight Trigram Palm, D: Dragon 4 Moonlight Slash, C: Fierce Tiger Strike
         7209, 7212, 7005, 7007,  # Q: Counter Switch, W: Tiger 4 Raging Wave, E: Matchless Truth, R: Flying Kite
         7213, 7000,              # Swaps: Tiger 3 Earth Axis, Dragon 2 Pulling Thrust
     ],
-    # ── Elesis (Blazing Heart) ───────────────────────────────────────────────
+    # ── Elesis (Blazing Heart) — PvP Eligible ────────────────────────────────
     "blazing_heart": [
         8841, 8842, 8843, 8848,  # A: Sword Eruption, S: Scaldic Sword, D: Burst Wave, C: Infernal Blade
         8809, 8846, 8847, 8844,  # Q: Dodge & Slash, W: Big Burst, E: Burst Rising, R: Sword Fire
@@ -103,7 +134,7 @@ BANNED_PVP_SKILL_IDS: set[int] = {
 }
 
 # Self-check invariants at import time (fail-fast if a curated list violates policy!)
-assert len(CURATED_PVP_CLASS_PACKAGES) == 5, f"Expected 5 active PvP classes (1 per hero), got {len(CURATED_PVP_CLASS_PACKAGES)}"
+assert len(CURATED_PVP_CLASS_PACKAGES) == 8, f"Expected 8 iconic classes (1 per hero), got {len(CURATED_PVP_CLASS_PACKAGES)}"
 for _cls_id, _pkg in CURATED_PVP_CLASS_PACKAGES.items():
     assert len(_pkg) == 10, f"Class {_cls_id} must have exactly 10 curated skills (got {len(_pkg)})"
     assert len(set(_pkg)) == 10, f"Class {_cls_id} contains duplicate skill IDs!"

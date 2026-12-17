@@ -30,6 +30,7 @@ export interface PvpRendererCallbacks {
   onEnterStage(slug: string): void;
   onRematch(): void;
   onReturnToVillage(): void;
+  onOpenLobby?(): void;
   onOpenWindow(): void;
   onCloseWindow(): void;
 }
@@ -95,6 +96,7 @@ export class PvpQueueRenderer {
     const mode = getMatchModeSpec(snap.matchType);
     const isQueued = snap.phase === "searching" || snap.phase === "match_found";
     const isInArena = snap.phase === "in_arena" && snap.activeMatch !== null;
+    const isRestricted = !snap.pvpEligible;
     const rankImg = `${this.assetBase}/pvp/ui/rank_${snap.rankCode}.png`;
     const activeSlug = snap.activeMatch?.stage.slug ?? "";
 
@@ -119,8 +121,8 @@ export class PvpQueueRenderer {
               <div class="pvp-stage-dims">${st.metrics.width_m.toFixed(0)}m · ${st.metrics.tier_count}T · ${st.red_spawn_count}v${st.blue_spawn_count}</div>
             </div>
             <div class="pvp-stage-actions">
-              <button type="button" class="pvp-mini-btn pvp-enter-btn" data-pvp-enter="${escapeHtml(st.slug)}" title="Enter ${escapeHtml(st.name)} immediately">
-                ${isActive ? "Restart" : "Enter"}
+              <button type="button" class="pvp-mini-btn pvp-enter-btn" data-pvp-enter="${escapeHtml(st.slug)}" ${isRestricted ? "disabled" : ""} title="${isRestricted ? "PvP Arena disabled for this character" : `Enter ${escapeHtml(st.name)} immediately`}">
+                ${isRestricted ? "🔒 Locked" : isActive ? "Restart" : "Enter"}
               </button>
               ${
                 st.official_rotation
@@ -169,6 +171,24 @@ export class PvpQueueRenderer {
         </div>
 
         <div class="pvp-body">
+          ${
+            isRestricted
+              ? `
+                <div class="pvp-restricted-banner" role="alert" data-pvp-restricted="true">
+                  <div class="pvp-restricted-copy">
+                    <div class="pvp-restricted-title">🔒 PVP ARENA DISABLED FOR ${escapeHtml(this.heroClass.toUpperCase())}</div>
+                    <div class="pvp-restricted-desc">${escapeHtml(
+                      snap.pvpRestrictionReason ??
+                        "This character is playable in Town & Free-Roam Showcase only. Switch to a PvP-eligible fighter in Lobby to enter PvP."
+                    )}</div>
+                  </div>
+                  <button type="button" class="pvp-switch-lobby-btn" data-pvp-action="open-lobby">
+                    ⇄ Switch Fighter (Lobby)
+                  </button>
+                </div>
+              `
+              : ""
+          }
           <!-- LEFT COLUMN: OFFICIAL MATCHMAKING QUEUE & SELECTED STAGE SPOTLIGHT -->
           <section class="pvp-queue-col">
             <div class="pvp-card">
@@ -231,11 +251,17 @@ export class PvpQueueRenderer {
                       <button type="button" class="pvp-cancel-btn" data-pvp-action="cancel-queue">Cancel</button>
                     </div>
                   `
-                  : `
-                    <button type="button" class="pvp-start-queue-btn" data-pvp-action="start-queue">
-                      ⚔ START ${mode.label.toUpperCase()} QUEUE
-                    </button>
-                  `
+                  : isRestricted
+                    ? `
+                      <button type="button" class="pvp-start-queue-btn is-locked" data-pvp-action="start-queue" disabled>
+                        🔒 PVP DISABLED FOR ${escapeHtml(this.heroClass.toUpperCase())}
+                      </button>
+                    `
+                    : `
+                      <button type="button" class="pvp-start-queue-btn" data-pvp-action="start-queue">
+                        ⚔ START ${mode.label.toUpperCase()} QUEUE
+                      </button>
+                    `
               }
             </div>
 
@@ -254,8 +280,12 @@ export class PvpQueueRenderer {
                 <div class="pvp-stat-box"><span>Rails</span><b>${selectedStage.metrics.segment_count} segs</b></div>
                 <div class="pvp-stat-box"><span>Spawns</span><b>${selectedStage.red_spawn_count}R / ${selectedStage.blue_spawn_count}B</b></div>
               </div>
-              <button type="button" class="pvp-enter-direct-btn" data-pvp-enter="${escapeHtml(selectedStage.slug)}">
-                ▶ ENTER ${escapeHtml(selectedStage.name.toUpperCase())} NOW
+              <button type="button" class="pvp-enter-direct-btn ${isRestricted ? "is-locked" : ""}" data-pvp-enter="${escapeHtml(selectedStage.slug)}" ${isRestricted ? "disabled" : ""}>
+                ${
+                  isRestricted
+                    ? `🔒 ARENA LOCKED (TOWN-ONLY CHARACTER)`
+                    : `▶ ENTER ${escapeHtml(selectedStage.name.toUpperCase())} NOW`
+                }
               </button>
             </div>
           </section>
@@ -476,6 +506,9 @@ export class PvpQueueRenderer {
         break;
       case "return-village":
         this.cb.onReturnToVillage();
+        break;
+      case "open-lobby":
+        this.cb.onOpenLobby?.();
         break;
       case "rematch":
         this.cb.onRematch();

@@ -49,6 +49,8 @@ export class InputController {
   private virtualDoubleTapDashDir: -1 | 0 | 1 = 0;
 
   private combatBlocked = false;
+  /** Disables Z/X attacks, skills & awakening while keeping 2.5D locomotion (walk/dash/jump) active (visual-only heroes). */
+  private attacksAndSkillsDisabled = false;
 
   public activeSkillBar: "A" | "B" = "A";
   // Maps HUD slot index 0..7 (A,S,D,C,Q,W,E,R) -> Rust combat playable skill slot (1..8, or 0 if tree-only)
@@ -56,6 +58,7 @@ export class InputController {
 
   public onSwapSkillBar: ((bar: "A" | "B") => void) | null = null;
   public onUnboundSkillKey: ((hudSlotIdx: number) => void) | null = null;
+  public onCombatActionBlocked: ((kind: "attack" | "skill" | "awake") => void) | null = null;
   public onToggleLineMap: (() => void) | null = null;
   public onFocusChat: (() => void) | null = null;
   public onToggleWindow: ((winId: string) => void) | null = null;
@@ -159,11 +162,23 @@ export class InputController {
             this.lastDownTapTime = now;
           }
         } else if (e.code === "KeyZ") {
-          this.attackZQueued = true;
+          if (this.attacksAndSkillsDisabled) {
+            this.onCombatActionBlocked?.("attack");
+          } else {
+            this.attackZQueued = true;
+          }
         } else if (e.code === "KeyX") {
-          this.attackXQueued = true;
+          if (this.attacksAndSkillsDisabled) {
+            this.onCombatActionBlocked?.("attack");
+          } else {
+            this.attackXQueued = true;
+          }
         } else if (e.code === "ControlLeft" || e.code === "ControlRight") {
-          this.awakeQueued = true;
+          if (this.attacksAndSkillsDisabled) {
+            this.onCombatActionBlocked?.("awake");
+          } else {
+            this.awakeQueued = true;
+          }
         } else if (PRIMARY_SKILL_KEYS[e.code]) {
           const base = PRIMARY_SKILL_KEYS[e.code];
           const hudSlot = this.activeSkillBar === "A" ? base : base + 4;
@@ -216,6 +231,24 @@ export class InputController {
 
   isCombatBlocked(): boolean {
     return this.combatBlocked;
+  }
+
+  /**
+   * Disables Z/X attacks, skills (A/S/D/C/Q/W/E/R), and Awakening (Ctrl) while keeping
+   * full 2.5D locomotion (walk, dash, jump, drop-down) enabled for visual-only showcase heroes.
+   */
+  setAttacksAndSkillsDisabled(disabled: boolean): void {
+    this.attacksAndSkillsDisabled = disabled;
+    if (disabled) {
+      this.attackZQueued = false;
+      this.attackXQueued = false;
+      this.skillSlotQueued = 0;
+      this.awakeQueued = false;
+    }
+  }
+
+  isAttacksAndSkillsDisabled(): boolean {
+    return this.attacksAndSkillsDisabled;
   }
 
   /**
@@ -279,13 +312,17 @@ export class InputController {
   }
 
   swapSkillBar(): void {
-    if (this.combatBlocked) return;
+    if (this.combatBlocked || this.attacksAndSkillsDisabled) return;
     this.activeSkillBar = this.activeSkillBar === "A" ? "B" : "A";
     this.onSwapSkillBar?.(this.activeSkillBar);
   }
 
   queueAttack(kind: "z" | "x"): void {
     if (this.combatBlocked) return;
+    if (this.attacksAndSkillsDisabled) {
+      this.onCombatActionBlocked?.("attack");
+      return;
+    }
     if (kind === "z") this.attackZQueued = true;
     else this.attackXQueued = true;
   }
@@ -298,6 +335,10 @@ export class InputController {
 
   triggerHudSlot(hudSlot1Based: number): void {
     if (this.combatBlocked) return;
+    if (this.attacksAndSkillsDisabled) {
+      this.onCombatActionBlocked?.("skill");
+      return;
+    }
     const idx = hudSlot1Based - 1;
     if (idx < 0 || idx >= 8) return;
     const playable = this.hudToPlayableSlot[idx] ?? 0;
@@ -310,6 +351,10 @@ export class InputController {
 
   queueSkill(slot: number): void {
     if (this.combatBlocked) return;
+    if (this.attacksAndSkillsDisabled) {
+      this.onCombatActionBlocked?.("skill");
+      return;
+    }
     if (slot >= 1 && slot <= 8) {
       this.skillSlotQueued = slot;
     }
@@ -317,6 +362,10 @@ export class InputController {
 
   queueAwake(): void {
     if (this.combatBlocked) return;
+    if (this.attacksAndSkillsDisabled) {
+      this.onCombatActionBlocked?.("awake");
+      return;
+    }
     this.awakeQueued = true;
   }
 
@@ -373,10 +422,10 @@ export class InputController {
       jump: this.jumpQueued,
       drop_down: this.dropDownQueued,
       dt,
-      attack_z: this.attackZQueued,
-      attack_x: this.attackXQueued,
-      skill_slot: this.skillSlotQueued,
-      awake: this.awakeQueued,
+      attack_z: this.attacksAndSkillsDisabled ? false : this.attackZQueued,
+      attack_x: this.attacksAndSkillsDisabled ? false : this.attackXQueued,
+      skill_slot: this.attacksAndSkillsDisabled ? 0 : this.skillSlotQueued,
+      awake: this.attacksAndSkillsDisabled ? false : this.awakeQueued,
       refill_mp: this.refillMpQueued,
       mp_delta: this.mpDeltaQueued,
       root_motion_dx: rootMotionDx,

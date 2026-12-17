@@ -86,6 +86,14 @@ export class ElswordHud {
     this.getWidget<SkillHotbarWidget>("skillHotbar")?.syncSkillBarDisplay(activeBar);
   }
 
+  public setCombatActionsEnabled(enabled: boolean, classTitle = ""): void {
+    this.getWidget<SkillHotbarWidget>("skillHotbar")?.setCombatActionsEnabled(enabled, classTitle);
+    this.getWidget<WindowManagerWidget>("windowManager")?.setWindowDisabled("win-skill", !enabled);
+    if (typeof document !== "undefined") {
+      document.body.classList.toggle("char-visual-only", !enabled);
+    }
+  }
+
   public applyEquippedSlots(slots: EquippedSlotInfo[]): void {
     this.getWidget<SkillHotbarWidget>("skillHotbar")?.applyEquippedSlots(slots);
     this.getWidget<CutinWidget>("cutinBanner")?.applyEquippedSlots(slots);

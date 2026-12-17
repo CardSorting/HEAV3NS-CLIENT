@@ -4,6 +4,10 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import {
+  getCharacterPvpRestrictionReason,
+  isCharacterPvpEligible,
+} from "../src/characters/heroes/index.ts";
 import { PvpQueueClient } from "../src/pvp/pvpQueueClient.ts";
 import {
   MAX_MAP_BANS,
@@ -194,4 +198,58 @@ test("PvpQueueClient targets exact JoySwordCloud /v1/pvp/arena/* HTTP endpoints 
   const fb = await offlineClient.enqueue("hero_pvp", 777, 0);
   assert.equal(fb.serverBacked, false);
   assert.equal(fb.queued, true);
+});
+
+test("PvpState strictly blocks Aisha (Elemental Master), Chung (Iron Paladin), and Eve (Code: Nemesis) from PvP Queue & Arenas and prevents queue smuggling", () => {
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  const state = new PvpState(manifest, false);
+
+  for (const [heroId, classId] of [
+    ["aisha", "elemental_master"],
+    ["chung", "iron_paladin"],
+    ["eve", "code_nemesis"],
+  ]) {
+    assert.equal(isCharacterPvpEligible(heroId, classId), false);
+    const reason = getCharacterPvpRestrictionReason(heroId, classId);
+    assert.ok(reason && reason.length > 10);
+
+    // 1. Direct lock on all 4 PvP entry paths when restricted hero is active
+    state.setFighterEligibility(false, reason);
+    assert.equal(state.isFighterPvpEligible(), false);
+    assert.equal(state.getSnapshot().pvpEligible, false);
+    assert.equal(state.getSnapshot().pvpRestrictionReason, reason);
+    assert.equal(state.startQueue({ serverBacked: false }), false, `${heroId}/${classId} must be blocked from startQueue`);
+    assert.equal(state.getSnapshot().phase, "idle");
+    assert.equal(state.triggerMatchFound({ source: "practice", seed: 1 }), null, `${heroId}/${classId} must be blocked from triggerMatchFound`);
+    assert.equal(state.acceptMatch(), null, `${heroId}/${classId} must be blocked from acceptMatch`);
+    assert.equal(state.enterStageDirectly("training_room"), null, `${heroId}/${classId} must be blocked from Training Room / direct arena entry`);
+    assert.equal(state.enterStageDirectly("wally_castle_roof"), null, `${heroId}/${classId} must be blocked from Wally's Castle Roof`);
+    assert.equal(state.getSnapshot().activeMatch, null);
+
+    // 2. Anti-smuggling: queue on eligible Elsword -> swap to restricted hero mid-search OR mid-match_found -> auto-cancels!
+    state.setFighterEligibility(true);
+    assert.equal(state.startQueue({ serverBacked: false }), true);
+    assert.equal(state.getSnapshot().phase, "searching");
+    state.setFighterEligibility(false, reason);
+    assert.equal(state.getSnapshot().phase, "idle", `Switching to ${heroId} mid-search MUST cancel queue`);
+
+    state.setFighterEligibility(true);
+    assert.equal(state.startQueue({ serverBacked: false }), true);
+    assert.equal(state.tick(4.0, 99), "match_found");
+    assert.equal(state.getSnapshot().phase, "match_found");
+    state.setFighterEligibility(false, reason);
+    assert.equal(state.getSnapshot().phase, "idle", `Switching to ${heroId} during Ready Check MUST cancel pending match`);
+    assert.equal(state.getSnapshot().pendingMatch, null);
+    assert.equal(state.acceptMatch(), null);
+  }
+
+  // 3. Switching back to PvP-eligible fighter (Elsword / Lord Knight) cleanly restores full PvP access
+  assert.equal(isCharacterPvpEligible("elsword", "lord_knight"), true);
+  state.setFighterEligibility(true);
+  assert.equal(state.getSnapshot().pvpEligible, true);
+  assert.equal(state.getSnapshot().pvpRestrictionReason, null);
+  assert.equal(state.startQueue({ serverBacked: false }), true);
+  assert.equal(state.getSnapshot().phase, "searching");
+  assert.equal(state.cancelQueue(), true);
+  assert.ok(state.enterStageDirectly("training_room") !== null);
 });

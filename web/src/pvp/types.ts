@@ -150,4 +150,8 @@ export interface PvpQueueSnapshot {
   ratingPoints: number;
   wins: number;
   losses: number;
+  /** False for Town-Only showcase characters (Aisha/EM, Chung/IP, Eve/CN) — hard-blocks PvP queue & arenas. */
+  pvpEligible: boolean;
+  /** Human-readable restriction notice when `pvpEligible === false`. */
+  pvpRestrictionReason: string | null;
 }

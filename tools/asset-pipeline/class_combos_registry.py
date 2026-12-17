@@ -1,4 +1,4 @@
-"""Single Source of Truth for Verified 1st/2nd-Job Class-Specific Combos (5 Core PvP Classes).
+"""Single Source of Truth for Verified 1st/2nd-Job Class-Specific Combos (8 Iconic Classes: 5 PvP + 3 Town Showcase).
 
 Every entry maps a 2nd-job class (`secondClassId`) and WASM combo slot key to an
 empirically verified 1st/2nd-job `Motion_<hero>_<class>.x` KOM animation clip.
@@ -39,6 +39,22 @@ CLASS_COMBO_OVERRIDES: dict[str, dict[str, Any]] = {
     },
 
     # ------------------------------------------------------------------
+    # AISHA (Elemental Master — Town & Free-Roam Showcase)
+    # ------------------------------------------------------------------
+    "elemental_master": {
+        "hero": "aisha",
+        "combos": [
+            {"slot": "ComboX1", "motion": "motion_arme.x", "clips": ["ComboX1"], "name": "EM · Arcane Bolt", "next_x": "ComboX2", "next_z": "ComboXZ"},
+            {"slot": "ComboX2", "motion": "motion_arme_em.x", "clips": ["EM_Combo_X2F"], "name": "EM · Elemental Surge", "next_x": "ComboX3", "next_z": "ComboX3a"},
+            {"slot": "ComboX3", "motion": "motion_arme_hm.x", "clips": ["HM_ComboX3"], "name": "EM · Double Fireball", "next_x": "ComboX4"},
+            {"slot": "ComboX3a", "motion": "motion_arme_hm.x", "clips": ["ComboXXDownX"], "name": "EM · Lightning Drop", "next_x": "ComboX4"},
+            {"slot": "ComboX4", "motion": "motion_arme_hm.x", "clips": ["ComboXXDownXX"], "name": "EM · Elemental Eruption"},
+            {"slot": "ComboXZ", "motion": "motion_arme_em.x", "clips": ["EM_Combo_Xz"], "name": "EM · Ice Crystal Swing", "next_z": "ComboXZZ"},
+            {"slot": "ComboXZZ", "motion": "motion_arme_em.x", "clips": ["EM_Combo_Xzz"], "name": "EM · Elemental Discharge"},
+        ],
+    },
+
+    # ------------------------------------------------------------------
     # RENA (Wind Sneaker)
     # ------------------------------------------------------------------
     "wind_sneaker": {
@@ -69,6 +85,41 @@ CLASS_COMBO_OVERRIDES: dict[str, dict[str, Any]] = {
             {"slot": "ComboXZZ", "motion": "motion_raven_bm.x", "clips": ["RBM_COMBO_XZZ"], "name": "BM · Twin Blade Flurry", "next_z": "ComboXZZZ"},
             {"slot": "ComboXZZZ", "motion": "motion_raven_bm.x", "clips": ["RBM_COMBO_XZZZ"], "name": "BM · Sonic Cutter Finisher"},
             {"slot": "DashComboZ2", "motion": "motion_raven_st.x", "clips": ["ST_DashComboZ3"], "name": "BM · Shadow Pierce Dash"},
+        ],
+    },
+    # ------------------------------------------------------------------
+    # EVE (Code: Nemesis — Town & Free-Roam Showcase)
+    # ------------------------------------------------------------------
+    "code_nemesis": {
+        "hero": "eve",
+        "combos": [
+            {"slot": "ComboZ4", "motion": "motion_eve_eg.x", "clips": ["EG_ComboZ4Down"], "name": "CN · Nasod Spear Impale", "next_z": "ComboZ5"},
+            {"slot": "ComboZ5", "motion": "motion_eve_eg.x", "clips": ["EG_ComboZ5Down"], "name": "CN · Spear Storm Finisher"},
+            {"slot": "ComboX1", "motion": "motion_eve.x", "clips": ["ComboX1"], "name": "CN · Electron Shot", "next_x": "ComboX2", "next_z": "ComboXZ"},
+            {"slot": "ComboXZ", "motion": "motion_eve_ns.x", "clips": ["NS_ComboXRZ1"], "name": "CN · Throne Spear 1", "next_z": "ComboXZZ"},
+            {"slot": "ComboXZZ", "motion": "motion_eve_ns.x", "clips": ["NS_ComboXRZ2"], "name": "CN · Throne Spear 2", "next_z": "ComboXZZZ"},
+            {"slot": "ComboXZZZ", "motion": "motion_eve_ns.x", "clips": ["NS_ComboXRZ3"], "name": "CN · Queen's Spear Finisher"},
+            {"slot": "DashComboZ1", "motion": "motion_eve_eg.x", "clips": ["EG_DashComboZ2"], "name": "CN · Nasod Blade Dash", "next_z": "DashComboZ2", "next_x": "DashComboZ3"},
+            {"slot": "DashComboZ2", "motion": "motion_eve_eg.x", "clips": ["EG_DashComboZ3"], "name": "CN · Spear Sweep Dash", "next_x": "DashComboZ3"},
+            {"slot": "DashComboZ3", "motion": "motion_eve_ns.x", "clips": ["NS_DashComboZX", "NS_DashComboZXX"], "name": "CN · Nemesis Spear Burst"},
+            {"slot": "DashAttackX", "motion": "motion_eve_eg.x", "clips": ["EG_DashComboXa"], "name": "CN · Black Hole Dash Orb"},
+        ],
+    },
+    # ------------------------------------------------------------------
+    # CHUNG (Iron Paladin — Town & Free-Roam Showcase)
+    # ------------------------------------------------------------------
+    "iron_paladin": {
+        "hero": "chung",
+        "combos": [
+            {"slot": "ComboZ2", "motion": "motion_chung.x", "clips": ["ComboZ2"], "name": "IP · Destroyer Swing 2", "next_z": "ComboZ3", "next_x": "ComboZX"},
+            {"slot": "ComboZX", "motion": "motion_chung_cfg.x", "clips": ["CFG_COMBO_ZZX"], "name": "IP · Guard Cannon Smash"},
+            {"slot": "DashComboZ1", "motion": "motion_chung_cfg.x", "clips": ["CFG_COMBO_DASH_ZZ"], "name": "IP · Heavy Charge Swing", "next_z": "DashComboZ2"},
+            {"slot": "DashComboZ2", "motion": "motion_chung_cfg.x", "clips": ["CFG_COMBO_DASH_ZZZ"], "name": "IP · Paladin Quake Smash"},
+            {"slot": "DashAttackX", "motion": "motion_chung_cip.x", "clips": ["CIP_COMBO_DASH_XX"], "name": "IP · Iron Ram 1", "next_x": "DashAttackX2"},
+            {"slot": "DashAttackX2", "motion": "motion_chung_cip.x", "clips": ["CIP_COMBO_DASH_XXX"], "name": "IP · Iron Ram 2", "next_x": "DashAttackX3"},
+            {"slot": "DashAttackX3", "motion": "motion_chung_cip.x", "clips": ["CIP_COMBO_DASH_XXXX"], "name": "IP · Iron Paladin Finisher"},
+            {"slot": "JumpAttackZ", "motion": "motion_chung_cip.x", "clips": ["CIP_COMBO_powerlandingZ", "CIP_COMBO_powerlandingZZ"], "name": "IP · Quake Power Landing"},
+            {"slot": "JumpAttackX", "motion": "motion_chung_cfg.x", "clips": ["CFG_COMBO_DASHJUMP_ZX", "CFG_COMBO_DASHJUMP_ZXX", "CFG_COMBO_DASHJUMP_ZXXLanding"], "name": "IP · Aerial Cannon Slam"},
         ],
     },
     # ------------------------------------------------------------------

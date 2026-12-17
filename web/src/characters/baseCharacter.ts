@@ -145,6 +145,17 @@ export function buildCharacterRuntimeProfile(
     },
     capabilities: {
       playableInField: Boolean(tpl.playableInField && tpl.fieldGlb),
+      combatEnabled: spec.combatEnabled !== undefined ? spec.combatEnabled : true,
+      pvpEligible:
+        spec.pvpEligible !== undefined
+          ? spec.pvpEligible
+          : tpl.pvpEligible !== false,
+      pvpRestrictionReason:
+        spec.pvpEligible === false || tpl.pvpEligible === false
+          ? spec.pvpRestrictionReason ??
+            tpl.pvpRestrictionReason ??
+            "Visual Showcase Only — Z/X attacks, skills, and PvP Arena are disabled for this character."
+          : null,
       supportsGearManifestSwap: spec.supportsGearManifestSwap,
       supportsSkillTreeCustomEquip: spec.supportsSkillTreeCustomEquip,
       supportsArmageddonBuff: spec.supportsArmageddonBuff,

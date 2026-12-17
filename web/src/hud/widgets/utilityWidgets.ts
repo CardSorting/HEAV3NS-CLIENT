@@ -63,6 +63,7 @@ export class WindowManagerWidget implements HudWidget {
 
   private ctx!: HudContext;
   private openWindowId: string | null = null;
+  private readonly disabledWindowIds = new Set<string>();
   private readonly windowIds = [
     "win-pvp",
     "win-bag",
@@ -91,7 +92,29 @@ export class WindowManagerWidget implements HudWidget {
     return this.openWindowId;
   }
 
+  public setWindowDisabled(id: string, disabled: boolean): void {
+    if (disabled) {
+      this.disabledWindowIds.add(id);
+      if (this.openWindowId === id) {
+        this.closeWindows();
+      }
+    } else {
+      this.disabledWindowIds.delete(id);
+    }
+    if (typeof document !== "undefined") {
+      document
+        .querySelectorAll<HTMLElement>(`.el-menu-btn[data-win="${id}"], [data-mob-win="${id}"]`)
+        .forEach((el) => {
+          el.hidden = disabled;
+          el.classList.toggle("is-visual-only-hidden", disabled);
+        });
+    }
+  }
+
   public toggleWindow(id: string): void {
+    if (this.disabledWindowIds.has(id)) {
+      return;
+    }
     const next = this.openWindowId === id ? null : id;
     this.openWindowId = next;
     for (const wid of this.windowIds) {

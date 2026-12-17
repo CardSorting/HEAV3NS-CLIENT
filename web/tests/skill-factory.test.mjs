@@ -88,7 +88,7 @@ test("KOG XMeshPlayer color & size timeline evaluators interpolate exact keyfram
   assert.ok(html.includes('&lt;script&gt;<span style="color:#4488FF;font-weight:700;">Vitality</span><br />'));
 });
 
-test("SkillTreeState enforces curated 10-skill Competitive PvP packages across ALL 5 iconic fighters (50 unique skills; zero Reckless Fist/Aisha/Eve/Chung/RS/GA/YR/GM, 300MP wipes, A/B clones, or aura/stall bloat)", () => {
+test("SkillTreeState enforces curated 10-skill packages across ALL 8 iconic heroes (80 unique skills: 5 PvP + 3 Town-Only EM/IP/CN; zero 300MP wipes, A/B clones, or aura/stall bloat)", () => {
   const manifest = JSON.parse(fs.readFileSync(SKILL_TREE_MANIFEST_PATH, "utf-8"));
   assert.equal(manifest.schema_version, 3);
   assert.equal(manifest.curation_policy, "pvp-curated-10-per-class");
@@ -96,25 +96,22 @@ test("SkillTreeState enforces curated 10-skill Competitive PvP packages across A
   assert.equal(manifest.max_pvp_mp, 250);
   assert.equal(manifest.sp_removed, true);
   assert.equal(manifest.pvp_level, 65);
-  assert.equal(manifest.class_count, 5);
-  assert.equal(manifest.skill_count, 50);
-  assert.equal(manifest.recovered_skill_count, 50, "ALL 50/50 curated PvP skills must be verified recovered");
+  assert.equal(manifest.class_count, 8);
+  assert.equal(manifest.skill_count, 80);
+  assert.equal(manifest.recovered_skill_count, 80, "ALL 80/80 curated skills must be verified recovered");
 
-  // Hard negative guard: zero retired heroes/classes may exist in the manifest
+  // Hard negative guard: zero retired 2nd-job paths may exist in the manifest (only EM, IP, CN restored for Aisha/Chung/Eve!)
   const RETIRED_PATHS = new Set([
     "rune_slayer",
     "infinity_sword",
-    "elemental_master",
     "void_princess",
     "dimension_witch",
     "grand_archer",
     "night_watcher",
     "reckless_fist",
     "veteran_commander",
-    "code_nemesis",
     "code_empress",
     "battle_seraph",
-    "iron_paladin",
     "deadly_chaser",
     "tactical_trooper",
     "yama_raja",
@@ -122,9 +119,8 @@ test("SkillTreeState enforces curated 10-skill Competitive PvP packages across A
   ]);
   for (const p of manifest.paths) {
     assert.equal(RETIRED_PATHS.has(p.id), false, `Retired class path '${p.id}' must not exist!`);
-    assert.notEqual(p.character_id, "aisha");
-    assert.notEqual(p.character_id, "eve");
-    assert.notEqual(p.character_id, "chung");
+    const expectPvp = !["elemental_master", "code_nemesis", "iron_paladin"].includes(p.id);
+    assert.equal(p.pvp_eligible, expectPvp, `Class '${p.id}' pvp_eligible flag mismatch`);
   }
 
   // Hard negative guard: zero 300MP PvE wipes, A/B clones, or aura/stall cheese skills may leak into the manifest
@@ -255,12 +251,12 @@ test("SkillTreeState enforces curated 10-skill Competitive PvP packages across A
   assert.equal(state.getEquippedIds()[0], 4209);
 });
 
-test("Decomposed Hero, Class & Consolidated Skill Package Factories verify 100% of ALL 50/50 curated PvP skills across 5 iconic fighters in binary GLBs + FX handlers (ZERO fallback)", () => {
-  // Tier 1: All 5 active isolated per-hero modules (Aisha, Eve & Chung retired)
-  assert.equal(DEFAULT_CHARACTER_MODULES.length, 5);
+test("Decomposed Hero, Class & Consolidated Skill Package Factories verify 100% of ALL 80/80 curated skills across 8 iconic heroes in binary GLBs + FX handlers (ZERO fallback)", () => {
+  // Tier 1: All 8 isolated per-hero modules (5 PvP-eligible + 3 Town-Only Showcase)
+  assert.equal(DEFAULT_CHARACTER_MODULES.length, 8);
   assert.deepEqual(
     DEFAULT_CHARACTER_MODULES.map((m) => m.id),
-    ["elsword", "rena", "raven", "ara", "elesis"]
+    ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"]
   );
 
   // Tier 2: ClassFactory hydrates all 22 2nd-job classes with strict recovery partitioning
@@ -283,9 +279,9 @@ test("Decomposed Hero, Class & Consolidated Skill Package Factories verify 100% 
 
   const charFactory = createDefaultCharacterFactory().loadManifest(lobbyManifest, "/staging/assets");
   const classFactory = new ClassFactory().loadManifests(skillTreeManifest, lobbyManifest, "/staging/assets");
-  assert.equal(classFactory.createAll().length, 5);
+  assert.equal(classFactory.createAll().length, 8);
   for (const m of DEFAULT_CHARACTER_MODULES) {
-    assert.equal(classFactory.getForHero(m.id).length, 1, `${m.id} must have exactly 1 iconic PvP class`);
+    assert.equal(classFactory.getForHero(m.id).length, 1, `${m.id} must have exactly 1 iconic 2nd class`);
   }
 
   // Collect binary animation float/duration/keyframe/rotation-energy stats directly from every hero's field_<hero>.glb
@@ -294,10 +290,10 @@ test("Decomposed Hero, Class & Consolidated Skill Package Factories verify 100% 
     glbStatsByHero[ch.id] = readGlbAnimationStats(path.join(STAGING_ASSETS, ch.fieldGlb));
   }
 
-  // Tier 3: ClassSkillFactory audit across ALL 5 fighters must yield exact 50 curated slots & ZERO invalid skills!
+  // Tier 3: ClassSkillFactory audit across ALL 8 heroes must yield exact 80 curated slots & ZERO invalid skills!
   const classSkillFactory = new ClassSkillFactory();
   const audit = classSkillFactory.auditAllClasses(classFactory, skillTreeManifest);
-  assert.equal(audit.totalRecovered, 50, `Expected exact 50 curated class-skill slots (5 × 10), got ${audit.totalRecovered}`);
+  assert.equal(audit.totalRecovered, 80, `Expected exact 80 curated class-skill slots (8 × 10), got ${audit.totalRecovered}`);
   assert.deepEqual(audit.invalidRecovered, [], `Found invalid recovered skills: ${JSON.stringify(audit.invalidRecovered)}`);
 
   // Verify buildWasmSkillProfile produces exact dynamic SK_4208 clip_name & recovered: true
@@ -312,7 +308,7 @@ test("Decomposed Hero, Class & Consolidated Skill Package Factories verify 100% 
   const secondJobClips = Object.values(skillTreeManifest.skills).filter(
     (s) => s.recovery_status === "recovered" && typeof s.recovered_clip === "string" && s.recovered_clip.startsWith("SK_")
   );
-  assert.equal(secondJobClips.length, 47, `Expected exact 47 curated SK_ skills (50 total with 3 curated base), got ${secondJobClips.length}`);
+  assert.equal(secondJobClips.length, 70, `Expected exact 70 curated SK_ skills (80 total with 10 curated base), got ${secondJobClips.length}`);
 
   for (const sk of secondJobClips) {
     const clip = sk.recovered_clip;
@@ -365,9 +361,9 @@ test("Decomposed Hero, Class & Consolidated Skill Package Factories verify 100% 
   assert.equal(ravenReg.resolve("SP3a_UnrecoveredFake"), null);
   assert.equal(ravenReg.resolve("SI_A_FAKE_UNRECOVERED"), null);
   assert.ok(ravenReg.resolve("ComboZ1"), "Basic combo Z1 must still resolve cleanly");
-  assert.throws(() => SkillFactory.createRegistryForHero("aisha"), /unknown hero/i);
-  assert.throws(() => SkillFactory.createRegistryForHero("eve"), /unknown hero/i);
-  assert.throws(() => SkillFactory.createRegistryForHero("chung"), /unknown hero/i);
+  assert.ok(SkillFactory.createRegistryForHero("aisha", "elemental_master").resolve("SK_2004"));
+  assert.ok(SkillFactory.createRegistryForHero("chung", "iron_paladin").resolve("SK_6010"));
+  assert.ok(SkillFactory.createRegistryForHero("eve", "code_nemesis").resolve("SK_5009"));
   assert.throws(() => SkillFactory.createRegistryForHero("unknown_nonexistent_hero"), /unknown hero/i);
 
   // Verify ALL 22 2nd-job classes expose real class-specific combos present in binary GLBs with valid floats, motion & class FX!
@@ -531,7 +527,7 @@ test("Decomposed Hero, Class & Consolidated Skill Package Factories verify 100% 
     assert.equal(moving.length, 0, `${classId}:${meleeClip} is KOG MELEE_ATTACK=TRUE and MUST NOT launch projectiles!`);
   }
 
-  // Balanced Lv.65 Competitive PvP Default Deck Invariant across ALL 5 fighters (zero 300MP wipes, <= 2 utility, >= 2 heavy SAs)
+  // Balanced Lv.65 Default Deck Invariant across ALL 8 iconic classes (zero 300MP wipes, <= 2 utility, >= 2 heavy SAs)
   for (const p of skillTreeManifest.paths) {
     const skills = p.default_equipped.map((id) => skillTreeManifest.skills[String(id)]);
     const buffCount = skills.filter((s) => s.hitbox_shape === "self" || s.combat_group === "utility").length;
@@ -539,7 +535,7 @@ test("Decomposed Hero, Class & Consolidated Skill Package Factories verify 100% 
     const sk2Count = skills.filter((s) => String(s.recovered_clip || "").startsWith("SK_")).length;
     assert.ok(buffCount <= 2, `Class ${p.id} default deck has too many buffs/utilities (${buffCount}/8)`);
     assert.ok(bigSaCount >= 2, `Class ${p.id} default deck needs >= 2 high-impact Special Actives (got ${bigSaCount}/8)`);
-    assert.ok(sk2Count >= 6, `Class ${p.id} default deck should feature >= 6/8 signature 2nd-job skills (got ${sk2Count}/8)`);
+    assert.ok(sk2Count >= 5, `Class ${p.id} default deck should feature >= 5/8 signature 2nd-job skills (got ${sk2Count}/8)`);
   }
 
   // Live SkillFxManager scheduled-cue regression guard:

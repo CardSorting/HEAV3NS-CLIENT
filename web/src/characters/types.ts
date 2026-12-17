@@ -10,8 +10,11 @@ import type { EquippedSlotInfo } from "../ui/skillTreeUi.ts";
 
 export type CharacterId =
   | "elsword"
+  | "aisha"
   | "rena"
   | "raven"
+  | "eve"
+  | "chung"
   | "ara"
   | "elesis";
 
@@ -84,6 +87,10 @@ export interface CharacterFxProfile {
 
 export interface CharacterCapabilities {
   playableInField: boolean;
+  /** False for visual-only showcase characters (Aisha/EM, Chung/IP, Eve/CN) — disables Z/X attacks, skills & awakening. */
+  combatEnabled: boolean;
+  pvpEligible: boolean;
+  pvpRestrictionReason: string | null;
   supportsGearManifestSwap: boolean;
   supportsSkillTreeCustomEquip: boolean;
   supportsArmageddonBuff: boolean;
@@ -120,6 +127,12 @@ export interface CharacterModuleSpec {
   readonly supportsArmageddonBuff: boolean;
   readonly supportsSlashTrace: boolean;
   readonly hasCustomCutinByClip: boolean;
+  /** Whether this hero can use Z/X attacks, skills & awakening in the field (defaults true if omitted). */
+  readonly combatEnabled?: boolean;
+  /** Whether this hero is allowed to enter PvP Matchmaking & PvP Arena stages (defaults true if omitted). */
+  readonly pvpEligible?: boolean;
+  /** User-facing explanation when `pvpEligible === false`. */
+  readonly pvpRestrictionReason?: string;
 }
 
 export type CharacterProfileBuilder = (

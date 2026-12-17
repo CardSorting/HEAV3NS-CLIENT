@@ -1,9 +1,10 @@
 /**
- * Consolidated Competitive PvP Skill Package Registry (5 Active Heroes · 5 Iconic PvP Classes).
+ * Consolidated Curated Skill Package Registry (8 Iconic Heroes · 8 Iconic 2nd Classes · 80 Unique Skills).
  *
  * Strictly aligned 1:1 with `tools/asset-pipeline/pvp_skill_curation.py`:
- *   - Active Roster: Lord Knight, Wind Sneaker, Blade Master, Sakra Devanam, Blazing Heart.
- *   - Exact 10 curated PvP skills per fighter (50 unique skills: 47 SK_* + 3 base).
+ *   - PvP-Eligible Roster (5): Lord Knight, Wind Sneaker, Blade Master, Sakra Devanam, Blazing Heart.
+ *   - Town & Free-Roam Showcase Roster (3, PvP Disabled): Elemental Master, Code: Nemesis, Iron Paladin.
+ *   - Exact 10 curated skills per hero (80 unique skills: 70 SK_* + 10 base).
  *   - Zero 300MP full-screen PvE wipes, zero A/B clones, zero passive aura/stall/stealth cheese.
  */
 import type { SkillEffectHandler } from "../types.ts";
@@ -24,6 +25,17 @@ const CURATED_PVP_SPECS_BY_HERO: Record<string, readonly CuratedSkillPackageSpec
     { id: 1211, cues: [{ t: "Elsword_SI_SA_Sonic_Blade_Mesh01", fwd: 1.8, y: 1.0, sc: 1.3, spd: 9 }, { t: "Elsword_SI_SA_Sonic_Blade_Mesh02", fwd: 1.8, y: 1.0, sc: 1.2, spd: 9 }] },
     { id: 1212, cues: [{ t: "Elsword_SI_SA_Sonic_Blade_Mesh01", fwd: 1.0, y: 0.85, sc: 1.15, trace: true }] },
     { id: 1213, cues: [{ t: "FlameGeyserLand", fwd: 1.4, y: 0.1, sc: 1.2 }, { t: "MegaSlash", fwd: 1.4, y: 0.85, sc: 1.2 }] },
+  ],
+
+  // ── Aisha (Elemental Master — 7 curated SK_* skills, Town Showcase) ────────
+  aisha: [
+    { id: 2004, cues: [{ t: "FireBallBig", fwd: 1.2, y: 1.1, sc: 1.15, spd: 9 }] },
+    { id: 2006, cues: [{ t: "Aisha_LIGHTNING_SHOWER_M02", fwd: 1.6, y: 1.0, sc: 1.25, spd: 9 }] },
+    { id: 2202, cues: [{ t: "Aisha_LIGHTNING_SHOWER_M02", fwd: 0.0, y: 0.9, sc: 0.95 }] },
+    { id: 2206, cues: [{ t: "Aisha_LIGHTNING_SHOWER_M01", fwd: 1.5, y: 0.3, sc: 1.1, spd: 8 }] },
+    { id: 2207, cues: [{ t: "GustScrew01", fwd: 1.4, y: 0.4, sc: [1.2, 1.3, 1.2], spd: 4.5 }] },
+    { id: 2209, cues: [{ t: "FireBallBig", fwd: 1.6, y: 0.7, sc: 1.3 }] },
+    { id: 2211, cues: [{ t: "Aisha_LIGHTNING_SHOWER_M02", fwd: 1.6, y: 0.9, sc: 1.15, spd: 9 }] },
   ],
 
   // ── Rena (Wind Sneaker — 10 curated SK_* skills) ───────────────────────────
@@ -51,6 +63,30 @@ const CURATED_PVP_SPECS_BY_HERO: Record<string, readonly CuratedSkillPackageSpec
     { id: 4209, cues: [{ t: "Raven_DashJumpAttackX01", fwd: 1.5, y: 0.95, sc: 1.25 }] },
     { id: 4210, cues: [{ t: "Raven_DashJumpAttackX01", fwd: 1.4, y: 0.9, sc: 1.15, spd: 8 }] },
     { id: 4211, cues: [{ t: "Raven_DashJumpAttackX01", fwd: 1.6, y: 0.9, sc: 1.3 }] },
+  ],
+
+  // ── Eve (Code: Nemesis — 7 curated SK_* skills, Town Showcase) ─────────────
+  eve: [
+    { id: 5004, cues: [{ t: "Mesh_Eve_Sp2a_IllusionStinger01", fwd: 1.8, y: 0.95, sc: 1.4 }, { t: "Mesh_Eve_Sp3aA_GBH02", at: 0.55, fwd: 2.2, y: 0.9, sc: 1.45 }] },
+    { id: 5007, cues: [{ t: "Mesh_Eve_Sp1aA_IllusionStrike01", fwd: 0.4, y: 1.05, sc: 1.45 }] },
+    { id: 5009, cues: [{ t: "Mesh_Eve_Sp2a_IllusionStinger01", fwd: 1.9, y: 1.2, sc: 1.55, spd: 8 }, { t: "Mesh_Eve_Sp2a_IllusionStinger02", fwd: 2.2, y: 0.8, sc: 1.4 }] },
+    { id: 5206, cues: [{ t: "Lightning01_Nasod_Watch", fwd: 0.0, y: 0.95, sc: 1.3 }, { t: "Lightning03_Nasod_Watch", fwd: 0.0, y: 0.95, sc: 1.2 }] },
+    { id: 5208, cues: [{ t: "Mesh_Eve_Sp1aA_IllusionStrike01", fwd: 1.4, y: 1.0, sc: 1.2, spd: 9 }] },
+    { id: 5211, cues: [{ t: "Wally_9th_RampageLaser01_Mesh", fwd: 1.7, y: 1.0, sc: 0.95 }] },
+    { id: 5213, cues: [{ t: "Mesh_Eve_Sp1aA_IllusionStrike01", fwd: 1.2, y: 0.6, sc: 1.15 }] },
+  ],
+
+  // ── Chung (Iron Paladin — 9 curated SK_* skills, Town Showcase) ────────────
+  chung: [
+    { id: 6001, cues: [{ t: "CHUNG_ACELDAMA_SHELL_MainEffect", fwd: 1.4, y: 1.05, sc: 1.2, spd: 12 }] },
+    { id: 6005, cues: [{ t: "CHUNG_GIGANTIC_IMPACT05", fwd: 0.0, y: 0.2, sc: 1.5 }, { t: "CHUNG_GIGANTIC_IMPACT06", fwd: 0.0, y: 0.3, sc: 1.45 }] },
+    { id: 6008, cues: [{ t: "CHUNG_GIGANTIC_IMPACT05", fwd: 0.0, y: 0.35, sc: 1.7 }] },
+    { id: 6010, cues: [{ t: "CHUNG_GIGANTIC_IMPACT04", at: 0.55, fwd: 1.6, y: 0.15, sc: [1.7, 1.6, 1.7] }, { t: "CHUNG_GIGANTIC_IMPACT06", at: 0.55, fwd: 1.6, y: 0.25, sc: 1.6 }] },
+    { id: 6206, cues: [{ t: "CHUNG_BRUTAL_SWING_02", fwd: 1.5, y: 0.9, sc: 1.3 }] },
+    { id: 6208, cues: [{ t: "CHUNG_GIGANTIC_IMPACT04", at: 0.5, fwd: 1.3, y: 0.15, sc: 1.2 }] },
+    { id: 6209, cues: [{ t: "CHUNG_Detonation_End04", fwd: 1.4, y: 0.85, sc: 1.15 }] },
+    { id: 6210, cues: [{ t: "CHUNG_Detonation_End04", fwd: 1.7, y: 0.85, sc: 1.35, spd: 8 }] },
+    { id: 6211, cues: [{ t: "CHUNG_BRUTAL_SWING_02", fwd: 1.5, y: 0.9, sc: 1.35, spd: 8 }] },
   ],
 
   // ── Ara (Sakra Devanam — 10 curated SK_* skills) ───────────────────────────

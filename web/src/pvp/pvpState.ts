@@ -92,6 +92,8 @@ export class PvpState {
   private wins = 14;
   private losses = 6;
   private matchCounter = 0;
+  private pvpEligible = true;
+  private pvpRestrictionReason: string | null = null;
 
   constructor(manifest: PvpManifest, restoreStorage = true, epicNpcs: EpicNpcEntry[] = []) {
     this.manifest = manifest;
@@ -108,6 +110,29 @@ export class PvpState {
 
   public setEpicNpcs(list: EpicNpcEntry[]): void {
     this.epicNpcs = list;
+  }
+
+  /**
+   * Authoritative domain gate controlling whether the active character may enter PvP Queue or Arena stages.
+   * Immediately cancels any active queue / ready-check if switching to a PvP-restricted character (anti-smuggling).
+   */
+  public setFighterEligibility(eligible: boolean, reason?: string | null): void {
+    this.pvpEligible = eligible;
+    this.pvpRestrictionReason = eligible
+      ? null
+      : (reason ??
+        "PvP Arena is disabled for this character (Town & Free-Roam Showcase only). Switch to a PvP-eligible fighter in Lobby.");
+    if (!eligible && (this.phase === "searching" || this.phase === "match_found")) {
+      this.cancelQueue();
+    }
+  }
+
+  public isFighterPvpEligible(): boolean {
+    return this.pvpEligible;
+  }
+
+  public getPvpRestrictionReason(): string | null {
+    return this.pvpRestrictionReason;
   }
 
   public setSelectedEpicNpc(npcId: string): void {
@@ -234,6 +259,9 @@ export class PvpState {
   }
 
   public startQueue(opts?: { serverBacked?: boolean; estimatedWaitSecs?: number; queueDepth?: number }): boolean {
+    if (!this.pvpEligible) {
+      return false;
+    }
     if (this.phase === "searching" || this.phase === "match_found" || this.phase === "loading") {
       return false;
     }
@@ -262,6 +290,10 @@ export class PvpState {
 
   /** Advances queue search or Match Found ready timer by `dt` seconds. Returns transition event if any. */
   public tick(dt: number, seed = Date.now()): "none" | "match_found" | "ready_timeout" | "match_time_up" {
+    if (!this.pvpEligible && (this.phase === "searching" || this.phase === "match_found")) {
+      this.cancelQueue();
+      return "none";
+    }
     if (this.phase === "searching") {
       this.searchElapsedSecs += dt;
       // Offline / Practice instant match pop after 3.5s so players can test full Queue -> Ready -> Arena flow
@@ -294,7 +326,11 @@ export class PvpState {
     matchId?: string;
     seed?: number;
     epicNpcId?: string;
-  }): PvpActiveMatch {
+  }): PvpActiveMatch | null {
+    if (!this.pvpEligible) {
+      this.cancelQueue();
+      return null;
+    }
     const mode = this.getActiveMode();
     const seed = opts?.seed ?? ++this.matchCounter * 7919;
     const stage = this.selectQueueStage(seed, opts?.worldId);
@@ -336,6 +372,10 @@ export class PvpState {
   }
 
   public acceptMatch(): PvpActiveMatch | null {
+    if (!this.pvpEligible) {
+      this.cancelQueue();
+      return null;
+    }
     if (this.phase !== "match_found" || !this.pendingMatch) return null;
     const match = this.pendingMatch;
     this.pendingMatch = null;
@@ -346,6 +386,7 @@ export class PvpState {
   }
 
   public enterStageDirectly(slug: string, epicNpcId?: string): PvpActiveMatch | null {
+    if (!this.pvpEligible) return null;
     const stage = this.stagesBySlug.get(slug);
     if (!stage) return null;
     const mode = this.getActiveMode();
@@ -442,6 +483,8 @@ export class PvpState {
       ratingPoints: this.ratingPoints,
       wins: this.wins,
       losses: this.losses,
+      pvpEligible: this.pvpEligible,
+      pvpRestrictionReason: this.pvpRestrictionReason,
     };
   }
 }

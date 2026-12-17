@@ -28,7 +28,12 @@ from hero_fx_extractor import extract_hero_skill_fx
 from kac import KacClip, KacTrack
 from kom import KomIndex
 from ksm import KsmFile, parse_ksm
-from pvp_skill_curation import CURATED_PVP_SKILL_IDS
+from pvp_skill_curation import (
+    CURATED_PVP_SKILL_IDS,
+    PVP_RESTRICTED_CLASS_IDS,
+    PVP_RESTRICTED_HERO_IDS,
+    PVP_RESTRICTION_REASON,
+)
 from recovered_skills_registry import EXTRA_RECOVERED_2ND_JOB_CLIPS
 from ui_extractor import parse_tet_rects
 
@@ -51,8 +56,11 @@ def _xanimset_to_kac_clip(aset: XAnimSet, field_idx_by_name: dict[str, int], exp
 
 CHARACTER_STATE_LUA: dict[str, str] = {
     "elsword": "Elsword_SwordMan.lua",
+    "aisha": "Arme_VioletMage.lua",
     "rena": "Lire_ElvenRanger.lua",
     "raven": "RAVEN_FIGHTER.lua",
+    "eve": "Eve_Nasod.lua",
+    "chung": "Chung_Iron_Cannon.lua",
     "ara": "Ara_Martial_Artist.lua",
     "elesis": "ELESIS_KNIGHT.lua",
 }
@@ -610,6 +618,22 @@ CHARACTER_ROSTER: list[dict[str, Any]] = [
         "playableInField": True,
     },
     {
+        "id": "aisha",
+        "unitClass": 2,
+        "unitClassKey": "UC_ARME_VIOLET_MAGE",
+        "name": "Aisha",
+        "title": "Magician",
+        "weaponLabel": "Staff",
+        "accent": "#a855f7",
+        "difficulty": 2,
+        "stats": {"attack": 92, "speed": 62, "range": 95, "defense": 48},
+        "paths": ["Elemental Master"],
+        "summary": "Prodigy elemental mage who commands devastating fire, ice, and lightning spells (Town & Free-Roam Showcase — PvP disabled).",
+        "bgTex": "DLG_Background_Aisha.tga",
+        "btnTex": ("DLG_Character_Create_Texture_01.TGA", "DLG_Character_Create_Texture_01.TET", "BT_CREATE_Aisha", "BT_CREATE_Aisha_Over"),
+        "playableInField": False,
+    },
+    {
         "id": "rena",
         "unitClass": 3,
         "unitClassKey": "UC_LIRE_ELVEN_RANGER",
@@ -639,6 +663,38 @@ CHARACTER_ROSTER: list[dict[str, Any]] = [
         "summary": "Relentless swordsman armed with a cybernetic Nasod Arm for high-speed shadow dashes and explosive overdrive strikes.",
         "bgTex": "DLG_Background_Raven.tga",
         "btnTex": ("DLG_Character_Create_Texture_02.TGA", "DLG_Character_Create_Texture_02.TET", "Bt_Create_Raven", "Bt_Create_Raven_Over"),
+        "playableInField": False,
+    },
+    {
+        "id": "eve",
+        "unitClass": 5,
+        "unitClassKey": "UC_EVE_NASOD",
+        "name": "Eve",
+        "title": "Another Code",
+        "weaponLabel": "Nasod Drones",
+        "accent": "#ec4899",
+        "difficulty": 3,
+        "stats": {"attack": 86, "speed": 84, "range": 85, "defense": 60},
+        "paths": ["Code: Nemesis"],
+        "summary": "Queen of the Nasods who glides across the battlefield summoning Moby & Remy drones and precision energy lances (Town & Free-Roam Showcase — PvP disabled).",
+        "bgTex": "DLG_Background_Eve.tga",
+        "btnTex": ("DLG_Character_Create_Texture_02.TGA", "DLG_Character_Create_Texture_02.TET", "Bt_Create_Eve", "Bt_Create_Eve_Over"),
+        "playableInField": False,
+    },
+    {
+        "id": "chung",
+        "unitClass": 6,
+        "unitClassKey": "UC_CHUNG_IRON_CANNON",
+        "name": "Chung",
+        "title": "Guardian",
+        "weaponLabel": "Destroyer Cannon",
+        "accent": "#38bdf8",
+        "difficulty": 2,
+        "stats": {"attack": 94, "speed": 58, "range": 78, "defense": 95},
+        "paths": ["Iron Paladin"],
+        "summary": "Armored Hamel guardian wielding the massive Destroyer cannon with heavy-stance armor and Freiturnier awakening (Town & Free-Roam Showcase — PvP disabled).",
+        "bgTex": "DLG_Background_Chung.tga",
+        "btnTex": ("DLG_Character_Create_Texture_02.TGA", "DLG_Character_Create_Texture_02.TET", "Bt_Create_Chung", "Bt_Create_Chung_Over"),
         "playableInField": False,
     },
     {
@@ -676,7 +732,7 @@ CHARACTER_ROSTER: list[dict[str, Any]] = [
 ]
 
 
-# 5 Core Competitive PvP Classes (1 iconic class per active hero) from Enum.lua & KOM 512x512 cut-in art.
+# 8 Iconic 2nd-Job Classes (5 PvP Eligible + 3 Town & Free-Roam Showcase) from Enum.lua & KOM 512x512 cut-in art.
 SECOND_CLASS_CATALOG: dict[str, list[dict[str, Any]]] = {
     "elsword": [
         {
@@ -693,6 +749,23 @@ SECOND_CLASS_CATALOG: dict[str, list[dict[str, Any]]] = {
             "gameplanLoop": ["IRON BODY", "CATCH", "CLEAVE"],
             "signatureCombos": ["→→Z", "Z·Z·Z·↑Z"],
             "kitSlots": [(5, "CATCH", "close"), (7, "REACH", "mid"), (4, "BURST", "close")],
+        },
+    ],
+    "aisha": [
+        {
+            "id": "elemental_master",
+            "unitClass": 104,
+            "unitClassKey": "UC_ARME_ELEMENTAL_MASTER",
+            "name": "Elemental Master",
+            "shortCode": "EM",
+            "archetype": "ELEMENTALIST",
+            "accent": "#38bdf8",
+            "cutinTex": "hq_cutin_aisha_em_1.dds",
+            "rangeZones": [32, 82, 98],
+            "pvpMetrics": {"neutral": 94, "catch": 74, "burst": 96, "mobility": 66},
+            "gameplanLoop": ["TELEPORT", "ZONE", "NUKE"],
+            "signatureCombos": ["X·X·↓X", "→→↑X"],
+            "kitSlots": [(1, "POKE", "long"), (6, "STUN", "mid"), (4, "NUKE", "long")],
         },
     ],
     "rena": [
@@ -727,6 +800,40 @@ SECOND_CLASS_CATALOG: dict[str, list[dict[str, Any]]] = {
             "gameplanLoop": ["SHADOW STEP", "BLEED", "CROSS-UP"],
             "signatureCombos": ["→→Z·X", "Z·Z·Z·X"],
             "kitSlots": [(5, "GAP-CLOSE", "close"), (6, "RUSH", "mid"), (4, "FINISHER", "close")],
+        },
+    ],
+    "eve": [
+        {
+            "id": "code_nemesis",
+            "unitClass": 108,
+            "unitClassKey": "UC_EVE_CODE_NEMESIS",
+            "name": "Code: Nemesis",
+            "shortCode": "CN",
+            "archetype": "SPEAR GUARD",
+            "accent": "#ec4899",
+            "cutinTex": "hq_cutin_eve_nm_1.dds",
+            "rangeZones": [84, 88, 52],
+            "pvpMetrics": {"neutral": 88, "catch": 92, "burst": 92, "mobility": 88},
+            "gameplanLoop": ["GLIDE", "SPEAR CATCH", "SHRED"],
+            "signatureCombos": ["→→↑Z", "Z·Z·Z·X"],
+            "kitSlots": [(1, "SPEARS", "close"), (3, "BURST", "mid"), (4, "VORTEX", "mid")],
+        },
+    ],
+    "chung": [
+        {
+            "id": "iron_paladin",
+            "unitClass": 110,
+            "unitClassKey": "UC_CHUNG_IRON_PALADIN",
+            "name": "Iron Paladin",
+            "shortCode": "IP",
+            "archetype": "JUGGERNAUT",
+            "accent": "#38bdf8",
+            "cutinTex": "hq_dungeon_clear_chung_cfg_normal.tga",
+            "rangeZones": [96, 66, 28],
+            "pvpMetrics": {"neutral": 84, "catch": 88, "burst": 90, "mobility": 68},
+            "gameplanLoop": ["GUARD", "COUNTER", "CRUSH"],
+            "signatureCombos": ["→→Z·X", "Z·Z·Z·X"],
+            "kitSlots": [(1, "ARMOR", "close"), (3, "SLAM", "mid"), (7, "CRUSH", "close")],
         },
     ],
     "ara": [
@@ -1657,6 +1764,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                         "zone": zone_key,
                         "icon": sk["icon"],
                     })
+            sc_pvp_eligible = (cid not in PVP_RESTRICTED_HERO_IDS) and (sc_id not in PVP_RESTRICTED_CLASS_IDS)
             second_classes_out.append({
                 "id": sc_id,
                 "unitClass": sc["unitClass"],
@@ -1666,6 +1774,8 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "archetype": sc["archetype"],
                 "accent": sc["accent"],
                 "cutinImage": sc_cutin_rel,
+                "pvpEligible": sc_pvp_eligible,
+                "pvpRestrictionReason": None if sc_pvp_eligible else PVP_RESTRICTION_REASON,
                 "rangeZones": sc["rangeZones"],
                 "pvpMetrics": sc["pvpMetrics"],
                 "gameplanLoop": sc["gameplanLoop"],
@@ -1674,6 +1784,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "combos": class_combos_by_sc.get(sc_id, []),
             })
 
+        hero_pvp_eligible = cid not in PVP_RESTRICTED_HERO_IDS
         characters_out.append(
             {
                 "id": cid,
@@ -1689,6 +1800,8 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "secondClasses": second_classes_out,
                 "summary": spec["summary"],
                 "playableInField": bool(field_glb_rel),
+                "pvpEligible": hero_pvp_eligible,
+                "pvpRestrictionReason": None if hero_pvp_eligible else PVP_RESTRICTION_REASON,
                 "lobbyGlb": glb_rel,
                 "lobbyGlbBytes": glb_bytes,
                 "lobbyGlbSha256": glb_sha,

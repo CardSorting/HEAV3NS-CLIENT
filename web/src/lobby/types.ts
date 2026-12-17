@@ -66,6 +66,8 @@ export interface LobbySecondClassSpec {
   archetype: string;
   accent: string;
   cutinImage: string;
+  pvpEligible?: boolean;
+  pvpRestrictionReason?: string | null;
   rangeZones: [number, number, number];
   pvpMetrics: {
     neutral: number;
@@ -98,6 +100,8 @@ export interface LobbyCharacterTemplate {
   secondClasses?: LobbySecondClassSpec[];
   summary: string;
   playableInField: boolean;
+  pvpEligible?: boolean;
+  pvpRestrictionReason?: string | null;
   lobbyGlb: string;
   lobbyGlbBytes: number;
   lobbyGlbSha256: string;

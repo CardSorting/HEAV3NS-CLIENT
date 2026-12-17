@@ -19,10 +19,16 @@ import type {
 export interface PvpControllerCallbacks {
   onEnterArenaStage(stage: PvpStageEntry, linemap: PvpStageLineMap, match: PvpActiveMatch): Promise<void>;
   onReturnToVillage(): Promise<void>;
+  onOpenLobby?(): void;
   onOpenWindow(): void;
   onCloseWindow(): void;
   onLog(msg: string): void;
   getOnlineSession(): { username: string; unitUid: number } | null;
+}
+
+export interface PvpFighterEligibility {
+  pvpEligible: boolean;
+  restrictionReason?: string | null;
 }
 
 export class PvpArenaController {
@@ -36,6 +42,7 @@ export class PvpArenaController {
   private pollAccum = 0;
   private heartbeatAccum = 0;
   private isTransitioning = false;
+  private pendingEligibility: PvpFighterEligibility = { pvpEligible: true, restrictionReason: null };
 
   constructor(
     modalMount: HTMLElement,
@@ -104,6 +111,10 @@ export class PvpArenaController {
         onReturnToVillage: () => {
           void this.returnToVillage();
         },
+        onOpenLobby: () => {
+          this.cb.onCloseWindow();
+          this.cb.onOpenLobby?.();
+        },
         onOpenWindow: () => this.cb.onOpenWindow(),
         onCloseWindow: () => this.cb.onCloseWindow(),
       },
@@ -128,6 +139,10 @@ export class PvpArenaController {
         epicList = epicManifest.epic_npcs ?? [];
       }
       this.state = new PvpState(manifest, true, epicList);
+      this.state.setFighterEligibility(
+        this.pendingEligibility.pvpEligible,
+        this.pendingEligibility.restrictionReason
+      );
       this.startTickLoop();
       this.render();
       this.cb.onLog(
@@ -140,8 +155,30 @@ export class PvpArenaController {
     }
   }
 
-  public setFighterIdentity(nickname: string, classTitle: string): void {
+  public setFighterIdentity(
+    nickname: string,
+    classTitle: string,
+    eligibility?: PvpFighterEligibility
+  ): void {
     this.renderer.setFighterIdentity(nickname, classTitle);
+    if (eligibility) {
+      this.pendingEligibility = {
+        pvpEligible: eligibility.pvpEligible,
+        restrictionReason: eligibility.restrictionReason ?? null,
+      };
+      const wasSearching = this.state?.getSnapshot().phase === "searching";
+      this.state?.setFighterEligibility(
+        this.pendingEligibility.pvpEligible,
+        this.pendingEligibility.restrictionReason
+      );
+      if (wasSearching && !this.pendingEligibility.pvpEligible) {
+        const sess = this.cb.getOnlineSession();
+        if (sess && sess.unitUid > 0) {
+          void this.client.cancel(sess.unitUid);
+        }
+        this.cb.onLog(`[PVP] Queue cancelled — ${classTitle} is disabled from PvP Arena.`);
+      }
+    }
     this.render();
   }
 
@@ -178,6 +215,13 @@ export class PvpArenaController {
 
   public async startQueue(): Promise<void> {
     if (!this.state) return;
+    if (!this.state.isFighterPvpEligible()) {
+      this.cb.onLog(
+        `[PVP] Blocked: ${this.state.getPvpRestrictionReason() ?? "PvP Arena is disabled for this character."}`
+      );
+      this.render();
+      return;
+    }
     const matchType = this.state.getMatchType();
     const mode = this.state.getActiveMode();
     const sess = this.cb.getOnlineSession();
@@ -211,6 +255,14 @@ export class PvpArenaController {
 
   public async acceptPendingMatch(): Promise<void> {
     if (!this.state || this.isTransitioning) return;
+    if (!this.state.isFighterPvpEligible()) {
+      this.state.cancelQueue();
+      this.cb.onLog(
+        `[PVP] Blocked: ${this.state.getPvpRestrictionReason() ?? "PvP Arena is disabled for this character."}`
+      );
+      this.render();
+      return;
+    }
     const match = this.state.acceptMatch();
     if (!match) return;
     this.render();
@@ -219,6 +271,13 @@ export class PvpArenaController {
 
   public async enterStageDirectly(slug: string): Promise<void> {
     if (!this.state || this.isTransitioning) return;
+    if (!this.state.isFighterPvpEligible()) {
+      this.cb.onLog(
+        `[PVP] Blocked: ${this.state.getPvpRestrictionReason() ?? "PvP Arena is disabled for this character."}`
+      );
+      this.render();
+      return;
+    }
     const match = this.state.enterStageDirectly(slug);
     if (!match) return;
     this.render();

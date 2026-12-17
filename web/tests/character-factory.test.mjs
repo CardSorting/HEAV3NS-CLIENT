@@ -20,6 +20,11 @@ import {
   CharacterFactory,
   createDefaultCharacterFactory,
 } from "../src/characters/characterFactory.ts";
+import {
+  getCharacterPvpRestrictionReason,
+  isCharacterCombatEnabled,
+  isCharacterPvpEligible,
+} from "../src/characters/heroes/index.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STAGING_ASSETS = path.resolve(__dirname, "../../staging/assets");
@@ -31,8 +36,11 @@ function loadManifest() {
 
 const HERO_VOICE_PREFIXES = {
   elsword: ["elswordvoice_", "elswordpvoice_"],
+  aisha: ["armevoice_", "aishavoice_", "sound_arme_"],
   rena: ["lenavoice_"],
   raven: ["ravenvoice_"],
+  eve: ["evevoice_"],
+  chung: ["chungvoice_"],
   ara: ["aravoice_"],
   elesis: ["elesisvoice_"],
 };
@@ -54,21 +62,53 @@ const BASIC_ATTACK_CLIPS = [
   "JumpAttackX",
 ];
 
-const PURE_WEAPON_Z1_Z2_HEROES = ["elsword", "rena", "raven", "elesis"];
+const PURE_WEAPON_Z1_Z2_HEROES = ["elsword", "aisha", "rena", "raven", "eve", "chung", "elesis"];
 
-test("CharacterFactory registers all 5 active hero modules and hydrates complete CharacterRuntimeProfiles", () => {
+test("CharacterFactory registers all 8 hero modules (5 PvP + 3 Town-Only) and enforces canonical PvP eligibility", () => {
   const factory = createDefaultCharacterFactory();
   assert.deepEqual(factory.getRegisteredIds(), [
     "elsword",
+    "aisha",
     "rena",
     "raven",
+    "eve",
+    "chung",
     "ara",
     "elesis",
   ]);
 
   factory.loadManifest(loadManifest(), "/staging/assets");
   const profiles = factory.createAll();
-  assert.equal(profiles.length, 5);
+  assert.equal(profiles.length, 8);
+
+  // Verify PvP & Combat eligibility contract: 5 full PvP fighters, 3 Visual-Only (Aisha/EM, Eve/CN, Chung/IP)
+  for (const [heroId, clsId] of [
+    ["elsword", "lord_knight"],
+    ["rena", "wind_sneaker"],
+    ["raven", "blade_master"],
+    ["ara", "sakra_devanam"],
+    ["elesis", "blazing_heart"],
+  ]) {
+    assert.equal(isCharacterCombatEnabled(heroId, clsId), true, `${heroId}/${clsId} must have combat enabled`);
+    assert.equal(isCharacterPvpEligible(heroId, clsId), true, `${heroId}/${clsId} must be PvP eligible`);
+    assert.equal(getCharacterPvpRestrictionReason(heroId, clsId), null);
+    assert.equal(factory.create(heroId).capabilities.combatEnabled, true);
+    assert.equal(factory.create(heroId).capabilities.pvpEligible, true);
+  }
+  for (const [heroId, clsId] of [
+    ["aisha", "elemental_master"],
+    ["eve", "code_nemesis"],
+    ["chung", "iron_paladin"],
+  ]) {
+    assert.equal(isCharacterCombatEnabled(heroId, clsId), false, `${heroId}/${clsId} must disable Z/X & skills (visuals only)`);
+    assert.equal(isCharacterPvpEligible(heroId, clsId), false, `${heroId}/${clsId} must be blocked from PvP`);
+    assert.ok(getCharacterPvpRestrictionReason(heroId, clsId), `${heroId}/${clsId} must provide restriction reason`);
+    const prof = factory.create(heroId);
+    assert.equal(prof.capabilities.playableInField, true, `${heroId} must remain playable in Town/Free-Roam for visuals`);
+    assert.equal(prof.capabilities.combatEnabled, false);
+    assert.equal(prof.capabilities.pvpEligible, false);
+    assert.ok(prof.capabilities.pvpRestrictionReason);
+  }
 
   const elsword = factory.create("elsword");
   assert.equal(elsword.archetype, "swordsman");

@@ -30,29 +30,40 @@ from pvp_skill_curation import (
     CURATION_POLICY_ID,
     MAX_PVP_MP_COST,
     PVP_MP_OVERRIDES,
+    PVP_RESTRICTED_CLASS_IDS,
+    PVP_RESTRICTED_HERO_IDS,
 )
 from recovered_skills_registry import BASE_RECOVERED_BY_HERO
 from ui_extractor import parse_tet_rects
 
-# 5 Core Competitive PvP Classes (1 iconic class per active hero: LK, WS, BM, SD, BH)
+# 8 Iconic 2nd-Job Classes (5 Competitive PvP + 3 Town & Free-Roam Showcase: EM, CN, IP)
 ALL_SECOND_CLASS_PATHS: list[dict[str, Any]] = [
-    # Elsword
+    # Elsword (PvP Eligible)
     {"id": "lord_knight", "character_id": "elsword", "unit_class": "UC_ELSWORD_LORD_KNIGHT", "title": "Lord Knight", "archetype": "VANGUARD", "accent": "#ef4444", "cutin": "lobby/cutins_2nd/lord_knight.png"},
-    # Rena
+    # Aisha (Town Showcase — PvP Disabled)
+    {"id": "elemental_master", "character_id": "aisha", "unit_class": "UC_ARME_ELEMENTAL_MASTER", "title": "Elemental Master", "archetype": "ELEMENTALIST", "accent": "#38bdf8", "cutin": "lobby/cutins_2nd/elemental_master.png"},
+    # Rena (PvP Eligible)
     {"id": "wind_sneaker", "character_id": "rena", "unit_class": "UC_LIRE_WIND_SNEAKER", "title": "Wind Sneaker", "archetype": "STRIKER", "accent": "#22c55e", "cutin": "lobby/cutins_2nd/wind_sneaker.png"},
-    # Raven
+    # Raven (PvP Eligible)
     {"id": "blade_master", "character_id": "raven", "unit_class": "UC_RAVEN_BLADE_MASTER", "title": "Blade Master", "archetype": "ASSASSIN", "accent": "#38bdf8", "cutin": "lobby/cutins_2nd/blade_master.png"},
-    # Ara
+    # Eve (Town Showcase — PvP Disabled)
+    {"id": "code_nemesis", "character_id": "eve", "unit_class": "UC_EVE_CODE_NEMESIS", "title": "Code: Nemesis", "archetype": "SPEAR GUARD", "accent": "#ec4899", "cutin": "lobby/cutins_2nd/code_nemesis.png"},
+    # Chung (Town Showcase — PvP Disabled)
+    {"id": "iron_paladin", "character_id": "chung", "unit_class": "UC_CHUNG_IRON_PALADIN", "title": "Iron Paladin", "archetype": "JUGGERNAUT", "accent": "#38bdf8", "cutin": "lobby/cutins_2nd/iron_paladin.png"},
+    # Ara (PvP Eligible)
     {"id": "sakra_devanam", "character_id": "ara", "unit_class": "UC_ARA_SAKRA_DEVANAM", "title": "Sakra Devanam", "archetype": "LANCE ARTS", "accent": "#fb923c", "cutin": "lobby/cutins_2nd/sakra_devanam.png"},
-    # Elesis
+    # Elesis (PvP Eligible)
     {"id": "blazing_heart", "character_id": "elesis", "unit_class": "UC_ELESIS_BLAZING_HEART", "title": "Blazing Heart", "archetype": "PYRO KNIGHT", "accent": "#fb7185", "cutin": "lobby/cutins_2nd/blazing_heart.png"},
 ]
 
 # Exact native 3D combat slot mapping (slots 1..8) per hero -> authentic NewSkillTempletVer2 IDs
 HERO_NATIVE_SLOTS: dict[str, dict[int, int]] = {
     "elsword": {1200: 1, 1201: 2, 1001: 3, 1002: 4, 1204: 5, 1000: 6, 1005: 7, 1009: 8},
+    "aisha": {2200: 1, 2201: 2, 2000: 3, 2008: 4, 2205: 5, 2001: 6, 2002: 7, 2204: 8},
     "rena": {3201: 1, 3200: 2, 3001: 3, 3002: 4, 3202: 5, 3000: 6, 3003: 7, 3204: 8},
     "raven": {4200: 1, 4201: 2, 4001: 3, 4002: 4, 4206: 5, 4000: 6, 4006: 7, 4204: 8},
+    "eve": {5200: 1, 5201: 2, 5000: 3, 5002: 4, 5204: 5, 5001: 6, 5003: 7, 5207: 8},
+    "chung": {6200: 1, 6203: 2, 6002: 3, 6003: 4, 6204: 5, 6201: 6, 6000: 7, 6202: 8},
     "ara": {7203: 1, 7207: 2, 7200: 3, 7002: 4, 7204: 5, 7001: 6, 7003: 7, 7201: 8},
     "elesis": {8801: 1, 8802: 2, 8803: 3, 8804: 4, 8805: 5, 8806: 6, 8807: 7, 8808: 8},
 }
@@ -588,6 +599,7 @@ def extract_skill_tree_data_and_sprites(
             "archetype": pdef["archetype"],
             "accent": pdef["accent"],
             "cutin": pdef["cutin"],
+            "pvp_eligible": (cid not in PVP_RESTRICTED_HERO_IDS) and (pid not in PVP_RESTRICTED_CLASS_IDS),
             "skill_ids": class_skill_ids,
             "recovered_skill_ids": recovered_ids,
             "default_equipped": default_equipped,

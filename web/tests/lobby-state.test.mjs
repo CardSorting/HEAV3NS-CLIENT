@@ -25,13 +25,13 @@ function loadManifest() {
   return JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
 }
 
-test("KOM lobby_manifest.json has all 5 active PvP heroes (6 core classes) with real GLB & sprites on disk", () => {
+test("KOM lobby_manifest.json has all 8 iconic heroes (5 PvP + 3 Town-Only: Aisha/EM, Eve/CN, Chung/IP) with real GLB & sprites on disk", () => {
   assert.equal(fs.existsSync(MANIFEST_PATH), true, "lobby_manifest.json must exist in staging/assets");
   const manifest = loadManifest();
-  assert.equal(manifest.character_count, 5);
-  assert.equal(manifest.characters.length, 5);
+  assert.equal(manifest.character_count, 8);
+  assert.equal(manifest.characters.length, 8);
 
-  const expectedIds = ["elsword", "rena", "raven", "ara", "elesis"];
+  const expectedIds = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];
   assert.deepEqual(
     manifest.characters.map((c) => c.id),
     expectedIds
@@ -82,9 +82,12 @@ test("KOM lobby_manifest.json has all 5 active PvP heroes (6 core classes) with 
   }
 
   const totalSecondClasses = manifest.characters.reduce((acc, c) => acc + c.secondClasses.length, 0);
-  assert.equal(totalSecondClasses, 5, "All 5 iconic PvP classes (LK, WS, BM, SD, BH) must be present in lobby_manifest.json");
+  assert.equal(totalSecondClasses, 8, "All 8 iconic classes (LK, EM, WS, BM, CN, IP, SD, BH) must be present in lobby_manifest.json");
   for (const c of manifest.characters) {
-    assert.equal(c.secondClasses.length, 1, `${c.id} must expose exactly 1 iconic PvP class`);
+    assert.equal(c.secondClasses.length, 1, `${c.id} must expose exactly 1 iconic 2nd class`);
+    const expectPvp = !["aisha", "eve", "chung"].includes(c.id);
+    assert.equal(c.pvpEligible, expectPvp, `${c.id} lobby_manifest pvpEligible mismatch`);
+    assert.equal(c.secondClasses[0].pvpEligible, expectPvp, `${c.secondClasses[0].id} pvpEligible mismatch`);
   }
 });
 
@@ -145,18 +148,19 @@ test("LobbyState PvP lifecycle: Lv.65 2nd-class starter, 2nd-class creation, sel
   assert.equal(st.getSelectedCharacter()?.classTitle, "Blazing Heart");
   assert.equal(st.getSelectedCharacter()?.unitClass, 121);
 
-  // Fill remaining slots up to MAX_CHARACTER_SLOTS (6) across active PvP fighters
+  // Fill remaining slots up to MAX_CHARACTER_SLOTS (6) across PvP & Town-Only heroes
   const extraChars = [
-    ["rena", "WindRanger", "wind_sneaker"],
-    ["raven", "BladeArm", "blade_master"],
-    ["ara", "SpearFox", "sakra_devanam"],
-    ["elsword", "KnightTwo", "lord_knight"],
+    ["aisha", "ElemMage", "elemental_master", "Ruben Village · Town Only"],
+    ["chung", "IronTank", "iron_paladin", "Ruben Village · Town Only"],
+    ["eve", "NasodQueen", "code_nemesis", "Ruben Village · Town Only"],
+    ["raven", "BladeArm", "blade_master", "PvP Arena · Ruben"],
   ];
-  for (const [cid, nick, scId] of extraChars) {
+  for (const [cid, nick, scId, expectedLoc] of extraChars) {
     const res = st.createCharacter(cid, nick, scId);
     assert.equal(res.ok, true);
     assert.equal(res.character?.level, 65);
     assert.equal(res.character?.secondClassId, scId);
+    assert.equal(res.character?.location, expectedLoc);
   }
   assert.equal(st.roster.length, MAX_CHARACTER_SLOTS);
 

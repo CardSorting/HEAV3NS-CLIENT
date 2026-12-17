@@ -60,11 +60,11 @@ function readAccessorFloats(json, bin, idx) {
   return { count, comp, out };
 }
 
-test("All 5 active heroes × 9 skill/awakening GLB clips are full-length non-stub skeletal animations", () => {
+test("All 8 active heroes × 9 skill/awakening GLB clips are full-length non-stub skeletal animations", () => {
   const lobbyManifest = JSON.parse(
     fs.readFileSync(path.join(STAGING_ASSETS, "lobby_manifest.json"), "utf8")
   );
-  assert.equal(lobbyManifest.characters.length, 5);
+  assert.equal(lobbyManifest.characters.length, 8);
 
   for (const ch of lobbyManifest.characters) {
     const glbPath = path.join(STAGING_ASSETS, ch.fieldGlb);
@@ -107,11 +107,11 @@ test("All 5 active heroes × 9 skill/awakening GLB clips are full-length non-stu
   }
 });
 
-test("All 40 active hero skills have unique verified KOG icons, authentic non-mismatched source clips, and multi-stage durations", () => {
+test("All 64 active hero skills have unique verified KOG icons, authentic non-mismatched source clips, and multi-stage durations", () => {
   const lobbyManifest = JSON.parse(
     fs.readFileSync(path.join(STAGING_ASSETS, "lobby_manifest.json"), "utf8")
   );
-  assert.equal(lobbyManifest.characters.length, 5);
+  assert.equal(lobbyManifest.characters.length, 8);
 
   const FORBIDDEN_MISMATCHES = [
     ["raven", "Magnum Blaster", "SI_A_RF_MEGADRILL_BREAK"],
@@ -237,7 +237,7 @@ test("SkillFactory dispatches real existing KOG 3D FX templets/keys for ALL 8 he
   const mergedManifest = { ...fxManifest, templets: mergedTemplets };
 
   const heroIds = SkillFactory.listSupportedHeroIds();
-  assert.deepEqual(heroIds, ["elsword", "rena", "raven", "ara", "elesis"]);
+  assert.deepEqual(heroIds, ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"]);
 
   for (const heroId of heroIds) {
     const reg = SkillFactory.createRegistryForHero(heroId);

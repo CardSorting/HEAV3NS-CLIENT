@@ -90,6 +90,7 @@ export class MobileTouchControls {
   private forceTouchMode = false;
   private menuOpen = false;
   private mapPopoverOpen = false;
+  private combatActionsEnabled = true;
   private onOpenWindow?: (winId: string) => void;
 
   constructor(input: InputController, opts?: { onOpenWindow?: (winId: string) => void }) {
@@ -292,6 +293,10 @@ export class MobileTouchControls {
       if (!el) return;
       el.addEventListener("pointerdown", (e) => {
         e.preventDefault();
+        if (!this.combatActionsEnabled) {
+          onPress();
+          return;
+        }
         el.classList.add("pressed");
         onPress();
         vibrateTap(hapticMs);
@@ -309,6 +314,27 @@ export class MobileTouchControls {
     this.skillBtns.forEach((btn, idx) => {
       bindTap(btn, () => this.input.triggerPrimarySlot(idx + 1), 14);
     });
+  }
+
+  /** Enables or disables the right-thumb Z/X/Skill/Awaken combat arc while preserving the left movement joystick. */
+  setCombatActionsEnabled(enabled: boolean): void {
+    this.combatActionsEnabled = enabled;
+    const combatCluster = document.querySelector("#el-mobile-controls .mob-right-cluster");
+    combatCluster?.classList.toggle("is-visual-only", !enabled);
+    const allActionEls: Array<HTMLElement | null> = [
+      this.btnZ,
+      this.btnX,
+      this.btnSwap,
+      this.btnAwake,
+      ...this.skillBtns,
+    ];
+    for (const el of allActionEls) {
+      if (!el) continue;
+      el.classList.toggle("visual-only-locked", !enabled);
+      if ("disabled" in el) {
+        (el as HTMLButtonElement).disabled = !enabled;
+      }
+    }
   }
 
   /** Syncs the 4-button radial skill arc with live equipped skills & active A/B bar. */

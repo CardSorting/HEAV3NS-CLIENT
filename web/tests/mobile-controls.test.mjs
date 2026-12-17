@@ -142,3 +142,45 @@ test("InputController strictly blocks skills, attacks, awakening, and movement w
   s = input.sample(0.016);
   assert.equal(s.skill_slot, 1);
 });
+
+test("InputController visual-only lock (Aisha/Chung/Eve) strictly blocks Z/X, skills, and awakening while preserving walk, dash, and jump", () => {
+  const input = new InputController();
+  const blockedKinds = [];
+  input.onCombatActionBlocked = (kind) => blockedKinds.push(kind);
+
+  input.setAttacksAndSkillsDisabled(true);
+  assert.equal(input.isAttacksAndSkillsDisabled(), true);
+
+  // Movement (walk, dash, jump) MUST remain 100% functional for town visual showcase!
+  input.setVirtualMove(1, true, 1000);
+  input.queueJump();
+
+  // ALL Z/X attacks, skills (primary, hud, direct), awakening, and bar swaps MUST be blocked!
+  input.queueAttack("z");
+  input.queueAttack("x");
+  input.queueAwake();
+  input.triggerPrimarySlot(1);
+  input.triggerHudSlot(7);
+  input.queueSkill(3);
+  input.swapSkillBar();
+
+  let s = input.sample(0.016);
+  assert.equal(s.move_x, 1, "Visual-only character must still walk/move");
+  assert.equal(s.sprint, true, "Visual-only character must still dash");
+  assert.equal(s.jump, true, "Visual-only character must still jump");
+  assert.equal(s.attack_z, false, "Z attack must be blocked on visual-only character");
+  assert.equal(s.attack_x, false, "X attack must be blocked on visual-only character");
+  assert.equal(s.skill_slot, 0, "Skills must be blocked on visual-only character");
+  assert.equal(s.awake, false, "Awakening must be blocked on visual-only character");
+  assert.equal(input.activeSkillBar, "A");
+  assert.deepEqual(blockedKinds, ["attack", "attack", "awake", "skill", "skill", "skill"]);
+
+  // Switching back to a PvP-eligible hero cleanly restores Z/X, skills, and awakening!
+  input.setAttacksAndSkillsDisabled(false);
+  assert.equal(input.isAttacksAndSkillsDisabled(), false);
+  input.queueAttack("z");
+  input.triggerPrimarySlot(2);
+  s = input.sample(0.016);
+  assert.equal(s.attack_z, true);
+  assert.equal(s.skill_slot, 2);
+});
