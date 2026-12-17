@@ -28,6 +28,7 @@ import type {
 const GRAVITY = 4200; // cm/s^2 matching KOG INIT_PHYSIC
 const MAX_MP = 300;
 const PLAYER_DEFAULT_MAX_HP = 11250;
+const MIN_FIGHTER_SEPARATION_CM = 82; // Authentic 2.5D body pushbox prevents overlap/sliding through!
 
 interface GroundProjection {
   y: number;
@@ -68,6 +69,11 @@ export class EpicNpcBrain {
   private playerMaxHp: number;
   private playerInvulnSecs = 0;
   private playerHitFlashSecs = 0;
+  private playerHitstunSecs = 0;
+  private playerHitstunClip: string | null = null;
+  private playerHitSeq = 0;
+  private playerHitComboTaken = 0;
+  private hitstopSecs = 0;
 
   private hitFlashSecs = 0;
   private invulnerableSecs = 0.85;
@@ -256,11 +262,50 @@ export class EpicNpcBrain {
 
   public step(dt: number, playerPose: PlayerPose): PvpClashTickResult {
     const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
+
+    // Hitstop freeze frames on solid combat contact: locks both fighters' motion cleanly so hits feel weighty (zero sliding!)
+    if (this.hitstopSecs > 0) {
+      this.hitstopSecs = Math.max(0, this.hitstopSecs - safeDt);
+      const playerHurtbox = buildFighterHurtbox(playerPose.pos, playerPose.tangent, 1.0);
+      const npcHurtbox = buildFighterHurtbox(this.pos, this.tangent, this.spec.unit_scale);
+      return {
+        npcPose: this.getPose(),
+        playerHp: Math.round(this.playerHp),
+        playerMaxHp: this.playerMaxHp,
+        playerTookDamage: 0,
+        playerHitFlashSecs: this.playerHitFlashSecs,
+        playerHitstunSecs: this.playerHitstunSecs,
+        playerHitstunClip: this.playerHitstunSecs > 0 ? this.playerHitstunClip : null,
+        playerHitSeq: this.playerHitSeq,
+        hitstopSecs: this.hitstopSecs,
+        playerImpactPos: null,
+        npcTookDamage: 0,
+        npcImpactPos: null,
+        playerKoTriggered: false,
+        npcKoTriggered: false,
+        npcCastSkillName: null,
+        npcCastFxAction: null,
+        matchWinner: this.matchWinner,
+        debugBoxes: {
+          playerHurtbox,
+          npcHurtbox,
+          playerHitbox: buildPlayerActiveHitbox(playerPose),
+          npcHitbox: this.buildNpcActiveHitbox(),
+        },
+      };
+    }
+
     this.animTime += safeDt;
     this.hitFlashSecs = Math.max(0, this.hitFlashSecs - safeDt);
     this.invulnerableSecs = Math.max(0, this.invulnerableSecs - safeDt);
     this.playerInvulnSecs = Math.max(0, this.playerInvulnSecs - safeDt);
     this.playerHitFlashSecs = Math.max(0, this.playerHitFlashSecs - safeDt);
+    if (this.playerHitstunSecs > 0) {
+      this.playerHitstunSecs = Math.max(0, this.playerHitstunSecs - safeDt);
+      if (this.playerHitstunSecs <= 0) {
+        this.playerHitstunClip = null;
+      }
+    }
     this.playerHitCooldown = Math.max(0, this.playerHitCooldown - safeDt);
     this.decisionCooldown = Math.max(0, this.decisionCooldown - safeDt);
     this.skillCooldown = Math.max(0, this.skillCooldown - safeDt);
@@ -290,6 +335,10 @@ export class EpicNpcBrain {
         playerMaxHp: this.playerMaxHp,
         playerTookDamage: 0,
         playerHitFlashSecs: this.playerHitFlashSecs,
+        playerHitstunSecs: 0,
+        playerHitstunClip: null,
+        playerHitSeq: this.playerHitSeq,
+        hitstopSecs: 0,
         playerImpactPos: null,
         npcTookDamage: 0,
         npcImpactPos: null,
@@ -302,8 +351,8 @@ export class EpicNpcBrain {
       };
     }
 
-    // 1. FULL-WINDOW PLAYER -> EPIC NPC HITBOX COLLISION (Z/X combos, Actives & Multi-Hit Special Actives!)
-    if (playerHitbox && this.invulnerableSecs <= 0 && this.aiState !== "ko") {
+    // 1. FULL-WINDOW PLAYER -> EPIC NPC HITBOX COLLISION (blocked while player is hitstunned!)
+    if (playerHitbox && this.playerHitstunSecs <= 0 && this.invulnerableSecs <= 0 && this.aiState !== "ko") {
       if (playerPose.action_seq !== this.lastPlayerActionSeq) {
         this.lastPlayerActionSeq = playerPose.action_seq;
         this.playerActionHitsLanded = 0;
@@ -321,11 +370,13 @@ export class EpicNpcBrain {
           this.hp = Math.max(0, this.hp - npcTookDamage);
           this.mp = Math.min(MAX_MP, this.mp + 14);
           this.hitFlashSecs = 0.2;
+          this.hitstopSecs = playerHitbox.isSpecial ? 0.08 : 0.05;
           this.activeSkill = null;
           this.hitComboTaken += 1;
 
+          // Tight grounded micro-recoil (zero ice-skating slide across the floor!)
           const pushDir = playerPose.is_right ? 1 : -1;
-          this.velX = pushDir * playerHitbox.knockbackX;
+          this.velX = pushDir * (playerHitbox.isSpecial ? 190 : 95);
           this.isRight = !playerPose.is_right;
 
           if (this.hp <= 0) {
@@ -333,6 +384,7 @@ export class EpicNpcBrain {
             npcKoTriggered = true;
             this.invulnerableSecs = 2.4;
             this.hitComboTaken = 0;
+            this.velX = pushDir * 160;
             if (this.redScore >= this.winKills) {
               this.matchWinner = "red";
               this.transition("defeat", ["Lose", "DamageDownFront"], false, 4.0);
@@ -342,7 +394,8 @@ export class EpicNpcBrain {
           } else if (this.hitComboTaken >= 5 || (playerHitbox.isSpecial && this.playerActionHitsLanded >= 3)) {
             this.hitComboTaken = 0;
             this.invulnerableSecs = 0.72;
-            this.velY = Math.max(540, playerHitbox.knockbackY);
+            this.velX = pushDir * 210;
+            this.velY = Math.max(480, playerHitbox.knockbackY * 0.85);
             this.onGround = false;
             this.transition("knockdown", ["DamageAirDown", "DamageBigFront"], false, 0.72);
           } else {
@@ -364,23 +417,27 @@ export class EpicNpcBrain {
 
     if (this.aiState === "ko") {
       this.stateTimer -= safeDt;
-      this.velX *= Math.exp(-8 * safeDt);
+      this.velX *= Math.exp(-16 * safeDt);
       if (this.stateTimer <= 0) {
         this.respawnNpc();
       }
     } else if (this.aiState === "intro" || this.aiState === "hitstun" || this.aiState === "knockdown") {
       this.stateTimer -= safeDt;
-      this.velX *= Math.exp(-7 * safeDt);
+      // High ground friction kills ice-skating while preserving clean airborne arc on knockdown
+      this.velX *= Math.exp((this.onGround ? -22 : -4) * safeDt);
+      if (Math.abs(this.velX) < 6) this.velX = 0;
       if (this.stateTimer <= 0) {
+        this.velX = 0;
         this.transition("idle", ["Wait"], true, 0.2);
       }
     } else if (this.aiState === "attack" || this.aiState === "skill") {
       this.stateTimer -= safeDt;
       const dir = this.isRight ? 1 : -1;
-      if (this.animTime < this.attackHitEnd) {
-        this.velX = dir * (this.aiState === "skill" ? 260 : 185);
+      // Plant feet once in body-contact distance or once the hit connects (zero sliding through player!)
+      if (this.animTime < this.attackHitStart && absDx > MIN_FIGHTER_SEPARATION_CM + 22 && this.attackHitCount === 0) {
+        this.velX = dir * (this.aiState === "skill" ? 130 : 85);
       } else {
-        this.velX *= Math.exp(-10 * safeDt);
+        this.velX = 0;
       }
 
       npcHitbox = this.buildNpcActiveHitbox();
@@ -395,18 +452,38 @@ export class EpicNpcBrain {
           if (hitTest.hit) {
             this.attackHitCount += 1;
             this.attackNextHitAt = this.animTime + 0.28;
+            this.velX = 0; // Stop immediately on hit contact (zero slide!)
             playerTookDamage = npcHitbox.damage;
             playerImpactPos = hitTest.impactPos;
             this.playerHp = Math.max(0, this.playerHp - playerTookDamage);
-            this.playerInvulnSecs = this.aiState === "skill" ? 0.26 : 0.48;
             this.playerHitFlashSecs = 0.28;
+            this.playerHitSeq += 1;
+            this.playerHitComboTaken += 1;
             this.mp = Math.min(MAX_MP, this.mp + 16);
+
+            // Authentic Player Hitstun & Knockdown (locks player movement & drives real Damage* KAC clips!)
+            const isKnockdown = this.aiState === "skill" || this.playerHitComboTaken >= 4;
+            if (isKnockdown) {
+              this.playerHitComboTaken = 0;
+              this.playerHitstunSecs = 0.72;
+              this.playerHitstunClip = "DamageAirDown";
+              this.playerInvulnSecs = 1.05; // Wake-up grace prevents infinite stunlock
+              this.hitstopSecs = 0.08;
+            } else {
+              this.playerHitstunSecs = this.comboStage >= 2 ? 0.44 : 0.34;
+              this.playerHitstunClip = this.comboStage >= 2 ? "DamageBigFront" : "DamageSmallFront";
+              this.playerInvulnSecs = 0.24;
+              this.hitstopSecs = 0.055;
+            }
 
             if (this.playerHp <= 0) {
               this.blueScore += 1;
               playerKoTriggered = true;
               this.playerHp = this.playerMaxHp;
               this.playerInvulnSecs = 1.6;
+              this.playerHitstunSecs = 0;
+              this.playerHitstunClip = null;
+              this.playerHitComboTaken = 0;
               if (this.blueScore >= this.winKills) {
                 this.matchWinner = "blue";
                 this.activeSkill = null;
@@ -474,8 +551,23 @@ export class EpicNpcBrain {
       }
     }
 
-    // 3. Integrate 2.5D LineMap Kinematics & Gravity
+    // 3. Integrate 2.5D LineMap Kinematics, Gravity & Soft Fighter Body Pushbox (zero overlap/sliding through!)
     this.pos[0] = Math.max(this.minX, Math.min(this.maxX, this.pos[0] + this.velX * safeDt));
+
+    if (this.aiState !== "ko" && Math.abs(this.pos[1] - playerPose.pos[1]) < 120) {
+      const sepDx = this.pos[0] - playerPose.pos[0];
+      const absSep = Math.abs(sepDx);
+      if (absSep < MIN_FIGHTER_SEPARATION_CM) {
+        const pushSign = sepDx === 0 ? (this.isRight ? -1 : 1) : Math.sign(sepDx);
+        this.pos[0] = Math.max(
+          this.minX,
+          Math.min(this.maxX, playerPose.pos[0] + pushSign * MIN_FIGHTER_SEPARATION_CM)
+        );
+        if (Math.sign(this.velX) === -pushSign) {
+          this.velX = 0;
+        }
+      }
+    }
 
     if (!this.onGround) {
       this.velY -= GRAVITY * safeDt;
@@ -487,6 +579,7 @@ export class EpicNpcBrain {
         this.lineIndex = proj.lineIndex;
         this.tangent = proj.tangent;
         this.velY = 0;
+        this.velX = 0; // Stop horizontal slide immediately upon landing!
         this.onGround = true;
         if (this.aiState === "jump") {
           this.transition("idle", ["Wait"], true, 0.15);
@@ -517,6 +610,10 @@ export class EpicNpcBrain {
       playerMaxHp: this.playerMaxHp,
       playerTookDamage,
       playerHitFlashSecs: this.playerHitFlashSecs,
+      playerHitstunSecs: this.playerHitstunSecs,
+      playerHitstunClip: this.playerHitstunSecs > 0 ? this.playerHitstunClip : null,
+      playerHitSeq: this.playerHitSeq,
+      hitstopSecs: this.hitstopSecs,
       playerImpactPos,
       npcTookDamage,
       npcImpactPos,

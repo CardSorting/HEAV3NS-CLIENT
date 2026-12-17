@@ -220,3 +220,66 @@ test("2.5D Hitbox vs Hurtbox intersection handles straight and curved rails accu
   const behind = buildFighterHurtbox([100 - 250 * Math.SQRT1_2, 200, 100 - 250 * Math.SQRT1_2], diagTangent);
   assert.equal(testHitboxVsHurtbox(hitbox, behind).hit, false);
 });
+
+test("All 5 active playable hero field GLBs contain authentic KOG Damage/Hitstun KAC clips and EpicNpcBrain enforces player hitstun, hitstop, and anti-slide separation", () => {
+  for (const heroId of ["elsword", "rena", "raven", "ara", "elesis"]) {
+    const glbPath = path.join(ASSETS_DIR, `lobby/field_${heroId}.glb`);
+    const raw = fs.readFileSync(glbPath);
+    const jsonLen = raw.readUInt32LE(12);
+    const gltf = JSON.parse(raw.subarray(20, 20 + jsonLen).toString("utf8"));
+    const clipNames = new Set((gltf.animations ?? []).map((a) => a.name));
+    for (const dmgClip of ["DamageSmallFront", "DamageBigFront", "DamageAirDown", "DamageDownFront", "DamageStandUpFront"]) {
+      assert.ok(clipNames.has(dmgClip), `field_${heroId}.glb missing authentic KOG hitstun clip '${dmgClip}'`);
+    }
+  }
+
+  const epicManifest = JSON.parse(fs.readFileSync(EPIC_MANIFEST_PATH, "utf8"));
+  const trainLm = JSON.parse(
+    fs.readFileSync(path.join(ASSETS_DIR, "pvp/stages/training_room.linemap.json"), "utf8")
+  );
+  const edanSpec = epicManifest.epic_npcs.find((e) => e.id === "edan");
+  assert.ok(edanSpec);
+
+  const brain = new EpicNpcBrain({
+    spec: edanSpec,
+    segments: trainLm.segments,
+    spawnPos: [trainLm.spawn[0] + 130, trainLm.spawn[1], trainLm.spawn[2]],
+    landHeight: trainLm.land_height,
+    winKills: 3,
+  });
+
+  const playerPose = makePlayerPose({ pos: [...trainLm.spawn] });
+  let hitRes = null;
+  let minSepObserved = Infinity;
+  for (let i = 0; i < 90; i++) {
+    const res = brain.step(0.03, playerPose);
+    const sep = Math.abs(res.npcPose.pos[0] - playerPose.pos[0]);
+    if (sep < minSepObserved) minSepObserved = sep;
+    if (res.playerTookDamage > 0 && !hitRes) {
+      hitRes = res;
+      break;
+    }
+  }
+  assert.ok(hitRes !== null, "Edan must hit player in close range");
+  assert.ok(hitRes.playerHitstunSecs >= 0.3, `Expected playerHitstunSecs >= 0.3s (got ${hitRes.playerHitstunSecs})`);
+  assert.ok(
+    hitRes.playerHitstunClip === "DamageSmallFront" ||
+      hitRes.playerHitstunClip === "DamageBigFront" ||
+      hitRes.playerHitstunClip === "DamageAirDown",
+    `Unexpected playerHitstunClip: ${hitRes.playerHitstunClip}`
+  );
+  assert.ok(hitRes.hitstopSecs > 0, "Expected hitstopSecs > 0 on solid contact");
+  assert.ok(minSepObserved >= 80, `Fighters overlapped/slid through each other (minSep=${minSepObserved}cm)`);
+
+  // Verify player cannot hit back while hitstunned
+  const blockedCounter = brain.step(
+    0.03,
+    makePlayerPose({
+      pos: [...trainLm.spawn],
+      attack_active: true,
+      hit_triggered: true,
+      action_seq: 99,
+    })
+  );
+  assert.equal(blockedCounter.npcTookDamage, 0, "Player attack must be blocked during hitstun/hitstop");
+});

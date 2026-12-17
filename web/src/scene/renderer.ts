@@ -100,6 +100,9 @@ export class ElswordRenderer {
   private activeClip = "";
   private activeActionSeq = -1;
   private overrideClip: string | null = null;
+  private hitstunClip: string | null = null;
+  private hitstunSeq = -1;
+  private lastPlayedHitstunSeq = -1;
   private lineMapGroup: THREE.Group | null = null;
 
   private camPos = new THREE.Vector3();
@@ -585,6 +588,15 @@ export class ElswordRenderer {
     }
   }
 
+  /** Drives authentic KOG player hitstun/knockdown KAC clips (`DamageSmallFront`, `DamageBigFront`, `DamageAirDown`). */
+  setPlayerHitstun(clip: string | null, seq: number): void {
+    this.hitstunClip = clip;
+    this.hitstunSeq = seq;
+    if (!clip) {
+      this.lastPlayedHitstunSeq = -1;
+    }
+  }
+
   /** Diagnostic snapshot of live skeletal playback for automated idle/motion verification. */
   getAnimationDiagnostics(): {
     characterId: string;
@@ -673,35 +685,46 @@ export class ElswordRenderer {
     this.activeClip = resolved;
   }
 
-  update(pose: PlayerPose, dt: number): void {
+  update(pose: PlayerPose, dt: number, hitstopActive = false): void {
     const wx = pose.pos[0] * this.worldScale;
     const wy = pose.pos[1] * this.worldScale;
     const wz = -pose.pos[2] * this.worldScale; // LH -> RH
     const yaw = compute25DCharacterYaw(pose.tangent, pose.is_right);
 
-    const rawDesired = this.overrideClip ?? pose.anim_clip;
-    const desiredClip = this.resolveClipName(rawDesired, Boolean(this.overrideClip) || pose.anim_loop);
-    if (desiredClip) {
-      if (this.overrideClip) {
-        this.playClip(desiredClip, true, false);
-      } else if (!pose.anim_loop) {
-        const restarted = pose.action_seq !== this.activeActionSeq || desiredClip !== this.activeClip;
-        if (restarted) {
-          this.activeActionSeq = pose.action_seq;
-          this.playClip(desiredClip, false, true, pose.anim_time, pose.anim_speed || 1.0);
-          this.skillFx.onActionStart(pose, wx, wy, wz, yaw);
-          this.onActionStarted?.(desiredClip);
+    if (this.hitstunClip) {
+      const resolvedHit = this.resolveClipName(this.hitstunClip, false) ?? this.resolveClipName("DamageSmallFront", false);
+      if (resolvedHit) {
+        const freshHit = this.hitstunSeq !== this.lastPlayedHitstunSeq || this.activeClip !== resolvedHit;
+        if (freshHit) {
+          this.lastPlayedHitstunSeq = this.hitstunSeq;
+          this.playClip(resolvedHit, false, true, 0, 1.0);
         }
-      } else {
-        this.playClip(desiredClip, true, false, 0, 1.0);
+      }
+    } else {
+      const rawDesired = this.overrideClip ?? pose.anim_clip;
+      const desiredClip = this.resolveClipName(rawDesired, Boolean(this.overrideClip) || pose.anim_loop);
+      if (desiredClip) {
+        if (this.overrideClip) {
+          this.playClip(desiredClip, true, false);
+        } else if (!pose.anim_loop) {
+          const restarted = pose.action_seq !== this.activeActionSeq || desiredClip !== this.activeClip;
+          if (restarted) {
+            this.activeActionSeq = pose.action_seq;
+            this.playClip(desiredClip, false, true, pose.anim_time, pose.anim_speed || 1.0);
+            this.skillFx.onActionStart(pose, wx, wy, wz, yaw);
+            this.onActionStarted?.(desiredClip);
+          }
+        } else {
+          this.playClip(desiredClip, true, false, 0, 1.0);
+        }
       }
     }
 
     if (this.mixer) {
-      this.mixer.update(dt);
+      this.mixer.update(hitstopActive ? 0 : dt);
       // Keep one-shot combat/skill KAC clip tightly synchronized to Rust state machine clip-time (respecting ANIM_START_TIME & ANIM_SPEED)
-      if (!this.overrideClip && !pose.anim_loop && this.activeClip === desiredClip) {
-        const act = this.actions.get(desiredClip);
+      if (!hitstopActive && !this.hitstunClip && !this.overrideClip && !pose.anim_loop && this.activeClip === pose.anim_clip) {
+        const act = this.actions.get(this.activeClip);
         if (act) {
           act.timeScale = pose.anim_speed || 1.0;
           if (Math.abs(act.time - pose.anim_time) > 0.03) {

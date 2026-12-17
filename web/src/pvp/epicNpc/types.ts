@@ -91,6 +91,10 @@ export interface PvpClashTickResult {
   playerMaxHp: number;
   playerTookDamage: number;
   playerHitFlashSecs: number;
+  playerHitstunSecs: number;
+  playerHitstunClip: string | null;
+  playerHitSeq: number;
+  hitstopSecs: number;
   playerImpactPos: [number, number, number] | null;
   npcTookDamage: number;
   npcImpactPos: [number, number, number] | null;

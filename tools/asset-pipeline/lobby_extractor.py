@@ -1286,6 +1286,19 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                         if src_clip is not None:
                             mapped_combat.append(dataclasses.replace(src_clip, name=canon_name))
 
+                # Always merge authentic KOG PvP hitstun / knockdown / standup KAC clips onto all 5 active heroes!
+                seen_mapped = {c.name for c in mapped_combat}
+                for dmg_clip_name in (
+                    "DamageSmallFront",
+                    "DamageBigFront",
+                    "DamageAirDown",
+                    "DamageDownFront",
+                    "DamageStandUpFront",
+                ):
+                    if dmg_clip_name not in seen_mapped and dmg_clip_name in combat_by_name:
+                        mapped_combat.append(dataclasses.replace(combat_by_name[dmg_clip_name], name=dmg_clip_name))
+                        seen_mapped.add(dmg_clip_name)
+
                 # Recover genuine 1st/2nd-job KAC skill clips from skeleton-verified Motion_<hero>_<class>.x files.
                 # Supports:
                 #   1. Exact KSM bone order

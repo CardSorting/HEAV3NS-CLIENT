@@ -427,6 +427,8 @@ async function bootstrap(): Promise<void> {
   let activeStageLineMap = linemap.segments;
   let activeStageWorldId = linemap.world_id;
   let activeEpicBrain: EpicNpcBrain | null = null;
+  let playerHitstunSecs = 0;
+  let arenaHitstopSecs = 0;
   let lastEpicHpUiSync = 0;
   const damageOverlay = new CombatDamageOverlay(0.01);
   const mmTitleEl = document.getElementById("el-mm-title-text");
@@ -515,6 +517,9 @@ async function bootstrap(): Promise<void> {
 
         // Spawn Official Epic PvP Hero NPC on Solo Queue / Arena Match at Blue Team spawn!
         activeEpicBrain = null;
+        playerHitstunSecs = 0;
+        arenaHitstopSecs = 0;
+        renderer.setPlayerHitstun(null, -1);
         renderer.epicNpc.despawn();
         const stats = inventory.state.computeStats();
         syncPlayerArenaHpBar(stats.maxHp, stats.maxHp);
@@ -546,6 +551,9 @@ async function bootstrap(): Promise<void> {
       },
       async onReturnToVillage() {
         activeEpicBrain = null;
+        playerHitstunSecs = 0;
+        arenaHitstopSecs = 0;
+        renderer.setPlayerHitstun(null, -1);
         renderer.epicNpc.despawn();
         renderer.updateCombatDebugBoxes(null);
         damageOverlay.clear();
@@ -646,6 +654,11 @@ async function bootstrap(): Promise<void> {
     lobbyCharacterCount: lobbyManifest.character_count,
     getPose: () => pose,
     getPlayerHp: () => hud.getPlayerHp(),
+    getPlayerHitstun: () => ({
+      secs: playerHitstunSecs,
+      hitstopSecs: arenaHitstopSecs,
+      activeAnimClip: renderer.getAnimationDiagnostics().activeClip,
+    }),
     getEpicNpcPose: () => activeEpicBrain?.getPose() ?? null,
     getActiveWorldKey: () => renderer.getActiveWorldKey(),
     getRenderTelemetry: () => renderer.getTelemetry(),
@@ -682,38 +695,80 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    // Sample authentic per-frame Bip01.x forward root-motion delta along the 2.5D rail for the active hero
-    const animDt = dt * (pose.anim_speed || 1.0);
-    const rmDx = !pose.anim_loop
-      ? sampleRootMotionX(activeCombatMeta, pose.anim_clip, pose.anim_time + animDt) -
-        sampleRootMotionX(activeCombatMeta, pose.anim_clip, pose.anim_time)
-      : 0;
+    // Hitstop freeze frames: hold both fighters cleanly on contact so impacts feel weighty with zero sliding!
+    const inHitstop = Boolean(activeEpicBrain && arenaHitstopSecs > 0);
+    if (!inHitstop) {
+      // Sample authentic per-frame Bip01.x forward root-motion delta along the 2.5D rail for the active hero
+      const animDt = dt * (pose.anim_speed || 1.0);
+      let rmDx = !pose.anim_loop
+        ? sampleRootMotionX(activeCombatMeta, pose.anim_clip, pose.anim_time + animDt) -
+          sampleRootMotionX(activeCombatMeta, pose.anim_clip, pose.anim_time)
+        : 0;
 
-    const sampled = input.sample(dt, rmDx);
-    if (
-      sampled.move_x !== 0 ||
-      sampled.jump ||
-      sampled.attack_z ||
-      sampled.attack_x ||
-      sampled.awake ||
-      (sampled.skill_slot ?? 0) > 0
-    ) {
-      renderer.forceClipPreview(null);
-    }
-    const nextPose = core.stepPlayer(sampled);
-    if (nextPose) {
-      pose = nextPose;
-      // Arena bungee/pit safety respawn when falling below stage SetLandHeight
-      if (pose.pos[1] < activeStageLandHeight - 180) {
-        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
-        hud.appendChat("[ARENA] Ring-out! Respawned at Red Team spawn.", "combat");
+      const sampled = input.sample(dt, rmDx);
+
+      // STRICT PLAYER HITSTUN / KNOCKDOWN LOCKOUT:
+      // Consume & discard all inputs while hitstunned; hold grounded position strictly fixed (zero lingering dash/combo slide!).
+      if (playerHitstunSecs > 0) {
+        if (!pose.on_ground) {
+          const airFall = core.stepPlayer({
+            move_x: 0,
+            sprint: false,
+            jump: false,
+            dt,
+            root_motion_dx: 0,
+          });
+          if (airFall) pose = airFall;
+        }
+      } else {
+        if (activeEpicBrain) {
+          // Anti-slide fighter pushbox: prevent player walking or root-motion lunging right through the Epic NPC!
+          const npcP = activeEpicBrain.getPose();
+          if (npcP.aiState !== "ko" && Math.abs(npcP.pos[1] - pose.pos[1]) < 120) {
+            const dxToNpc = npcP.pos[0] - pose.pos[0];
+            const absDx = Math.abs(dxToNpc);
+            const npcDir = dxToNpc >= 0 ? 1 : -1;
+            if (absDx <= 86) {
+              if (sampled.move_x === npcDir) {
+                sampled.move_x = 0;
+                sampled.sprint = false;
+              }
+              if ((pose.is_right ? 1 : -1) === npcDir && (sampled.root_motion_dx ?? 0) > 0) {
+                sampled.root_motion_dx = 0;
+              }
+            }
+          }
+        }
+
+        if (
+          sampled.move_x !== 0 ||
+          sampled.jump ||
+          sampled.attack_z ||
+          sampled.attack_x ||
+          sampled.awake ||
+          (sampled.skill_slot ?? 0) > 0
+        ) {
+          renderer.forceClipPreview(null);
+        }
+        const nextPose = core.stepPlayer(sampled);
+        if (nextPose) {
+          pose = nextPose;
+          // Arena bungee/pit safety respawn when falling below stage SetLandHeight
+          if (pose.pos[1] < activeStageLandHeight - 180) {
+            pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+            hud.appendChat("[ARENA] Ring-out! Respawned at Red Team spawn.", "combat");
+          }
+        }
       }
     }
 
     // Step live Epic PvP Hero NPC AI & bidirectional 2.5D Hitbox/Hurtbox clash when in Arena!
     if (activeEpicBrain) {
       const clash = activeEpicBrain.step(dt, pose);
-      renderer.epicNpc.update(clash.npcPose, dt);
+      playerHitstunSecs = clash.playerHitstunSecs;
+      arenaHitstopSecs = clash.hitstopSecs;
+      renderer.setPlayerHitstun(clash.playerHitstunClip, clash.playerHitSeq);
+      renderer.epicNpc.update(clash.npcPose, inHitstop ? 0 : dt);
       renderer.updateCombatDebugBoxes(clash.debugBoxes);
       if (clash.npcTookDamage > 0) {
         const hitPos = clash.npcImpactPos ?? clash.npcPose.pos;
@@ -762,6 +817,9 @@ async function bootstrap(): Promise<void> {
       if (clash.playerKoTriggered) {
         damageOverlay.spawnAtWorld(pose.pos, "K.O.!", "ko", renderer.camera);
         pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+        playerHitstunSecs = 0;
+        arenaHitstopSecs = 0;
+        renderer.setPlayerHitstun(null, -1);
         syncPlayerArenaHpBar(clash.playerMaxHp, clash.playerMaxHp);
         hud.appendChat(
           `[KO] ${clash.npcPose.name} scored a KO! Respawned at Red Team spawn (RED ${activeEpicBrain.redScore} - ${activeEpicBrain.blueScore} BLUE)`,
@@ -779,7 +837,7 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    renderer.update(pose, dt);
+    renderer.update(pose, dt, inHitstop);
     skillAudio.update(pose);
     hud.update(pose, dt);
     touchControls.update(pose);
