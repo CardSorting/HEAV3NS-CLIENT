@@ -133,12 +133,14 @@ export function buildCharacterRuntimeProfile(
       accentRgb,
       weaponAttachBone: spec.weaponAttachBone,
       supportsArmageddonBuff: spec.supportsArmageddonBuff,
+      supportsSlashTrace: spec.supportsSlashTrace,
     },
     capabilities: {
       playableInField: Boolean(tpl.playableInField && tpl.fieldGlb),
       supportsGearManifestSwap: spec.supportsGearManifestSwap,
       supportsSkillTreeCustomEquip: spec.supportsSkillTreeCustomEquip,
       supportsArmageddonBuff: spec.supportsArmageddonBuff,
+      supportsSlashTrace: spec.supportsSlashTrace,
       hasCustomCutinByClip: spec.hasCustomCutinByClip,
     },
   };

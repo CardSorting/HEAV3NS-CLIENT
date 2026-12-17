@@ -23,6 +23,7 @@ const FALLBACK_SPEC: CharacterModuleSpec = {
   supportsGearManifestSwap: false,
   supportsSkillTreeCustomEquip: false,
   supportsArmageddonBuff: false,
+  supportsSlashTrace: false,
   hasCustomCutinByClip: false,
 };
 

@@ -132,7 +132,7 @@ export class EquipmentVisualManager {
     const rootNode = gltfScene.getObjectByName("Elsword_Root") ?? gltfScene;
     this.elswordRoot = rootNode;
 
-    const defaultNames = new Set(["Hair", "Face", "UpBody", "LowBody", "Hand", "Foot", "Weapon"]);
+    const defaultNames = new Set(["Hair", "Face", "UpBody", "LowBody", "Hand", "Foot", "Weapon", "Weapon2"]);
     gltfScene.traverse((obj) => {
       if ((obj as THREE.Bone).isBone) {
         this.bonesByName.set(obj.name.toLowerCase(), obj as THREE.Bone);

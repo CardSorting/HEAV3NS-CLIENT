@@ -575,10 +575,11 @@ def export_skinned_character_glb(
 
     for b in ksm.bones:
         nidx = len(gb.nodes)
-        bone_name_to_joint[b.name.lower()] = b.index
+        safe_bname = b.name if b.name else f"Bone_Unnamed_{b.index}"
+        bone_name_to_joint[safe_bname.lower()] = b.index
         joint_nodes.append(nidx)
         mat_col = d3dx_mat_to_gltf_col_major(b.local_matrix_row_major)
-        node: dict = {"name": b.name}
+        node: dict = {"name": safe_bname}
         # Only set explicit translation/rotation/scale or matrix; animations target TRS,
         # so decompose identity/translation cleanly (KSM rest bones are almost all identity!)
         if any(abs(mat_col[i] - (1.0 if i in (0, 5, 10, 15) else 0.0)) > 1e-5 for i in range(16)):

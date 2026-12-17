@@ -119,6 +119,10 @@ export class ElswordHud {
     this.getWidget<SkillHotbarWidget>("skillHotbar")?.setClipDisplayNames(
       profile.skills.clipToDisplayName
     );
+    const stTitle = typeof document !== "undefined" ? document.getElementById("skill-tree-title") : null;
+    if (stTitle) {
+      stTitle.textContent = `Skill Tree — ${profile.name} (K)`;
+    }
   }
 
   public appendChat(line: string, category: ChatCategory = "system"): void {

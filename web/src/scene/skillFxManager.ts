@@ -91,6 +91,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   private fxMode: "elsword-kog-registry" | "kog-skill-registry" | "hero-accent-burst" =
     "elsword-kog-registry";
   private supportsArmageddonBuff = true;
+  private supportsSlashTrace = true;
   private weaponAttachBone = "Dummy1_Rhand";
   private heroAccentRgb: [number, number, number] | null = null;
   public manifest: FxManifest | null = null;
@@ -196,10 +197,14 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     this.fxMode = profile.fx.mode;
     this.registry = SkillFactory.createRegistryForHero(profile.id);
     this.supportsArmageddonBuff = profile.fx.supportsArmageddonBuff;
+    this.supportsSlashTrace = profile.fx.supportsSlashTrace;
     this.weaponAttachBone = profile.fx.weaponAttachBone || "Dummy1_Rhand";
     this.heroAccentRgb =
       profile.fx.mode === "elsword-kog-registry" ? null : [...profile.fx.accentRgb];
     this.scheduled.length = 0;
+    if (!this.supportsSlashTrace) {
+      this.slashTrace.attachBone(null);
+    }
     if (!this.supportsArmageddonBuff) {
       this.armageddonBuff.dispose();
     } else if (this.rhandBone && this.templates.size > 0) {
@@ -223,7 +228,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     const found =
       characterRoot.getObjectByName(boneName) ?? characterRoot.getObjectByName("Dummy1_Rhand") ?? null;
     this.rhandBone = found;
-    this.slashTrace.attachBone(found);
+    this.slashTrace.attachBone(this.supportsSlashTrace ? found : null);
     if (found && this.templates.size > 0 && this.supportsArmageddonBuff) {
       this.mountPersistentBuffs();
     } else {
@@ -477,7 +482,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       this.fxMode === "elsword-kog-registry" ? customWeaponTraceColor : this.heroAccentRgb;
     this.slashTrace.update(
       dt,
-      inSkillTrace || inComboTrace,
+      this.supportsSlashTrace && (inSkillTrace || inComboTrace),
       this.supportsArmageddonBuff && this.armageddonBuff.isActive,
       ctx.awakened,
       effectiveTraceColor

@@ -80,6 +80,7 @@ export interface CharacterFxProfile {
   accentRgb: [number, number, number];
   weaponAttachBone: string;
   supportsArmageddonBuff: boolean;
+  supportsSlashTrace: boolean;
 }
 
 export interface CharacterCapabilities {
@@ -87,6 +88,7 @@ export interface CharacterCapabilities {
   supportsGearManifestSwap: boolean;
   supportsSkillTreeCustomEquip: boolean;
   supportsArmageddonBuff: boolean;
+  supportsSlashTrace: boolean;
   hasCustomCutinByClip: boolean;
 }
 
@@ -117,6 +119,7 @@ export interface CharacterModuleSpec {
   readonly supportsGearManifestSwap: boolean;
   readonly supportsSkillTreeCustomEquip: boolean;
   readonly supportsArmageddonBuff: boolean;
+  readonly supportsSlashTrace: boolean;
   readonly hasCustomCutinByClip: boolean;
 }
 

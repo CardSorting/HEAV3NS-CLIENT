@@ -346,8 +346,8 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
         "clipMap": {
             "Wait": "Wait3",
             "ComboZ1": "ComboZ1", "ComboZ2": "ComboZ2", "ComboZ3": "ComboZ3", "ComboZ4": "ComboZ4", "ComboZ4a": "ComboZ4a",
-            "ComboX1": "ComboX1", "ComboX2": "ComboX2", "ComboX3": "ComboX3", "ComboX3a": "ComboX4Front",
-            "DashComboZ1": "DashAttackZ", "DashComboZ2": "DashAttackZ", "DashAttackX": "DashAttackX",
+            "ComboX1": "ComboX1", "ComboX2": "ComboX2", "ComboX3": "ComboX3", "ComboX3a": "ComboX3Front",
+            "DashComboZ1": "DashAttackZ", "DashComboZ2": "ComboZ5Down", "DashAttackX": "DashAttackX",
             "JumpAttackZ": "JumpAttackZ", "JumpAttackX": "JumpAttackX", "BoostPower": "BoostPower",
             "SP1a_MegaSlash": "SP1a_IllusionStrike",
             "SP1a_AssaultSlash": "SP1a_DimensionLink",
@@ -633,8 +633,10 @@ def _parse_item_lookup(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
     txt = lua_path.read_text(encoding="utf-8-sig", errors="replace")
     id_re = re.compile(r"m_ItemID\s*=\s*(\d+)")
     mod_re = re.compile(r'm_ModelName\s*=\s*"([^"]+)"')
+    mod1_re = re.compile(r'm_ModelName1\s*=\s*"([^"]+)"')
     use_re = re.compile(r'm_UseType\s*=\s*USE_TYPE\["([^"]+)"\]')
     att_re = re.compile(r'm_AttachFrameName\s*=\s*"([^"]+)"')
+    att1_re = re.compile(r'm_AttachFrameName1\s*=\s*"([^"]+)"')
     out: dict[int, dict[str, str]] = {}
     for blk in txt.split("g_pItemManager:AddItemTemplet")[1:]:
         mid = id_re.search(blk)
@@ -646,12 +648,16 @@ def _parse_item_lookup(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
         mm = mod_re.search(blk)
         if not mm:
             continue
+        mm1 = mod1_re.search(blk)
         um = use_re.search(blk)
         am = att_re.search(blk)
+        am1 = att1_re.search(blk)
         out[iid] = {
             "model": mm.group(1).strip(),
+            "model1": mm1.group(1).strip() if mm1 else "",
             "use_type": um.group(1).strip() if um else "UT_SKIN",
             "attach_bone": am.group(1).strip() if am else "Dummy1_Rhand",
+            "attach_bone1": am1.group(1).strip() if am1 else "Dummy2_Lhand",
         }
     return out
 
@@ -869,6 +875,17 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 skin_parts.append((pname, xms))
             else:
                 weapon_parts.append((pname, imeta["attach_bone"], xms))
+                # Dual-attached weapons (e.g. Eve Item 41: Moby on Dummy1_Rhand + Remy on Dummy2_Lhand)
+                model1 = imeta.get("model1", "")
+                if model1:
+                    mraw1 = kom.read_bytes(model1)
+                    if mraw1 and mraw1.startswith(b"xof "):
+                        try:
+                            xms1 = parse_directx_x(mraw1)
+                        except Exception:
+                            xms1 = []
+                        if xms1:
+                            weapon_parts.append((f"{pname}2", imeta.get("attach_bone1") or "Dummy2_Lhand", xms1))
 
         if raw_ksm and skin_parts:
             ksm_full = parse_ksm(raw_ksm)

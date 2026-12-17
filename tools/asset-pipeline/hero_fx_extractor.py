@@ -46,7 +46,11 @@ HERO_SKILL_FX_SPECS: list[tuple[str, str, str, float, str | None]] = [
     ("raven_magnum_blaster", "raven", "MagnumBlaster_Mesh01.X", 0.01, "Raven_MagnumBlaster01_Mesh"),
     ("raven_fire_impact", "raven", "Hand_FireImpact01.X", 0.01, "Raven_DashJumpAttackX01"),
     ("raven_charged_bolt", "raven", "Raven_Overtaker_Sp1a_ChargedBolt.X", 0.01, "Raven_Overtaker_Sp1a_ChargedBolt"),
-    # --- EVE (Pure Base Another Code — UC_EVE_NASOD, ZERO EP/EPR/EEG cross-class FX!) ---
+    # --- EVE (Pure Base Another Code — UC_EVE_NASOD, ZERO EP/EPR/EEG/EG/AT cross-class FX!) ---
+    ("eve_dash_z_blade", "eve", "Eve_DashAttackZ_Blade01.X", 0.01, "Mesh_Eve_DashAttackZ_Blade01"),
+    ("eve_combo_z_blade_1", "eve", "Eve_ComboZDown5_Blade01.X", 0.01, "Mesh_Eve_ComboZ5Down_Blade01"),
+    ("eve_combo_z_blade_2", "eve", "Eve_ComboZDown5_Blade02.X", 0.01, "Mesh_Eve_ComboZ5Down_Blade02"),
+    ("eve_electron_triangle", "eve", "Eve_Triangle_Spin_Mesh01.X", 0.01, "Mesh_Eve_AttackX3_Triangle01"),
     ("eve_illusion_strike", "eve", "Eve_IllusionStrike_Mesh01.X", 0.01, "Mesh_Eve_Sp1aA_IllusionStrike01"),
     ("eve_illusion_stinger_1", "eve", "Eve_Sp2a_IllusionStinger_Mesh01.X", 0.01, "Mesh_Eve_Sp2a_IllusionStinger01"),
     ("eve_illusion_stinger_2", "eve", "Eve_Sp2a_IllusionStinger_Mesh02.X", 0.01, "Mesh_Eve_Sp2a_IllusionStinger02"),

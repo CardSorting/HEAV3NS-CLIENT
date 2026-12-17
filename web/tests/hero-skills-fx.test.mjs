@@ -17,6 +17,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { EVE_MODULE } from "../src/characters/characterModules.ts";
 import { SkillFactory } from "../src/skills/skillRegistry.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -359,6 +360,76 @@ test("SkillFactory dispatches real existing KOG 3D FX templets/keys for ALL 8 he
   assert.equal(renaSpawns[0].name, "Arrow");
   assert.ok(renaSpawns[0].opts.vel[0] > 5, "Rena ComboX1 must launch forward arrow projectile");
   assert.ok(Math.abs(renaSpawns[0].opts.rotY) < 1e-4, "Rena Arrow must match character yaw so arrowhead points forward");
+});
+
+test("Eve (Base Another Code) mounts dual Moby+Remy drones, disables Elsword SlashTrace, and fires pure Base Eve combo FX", () => {
+  assert.equal(EVE_MODULE.supportsSlashTrace, false, "Eve must disable Elsword 1.6m greatsword SlashTraceRibbon");
+
+  // 1. Both Lobby & Field Eve GLBs must mount Moby (Dummy1_Rhand -> Weapon) AND Remy (Dummy2_Lhand -> Weapon2) with zero empty node names
+  for (const rel of ["lobby/char_eve.glb", "lobby/field_eve.glb"]) {
+    const { json } = readGlb(path.join(STAGING_ASSETS, rel));
+    const emptyNodes = json.nodes.filter((n) => !n.name);
+    assert.equal(emptyNodes.length, 0, `${rel} contains unnamed nodes that can collide in AnimationMixer`);
+    const rhand = json.nodes.find((n) => n.name === "Dummy1_Rhand");
+    const lhand = json.nodes.find((n) => n.name === "Dummy2_Lhand");
+    assert.ok(rhand, `${rel} missing Dummy1_Rhand`);
+    assert.ok(lhand, `${rel} missing Dummy2_Lhand`);
+    const rKids = (rhand.children ?? []).map((i) => json.nodes[i]?.name);
+    const lKids = (lhand.children ?? []).map((i) => json.nodes[i]?.name);
+    assert.ok(rKids.includes("Weapon"), `${rel} Dummy1_Rhand missing Moby drone ('Weapon'): ${rKids}`);
+    assert.ok(lKids.includes("Weapon2"), `${rel} Dummy2_Lhand missing Remy drone ('Weapon2'): ${lKids}`);
+  }
+
+  // 2. All 14 Base Eve combos fire deterministic Base Eve FX (zero Illusion Strike/Stinger spears, forward Electron Balls on X1/X2/X3/DashX!)
+  const fxManifest = JSON.parse(fs.readFileSync(path.join(STAGING_ASSETS, "fx_manifest.json"), "utf8"));
+  const heroFxManifest = JSON.parse(fs.readFileSync(path.join(STAGING_ASSETS, "hero_fx_manifest.json"), "utf8"));
+  const mergedManifest = { ...fxManifest, templets: { ...fxManifest.templets, ...heroFxManifest.templets } };
+  const eveReg = SkillFactory.createRegistryForHero("eve");
+
+  const baseCombos = [
+    "ComboZ1", "ComboZ2", "ComboZ3", "ComboZ4", "ComboZ4a",
+    "ComboX1", "ComboX2", "ComboX3", "ComboX3a",
+    "DashComboZ1", "DashComboZ2", "DashAttackX",
+    "JumpAttackZ", "JumpAttackX",
+  ];
+  for (const clip of baseCombos) {
+    const handler = eveReg.resolve(clip);
+    assert.ok(handler, `Eve missing handler for ${clip}`);
+    const spawned = [];
+    const scheduled = [];
+    const host = {
+      manifest: mergedManifest,
+      spawnRaw(key, opts) { spawned.push({ kind: "raw", name: key, opts }); },
+      spawnTemplet(name, opts) { spawned.push({ kind: "templet", name, opts }); },
+      scheduleAt(_seq, _t, fire) { scheduled.push(fire); },
+    };
+    const ctx = {
+      pose: { anim_clip: clip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
+      wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
+    };
+    handler.onActionStart?.(host, ctx);
+    for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 0.4 } });
+
+    assert.ok(spawned.length >= 1, `Eve base combo '${clip}' spawned 0 FX!`);
+    for (const s of spawned) {
+      assert.ok(
+        !s.name.includes("IllusionStrike") && !s.name.includes("IllusionStinger"),
+        `Eve base combo '${clip}' leaked Special Active spear FX '${s.name}'!`
+      );
+    }
+    if (["ComboX1", "ComboX2", "ComboX3", "DashAttackX"].includes(clip)) {
+      assert.ok(
+        spawned.some((s) => Array.isArray(s.opts?.vel) && s.opts.vel[0] > 5),
+        `Eve '${clip}' must fire forward Electron Ball projectile!`
+      );
+    }
+    if (clip === "ComboX3") {
+      assert.ok(
+        spawned.some((s) => s.name === "Mesh_Eve_AttackX3_Triangle01"),
+        "Eve ComboX3 must spawn authentic Base Eve Mesh_Eve_AttackX3_Triangle01"
+      );
+    }
+  }
 });
 
 test("Compiled elsword_client_core.wasm honors exact per-hero MP costs & KAC durations for all 64 skills", async () => {

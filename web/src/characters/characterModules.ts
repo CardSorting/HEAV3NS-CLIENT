@@ -18,6 +18,7 @@ export const ELSWORD_MODULE: CharacterModuleSpec = {
   supportsGearManifestSwap: true,
   supportsSkillTreeCustomEquip: true,
   supportsArmageddonBuff: true,
+  supportsSlashTrace: true,
   hasCustomCutinByClip: true,
 };
 
@@ -30,6 +31,7 @@ export const AISHA_MODULE: CharacterModuleSpec = {
   supportsGearManifestSwap: false,
   supportsSkillTreeCustomEquip: false,
   supportsArmageddonBuff: false,
+  supportsSlashTrace: false,
   hasCustomCutinByClip: false,
 };
 
@@ -42,6 +44,7 @@ export const RENA_MODULE: CharacterModuleSpec = {
   supportsGearManifestSwap: false,
   supportsSkillTreeCustomEquip: false,
   supportsArmageddonBuff: false,
+  supportsSlashTrace: false,
   hasCustomCutinByClip: false,
 };
 
@@ -54,6 +57,7 @@ export const RAVEN_MODULE: CharacterModuleSpec = {
   supportsGearManifestSwap: false,
   supportsSkillTreeCustomEquip: false,
   supportsArmageddonBuff: false,
+  supportsSlashTrace: true,
   hasCustomCutinByClip: false,
 };
 
@@ -66,6 +70,7 @@ export const EVE_MODULE: CharacterModuleSpec = {
   supportsGearManifestSwap: false,
   supportsSkillTreeCustomEquip: false,
   supportsArmageddonBuff: false,
+  supportsSlashTrace: false,
   hasCustomCutinByClip: false,
 };
 
@@ -78,6 +83,7 @@ export const CHUNG_MODULE: CharacterModuleSpec = {
   supportsGearManifestSwap: false,
   supportsSkillTreeCustomEquip: false,
   supportsArmageddonBuff: false,
+  supportsSlashTrace: false,
   hasCustomCutinByClip: false,
 };
 
@@ -90,6 +96,7 @@ export const ARA_MODULE: CharacterModuleSpec = {
   supportsGearManifestSwap: false,
   supportsSkillTreeCustomEquip: false,
   supportsArmageddonBuff: false,
+  supportsSlashTrace: true,
   hasCustomCutinByClip: false,
 };
 
@@ -102,6 +109,7 @@ export const ELESIS_MODULE: CharacterModuleSpec = {
   supportsGearManifestSwap: false,
   supportsSkillTreeCustomEquip: false,
   supportsArmageddonBuff: false,
+  supportsSlashTrace: true,
   hasCustomCutinByClip: false,
 };
 
