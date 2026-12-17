@@ -57,6 +57,7 @@ export function buildCharacterRuntimeProfile(
       name: sk.name,
       mpCost: sk.mpCost,
       cooldown: sk.cooldown,
+      duration: typeof sk.duration === "number" && sk.duration > 0.2 ? sk.duration : 1.5,
       iconUrl,
       voiceUrl,
     });
@@ -120,6 +121,8 @@ export function buildCharacterRuntimeProfile(
       slots,
       equippedSlots,
       clipToDisplayName,
+      awakeDuration:
+        typeof tpl.awakeDuration === "number" && tpl.awakeDuration > 0.4 ? tpl.awakeDuration : 1.2,
     },
     voices: {
       timelines,

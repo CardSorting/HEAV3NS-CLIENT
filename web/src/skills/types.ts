@@ -107,6 +107,10 @@ export interface SpawnRawOptions {
   startScale?: [number, number, number];
   endScale?: [number, number, number];
   vel?: [number, number, number];
+  spinY?: number;
+  tracePlayer?: boolean;
+  traceOffsetLocal?: [number, number, number];
+  loop?: boolean;
   tint?: number;
   opacity?: number;
   blending?: THREE.Blending;

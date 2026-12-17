@@ -23,6 +23,7 @@ from PIL import Image
 
 from directx_x import parse_directx_x
 from glb_writer import export_skinned_character_glb
+from hero_fx_extractor import extract_hero_skill_fx
 from kom import KomIndex
 from ksm import KsmFile, parse_ksm
 from ui_extractor import parse_tet_rects
@@ -294,7 +295,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             (4, "SP3a_UnlimitedBlade", "Aceldama", 300, 18, "DLG_SKILL_ChungActive_01.tga", "SI_SA_CC_ACELDAMA", "ChungVoice_Aceldama.ogg"),
             (5, "SI_A_ES_KICK", "Head Shot", 25, 5, "DLG_SKILL_ChungActive_02.tga", "SI_A_CSG_HEAD_SHOT", "ChungVoice_HeadShot.ogg"),
             (6, "SP2a_FatalFury", "Detonation", 100, 7, "DLG_SKILL_ChungActive_01.tga", "SI_A_CC_DETONATION", "ChungVoice_Detonation.ogg"),
-            (7, "SP3a_ArmageddonBlade", "Artillery Strike", 300, 20, "DLG_SKILL_ChungActive_01.tga", "SI_SA_CC_LUNATIC_BLOW", "ChungVoice_ArtilleryStrike.ogg"),
+            (7, "SP3a_ArmageddonBlade", "Lunatic Blow", 250, 20, "DLG_SKILL_ChungActive_01.tga", "SI_SA_CC_LUNATIC_BLOW", "ChungVoice_LunaticBlow.ogg"),
             (8, "SP2a_RisingSlash", "Impact Detonation", 80, 7, "DLG_SKILL_ChungActive_04.tga", "SI_A_CC_IMPACT_DETONATION", "ChungVoice_BurstWolf.ogg"),
         ],
         "clipMap": {
@@ -309,7 +310,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             "SP3a_UnlimitedBlade": "SI_SA_CHUNG_ACELDAMA",
             "SI_A_ES_KICK": "SI_A_CHUNG_AIMMING_SHOT_Canter",
             "SP2a_FatalFury": "SI_SA_CHUNG_DETONATION_End",
-            "SP3a_ArmageddonBlade": "SI_SA_CDC_ARTILLERY_STRIKE_FIRE",
+            "SP3a_ArmageddonBlade": "SI_SA_CHUNG_LUNATIC_BLOW_EXPLOSION_FINISH",
             "SP2a_RisingSlash": "SI_A_CHUNG_IMPACT_DETONATION_Finish",
         },
     },
@@ -905,12 +906,18 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 combat_meta_rel = cm_rel
 
         # Build playable Field + Combat GLB (or reuse Elsword's existing 31-clip SwordMan GLB)
+        clip_durations: dict[str, float] = {}
         if fcfg.get("reuseFieldGlb"):
             reuse_rel = str(fcfg["reuseFieldGlb"])
             reuse_path = out_dir / reuse_rel
             if reuse_path.exists():
                 field_glb_rel = reuse_rel
                 field_glb_bytes = reuse_path.stat().st_size
+            if combat_meta_rel and (out_dir / combat_meta_rel).exists():
+                cm_json = json.loads((out_dir / combat_meta_rel).read_text(encoding="utf-8"))
+                for cname, cdata in cm_json.get("clips", {}).items():
+                    if isinstance(cdata, dict) and "duration_seconds" in cdata:
+                        clip_durations[cname] = round(float(cdata["duration_seconds"]), 4)
         elif skin_parts and fcfg.get("fieldMotion") and fcfg.get("combatMotion"):
             f_raw = kom.read_bytes(fcfg["fieldMotion"])
             c_raw = kom.read_bytes(fcfg["combatMotion"])
@@ -967,6 +974,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                         "duration_seconds": round(clip.duration_seconds, 5),
                         "root_motion_x": keys_x,
                     }
+                    clip_durations[clip.name] = round(clip.duration_seconds, 4)
                 cm_path = lobby_dir / f"combat_meta_{cid}.json"
                 cm_path.write_text(json.dumps({"clips": hero_root_motion}, indent=2) + "\n", encoding="utf-8")
                 combat_meta_rel = f"lobby/combat_meta_{cid}.json"
@@ -993,6 +1001,13 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                     f"{sum(1 for cs in audio_timelines_out.values() if cs)}/{len(CANON_COMBAT_CLIPS)} Lua audio timelines"
                 )
 
+        # Attach exact KAC clip duration to each skill slot so WASM matches every hero's real animation length
+        for sk_entry in skills_out:
+            dur = clip_durations.get(sk_entry["canonClip"])
+            if dur and dur > 0.1:
+                sk_entry["duration"] = dur
+        awake_duration = clip_durations.get("BoostPower", 1.2)
+
         characters_out.append(
             {
                 "id": cid,
@@ -1014,6 +1029,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "fieldGlbBytes": field_glb_bytes,
                 "combatMeta": combat_meta_rel,
                 "cutinImage": cutin_rel,
+                "awakeDuration": awake_duration,
                 "skills": skills_out,
                 "audioTimelines": audio_timelines_out,
                 "bones": bones_count,
@@ -1035,6 +1051,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
     manifest_path = out_dir / "lobby_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {manifest_path} ({glb_count}/{len(characters_out)} real 3D animated Lobby GLBs + KOM backdrops & portraits)")
+    extract_hero_skill_fx(kom, out_dir)
     return manifest
 
 

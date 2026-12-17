@@ -1,25 +1,31 @@
 /**
- * Skill Factory & Handler Registry.
+ * Skill Factory & Multi-Hero Handler Registry (`skillRegistry.ts`).
  *
  * Eliminates monolithic `if (clip === ...)` dispatch chains by registering cohesive,
- * self-contained `SkillEffectHandler` modules keyed by KOG KAC animation clip name.
- * Adding a new skill or character class only requires authoring a handler module and
- * registering its factory constructor here.
+ * self-contained `SkillEffectHandler` modules keyed by KOG KAC animation clip name for
+ * ALL 8 El Search Party heroes (`elsword`, `aisha`, `rena`, `raven`, `eve`, `chung`, `ara`, `elesis`).
  */
-import type { SkillEffectHandler } from "./types";
+import type { SkillEffectHandler } from "./types.ts";
+import { createAishaHandlers } from "./handlers/aishaHandlers.ts";
+import { createAraHandlers } from "./handlers/araHandlers.ts";
 import {
   AssaultSlashSkillHandler,
   AwakeningSkillHandler,
   BasicComboSkillHandler,
   KickSkillHandler,
-} from "./handlers/baseHandlers";
+} from "./handlers/baseHandlers.ts";
+import { createChungHandlers } from "./handlers/chungHandlers.ts";
+import { createElesisHandlers } from "./handlers/elesisHandlers.ts";
+import { createEveHandlers } from "./handlers/eveHandlers.ts";
+import { ArmageddonBladeSkillHandler, RisingSlashSkillHandler } from "./handlers/knightHandlers.ts";
+import { createRavenHandlers } from "./handlers/ravenHandlers.ts";
+import { createRenaHandlers } from "./handlers/renaHandlers.ts";
 import {
   FatalFurySkillHandler,
   FlameGeyserSkillHandler,
   MegaSlashSkillHandler,
   UnlimitedBladeSkillHandler,
-} from "./handlers/swordmanHandlers";
-import { ArmageddonBladeSkillHandler, RisingSlashSkillHandler } from "./handlers/knightHandlers";
+} from "./handlers/swordmanHandlers.ts";
 
 export type SkillHandlerFactoryFn = () => SkillEffectHandler;
 
@@ -58,6 +64,28 @@ export class SkillHandlerRegistry {
     return Array.from(this.byId.keys());
   }
 }
+
+function buildRegistryFromHandlers(handlers: SkillEffectHandler[]): SkillHandlerRegistry {
+  const reg = new SkillHandlerRegistry();
+  for (const h of handlers) {
+    if (h.id.endsWith("_basic_combo")) {
+      reg.setFallback(h);
+    } else {
+      reg.register(h);
+    }
+  }
+  return reg;
+}
+
+const HERO_REGISTRY_BUILDERS: Record<string, () => SkillHandlerRegistry> = {
+  aisha: () => buildRegistryFromHandlers(createAishaHandlers()),
+  rena: () => buildRegistryFromHandlers(createRenaHandlers()),
+  raven: () => buildRegistryFromHandlers(createRavenHandlers()),
+  eve: () => buildRegistryFromHandlers(createEveHandlers()),
+  chung: () => buildRegistryFromHandlers(createChungHandlers()),
+  ara: () => buildRegistryFromHandlers(createAraHandlers()),
+  elesis: () => buildRegistryFromHandlers(createElesisHandlers()),
+};
 
 export class SkillFactory {
   private readonly constructors = new Map<string, SkillHandlerFactoryFn>();
@@ -102,5 +130,16 @@ export class SkillFactory {
       .registerConstructor("awakening", () => new AwakeningSkillHandler())
       .registerConstructor("basic_combo", () => new BasicComboSkillHandler())
       .buildRegistry("basic_combo");
+  }
+
+  /** Creates the dedicated real-KOG 3D FX `SkillHandlerRegistry` for any of the 8 playable heroes. */
+  static createRegistryForHero(characterId: string): SkillHandlerRegistry {
+    const normalized = characterId.trim().toLowerCase();
+    const builder = HERO_REGISTRY_BUILDERS[normalized];
+    return builder ? builder() : SkillFactory.createElswordRegistry();
+  }
+
+  static listSupportedHeroIds(): string[] {
+    return ["elsword", ...Object.keys(HERO_REGISTRY_BUILDERS)];
   }
 }

@@ -149,6 +149,26 @@ async function bootstrap(): Promise<void> {
 
   hud.appendChat("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...", "system");
 
+  let coreRef: WasmCoreBridge | null = null;
+
+  function syncCoreHeroSkills(profile: CharacterRuntimeProfile): void {
+    if (!coreRef) return;
+    const isElsword = profile.id === "elsword";
+    coreRef.setHeroSkills({
+      slots: profile.skills.slots.map((s) => ({
+        slot: s.slot,
+        name: s.name,
+        mp_cost: s.mpCost,
+        cooldown: s.cooldown,
+        duration: s.duration,
+        anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
+        anim_speed: isElsword && s.canonClip === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
+      })),
+      awake_duration: profile.skills.awakeDuration,
+      supports_armageddon_buff: profile.capabilities.supportsArmageddonBuff,
+    });
+  }
+
   // Original Elsword Character Select & Create Character Lobby (opens first; 0 dual-GPU cost in world)
   const lobby = new LobbyController($<HTMLDivElement>("el-lobby-root"), {
     onModeChanged(mode) {
@@ -177,6 +197,7 @@ async function bootstrap(): Promise<void> {
       }
 
       skillAudio.setActiveCharacterProfile(profile);
+      syncCoreHeroSkills(profile);
       hud.applyCharacterProfile(profile, char.nickname, char.classTitle, char.level);
 
       const slotsToApply =
@@ -219,6 +240,7 @@ async function bootstrap(): Promise<void> {
     loadVerifiedManifest("/staging/assets"),
     lobbyManifestPromise,
   ]);
+  coreRef = core;
 
   // Hydrate CharacterFactory with all 8 extracted KOM heroes
   characterFactory.loadManifest(lobbyManifest, "/staging/assets");
@@ -255,6 +277,12 @@ async function bootstrap(): Promise<void> {
     void renderer.syncEquippedVisuals(inventory.state.getAllEquipped());
   }
   skillAudio.setActiveCharacterProfile(initialProfile);
+  syncCoreHeroSkills(initialProfile);
+  if (initialProfile.skills.equippedSlots.length === 8) {
+    hud.applyEquippedSlots(initialProfile.skills.equippedSlots);
+    touchControls.applyEquippedSlots(initialProfile.skills.equippedSlots);
+    input.setSlotBindings(initialProfile.skills.equippedSlots.map((s) => s.playableSlot));
+  }
   renderer.buildLineMapOverlay(linemap.segments);
   resolveWorldReady();
 
@@ -307,9 +335,9 @@ async function bootstrap(): Promise<void> {
 
   bootBadge.textContent = "READY";
   bootBadge.className = "el-status-pill ok";
-  sysMeta.textContent = `WASM ${(core.byteLength / 1024).toFixed(0)} KB · ${fxManifest.fx_count} 3D FX · Zero x2.exe`;
+  sysMeta.textContent = `WASM ${(core.byteLength / 1024).toFixed(0)} KB · ${renderer.skillFx.loadedCount} 3D FX · Zero x2.exe`;
   hud.appendChat(
-    `[BOOT] Ruben Village (${worldMeshes} meshes) + Elsword (${clipNames.length} KAC clips, ${fxManifest.fx_count} real 3D skill FX, ${fxManifest.sfx_count} voice/SFX) ready in ${bootMs} ms`,
+    `[BOOT] Ruben Village (${worldMeshes} meshes) + ${initialProfile.name} (${clipNames.length} KAC clips, ${renderer.skillFx.loadedCount} real 3D skill FX, ${fxManifest.sfx_count} voice/SFX) ready in ${bootMs} ms`,
     "system"
   );
 

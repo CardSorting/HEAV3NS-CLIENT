@@ -85,7 +85,7 @@ test("CharacterFactory registers all 8 hero modules and hydrates complete Charac
 
   const elesis = factory.create("elesis");
   assert.equal(elesis.archetype, "claymore-knight");
-  assert.equal(elesis.fx.mode, "hero-accent-burst");
+  assert.equal(elesis.fx.mode, "kog-skill-registry");
   assert.equal(elesis.capabilities.supportsGearManifestSwap, false);
   assert.equal(elesis.capabilities.supportsArmageddonBuff, false);
   assert.equal(elesis.meshes.fieldGlbUrl, "/staging/assets/lobby/field_elesis.glb");

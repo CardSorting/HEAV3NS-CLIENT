@@ -71,3 +71,29 @@ pub struct CombatStepOutput {
     pub notice: String,
     pub hit_triggered: bool,
 }
+
+fn default_anim_speed() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HeroSkillSlotOverride {
+    pub slot: u8, // 1..=8
+    pub name: String,
+    pub mp_cost: f32,
+    pub cooldown: f32,
+    pub duration: f32,
+    #[serde(default)]
+    pub anim_start: f32,
+    #[serde(default = "default_anim_speed")]
+    pub anim_speed: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HeroSkillProfileInput {
+    pub slots: Vec<HeroSkillSlotOverride>,
+    #[serde(default)]
+    pub awake_duration: Option<f32>,
+    #[serde(default)]
+    pub supports_armageddon_buff: bool,
+}

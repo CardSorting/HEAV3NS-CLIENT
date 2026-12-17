@@ -6,7 +6,7 @@
  *   - AwakeningSkillHandler (`BoostPower`)
  */
 import * as THREE from "three";
-import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types";
+import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types.ts";
 
 export class AssaultSlashSkillHandler implements SkillEffectHandler {
   readonly id = "assault_slash";

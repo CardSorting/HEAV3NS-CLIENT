@@ -42,6 +42,7 @@ interface ActiveFxInstance {
   startScale: THREE.Vector3 | null;
   endScale: THREE.Vector3 | null;
   vel: THREE.Vector3;
+  spinY: number;
   tracePlayer: boolean;
   traceOffsetLocal: THREE.Vector3;
   baseColor: [number, number, number, number];
@@ -82,11 +83,13 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   private readonly scheduled: ScheduledCue[] = [];
   private readonly scene: THREE.Scene;
   public readonly slashTrace: SlashTraceRibbon;
-  public readonly registry: SkillHandlerRegistry;
+  public registry: SkillHandlerRegistry;
   private readonly armageddonBuff = new PersistentArmageddonBladeController();
 
   private rhandBone: THREE.Object3D | null = null;
-  private fxMode: "elsword-kog-registry" | "hero-accent-burst" = "elsword-kog-registry";
+  private activeHeroId = "elsword";
+  private fxMode: "elsword-kog-registry" | "kog-skill-registry" | "hero-accent-burst" =
+    "elsword-kog-registry";
   private supportsArmageddonBuff = true;
   private weaponAttachBone = "Dummy1_Rhand";
   private heroAccentRgb: [number, number, number] | null = null;
@@ -129,20 +132,13 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     }
   }
 
-  async loadFromManifest(baseUrl = "/staging/assets"): Promise<FxManifest> {
-    const resp = await fetch(`${baseUrl}/fx_manifest.json`);
-    if (!resp.ok) {
-      throw new Error(`Missing fx_manifest.json (${resp.status})`);
-    }
-    const manifest = (await resp.json()) as FxManifest;
-    this.manifest = manifest;
-    if (manifest.slash_trace) {
-      this.slashTrace.configure(manifest.slash_trace, baseUrl);
-    }
-
-    const entries = Object.entries(manifest.fx);
+  private async loadFxEntries(
+    baseUrl: string,
+    entries: Array<[string, { path: string }]>
+  ): Promise<void> {
     await Promise.all(
       entries.map(async ([key, meta]) => {
+        if (this.templates.has(key)) return;
         const glbResp = await fetch(`${baseUrl}/${meta.path}`);
         if (!glbResp.ok) return;
         const buf = await glbResp.arrayBuffer();
@@ -158,15 +154,43 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         this.templates.set(key, { root, animations, duration });
       })
     );
+  }
+
+  async loadFromManifest(baseUrl = "/staging/assets"): Promise<FxManifest> {
+    const [resp, heroResp] = await Promise.all([
+      fetch(`${baseUrl}/fx_manifest.json`),
+      fetch(`${baseUrl}/hero_fx_manifest.json`).catch(() => null),
+    ]);
+    if (!resp.ok) {
+      throw new Error(`Missing fx_manifest.json (${resp.status})`);
+    }
+    const manifest = (await resp.json()) as FxManifest;
+    this.manifest = manifest;
+    if (manifest.slash_trace) {
+      this.slashTrace.configure(manifest.slash_trace, baseUrl);
+    }
+
+    const loadJobs: Promise<void>[] = [this.loadFxEntries(baseUrl, Object.entries(manifest.fx))];
+    if (heroResp && heroResp.ok) {
+      const heroManifest = (await heroResp.json()) as {
+        fx?: Record<string, { path: string }>;
+      };
+      if (heroManifest.fx) {
+        loadJobs.push(this.loadFxEntries(baseUrl, Object.entries(heroManifest.fx)));
+      }
+    }
+    await Promise.all(loadJobs);
     this.loadedCount = this.templates.size;
-    if (this.rhandBone) {
+    if (this.rhandBone && this.supportsArmageddonBuff) {
       this.mountPersistentBuffs();
     }
     return manifest;
   }
 
   applyCharacterProfile(profile: CharacterRuntimeProfile): void {
+    this.activeHeroId = profile.id;
     this.fxMode = profile.fx.mode;
+    this.registry = SkillFactory.createRegistryForHero(profile.id);
     this.supportsArmageddonBuff = profile.fx.supportsArmageddonBuff;
     this.weaponAttachBone = profile.fx.weaponAttachBone || "Dummy1_Rhand";
     this.heroAccentRgb =
@@ -177,6 +201,14 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     } else if (this.rhandBone && this.templates.size > 0) {
       this.mountPersistentBuffs();
     }
+  }
+
+  getActiveHeroId(): string {
+    return this.activeHeroId;
+  }
+
+  hasTemplate(key: string): boolean {
+    return this.templates.has(key);
   }
 
   attachCharacterRig(characterRoot: THREE.Object3D): void {
@@ -311,6 +343,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         startScale: null,
         endScale: null,
         vel: new THREE.Vector3(),
+        spinY: 0,
         tracePlayer: Boolean(opts.tracePlayer),
         traceOffsetLocal: new THREE.Vector3(...(opts.traceOffsetLocal ?? [0, 0, 0])),
         baseColor: [...initColor],
@@ -335,8 +368,13 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     if (tpl.animations.length > 0) {
       mixer = new THREE.AnimationMixer(obj);
       const act = mixer.clipAction(tpl.animations[0]);
-      act.setLoop(THREE.LoopOnce, 1);
-      act.clampWhenFinished = true;
+      if (opts.loop) {
+        act.setLoop(THREE.LoopRepeat, Infinity);
+        act.clampWhenFinished = false;
+      } else {
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = true;
+      }
       act.timeScale = timeScale;
       act.play();
       mixer.update(0);
@@ -350,6 +388,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       opts.lifetime ?? (tpl.duration > 0 ? tpl.duration / Math.max(0.1, timeScale) + 0.04 : 0.5);
     const col = new THREE.Color(opts.tint ?? 0xffffff);
 
+    this.enforcePoolCap();
     this.scene.add(anchor);
     this.active.push({
       obj: anchor,
@@ -362,8 +401,9 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       startScale: s1 ? s0 : null,
       endScale: s1,
       vel: new THREE.Vector3(...(opts.vel ?? [0, 0, 0])),
-      tracePlayer: false,
-      traceOffsetLocal: new THREE.Vector3(),
+      spinY: opts.spinY ?? 0,
+      tracePlayer: Boolean(opts.tracePlayer),
+      traceOffsetLocal: new THREE.Vector3(...(opts.traceOffsetLocal ?? [0, 0, 0])),
       baseColor: [col.r, col.g, col.b, opts.opacity ?? 0.9],
       fadeStartRatio: 0.72,
     });
@@ -375,45 +415,11 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
   onActionStart(pose: PlayerPose, wx: number, wy: number, wz: number, yaw: number): void {
     this.scheduled.length = 0;
-    if (this.fxMode !== "elsword-kog-registry") {
-      const ctx = buildFrameContext(pose, wx, wy, wz, yaw);
-      const tint = this.heroAccentRgb
-        ? new THREE.Color(this.heroAccentRgb[0], this.heroAccentRgb[1], this.heroAccentRgb[2]).getHex()
-        : 0xfde047;
-      if (pose.is_special_active || pose.anim_clip.startsWith("SP") || pose.anim_clip.startsWith("SI_")) {
-        this.spawnRaw("shockwave", {
-          pos: new THREE.Vector3(wx + ctx.tx * 0.45, wy + 0.14, wz + ctx.tz * 0.45),
-          rotY: yaw,
-          tint,
-          opacity: 0.85,
-          lifetime: 0.55,
-          startScale: [0.35, 0.35, 0.35],
-          endScale: [1.55, 0.85, 1.55],
-        });
-      }
-      return;
-    }
     const handler = this.registry.resolve(pose.anim_clip);
     handler?.onActionStart?.(this, buildFrameContext(pose, wx, wy, wz, yaw));
   }
 
   onHitTriggered(pose: PlayerPose, wx: number, wy: number, wz: number, yaw: number): void {
-    if (this.fxMode !== "elsword-kog-registry") {
-      const ctx = buildFrameContext(pose, wx, wy, wz, yaw);
-      const tint = this.heroAccentRgb
-        ? new THREE.Color(this.heroAccentRgb[0], this.heroAccentRgb[1], this.heroAccentRgb[2]).getHex()
-        : 0xfde047;
-      this.spawnRaw("hit_spark", {
-        pos: new THREE.Vector3(wx + ctx.tx * 0.95, wy + 0.9, wz + ctx.tz * 0.95),
-        rotY: yaw,
-        tint,
-        opacity: 0.9,
-        lifetime: 0.28,
-        startScale: [0.45, 0.45, 0.45],
-        endScale: [1.15, 1.15, 1.15],
-      });
-      return;
-    }
     const handler = this.registry.resolve(pose.anim_clip);
     handler?.onHitTriggered?.(this, buildFrameContext(pose, wx, wy, wz, yaw));
   }
@@ -449,8 +455,12 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     const timeline = this.manifest?.skill_timelines?.[pose.anim_clip];
     const inSkillTrace =
       !pose.anim_loop &&
-      Boolean(timeline?.slash_trace) &&
-      pose.anim_time >= (timeline!.slash_trace![0] ?? 0.1);
+      (this.fxMode === "elsword-kog-registry"
+        ? Boolean(timeline?.slash_trace) && pose.anim_time >= (timeline!.slash_trace![0] ?? 0.1)
+        : (pose.is_special_active ||
+            pose.anim_clip.startsWith("SP") ||
+            pose.anim_clip.startsWith("SI_")) &&
+          pose.anim_time >= 0.08);
     const inComboTrace =
       !pose.anim_loop &&
       (pose.anim_clip.startsWith("Combo") ||
@@ -479,9 +489,16 @@ export class SkillFxManager implements SkillFxRuntimeHost {
           wy + fx.traceOffsetLocal.y,
           wz + ctx.tz * fx.traceOffsetLocal.x
         );
-        fx.obj.rotation.y = yaw;
+        if (fx.spinY !== 0) {
+          fx.obj.rotation.y += fx.spinY * dt;
+        } else {
+          fx.obj.rotation.y = yaw;
+        }
       } else {
         fx.obj.position.addScaledVector(fx.vel, dt);
+        if (fx.spinY !== 0) {
+          fx.obj.rotation.y += fx.spinY * dt;
+        }
       }
 
       const u = Math.min(fx.age / fx.lifetime, 1);

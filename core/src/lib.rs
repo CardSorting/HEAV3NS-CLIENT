@@ -16,6 +16,7 @@ mod wasm_abi {
     use crate::client_session::{
         ClientSession, ClientTcpCommand, ClientUdpCommand, LineSegmentInput, PlayerInput,
     };
+    use crate::combat::HeroSkillProfileInput;
 
     thread_local! {
         static SESSION: RefCell<ClientSession> = RefCell::new(ClientSession::new());
@@ -126,5 +127,15 @@ mod wasm_abi {
         };
         let pose = SESSION.with(|s| s.borrow_mut().step_player(&input));
         set_out(serde_json::to_vec(&pose).unwrap_or_else(|_| b"null".to_vec()))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn session_set_hero_skills(json_ptr: *const u8, json_len: usize) -> usize {
+        let json_bytes = unsafe { std::slice::from_raw_parts(json_ptr, json_len) };
+        let Ok(profile) = serde_json::from_slice::<HeroSkillProfileInput>(json_bytes) else {
+            return set_out(b"false".to_vec());
+        };
+        SESSION.with(|s| s.borrow_mut().set_hero_skills(profile));
+        set_out(b"true".to_vec())
     }
 }

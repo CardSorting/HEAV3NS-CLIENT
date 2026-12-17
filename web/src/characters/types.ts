@@ -49,6 +49,7 @@ export interface CharacterSkillEntry {
   name: string;
   mpCost: number;
   cooldown: number;
+  duration: number;
   iconUrl: string;
   voiceUrl: string;
 }
@@ -57,6 +58,7 @@ export interface CharacterSkillProfile {
   slots: CharacterSkillEntry[];
   equippedSlots: EquippedSlotInfo[];
   clipToDisplayName: Record<string, string>;
+  awakeDuration: number;
 }
 
 export interface CharacterAudioCue {
@@ -73,7 +75,7 @@ export interface CharacterVoiceProfile {
 }
 
 export interface CharacterFxProfile {
-  mode: "elsword-kog-registry" | "hero-accent-burst";
+  mode: "elsword-kog-registry" | "kog-skill-registry" | "hero-accent-burst";
   accentHex: string;
   accentRgb: [number, number, number];
   weaponAttachBone: string;
@@ -111,7 +113,7 @@ export interface CharacterModuleSpec {
   readonly defaultClassTitle: string;
   readonly weaponAttachBone: string;
   readonly portraitOverrideUrl?: string;
-  readonly fxMode: "elsword-kog-registry" | "hero-accent-burst";
+  readonly fxMode: "elsword-kog-registry" | "kog-skill-registry" | "hero-accent-burst";
   readonly supportsGearManifestSwap: boolean;
   readonly supportsSkillTreeCustomEquip: boolean;
   readonly supportsArmageddonBuff: boolean;

@@ -10,6 +10,7 @@ export interface LobbySkillSpec {
   name: string;
   mpCost: number;
   cooldown: number;
+  duration?: number;
   icon: string;
   voice: string;
 }
@@ -47,6 +48,7 @@ export interface LobbyCharacterTemplate {
   fieldGlbBytes: number;
   combatMeta?: string;
   cutinImage: string;
+  awakeDuration?: number;
   skills?: LobbySkillSpec[];
   audioTimelines?: Record<string, LobbyAudioCueSpec[]>;
   bones: number;

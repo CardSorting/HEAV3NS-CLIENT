@@ -4,7 +4,7 @@
  *   - RisingSlashSkillHandler (`Effect_red_knight_lord_knight_Rising_slash_sword` — Magic Knight / Rune Slayer)
  */
 import * as THREE from "three";
-import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types";
+import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types.ts";
 
 export class ArmageddonBladeSkillHandler implements SkillEffectHandler {
   readonly id = "armageddon_blade";

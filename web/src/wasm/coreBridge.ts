@@ -112,6 +112,22 @@ export interface PlayerPose {
   activation_notice: string;
 }
 
+export interface HeroSkillSlotOverride {
+  slot: number;
+  name: string;
+  mp_cost: number;
+  cooldown: number;
+  duration: number;
+  anim_start?: number;
+  anim_speed?: number;
+}
+
+export interface HeroSkillProfileInput {
+  slots: HeroSkillSlotOverride[];
+  awake_duration?: number;
+  supports_armageddon_buff?: boolean;
+}
+
 interface WasmExports {
   memory: WebAssembly.Memory;
   wasm_alloc(len: number): number;
@@ -125,6 +141,7 @@ interface WasmExports {
   session_feed_udp(ptr: number, len: number): number;
   session_load_linemap(worldId: number, ptr: number, len: number, sx: number, sy: number, sz: number): number;
   session_step_player(ptr: number, len: number): number;
+  session_set_hero_skills?(ptr: number, len: number): number;
 }
 
 const enc = new TextEncoder();
@@ -228,6 +245,20 @@ export class WasmCoreBridge {
     try {
       this.ex.session_step_player(ptr, jsonBytes.length);
       return JSON.parse(dec.decode(this.readLastOut())) as PlayerPose | null;
+    } finally {
+      this.ex.wasm_free(ptr, jsonBytes.length || 1);
+    }
+  }
+
+  setHeroSkills(profile: HeroSkillProfileInput): boolean {
+    if (typeof this.ex.session_set_hero_skills !== "function") {
+      return false;
+    }
+    const jsonBytes = enc.encode(JSON.stringify(profile));
+    const ptr = this.writeBytes(jsonBytes);
+    try {
+      this.ex.session_set_hero_skills(ptr, jsonBytes.length);
+      return JSON.parse(dec.decode(this.readLastOut())) === true;
     } finally {
       this.ex.wasm_free(ptr, jsonBytes.length || 1);
     }

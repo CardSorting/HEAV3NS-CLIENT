@@ -5,7 +5,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::combat::{CombatState, CombatStepOutput, MAX_MP, SKILL_SLOT_COUNT};
+use crate::combat::{
+    CombatState, CombatStepOutput, HeroSkillProfileInput, MAX_MP, SKILL_SLOT_COUNT,
+};
 use crate::domain::companion_nav::{LineSegment, WorldLineMapGraph, WorldSpawnPoint};
 use crate::domain::companion_physics::{CharacterPhysicsPriors, CompanionKinematics};
 use crate::knc_security::{
@@ -783,6 +785,11 @@ impl ClientSession {
         pose
     }
 
+    /// Configures active hero's 8-slot skill MP costs, cooldowns, and real KAC durations.
+    pub fn set_hero_skills(&mut self, profile: HeroSkillProfileInput) {
+        self.combat.set_hero_skills(profile);
+    }
+
     /// Steps player 2.5D LineMap physics & Elsword Swordman combat/skill state for one frame.
     pub fn step_player(&mut self, input: &PlayerInput) -> Option<PlayerPose> {
         let graph = self.world_graph.as_ref()?;
@@ -922,15 +929,17 @@ impl ClientSession {
             [1.0, 0.0, 0.0]
         };
 
-        let (anim_clip, anim_time, anim_loop, udp_state, active_action_name, is_special_active) =
+        let (anim_clip, anim_time, anim_speed, anim_loop, udp_state, active_action_name, is_special_active) =
             if let Some(action) = self.combat.active {
                 let sp = action.spec();
+                let (_, _, eff_speed, eff_name) = self.combat.effective_action_timing(action);
                 (
                     sp.clip_name,
                     self.combat.elapsed,
+                    eff_speed,
                     false,
                     sp.udp_state,
-                    sp.display_name.to_string(),
+                    eff_name,
                     sp.is_special_active,
                 )
             } else if !kin.on_ground {
@@ -943,17 +952,17 @@ impl ClientSession {
                 } else {
                     "JumpDown"
                 };
-                (clip, 0.0, true, 4, String::new(), false)
+                (clip, 0.0, 1.0, true, 4, String::new(), false)
             } else if moving {
                 if sprint {
-                    ("Dash", 0.0, true, 3, String::new(), false)
+                    ("Dash", 0.0, 1.0, true, 3, String::new(), false)
                 } else {
-                    ("Walk", 0.0, true, 2, String::new(), false)
+                    ("Walk", 0.0, 1.0, true, 2, String::new(), false)
                 }
             } else {
                 // Use full 1.000s animated SwordMan `Wait` (31 keyframes, 67 bones) rather than
                 // the 0.033s single-frame `Wait2` bind stub from Motion_Elsword_Field.x.
-                ("Wait", 0.0, true, 1, String::new(), false)
+                ("Wait", 0.0, 1.0, true, 1, String::new(), false)
             };
 
         PlayerPose {
@@ -964,7 +973,7 @@ impl ClientSession {
             is_right: kin.is_right,
             anim_clip: anim_clip.to_string(),
             anim_time,
-            anim_speed: self.combat.active.map(|a| a.anim_speed()).unwrap_or(1.0),
+            anim_speed,
             anim_loop,
             action_seq: self.combat.action_seq,
             tangent,

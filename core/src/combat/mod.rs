@@ -6,8 +6,8 @@ pub mod types;
 
 pub use skills::SKILL_SLOTS;
 pub use types::{
-    ActionSpec, CombatAction, CombatStepOutput, SkillSlotSpec, MAX_MP, PASSIVE_MP_REGEN_PER_SEC,
-    SKILL_SLOT_COUNT,
+    ActionSpec, CombatAction, CombatStepOutput, HeroSkillProfileInput, HeroSkillSlotOverride,
+    SkillSlotSpec, MAX_MP, PASSIVE_MP_REGEN_PER_SEC, SKILL_SLOT_COUNT,
 };
 
 impl CombatAction {
@@ -37,6 +37,21 @@ impl CombatAction {
         }
         unreachable!()
     }
+
+    /// Maps a skill action back to its 0-based `SKILL_SLOTS` index (0..7), or `None` for combos/awakening.
+    pub const fn skill_slot_index(self) -> Option<usize> {
+        match self {
+            Self::SkillMegaSlash => Some(0),
+            Self::SkillAssaultSlash => Some(1),
+            Self::SkillFlameGeyser => Some(2),
+            Self::SkillUnlimitedBlade => Some(3),
+            Self::SkillKick => Some(4),
+            Self::SkillFatalFury => Some(5),
+            Self::SkillArmageddonBlade => Some(6),
+            Self::SkillRisingSlash => Some(7),
+            _ => None,
+        }
+    }
 }
 
 pub struct CombatState {
@@ -55,6 +70,10 @@ pub struct CombatState {
     pub hit_count: u32,
     pub fired_hit_mask: u16,
     pub fired_shake_mask: u16,
+    /// Active hero's per-slot skill overrides (MP cost, cooldown, authentic KAC duration, display name).
+    pub skill_overrides: [Option<HeroSkillSlotOverride>; SKILL_SLOT_COUNT],
+    pub awake_duration_override: Option<f32>,
+    pub supports_armageddon_buff: bool,
 }
 
 impl Default for CombatState {
@@ -80,7 +99,63 @@ impl CombatState {
             hit_count: 0,
             fired_hit_mask: 0,
             fired_shake_mask: 0,
+            skill_overrides: std::array::from_fn(|_| None),
+            awake_duration_override: None,
+            supports_armageddon_buff: true,
         }
+    }
+
+    /// Configures per-hero skill costs, cooldowns, and authentic KAC clip durations on hero switch.
+    pub fn set_hero_skills(&mut self, profile: HeroSkillProfileInput) {
+        self.skill_overrides = std::array::from_fn(|_| None);
+        for mut ov in profile.slots {
+            if (1..=SKILL_SLOT_COUNT as u8).contains(&ov.slot) {
+                let idx = (ov.slot - 1) as usize;
+                ov.mp_cost = ov.mp_cost.clamp(0.0, MAX_MP);
+                ov.cooldown = ov.cooldown.clamp(0.5, 60.0);
+                ov.duration = ov.duration.clamp(0.35, 8.0);
+                ov.anim_speed = ov.anim_speed.clamp(0.25, 3.0);
+                ov.anim_start = ov.anim_start.clamp(0.0, ov.duration * 0.45);
+                self.skill_overrides[idx] = Some(ov);
+            }
+        }
+        self.awake_duration_override = profile.awake_duration.map(|d| d.clamp(0.5, 4.0));
+        self.supports_armageddon_buff = profile.supports_armageddon_buff;
+        self.active = None;
+        self.elapsed = 0.0;
+        self.cooldowns = [0.0; SKILL_SLOT_COUNT];
+        self.awake_cooldown = 0.0;
+        if !self.supports_armageddon_buff {
+            self.armageddon_secs = 0.0;
+        }
+    }
+
+    pub fn effective_slot_meta(&self, slot_idx: usize) -> (String, f32, f32) {
+        let base = SKILL_SLOTS[slot_idx];
+        if let Some(ov) = &self.skill_overrides[slot_idx] {
+            (ov.name.clone(), ov.mp_cost, ov.cooldown)
+        } else {
+            (base.name.to_string(), base.mp_cost, base.cooldown)
+        }
+    }
+
+    pub fn effective_action_timing(&self, action: CombatAction) -> (f32, f32, f32, String) {
+        let spec = action.spec();
+        if action == CombatAction::SkillAwakening {
+            let dur = self.awake_duration_override.unwrap_or(spec.duration);
+            return (dur, 0.0, 1.0, spec.display_name.to_string());
+        }
+        if let Some(slot_idx) = action.skill_slot_index() {
+            if let Some(ov) = &self.skill_overrides[slot_idx] {
+                return (ov.duration, ov.anim_start, ov.anim_speed, ov.name.clone());
+            }
+        }
+        (
+            spec.duration,
+            action.anim_start(),
+            action.anim_speed(),
+            spec.display_name.to_string(),
+        )
     }
 
     pub fn refill_resources(&mut self) {
@@ -91,8 +166,9 @@ impl CombatState {
 
     fn start_action(&mut self, action: CombatAction) {
         let spec = action.spec();
+        let (_, eff_start, _, _) = self.effective_action_timing(action);
         self.active = Some(action);
-        self.elapsed = action.anim_start();
+        self.elapsed = eff_start;
         self.action_seq = self.action_seq.wrapping_add(1);
         self.buffered_z = false;
         self.buffered_x = false;
@@ -104,7 +180,7 @@ impl CombatState {
         if action == CombatAction::SkillAwakening {
             self.awakened_secs = 30.0;
         }
-        if action == CombatAction::SkillArmageddonBlade {
+        if action == CombatAction::SkillArmageddonBlade && self.supports_armageddon_buff {
             let dur = if self.awakened_secs > 0.0 { 20.0 } else { 15.0 };
             self.armageddon_max_secs = dur;
             self.armageddon_secs = dur;
@@ -170,24 +246,25 @@ impl CombatState {
         } else if (1..=SKILL_SLOT_COUNT as u8).contains(&skill_slot) {
             let slot_idx = (skill_slot - 1) as usize;
             let s = SKILL_SLOTS[slot_idx];
+            let (slot_name, slot_mp, slot_cd) = self.effective_slot_meta(slot_idx);
             if busy_with_skill {
-                notice = format!("Skill in progress — wait before activating {}", s.name);
+                notice = format!("Skill in progress — wait before activating {}", slot_name);
             } else if !on_ground {
-                notice = format!("{} requires grounded stance", s.name);
+                notice = format!("{} requires grounded stance", slot_name);
             } else if self.cooldowns[slot_idx] > 0.0 {
-                notice = format!("{} on cooldown ({:.1}s)", s.name, self.cooldowns[slot_idx]);
-            } else if self.mp + 1e-3 < s.mp_cost {
+                notice = format!("{} on cooldown ({:.1}s)", slot_name, self.cooldowns[slot_idx]);
+            } else if self.mp + 1e-3 < slot_mp {
                 notice = format!(
                     "Insufficient MP for {} (need {:.0}, have {:.0})",
-                    s.name, s.mp_cost, self.mp
+                    slot_name, slot_mp, self.mp
                 );
             } else {
-                self.mp = (self.mp - s.mp_cost).max(0.0);
-                self.cooldowns[slot_idx] = s.cooldown;
+                self.mp = (self.mp - slot_mp).max(0.0);
+                self.cooldowns[slot_idx] = slot_cd;
                 self.start_action(s.action);
                 notice = format!(
                     "Activated {} (-{:.0} MP, {:.0}s CD)",
-                    s.name, s.mp_cost, s.cooldown
+                    slot_name, slot_mp, slot_cd
                 );
             }
         } else if let Some(cur) = self.active {
@@ -222,7 +299,13 @@ impl CombatState {
         let mut attack_active = false;
         if let Some(cur) = self.active {
             let spec = cur.spec();
-            self.elapsed += dt * cur.anim_speed();
+            let (eff_duration, _, eff_speed, _) = self.effective_action_timing(cur);
+            let time_ratio = if spec.duration > 1e-3 {
+                eff_duration / spec.duration
+            } else {
+                1.0
+            };
+            self.elapsed += dt * eff_speed;
 
             if spec.air_only && on_ground {
                 self.active = None;
@@ -245,12 +328,14 @@ impl CombatState {
                 }
 
                 if !chained {
-                    if self.elapsed >= spec.duration {
+                    if self.elapsed >= eff_duration {
                         self.active = None;
                         self.elapsed = 0.0;
                     } else {
                         for (i, &(t0, t1)) in spec.hit_windows.iter().enumerate() {
-                            if self.elapsed >= t0 && self.elapsed <= t1 {
+                            let s0 = t0 * time_ratio;
+                            let s1 = t1 * time_ratio;
+                            if self.elapsed >= s0 && self.elapsed <= s1 {
                                 attack_active = true;
                                 if (self.fired_hit_mask & (1u16 << i)) == 0 {
                                     self.fired_hit_mask |= 1u16 << i;
@@ -260,7 +345,8 @@ impl CombatState {
                             }
                         }
                         for (i, &st) in spec.shake_times.iter().enumerate() {
-                            if self.elapsed >= st && (self.fired_shake_mask & (1u16 << i)) == 0 {
+                            let sst = st * time_ratio;
+                            if self.elapsed >= sst && (self.fired_shake_mask & (1u16 << i)) == 0 {
                                 self.fired_shake_mask |= 1u16 << i;
                                 camera_shake = camera_shake.max(spec.shake_strength);
                             }

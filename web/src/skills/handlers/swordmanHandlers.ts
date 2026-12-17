@@ -6,7 +6,7 @@
  *   - FatalFurySkillHandler (`Effect_red_knight_lord_knight_Fatal_fury_slash`)
  */
 import * as THREE from "three";
-import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types";
+import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types.ts";
 
 export class MegaSlashSkillHandler implements SkillEffectHandler {
   readonly id = "mega_slash";

@@ -1,0 +1,316 @@
+/**
+ * Strict Automated Binary, Factory & Live WASM Invariant Suite (`hero-skills-fx.test.mjs`):
+ *   1. All 8 heroes × 9 skill/awakening GLB clips = 72 binary KAC clips have duration >= 0.55s,
+ *      keyframes >= 18, and real skeletal rotation energy >= 25.0 (zero stub/frozen clips!).
+ *   2. All 70 real KOG 3D FX GLBs (15 Elsword + 55 Hero) exist on disk with valid glTF magic
+ *      and meshes.length > 0.
+ *   3. All 8 heroes × (8 skills + BoostPower + ComboZ1 + ComboX1) resolve in
+ *      `SkillFactory.createRegistryForHero(id)`, spawn >= 1 real 3D FX per skill, and NEVER
+ *      reference any nonexistent FX template key (catches bugs like `"hit_spark"`).
+ *   4. Live compiled `elsword_client_core.wasm` executes `session_set_hero_skills` for all 8
+ *      heroes, activates all 64 skills at their exact manifest `mpCost`, runs for their exact
+ *      manifest `duration`, and triggers >= 1 hit per skill with zero silent MP rejections.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { SkillFactory } from "../src/skills/skillRegistry.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const STAGING_ASSETS = path.resolve(__dirname, "../../staging/assets");
+const WASM_PATH = path.resolve(
+  __dirname,
+  "../../core/target/wasm32-unknown-unknown/release/elsword_client_core.wasm"
+);
+
+const SKILL_CLIPS = [
+  "SP1a_MegaSlash",
+  "SP1a_AssaultSlash",
+  "SP2a_FlameGeyser",
+  "SP3a_UnlimitedBlade",
+  "SI_A_ES_KICK",
+  "SP2a_FatalFury",
+  "SP3a_ArmageddonBlade",
+  "SP2a_RisingSlash",
+];
+
+function readGlb(filePath) {
+  const buf = fs.readFileSync(filePath);
+  assert.equal(buf.toString("ascii", 0, 4), "glTF", `Invalid GLB magic: ${filePath}`);
+  const jLen = buf.readUInt32LE(12);
+  const json = JSON.parse(buf.toString("utf8", 20, 20 + jLen));
+  const binOff = 20 + jLen + 8;
+  const bin = buf.subarray(binOff);
+  return { json, bin };
+}
+
+function readAccessorFloats(json, bin, idx) {
+  const acc = json.accessors[idx];
+  const bv = json.bufferViews[acc.bufferView];
+  const byteOff = (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+  const comp = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
+  const count = acc.count;
+  const out = new Float32Array(count * comp);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = bin.readFloatLE(byteOff + i * 4);
+  }
+  return { count, comp, out };
+}
+
+test("All 8 heroes × 9 skill/awakening GLB clips are full-length non-stub skeletal animations", () => {
+  const lobbyManifest = JSON.parse(
+    fs.readFileSync(path.join(STAGING_ASSETS, "lobby_manifest.json"), "utf8")
+  );
+  assert.equal(lobbyManifest.characters.length, 8);
+
+  for (const ch of lobbyManifest.characters) {
+    const glbPath = path.join(STAGING_ASSETS, ch.fieldGlb);
+    assert.ok(fs.existsSync(glbPath), `Missing field GLB for ${ch.id}: ${glbPath}`);
+    const { json, bin } = readGlb(glbPath);
+    const byName = new Map((json.animations ?? []).map((a) => [a.name, a]));
+
+    for (const clipName of [...SKILL_CLIPS, "BoostPower"]) {
+      const anim = byName.get(clipName);
+      assert.ok(anim, `${ch.id} missing required clip '${clipName}' in ${ch.fieldGlb}`);
+      let maxTime = 0;
+      let maxKf = 0;
+      let rotEnergy = 0;
+      for (const sampler of anim.samplers) {
+        const { count, out } = readAccessorFloats(json, bin, sampler.input);
+        if (count > maxKf) maxKf = count;
+        if (count > 0 && out[count - 1] > maxTime) maxTime = out[count - 1];
+      }
+      for (const chn of anim.channels) {
+        if (chn.target.path !== "rotation") continue;
+        const sampler = anim.samplers[chn.sampler];
+        const { count, comp, out } = readAccessorFloats(json, bin, sampler.output);
+        for (let k = 1; k < count; k++) {
+          for (let c = 0; c < comp; c++) {
+            const d = out[k * comp + c] - out[c];
+            rotEnergy += d * d;
+          }
+        }
+      }
+      assert.ok(
+        maxTime >= 0.55,
+        `${ch.id} clip '${clipName}' is a stub (${maxTime.toFixed(3)}s < 0.55s)`
+      );
+      assert.ok(maxKf >= 18, `${ch.id} clip '${clipName}' has too few keyframes (${maxKf} < 18)`);
+      assert.ok(
+        rotEnergy >= 25.0,
+        `${ch.id} clip '${clipName}' has static/frozen rotation energy (${rotEnergy.toFixed(2)} < 25.0)`
+      );
+    }
+  }
+});
+
+test("All 70 real KOG 3D skill FX GLBs exist on disk with valid geometry meshes", () => {
+  const fxManifest = JSON.parse(
+    fs.readFileSync(path.join(STAGING_ASSETS, "fx_manifest.json"), "utf8")
+  );
+  const heroFxManifest = JSON.parse(
+    fs.readFileSync(path.join(STAGING_ASSETS, "hero_fx_manifest.json"), "utf8")
+  );
+
+  const allEntries = [
+    ...Object.entries(fxManifest.fx ?? {}),
+    ...Object.entries(heroFxManifest.fx ?? {}),
+  ];
+  assert.ok(allEntries.length >= 65, `Expected >= 65 real 3D FX GLBs, found ${allEntries.length}`);
+
+  for (const [key, meta] of allEntries) {
+    const p = path.join(STAGING_ASSETS, meta.path);
+    assert.ok(fs.existsSync(p), `Missing FX GLB '${key}': ${p}`);
+    const { json } = readGlb(p);
+    assert.ok(
+      (json.meshes?.length ?? 0) > 0,
+      `FX GLB '${key}' (${meta.source_mesh}) exported 0 meshes`
+    );
+  }
+});
+
+test("SkillFactory dispatches real existing KOG 3D FX keys for ALL 8 heroes × 8 skills + Awakening + Combos", () => {
+  const fxManifest = JSON.parse(
+    fs.readFileSync(path.join(STAGING_ASSETS, "fx_manifest.json"), "utf8")
+  );
+  const heroFxManifest = JSON.parse(
+    fs.readFileSync(path.join(STAGING_ASSETS, "hero_fx_manifest.json"), "utf8")
+  );
+  const validRawKeys = new Set([
+    ...Object.keys(fxManifest.fx ?? {}),
+    ...Object.keys(heroFxManifest.fx ?? {}),
+  ]);
+  const validTemplets = new Set(Object.keys(fxManifest.templets ?? {}));
+
+  const heroIds = SkillFactory.listSupportedHeroIds();
+  assert.deepEqual(heroIds, ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"]);
+
+  for (const heroId of heroIds) {
+    const reg = SkillFactory.createRegistryForHero(heroId);
+    for (const clip of [...SKILL_CLIPS, "BoostPower", "ComboZ1", "ComboX1"]) {
+      const handler = reg.resolve(clip);
+      assert.ok(handler, `No SkillEffectHandler resolved for ${heroId}:${clip}`);
+
+      const spawnedRaw = [];
+      const spawnedTemplets = [];
+      const scheduled = [];
+
+      const host = {
+        manifest: fxManifest,
+        spawnRaw(key) {
+          spawnedRaw.push(key);
+        },
+        spawnTemplet(name) {
+          spawnedTemplets.push(name);
+        },
+        scheduleAt(_seq, _t, fire) {
+          scheduled.push(fire);
+        },
+      };
+
+      const makeCtx = (animTime, hitCount = 1) => ({
+        pose: {
+          anim_clip: clip,
+          anim_time: animTime,
+          action_seq: 1,
+          hit_count: hitCount,
+          awakened_secs: 0,
+          armageddon_secs: 0,
+        },
+        wx: 10,
+        wy: 0.7,
+        wz: 0,
+        yaw: 0,
+        tx: 1,
+        tz: 0,
+        awakened: false,
+      });
+
+      handler.onActionStart?.(host, makeCtx(0.0, 0));
+      for (const fire of scheduled) {
+        fire(makeCtx(0.8, 1));
+      }
+      handler.onHitTriggered?.(host, makeCtx(0.8, 1));
+      handler.onHitTriggered?.(host, makeCtx(2.05, 7));
+
+      const totalSpawned = spawnedRaw.length + spawnedTemplets.length;
+      assert.ok(
+        totalSpawned >= 1,
+        `Hero '${heroId}' clip '${clip}' spawned 0 3D skill effects!`
+      );
+
+      for (const rawKey of spawnedRaw) {
+        assert.ok(
+          validRawKeys.has(rawKey),
+          `Hero '${heroId}' clip '${clip}' spawned nonexistent FX key '${rawKey}'!`
+        );
+      }
+      for (const tmplName of spawnedTemplets) {
+        assert.ok(
+          validTemplets.has(tmplName),
+          `Hero '${heroId}' clip '${clip}' spawned nonexistent KOG templet '${tmplName}'!`
+        );
+      }
+    }
+  }
+});
+
+test("Compiled elsword_client_core.wasm honors exact per-hero MP costs & KAC durations for all 64 skills", async () => {
+  const lobbyManifest = JSON.parse(
+    fs.readFileSync(path.join(STAGING_ASSETS, "lobby_manifest.json"), "utf8")
+  );
+  const wasmBytes = fs.readFileSync(WASM_PATH);
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const ex = instance.exports;
+  assert.equal(typeof ex.session_set_hero_skills, "function", "WASM missing session_set_hero_skills export");
+
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const callJson = (fn, payload) => {
+    const bytes = enc.encode(JSON.stringify(payload));
+    const ptr = ex.wasm_alloc(bytes.length || 1);
+    new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
+    try {
+      fn(ptr, bytes.length);
+      const outPtr = ex.wasm_last_out_ptr();
+      const outLen = ex.wasm_last_out_len();
+      return JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, outPtr, outLen).slice()));
+    } finally {
+      ex.wasm_free(ptr, bytes.length || 1);
+    }
+  };
+
+  // Load minimal 2.5D walkable rail segment
+  const segs = [
+    { line_num: 0, line_type: 0, before_line: -1, next_line: -1, start: [0, 0, 0], end: [5000, 0, 0] },
+  ];
+  const segBytes = enc.encode(JSON.stringify(segs));
+  const segPtr = ex.wasm_alloc(segBytes.length);
+  new Uint8Array(ex.memory.buffer, segPtr, segBytes.length).set(segBytes);
+  ex.session_load_linemap(20000, segPtr, segBytes.length, 1000, 0, 0);
+  ex.wasm_free(segPtr, segBytes.length);
+
+  for (const ch of lobbyManifest.characters) {
+    const isElsword = ch.id === "elsword";
+    const ok = callJson(ex.session_set_hero_skills, {
+      slots: ch.skills.map((s) => ({
+        slot: s.slot,
+        name: s.name,
+        mp_cost: s.mpCost,
+        cooldown: s.cooldown,
+        duration: s.duration,
+        anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
+        anim_speed: isElsword && s.canonClip === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
+      })),
+      awake_duration: ch.awakeDuration,
+      supports_armageddon_buff: isElsword,
+    });
+    assert.equal(ok, true, `session_set_hero_skills failed for ${ch.id}`);
+
+    for (const sk of ch.skills) {
+      // Refill MP & reset cooldowns cleanly
+      callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016, refill_mp: true });
+      const first = callJson(ex.session_step_player, {
+        move_x: 0,
+        sprint: false,
+        jump: false,
+        dt: 0.016,
+        skill_slot: sk.slot,
+      });
+      assert.equal(
+        first.anim_clip,
+        sk.canonClip,
+        `${ch.id} slot ${sk.slot} (${sk.name}) failed to activate! notice='${first.activation_notice}'`
+      );
+      assert.equal(first.anim_loop, false);
+      assert.equal(first.active_action_name, sk.name);
+      assert.ok(
+        Math.abs(300 - sk.mpCost - first.mp) <= 0.5,
+        `${ch.id} slot ${sk.slot} (${sk.name}) deducted wrong MP: expected ${300 - sk.mpCost}, got ${first.mp}`
+      );
+
+      // Step through the skill and verify hit_triggered fires and duration matches real KAC clip
+      let hits = first.hit_triggered ? 1 : 0;
+      let elapsedReal = 0.016;
+      const speed = isElsword && sk.canonClip === "SP3a_ArmageddonBlade" ? 1.3 : 1.0;
+      const start = isElsword && sk.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0;
+      const expectedReal = (sk.duration - start) / speed;
+
+      let pose = first;
+      for (let step = 0; step < 450 && !pose.anim_loop; step++) {
+        pose = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016 });
+        if (pose.hit_triggered) hits++;
+        if (!pose.anim_loop) elapsedReal += 0.016;
+      }
+      assert.equal(pose.anim_loop, true, `${ch.id} ${sk.name} never returned to idle loop`);
+      assert.ok(hits >= 1, `${ch.id} ${sk.name} fired 0 hit triggers`);
+      assert.ok(
+        Math.abs(elapsedReal - expectedReal) <= 0.06,
+        `${ch.id} ${sk.name} duration drift: expected ${expectedReal.toFixed(3)}s, ran ${elapsedReal.toFixed(3)}s`
+      );
+    }
+  }
+});
