@@ -412,6 +412,7 @@ test("Eve (Base Another Code) mounts dual Moby+Remy drones, disables Elsword Sla
 
     assert.ok(spawned.length >= 1, `Eve base combo '${clip}' spawned 0 FX!`);
     for (const s of spawned) {
+      assert.equal(s.kind, "templet", `Eve base combo '${clip}' must use real compiled KOG templets (no null/raw shockwave!)`);
       assert.ok(
         !s.name.includes("IllusionStrike") && !s.name.includes("IllusionStinger"),
         `Eve base combo '${clip}' leaked Special Active spear FX '${s.name}'!`
@@ -419,8 +420,8 @@ test("Eve (Base Another Code) mounts dual Moby+Remy drones, disables Elsword Sla
     }
     if (["ComboX1", "ComboX2", "ComboX3", "DashAttackX"].includes(clip)) {
       assert.ok(
-        spawned.some((s) => Array.isArray(s.opts?.vel) && s.opts.vel[0] > 5),
-        `Eve '${clip}' must fire forward Electron Ball projectile!`
+        spawned.some((s) => (s.name === "Eve_ElectronBall_Small" || s.name === "Eve_ElectronBall_Mega") && Array.isArray(s.opts?.vel) && s.opts.vel[0] > 7),
+        `Eve '${clip}' must fire real animated Electron Ball projectile!`
       );
     }
     if (clip === "ComboX3") {
@@ -429,6 +430,55 @@ test("Eve (Base Another Code) mounts dual Moby+Remy drones, disables Elsword Sla
         "Eve ComboX3 must spawn authentic Base Eve Mesh_Eve_AttackX3_Triangle01"
       );
     }
+  }
+
+  // 3. Verify all 3 Dimension Link Summon GLBs (Century, Blader, Guardian) & both Electron Ball GLBs are real textured animated 3D assets!
+  const summonChecks = [
+    ["fx/heroes/eve_summon_century.glb", "Attack_Eve", "Nasod_Watch_Body_Eve.tga", 2],
+    ["fx/heroes/eve_summon_blader.glb", "SP_Rampage", "Wally_9th_Eve.tga", 2],
+    ["fx/heroes/eve_summon_guardian.glb", "SP_IceWave", "Nasod_Element_Fire_Body_Eve.tga", 5],
+  ];
+  for (const [rel, clipName, expectedTex, minSkins] of summonChecks) {
+    const { json } = readGlb(path.join(STAGING_ASSETS, rel));
+    assert.ok((json.skins?.length ?? 0) >= minSkins, `${rel} missing skinned mesh bindings (${json.skins?.length})`);
+    assert.ok((json.meshes?.length ?? 0) >= 2, `${rel} missing summon meshes`);
+    assert.ok((json.images ?? []).some((i) => i.name === expectedTex), `${rel} missing authentic texture ${expectedTex}`);
+    const anim = (json.animations ?? []).find((a) => a.name === clipName);
+    assert.ok(anim && anim.channels.length >= 100, `${rel} missing real KAC skeletal animation '${clipName}'`);
+  }
+
+  for (const rel of ["fx/heroes/eve_electron_ball_small.glb", "fx/heroes/eve_electron_ball_mega.glb"]) {
+    const { json } = readGlb(path.join(STAGING_ASSETS, rel));
+    assert.equal(json.meshes?.length, 4, `${rel} must contain all 4 KOG GameMajorParticle2 Electron Ball layers`);
+    assert.equal(json.images?.length, 4, `${rel} must embed all 4 KOM Electron Ball textures`);
+    assert.equal(json.animations?.[0]?.name, "ElectronBall_Loop", `${rel} missing ElectronBall_Loop animation`);
+  }
+
+  // 4. Verify all 3 Dimension Link skills spawn their real animated 3D summon + summon attack FX (ZERO null/raw shockwave!)
+  const dlChecks = [
+    ["SP1a_AssaultSlash", "Eve_Summon_Century", "Eve_Century_Lightning01"],
+    ["SP2a_FatalFury", "Eve_Summon_Blader", "Eve_Blader_RampageLaser"],
+    ["SP3a_ArmageddonBlade", "Eve_Summon_Guardian", "Eve_Guardian_BladeWave01"],
+  ];
+  for (const [clip, summonTmpl, attackTmpl] of dlChecks) {
+    const handler = eveReg.resolve(clip);
+    const spawned = [];
+    const scheduled = [];
+    const host = {
+      manifest: mergedManifest,
+      spawnRaw(key, opts) { spawned.push({ kind: "raw", name: key, opts }); },
+      spawnTemplet(name, opts) { spawned.push({ kind: "templet", name, opts }); },
+      scheduleAt(_seq, _t, fire) { scheduled.push(fire); },
+    };
+    const ctx = {
+      pose: { anim_clip: clip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
+      wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
+    };
+    handler.onActionStart?.(host, ctx);
+    for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 1.0 } });
+    assert.ok(spawned.every((s) => s.kind === "templet"), `Eve '${clip}' must never spawn null/raw shockwave`);
+    assert.ok(spawned.some((s) => s.name === summonTmpl), `Eve '${clip}' missing real 3D summon '${summonTmpl}'`);
+    assert.ok(spawned.some((s) => s.name === attackTmpl), `Eve '${clip}' missing real summon attack FX '${attackTmpl}'`);
   }
 });
 

@@ -8,6 +8,7 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { CharacterRuntimeProfile } from "../characters/types";
 import type { PlayerPose } from "../wasm/coreBridge";
 import { evalColorTimeline, evalSizeTimeline, resolveKogTemplet } from "../skills/kogCurves";
@@ -29,6 +30,7 @@ interface FxTemplate {
   root: THREE.Group;
   animations: THREE.AnimationClip[];
   duration: number;
+  hasSkin: boolean;
 }
 
 interface ActiveFxInstance {
@@ -145,14 +147,22 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         const buf = await glbResp.arrayBuffer();
         const gltf = await this.loader.parseAsync(buf, "");
         const root = gltf.scene;
+        let hasSkin = false;
         root.traverse((node) => {
+          if ((node as THREE.SkinnedMesh).isSkinnedMesh) {
+            hasSkin = true;
+          }
           if ((node as THREE.Mesh).isMesh) {
             (node as THREE.Mesh).frustumCulled = false;
           }
         });
         const animations = gltf.animations ?? [];
-        const duration = animations.length > 0 ? Math.max(0.05, animations[0].duration) : 0;
-        this.templates.set(key, { root, animations, duration });
+        const primaryClip =
+          animations.length > 1 && animations[0].name.toLowerCase() === "wait"
+            ? animations.find((a) => a.name.toLowerCase() !== "wait") ?? animations[0]
+            : animations[0];
+        const duration = primaryClip ? Math.max(0.05, primaryClip.duration) : 0;
+        this.templates.set(key, { root, animations, duration, hasSkin });
       })
     );
   }
@@ -262,22 +272,27 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   ): { obj: THREE.Object3D; mats: THREE.MeshBasicMaterial[]; tpl: FxTemplate } | null {
     const tpl = this.templates.get(key);
     if (!tpl) return null;
-    const clone = tpl.root.clone(true);
+    // Use SkeletonUtils.clone for SkinnedMesh summon rigs (Century/Blader/Guardian) so bone bindings stay valid!
+    const clone = tpl.hasSkin ? SkeletonUtils.clone(tpl.root) : tpl.root.clone(true);
     const mats: THREE.MeshBasicMaterial[] = [];
+    const baseTint = new THREE.Color(tint);
     clone.traverse((node) => {
       if ((node as THREE.Mesh).isMesh) {
         const mesh = node as THREE.Mesh;
-        const src = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-        const map = (src as THREE.MeshStandardMaterial | undefined)?.map ?? null;
+        const src = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as
+          | THREE.MeshStandardMaterial
+          | undefined;
+        const map = src?.map ?? null;
         if (map) {
           map.colorSpace = THREE.SRGBColorSpace;
           map.wrapS = THREE.RepeatWrapping;
           map.wrapT = THREE.RepeatWrapping;
         }
         const isAdditive = blending === THREE.AdditiveBlending;
+        const matColor = src?.color ? src.color.clone().multiply(baseTint) : baseTint.clone();
         const mat = new THREE.MeshBasicMaterial({
           map,
-          color: tint,
+          color: matColor,
           transparent: true,
           opacity,
           side: THREE.DoubleSide,
@@ -286,8 +301,9 @@ export class SkillFxManager implements SkillFxRuntimeHost {
           premultipliedAlpha: false,
           toneMapped: !isAdditive,
           depthWrite: zWrite && !isAdditive,
-          alphaTest: zWrite && !isAdditive ? 0.02 : 0,
+          alphaTest: zWrite && !isAdditive ? (tpl.hasSkin ? 0.25 : 0.02) : 0,
         });
+        mat.userData.baseColor = matColor.clone();
         mesh.material = mat;
         mesh.frustumCulled = false;
         mesh.renderOrder = isAdditive ? 4 : zWrite ? 2 : 3;
@@ -312,6 +328,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       const { obj, mats, tpl } = built;
 
       const anchor = new THREE.Group();
+      anchor.name = templetName;
       anchor.position.copy(opts.pos);
       anchor.rotation.set(opts.rotX ?? 0, opts.rotY, opts.rotZ ?? 0);
       anchor.add(obj);
@@ -320,7 +337,11 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       let mixer: THREE.AnimationMixer | null = null;
       if (tpl.animations.length > 0) {
         mixer = new THREE.AnimationMixer(obj);
-        const action = mixer.clipAction(tpl.animations[0]);
+        const primaryClip =
+          tpl.animations.length > 1 && tpl.animations[0].name.toLowerCase() === "wait"
+            ? tpl.animations.find((a) => a.name.toLowerCase() !== "wait") ?? tpl.animations[0]
+            : tpl.animations[0];
+        const action = mixer.clipAction(primaryClip);
         action.setLoop(tmpl.loop ? THREE.LoopRepeat : THREE.LoopOnce, tmpl.loop ? Infinity : 1);
         action.clampWhenFinished = !tmpl.loop;
         action.timeScale = timeScale;
@@ -336,7 +357,12 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       const s0 = evalSizeTimeline(tmpl.initial_size, tmpl.size_fades, 0);
       anchor.scale.set(s0[0] * baseScale.x, s0[1] * baseScale.y, s0[2] * baseScale.z);
       for (const m of mats) {
-        m.color.setRGB(c0[0], c0[1], c0[2]);
+        const bc = m.userData.baseColor as THREE.Color | undefined;
+        if (bc) {
+          m.color.setRGB(bc.r * c0[0], bc.g * c0[1], bc.b * c0[2]);
+        } else {
+          m.color.setRGB(c0[0], c0[1], c0[2]);
+        }
         m.opacity = c0[3];
       }
 
@@ -519,7 +545,12 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         const tailFade =
           fx.templet.color_fades.length === 0 && u > 0.8 ? Math.max(0, 1 - (u - 0.8) / 0.2) : 1.0;
         for (const m of fx.materials) {
-          m.color.setRGB(c[0], c[1], c[2]);
+          const bc = m.userData.baseColor as THREE.Color | undefined;
+          if (bc) {
+            m.color.setRGB(bc.r * c[0], bc.g * c[1], bc.b * c[2]);
+          } else {
+            m.color.setRGB(c[0], c[1], c[2]);
+          }
           m.opacity = c[3] * tailFade;
         }
       } else {

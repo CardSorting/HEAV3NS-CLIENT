@@ -15,9 +15,10 @@ import struct
 from typing import Any
 
 from directx_x import parse_directx_scene
-from glb_writer import export_animated_effect_glb
+from glb_writer import export_animated_effect_glb, export_electron_ball_glb, export_skinned_character_glb
 from kog_fx_parser import CLIENT_SCRIPT_MAJOR_DIR, parse_xmesh_templets_by_map
 from kom import KomIndex
+from ksm import KsmFile, extract_ksm_embedded_meshes, parse_ksm
 
 # (fx_key, hero_id, source_x_mesh, scale_factor, kog_xmesh_templet_name_or_none)
 # Every single entry below is empirically verified to export >= 1 visible mesh AND >= 1 embedded texture!
@@ -57,6 +58,9 @@ HERO_SKILL_FX_SPECS: list[tuple[str, str, str, float, str | None]] = [
     ("eve_black_hole_1", "eve", "Eve_Sp3aA_GBH_Mesh01.X", 0.01, "Mesh_Eve_Sp3aA_GBH01"),
     ("eve_black_hole_2", "eve", "Eve_Sp3aA_GBH_Mesh02.X", 0.01, "Mesh_Eve_Sp3aA_GBH02"),
     ("eve_black_hole_3", "eve", "Eve_Sp3aA_GBH_Mesh03.X", 0.01, "Mesh_Eve_Sp3aA_GBH03"),
+    ("eve_century_lightning", "eve", "Lightning01_Nasod_Watch.X", 0.01, None),
+    ("eve_blader_laser", "eve", "Wally9th_RampageLaser01.X", 0.01, None),
+    ("eve_guardian_wave", "eve", "Eve_Guardian_BladeWave01.X", 0.01, None),
     # --- CHUNG (Pure Base Guardian — UC_CHUNG_IRON_CANNON, ZERO untextured or 2nd-job IP/DC FX!) ---
     ("chung_brutal_swing_2", "chung", "CHUNG_BRUTAL_SWING_02.X", 0.01, "CHUNG_BRUTAL_SWING_02"),
     ("chung_cannon_fx_1", "chung", "CHUNG_Cannon_Effect01.X", 0.01, "CHUNG_Cannon_Effect01"),
@@ -139,7 +143,173 @@ DAMAGE_EFFECT_FALLBACK_TEMPLETS: dict[str, dict[str, Any]] = {
         "initial_size": [1.0, 1.0, 1.0],
         "size_fades": [],
     },
+    # Authentic KOG Base Eve Electron Balls (GameMajorParticle2.txt textures: White_pulse01 + Particle_Blur + Lightning_Piercing01 + Arme_Ring2)
+    "Eve_ElectronBall_Small": {
+        "name": "Eve_ElectronBall_Small",
+        "source_script": "GameMajorParticle2.txt",
+        "fx_key": "eve_electron_ball_small",
+        "mesh_name": "White_pulse01.dds+Particle_Blur.dds+Lightning_Piercing01.dds+Arme_Ring2.dds",
+        "blend": "additive",
+        "loop": True,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.6,
+        "z_write": False,
+        "initial_color": [0.75, 0.92, 1.0, 0.96],
+        "color_fades": [{"from": 0.72, "to": 0.92, "rgba": [0.4, 0.75, 1.0, 0.0]}],
+        "initial_size": [1.0, 1.0, 1.0],
+        "size_fades": [],
+    },
+    "Eve_ElectronBall_Mega": {
+        "name": "Eve_ElectronBall_Mega",
+        "source_script": "GameMajorParticle2.txt",
+        "fx_key": "eve_electron_ball_mega",
+        "mesh_name": "White_pulse01.dds+Particle_Blur.dds+Lightning_Piercing01.dds+Arme_Ring2.dds",
+        "blend": "additive",
+        "loop": True,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.4,
+        "z_write": False,
+        "initial_color": [0.85, 0.95, 1.0, 1.0],
+        "color_fades": [{"from": 0.85, "to": 1.05, "rgba": [0.5, 0.8, 1.0, 0.0]}],
+        "initial_size": [1.0, 1.0, 1.0],
+        "size_fades": [],
+    },
+    # Authentic KOG Base Eve Dimension Link Summon Attack FX
+    "Eve_Century_Lightning01": {
+        "name": "Eve_Century_Lightning01",
+        "source_script": "Nasod_Watch_Eve.lua",
+        "fx_key": "eve_century_lightning",
+        "mesh_name": "Lightning01_Nasod_Watch.X",
+        "blend": "additive",
+        "loop": False,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.0,
+        "z_write": False,
+        "initial_color": [0.85, 0.95, 1.0, 0.98],
+        "color_fades": [{"from": 0.55, "to": 0.85, "rgba": [0.5, 0.85, 1.0, 0.0]}],
+        "initial_size": [1.0, 1.0, 1.0],
+        "size_fades": [],
+    },
+    "Eve_Blader_RampageLaser": {
+        "name": "Eve_Blader_RampageLaser",
+        "source_script": "Wally9th_Eve.lua",
+        "fx_key": "eve_blader_laser",
+        "mesh_name": "Wally9th_RampageLaser01.X",
+        "blend": "additive",
+        "loop": False,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.0,
+        "z_write": False,
+        "initial_color": [1.0, 0.85, 0.95, 0.96],
+        "color_fades": [{"from": 0.75, "to": 1.15, "rgba": [1.0, 0.6, 0.85, 0.0]}],
+        "initial_size": [1.0, 1.0, 1.0],
+        "size_fades": [],
+    },
+    "Eve_Guardian_BladeWave01": {
+        "name": "Eve_Guardian_BladeWave01",
+        "source_script": "Nasod_Element_Fire_Eve.lua",
+        "fx_key": "eve_guardian_wave",
+        "mesh_name": "Eve_Guardian_BladeWave01.X",
+        "blend": "additive",
+        "loop": False,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.0,
+        "z_write": False,
+        "initial_color": [0.7, 0.92, 1.0, 0.98],
+        "color_fades": [{"from": 0.95, "to": 1.35, "rgba": [0.4, 0.8, 1.0, 0.0]}],
+        "initial_size": [1.4, 1.4, 1.4],
+        "size_fades": [],
+    },
+    # Authentic KOG Base Eve Skinned Animated 3D Summon Units (KSM v0x0200 + embedded KAC clips)
+    "Eve_Summon_Century": {
+        "name": "Eve_Summon_Century",
+        "source_script": "Nasod_Watch_Eve.lua",
+        "fx_key": "eve_summon_century",
+        "mesh_name": "Motion_Nasod_Watch.x",
+        "blend": "normal",
+        "loop": False,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.0,
+        "z_write": True,
+        "initial_color": [1.0, 1.0, 1.0, 1.0],
+        "color_fades": [{"from": 1.55, "to": 1.95, "rgba": [1.0, 1.0, 1.0, 0.0]}],
+        "initial_size": [1.0, 1.0, 1.0],
+        "size_fades": [],
+    },
+    "Eve_Summon_Blader": {
+        "name": "Eve_Summon_Blader",
+        "source_script": "Wally9th_Eve.lua",
+        "fx_key": "eve_summon_blader",
+        "mesh_name": "Motion_Wally9th_Eve.x",
+        "blend": "normal",
+        "loop": False,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.35,
+        "z_write": True,
+        "initial_color": [1.0, 1.0, 1.0, 1.0],
+        "color_fades": [{"from": 2.35, "to": 2.85, "rgba": [1.0, 1.0, 1.0, 0.0]}],
+        "initial_size": [0.88, 0.88, 0.88],
+        "size_fades": [],
+    },
+    "Eve_Summon_Guardian": {
+        "name": "Eve_Summon_Guardian",
+        "source_script": "Nasod_Element_Fire_Eve.lua",
+        "fx_key": "eve_summon_guardian",
+        "mesh_name": "Motion_Nasod_Element_Fire_Eve.x",
+        "blend": "normal",
+        "loop": False,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.0,
+        "z_write": True,
+        "initial_color": [1.0, 1.0, 1.0, 1.0],
+        "color_fades": [{"from": 2.15, "to": 2.6, "rgba": [1.0, 1.0, 1.0, 0.0]}],
+        "initial_size": [1.05, 1.05, 1.05],
+        "size_fades": [],
+    },
 }
+
+# Authentic KOG KSM v0x0200 Skinned Animated Summon Unit exports:
+# (fx_key, hero_id, ksm_file, clip_name, templet_name, tex_overrides, extra_ksm_weapons)
+HERO_KSM_SUMMON_SPECS: list[tuple[str, str, str, str, str, dict[str, str], list[tuple[str, str, str]]]] = [
+    (
+        "eve_summon_century",
+        "eve",
+        "Motion_Nasod_Watch.x",
+        "Attack_Eve",
+        "Eve_Summon_Century",
+        {"Nasod_Watch_Body.tga": "Nasod_Watch_Body_Eve.tga"},
+        [],
+    ),
+    (
+        "eve_summon_blader",
+        "eve",
+        "Motion_Wally9th_Eve.x",
+        "SP_Rampage",
+        "Eve_Summon_Blader",
+        {},
+        [
+            ("BladerWeaponR", "Dummy1_Rhand", "Wally9th_Weapon01.X"),
+            ("BladerWeaponL", "Dummy2_Lhand", "Wally9th_Weapon02.X"),
+        ],
+    ),
+    (
+        "eve_summon_guardian",
+        "eve",
+        "Motion_Nasod_Element_Fire_Eve.x",
+        "SP_IceWave",
+        "Eve_Summon_Guardian",
+        {},
+        [],
+    ),
+]
 
 
 def _count_glb_images(glb_bytes: bytes) -> int:
@@ -198,6 +368,90 @@ def extract_hero_skill_fx(kom: KomIndex, out_dir: pathlib.Path) -> dict[str, Any
 
     for tk, tv in DAMAGE_EFFECT_FALLBACK_TEMPLETS.items():
         templets[tk] = tv
+
+    # Export authentic KOG-textured 3D animated Electron Ball GLBs (GameMajorParticle2.txt textures)
+    for eb_key, eb_radius, eb_mega, eb_tname in (
+        ("eve_electron_ball_small", 0.36, False, "Eve_ElectronBall_Small"),
+        ("eve_electron_ball_mega", 0.72, True, "Eve_ElectronBall_Mega"),
+    ):
+        eb_glb, eb_meshes, eb_anims = export_electron_ball_glb(
+            kom.read_bytes, radius=eb_radius, is_mega=eb_mega
+        )
+        eb_imgs = _count_glb_images(eb_glb)
+        if eb_meshes <= 0 or eb_imgs <= 0 or eb_anims <= 0:
+            raise RuntimeError(f"Invalid Electron Ball GLB '{eb_key}': meshes={eb_meshes} imgs={eb_imgs} anims={eb_anims}")
+        rel_path = f"fx/heroes/{eb_key}.glb"
+        (out_dir / rel_path).write_bytes(eb_glb)
+        fx_entries[eb_key] = {
+            "hero": "eve",
+            "path": rel_path,
+            "bytes": len(eb_glb),
+            "sha256": hashlib.sha256(eb_glb).hexdigest(),
+            "source_mesh": "White_pulse01.dds+Particle_Blur.dds+Lightning_Piercing01.dds+Arme_Ring2.dds",
+            "templet": eb_tname,
+            "bone_space": False,
+            "submeshes": eb_meshes,
+            "images": eb_imgs,
+            "anim_clips": eb_anims,
+        }
+
+    # Export authentic KOG KSM v0x0200 skinned animated 3D summon GLBs (Century, Blader, Guardian)
+    for s_key, s_hero, ksm_name, clip_name, s_tname, tex_ov, extra_weaps in HERO_KSM_SUMMON_SPECS:
+        ksm_raw = kom.read_bytes(ksm_name)
+        if not ksm_raw or not ksm_raw.startswith(b"KSM "):
+            raise RuntimeError(f"Missing or non-KSM summon file: {ksm_name} (key={s_key})")
+        ksm_full = parse_ksm(ksm_raw)
+        skinned_parts, rigid_parts = extract_ksm_embedded_meshes(ksm_raw, ksm_full, tex_overrides=tex_ov)
+        target_clip = next((c for c in ksm_full.clips if c.name == clip_name), None)
+        if target_clip is None:
+            raise RuntimeError(f"Summon KSM '{ksm_name}' missing required clip '{clip_name}'")
+        ksm_single = KsmFile(
+            version=ksm_full.version,
+            bounding_sphere=ksm_full.bounding_sphere,
+            bones=ksm_full.bones,
+            clips=[target_clip],
+        )
+        weapon_parts: list[tuple[str, str, list]] = []
+        for rname, rmeshes in rigid_parts:
+            weapon_parts.append((rname, "", rmeshes))
+        for wname, attach_bone, wksm_name in extra_weaps:
+            wraw = kom.read_bytes(wksm_name)
+            if wraw and wraw.startswith(b"KSM "):
+                wk = parse_ksm(wraw)
+                _, wrigid = extract_ksm_embedded_meshes(wraw, wk)
+                for _rn, rmeshes in wrigid:
+                    weapon_parts.append((wname, attach_bone, rmeshes))
+        s_glb = export_skinned_character_glb(
+            ksm=ksm_single,
+            equipment_parts=skinned_parts,
+            weapon_parts=weapon_parts,
+            tex_loader=kom.read_bytes,
+            scale_factor=0.01,
+            strip_root_xz_clips={clip_name},
+        )
+        jlen = struct.unpack_from("<I", s_glb, 12)[0]
+        sj = json.loads(s_glb[20 : 20 + jlen].decode("utf-8"))
+        s_meshes = len(sj.get("meshes", []))
+        s_imgs = len(sj.get("images", []))
+        s_anims = len(sj.get("animations", []))
+        if s_meshes <= 0 or s_imgs <= 0 or s_anims <= 0:
+            raise RuntimeError(
+                f"Invalid summon GLB '{s_key}' ({ksm_name}): meshes={s_meshes} imgs={s_imgs} anims={s_anims}"
+            )
+        rel_path = f"fx/heroes/{s_key}.glb"
+        (out_dir / rel_path).write_bytes(s_glb)
+        fx_entries[s_key] = {
+            "hero": s_hero,
+            "path": rel_path,
+            "bytes": len(s_glb),
+            "sha256": hashlib.sha256(s_glb).hexdigest(),
+            "source_mesh": f"{ksm_name}::{clip_name}",
+            "templet": s_tname,
+            "bone_space": False,
+            "submeshes": s_meshes,
+            "images": s_imgs,
+            "anim_clips": s_anims,
+        }
 
     manifest = {
         "schema_version": 3,
