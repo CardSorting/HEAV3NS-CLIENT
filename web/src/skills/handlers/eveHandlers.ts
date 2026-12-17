@@ -46,30 +46,36 @@ export class EveDimensionLinkCenturyHandler implements SkillEffectHandler {
   readonly clipNames = ["SP1a_AssaultSlash"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    // Summons authentic animated 3D KSM Nasod Scout (`Motion_Nasod_Watch.x::Attack_Eve`, Eve colorway)
-    // and fires its `Lightning01_Nasod_Watch.X` electric discharge forward!
+    // Summons authentic cel-shaded animated 3D KSM Nasod Scout (`Motion_Nasod_Watch.x::Attack_Eve`, Eve colorway)
+    // firing all 3 authentic `Nasod_Watch_Eve.lua` lightning bolts (`Lightning01/02/03_Nasod_Watch`, rotated face-on!)
     const seq = ctx.pose.action_seq;
     host.scheduleAt(seq, 0.25, (c) => {
       host.spawnTemplet("Eve_Summon_Century", {
         pos: fwdPos(c, 1.45, 0.0),
         rotY: c.yaw,
-        lifetimeOverride: 1.95,
+        lifetimeOverride: 2.05,
       });
       host.spawnTemplet("Eve_ElectronBall_Small", {
         pos: fwdPos(c, 1.45, 0.9),
         rotY: c.yaw,
-        scaleMult: [1.3, 1.3, 1.3],
-        lifetimeOverride: 0.42,
+        scaleMult: [1.15, 1.15, 1.15],
+        lifetimeOverride: 0.4,
       });
     });
-    host.scheduleAt(seq, 0.68, (c) => {
-      host.spawnTemplet("Eve_Century_Lightning01", {
-        pos: fwdPos(c, 2.35, 0.85),
-        rotY: c.yaw,
-        vel: [c.tx * 7.0, 0, c.tz * 7.0],
-        lifetimeOverride: 0.85,
+    for (const [t, tmplName, fwd] of [
+      [0.62, "Lightning01_Nasod_Watch", 2.35],
+      [0.88, "Lightning02_Nasod_Watch", 2.6],
+      [1.14, "Lightning03_Nasod_Watch", 2.85],
+    ] as const) {
+      host.scheduleAt(seq, t, (c) => {
+        host.spawnTemplet(tmplName, {
+          pos: fwdPos(c, fwd, 0.95),
+          rotY: c.yaw,
+          vel: [c.tx * 7.2, 0, c.tz * 7.2],
+          lifetimeOverride: 0.62,
+        });
       });
-    });
+    }
   }
 }
 
@@ -139,23 +145,22 @@ export class EveMegaElectronballHandler implements SkillEffectHandler {
   readonly clipNames = ["SI_A_ES_KICK"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    // Authentic KOG Mega Electron Ball: giant animated cyan Electron orb + spinning Nasod Triangle
+    // Authentic KOG Mega Electron Ball: calibrated glowing cyan Electron orb + XY-facing spinning Nasod Triangle (zero spinY edge-on!)
     host.scheduleAt(ctx.pose.action_seq, 0.2, (c) => {
-      const start = fwdPos(c, 1.05, 1.08);
+      const start = fwdPos(c, 1.15, 1.08);
       host.spawnTemplet("Eve_ElectronBall_Mega", {
         pos: start,
         rotY: c.yaw,
-        scaleMult: [1.2, 1.2, 1.2],
-        vel: [c.tx * 9.2, 0, c.tz * 9.2],
-        lifetimeOverride: 1.05,
+        scaleMult: [0.95, 0.95, 0.95],
+        vel: [c.tx * 9.0, 0, c.tz * 9.0],
+        lifetimeOverride: 1.0,
       });
       host.spawnTemplet("Mesh_Eve_AttackX3_Triangle01", {
         pos: start,
         rotY: c.yaw,
-        scaleMult: [1.3, 1.3, 1.3],
-        vel: [c.tx * 9.2, 0, c.tz * 9.2],
-        spinY: 8.5,
-        lifetimeOverride: 1.05,
+        scaleMult: [0.76, 0.76, 0.76],
+        vel: [c.tx * 9.0, 0, c.tz * 9.0],
+        lifetimeOverride: 1.0,
       });
     });
   }
@@ -166,29 +171,29 @@ export class EveDimensionLinkBladerHandler implements SkillEffectHandler {
   readonly clipNames = ["SP2a_FatalFury"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    // Summons authentic animated 3D KSM Nasod Blader (`Motion_Wally9th_Eve.x::SP_Rampage` + dual weapons)
-    // surging forward and firing `Wally9th_RampageLaser01.X`!
+    // Summons authentic cel-shaded animated 3D KSM Nasod Blader (`Motion_Wally9th_Eve.x::SP_Rampage` + dual weapons)
+    // firing compiled `Wally_9th_RampageLaser01_Mesh` cleanly framed across the stage!
     const seq = ctx.pose.action_seq;
-    host.scheduleAt(seq, 0.28, (c) => {
+    host.scheduleAt(seq, 0.26, (c) => {
       host.spawnTemplet("Eve_Summon_Blader", {
-        pos: fwdPos(c, 1.3, 0.0),
+        pos: fwdPos(c, 1.35, 0.0),
         rotY: c.yaw,
-        vel: [c.tx * 1.9, 0, c.tz * 1.9],
+        vel: [c.tx * 1.4, 0, c.tz * 1.4],
         lifetimeOverride: 2.85,
       });
-      host.spawnTemplet("Eve_ElectronBall_Mega", {
-        pos: fwdPos(c, 1.3, 1.05),
+      host.spawnTemplet("Eve_ElectronBall_Small", {
+        pos: fwdPos(c, 1.35, 1.05),
         rotY: c.yaw,
-        scaleMult: [1.1, 1.1, 1.1],
-        lifetimeOverride: 0.45,
+        scaleMult: [1.25, 1.25, 1.25],
+        lifetimeOverride: 0.42,
       });
     });
-    host.scheduleAt(seq, 0.85, (c) => {
-      host.spawnTemplet("Eve_Blader_RampageLaser", {
-        pos: fwdPos(c, 2.75, 1.15),
+    host.scheduleAt(seq, 0.88, (c) => {
+      host.spawnTemplet("Wally_9th_RampageLaser01_Mesh", {
+        pos: fwdPos(c, 2.35, 1.2),
         rotY: c.yaw,
-        vel: [c.tx * 5.5, 0, c.tz * 5.5],
-        lifetimeOverride: 1.1,
+        scaleMult: [0.22, 0.22, 0.22],
+        lifetimeOverride: 1.15,
       });
     });
   }
@@ -199,38 +204,52 @@ export class EveDimensionLinkGuardianHandler implements SkillEffectHandler {
   readonly clipNames = ["SP3a_ArmageddonBlade"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    // Summons authentic animated 3D KSM Ancient Nasod Guardian (`Motion_Nasod_Element_Fire_Eve.x::SP_IceWave`)
-    // unleashing dual-direction `Eve_Guardian_BladeWave01.X` waves both forward (+X) and backward (-X)!
+    // Summons towering cel-shaded animated 3D KSM Ancient Nasod Guardian (`Motion_Nasod_Element_Fire_Eve.x::SP_IceWave`)
+    // unleashing dual-direction 3D `Nasod_Element_Fire_PerfectStorm01` energy vortex pillars + `Eve_Guardian_BladeWave01` waves
+    // at exact `Nasod_Element_Fire_Eve.lua` (`t = 0.733s`) timing!
     const seq = ctx.pose.action_seq;
-    host.scheduleAt(seq, 0.3, (c) => {
+    host.scheduleAt(seq, 0.28, (c) => {
       host.spawnTemplet("Eve_Summon_Guardian", {
-        pos: fwdPos(c, 0.85, 0.0),
+        pos: fwdPos(c, 0.9, 0.0),
         rotY: c.yaw,
-        lifetimeOverride: 2.6,
+        lifetimeOverride: 2.65,
       });
       host.spawnTemplet("Eve_ElectronBall_Mega", {
-        pos: fwdPos(c, 0.85, 1.2),
+        pos: fwdPos(c, 0.9, 1.25),
         rotY: c.yaw,
-        scaleMult: [1.3, 1.3, 1.3],
-        lifetimeOverride: 0.5,
+        scaleMult: [0.95, 0.95, 0.95],
+        lifetimeOverride: 0.45,
       });
     });
-    for (const t of [0.85, 1.35] as const) {
-      host.scheduleAt(seq, t, (c) => {
-        host.spawnTemplet("Eve_Guardian_BladeWave01", {
-          pos: fwdPos(c, 1.85, 1.05),
-          rotY: c.yaw,
-          vel: [c.tx * 7.8, 0, c.tz * 7.8],
-          lifetimeOverride: 1.3,
-        });
-        host.spawnTemplet("Eve_Guardian_BladeWave01", {
-          pos: fwdPos(c, -0.45, 1.05),
-          rotY: c.yaw + Math.PI,
-          vel: [-c.tx * 7.8, 0, -c.tz * 7.8],
-          lifetimeOverride: 1.3,
-        });
+    host.scheduleAt(seq, 0.733, (c) => {
+      // Authentic dual-direction 3D swirling energy wave pillars shooting BOTH right (+X) and left (-X)!
+      host.spawnTemplet("Nasod_Element_Fire_PerfectStorm01", {
+        pos: fwdPos(c, 2.0, 0.05),
+        rotY: c.yaw,
+        scaleMult: [0.52, 0.52, 0.52],
+        vel: [c.tx * 5.8, 0, c.tz * 5.8],
+        lifetimeOverride: 1.45,
       });
-    }
+      host.spawnTemplet("Nasod_Element_Fire_PerfectStorm01", {
+        pos: fwdPos(c, -0.4, 0.05),
+        rotY: c.yaw + Math.PI,
+        scaleMult: [0.52, 0.52, 0.52],
+        vel: [-c.tx * 5.8, 0, -c.tz * 5.8],
+        lifetimeOverride: 1.45,
+      });
+      host.spawnTemplet("Eve_Guardian_BladeWave01", {
+        pos: fwdPos(c, 1.85, 1.25),
+        rotY: c.yaw,
+        vel: [c.tx * 7.0, 0, c.tz * 7.0],
+        lifetimeOverride: 1.2,
+      });
+      host.spawnTemplet("Eve_Guardian_BladeWave01", {
+        pos: fwdPos(c, -0.25, 1.25),
+        rotY: c.yaw + Math.PI,
+        vel: [-c.tx * 7.0, 0, -c.tz * 7.0],
+        lifetimeOverride: 1.2,
+      });
+    });
   }
 }
 
@@ -372,17 +391,16 @@ export class EveBaseComboHandler implements SkillEffectHandler {
           host.spawnTemplet("Eve_ElectronBall_Mega", {
             pos: start,
             rotY: c.yaw,
-            scaleMult: [0.95, 0.95, 0.95],
+            scaleMult: [0.82, 0.82, 0.82],
             vel: [c.tx * 8.4, 0, c.tz * 8.4],
-            lifetimeOverride: 1.0,
+            lifetimeOverride: 0.98,
           });
           host.spawnTemplet("Mesh_Eve_AttackX3_Triangle01", {
             pos: start,
             rotY: c.yaw,
-            scaleMult: [1.05, 1.05, 1.05],
+            scaleMult: [0.68, 0.68, 0.68],
             vel: [c.tx * 8.4, 0, c.tz * 8.4],
-            spinY: 8.5,
-            lifetimeOverride: 1.0,
+            lifetimeOverride: 0.98,
           });
         });
         break;
@@ -430,16 +448,15 @@ export class EveBaseComboHandler implements SkillEffectHandler {
           host.spawnTemplet("Eve_ElectronBall_Small", {
             pos: start,
             rotY: c.yaw,
-            scaleMult: [1.22, 1.22, 1.22],
+            scaleMult: [1.12, 1.12, 1.12],
             vel: [c.tx * 10.5, 0, c.tz * 10.5],
             lifetimeOverride: 0.9,
           });
           host.spawnTemplet("Mesh_Eve_AttackX3_Triangle01", {
             pos: start,
             rotY: c.yaw,
-            scaleMult: [0.82, 0.82, 0.82],
+            scaleMult: [0.58, 0.58, 0.58],
             vel: [c.tx * 10.5, 0, c.tz * 10.5],
-            spinY: 8.5,
             lifetimeOverride: 0.9,
           });
         });
@@ -460,16 +477,15 @@ export class EveBaseComboHandler implements SkillEffectHandler {
           host.spawnTemplet("Eve_ElectronBall_Small", {
             pos: start,
             rotY: c.yaw,
-            scaleMult: [1.05, 1.05, 1.05],
+            scaleMult: [1.0, 1.0, 1.0],
             vel: [c.tx * 7.4, -2.0, c.tz * 7.4],
             lifetimeOverride: 0.65,
           });
           host.spawnTemplet("Mesh_Eve_AttackX3_Triangle01", {
             pos: start,
             rotY: c.yaw,
-            scaleMult: [0.78, 0.78, 0.78],
+            scaleMult: [0.56, 0.56, 0.56],
             vel: [c.tx * 7.4, -2.0, c.tz * 7.4],
-            spinY: 8.0,
             lifetimeOverride: 0.65,
           });
         });

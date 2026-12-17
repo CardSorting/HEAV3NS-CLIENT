@@ -58,8 +58,11 @@ HERO_SKILL_FX_SPECS: list[tuple[str, str, str, float, str | None]] = [
     ("eve_black_hole_1", "eve", "Eve_Sp3aA_GBH_Mesh01.X", 0.01, "Mesh_Eve_Sp3aA_GBH01"),
     ("eve_black_hole_2", "eve", "Eve_Sp3aA_GBH_Mesh02.X", 0.01, "Mesh_Eve_Sp3aA_GBH02"),
     ("eve_black_hole_3", "eve", "Eve_Sp3aA_GBH_Mesh03.X", 0.01, "Mesh_Eve_Sp3aA_GBH03"),
-    ("eve_century_lightning", "eve", "Lightning01_Nasod_Watch.X", 0.01, None),
-    ("eve_blader_laser", "eve", "Wally9th_RampageLaser01.X", 0.01, None),
+    ("eve_century_lightning", "eve", "Lightning01_Nasod_Watch.X", 0.01, "Lightning01_Nasod_Watch"),
+    ("eve_century_lightning_2", "eve", "Lightning02_Nasod_Watch.X", 0.01, "Lightning02_Nasod_Watch"),
+    ("eve_century_lightning_3", "eve", "Lightning03_Nasod_Watch.X", 0.01, "Lightning03_Nasod_Watch"),
+    ("eve_blader_laser", "eve", "Wally9th_RampageLaser01.X", 0.01, "Wally_9th_RampageLaser01_Mesh"),
+    ("eve_guardian_storm", "eve", "Nasod_Element_Fire_PerfectStorm01.X", 0.01, "Nasod_Element_Fire_PerfectStorm01"),
     ("eve_guardian_wave", "eve", "Eve_Guardian_BladeWave01.X", 0.01, None),
     # --- CHUNG (Pure Base Guardian — UC_CHUNG_IRON_CANNON, ZERO untextured or 2nd-job IP/DC FX!) ---
     ("chung_brutal_swing_2", "chung", "CHUNG_BRUTAL_SWING_02.X", 0.01, "CHUNG_BRUTAL_SWING_02"),
@@ -143,7 +146,7 @@ DAMAGE_EFFECT_FALLBACK_TEMPLETS: dict[str, dict[str, Any]] = {
         "initial_size": [1.0, 1.0, 1.0],
         "size_fades": [],
     },
-    # Authentic KOG Base Eve Electron Balls (GameMajorParticle2.txt textures: White_pulse01 + Particle_Blur + Lightning_Piercing01 + Arme_Ring2)
+    # Authentic KOG Base Eve Electron Balls (GameMajorParticle2.txt: calibrated cyan-blue luminance, zero blowout)
     "Eve_ElectronBall_Small": {
         "name": "Eve_ElectronBall_Small",
         "source_script": "GameMajorParticle2.txt",
@@ -155,8 +158,8 @@ DAMAGE_EFFECT_FALLBACK_TEMPLETS: dict[str, dict[str, Any]] = {
         "draw_count": 1,
         "ani_speed": 1.6,
         "z_write": False,
-        "initial_color": [0.75, 0.92, 1.0, 0.96],
-        "color_fades": [{"from": 0.72, "to": 0.92, "rgba": [0.4, 0.75, 1.0, 0.0]}],
+        "initial_color": [0.70, 0.90, 1.0, 0.88],
+        "color_fades": [{"from": 0.72, "to": 0.92, "rgba": [0.3, 0.7, 1.0, 0.0]}],
         "initial_size": [1.0, 1.0, 1.0],
         "size_fades": [],
     },
@@ -171,44 +174,12 @@ DAMAGE_EFFECT_FALLBACK_TEMPLETS: dict[str, dict[str, Any]] = {
         "draw_count": 1,
         "ani_speed": 1.4,
         "z_write": False,
-        "initial_color": [0.85, 0.95, 1.0, 1.0],
-        "color_fades": [{"from": 0.85, "to": 1.05, "rgba": [0.5, 0.8, 1.0, 0.0]}],
+        "initial_color": [0.75, 0.92, 1.0, 0.92],
+        "color_fades": [{"from": 0.85, "to": 1.05, "rgba": [0.35, 0.75, 1.0, 0.0]}],
         "initial_size": [1.0, 1.0, 1.0],
         "size_fades": [],
     },
-    # Authentic KOG Base Eve Dimension Link Summon Attack FX
-    "Eve_Century_Lightning01": {
-        "name": "Eve_Century_Lightning01",
-        "source_script": "Nasod_Watch_Eve.lua",
-        "fx_key": "eve_century_lightning",
-        "mesh_name": "Lightning01_Nasod_Watch.X",
-        "blend": "additive",
-        "loop": False,
-        "play_count": 1,
-        "draw_count": 1,
-        "ani_speed": 1.0,
-        "z_write": False,
-        "initial_color": [0.85, 0.95, 1.0, 0.98],
-        "color_fades": [{"from": 0.55, "to": 0.85, "rgba": [0.5, 0.85, 1.0, 0.0]}],
-        "initial_size": [1.0, 1.0, 1.0],
-        "size_fades": [],
-    },
-    "Eve_Blader_RampageLaser": {
-        "name": "Eve_Blader_RampageLaser",
-        "source_script": "Wally9th_Eve.lua",
-        "fx_key": "eve_blader_laser",
-        "mesh_name": "Wally9th_RampageLaser01.X",
-        "blend": "additive",
-        "loop": False,
-        "play_count": 1,
-        "draw_count": 1,
-        "ani_speed": 1.0,
-        "z_write": False,
-        "initial_color": [1.0, 0.85, 0.95, 0.96],
-        "color_fades": [{"from": 0.75, "to": 1.15, "rgba": [1.0, 0.6, 0.85, 0.0]}],
-        "initial_size": [1.0, 1.0, 1.0],
-        "size_fades": [],
-    },
+    # Authentic KOG Base Eve Dimension Link Guardian Blade Wave FX
     "Eve_Guardian_BladeWave01": {
         "name": "Eve_Guardian_BladeWave01",
         "source_script": "Nasod_Element_Fire_Eve.lua",
@@ -220,9 +191,9 @@ DAMAGE_EFFECT_FALLBACK_TEMPLETS: dict[str, dict[str, Any]] = {
         "draw_count": 1,
         "ani_speed": 1.0,
         "z_write": False,
-        "initial_color": [0.7, 0.92, 1.0, 0.98],
-        "color_fades": [{"from": 0.95, "to": 1.35, "rgba": [0.4, 0.8, 1.0, 0.0]}],
-        "initial_size": [1.4, 1.4, 1.4],
+        "initial_color": [0.6, 0.88, 1.0, 0.96],
+        "color_fades": [{"from": 0.95, "to": 1.35, "rgba": [0.3, 0.75, 1.0, 0.0]}],
+        "initial_size": [1.15, 1.15, 1.15],
         "size_fades": [],
     },
     # Authentic KOG Base Eve Skinned Animated 3D Summon Units (KSM v0x0200 + embedded KAC clips)
@@ -369,10 +340,10 @@ def extract_hero_skill_fx(kom: KomIndex, out_dir: pathlib.Path) -> dict[str, Any
     for tk, tv in DAMAGE_EFFECT_FALLBACK_TEMPLETS.items():
         templets[tk] = tv
 
-    # Export authentic KOG-textured 3D animated Electron Ball GLBs (GameMajorParticle2.txt textures)
+    # Export authentic KOG-textured 3D animated Electron Ball GLBs (calibrated 0.34m small / 0.56m mega)
     for eb_key, eb_radius, eb_mega, eb_tname in (
-        ("eve_electron_ball_small", 0.36, False, "Eve_ElectronBall_Small"),
-        ("eve_electron_ball_mega", 0.72, True, "Eve_ElectronBall_Mega"),
+        ("eve_electron_ball_small", 0.34, False, "Eve_ElectronBall_Small"),
+        ("eve_electron_ball_mega", 0.56, True, "Eve_ElectronBall_Mega"),
     ):
         eb_glb, eb_meshes, eb_anims = export_electron_ball_glb(
             kom.read_bytes, radius=eb_radius, is_mega=eb_mega

@@ -454,13 +454,13 @@ test("Eve (Base Another Code) mounts dual Moby+Remy drones, disables Elsword Sla
     assert.equal(json.animations?.[0]?.name, "ElectronBall_Loop", `${rel} missing ElectronBall_Loop animation`);
   }
 
-  // 4. Verify all 3 Dimension Link skills spawn their real animated 3D summon + summon attack FX (ZERO null/raw shockwave!)
+  // 4. Verify all 3 Dimension Link skills spawn their real animated 3D summon + compiled GameMajorXMeshPlayer attack FX (ZERO null/raw shockwave!)
   const dlChecks = [
-    ["SP1a_AssaultSlash", "Eve_Summon_Century", "Eve_Century_Lightning01"],
-    ["SP2a_FatalFury", "Eve_Summon_Blader", "Eve_Blader_RampageLaser"],
-    ["SP3a_ArmageddonBlade", "Eve_Summon_Guardian", "Eve_Guardian_BladeWave01"],
+    ["SP1a_AssaultSlash", "Eve_Summon_Century", ["Lightning01_Nasod_Watch", "Lightning02_Nasod_Watch", "Lightning03_Nasod_Watch"]],
+    ["SP2a_FatalFury", "Eve_Summon_Blader", ["Wally_9th_RampageLaser01_Mesh"]],
+    ["SP3a_ArmageddonBlade", "Eve_Summon_Guardian", ["Nasod_Element_Fire_PerfectStorm01", "Eve_Guardian_BladeWave01"]],
   ];
-  for (const [clip, summonTmpl, attackTmpl] of dlChecks) {
+  for (const [clip, summonTmpl, attackTmpls] of dlChecks) {
     const handler = eveReg.resolve(clip);
     const spawned = [];
     const scheduled = [];
@@ -478,7 +478,33 @@ test("Eve (Base Another Code) mounts dual Moby+Remy drones, disables Elsword Sla
     for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 1.0 } });
     assert.ok(spawned.every((s) => s.kind === "templet"), `Eve '${clip}' must never spawn null/raw shockwave`);
     assert.ok(spawned.some((s) => s.name === summonTmpl), `Eve '${clip}' missing real 3D summon '${summonTmpl}'`);
-    assert.ok(spawned.some((s) => s.name === attackTmpl), `Eve '${clip}' missing real summon attack FX '${attackTmpl}'`);
+    for (const at of attackTmpls) {
+      assert.ok(spawned.some((s) => s.name === at), `Eve '${clip}' missing real summon attack FX '${at}'`);
+    }
+  }
+
+  // 5. Verify XY-plane Mesh_Eve_AttackX3_Triangle01 never gets spinY (prevents 90-deg edge-on disappearance!)
+  for (const clip of ["ComboX3", "SI_A_ES_KICK", "DashAttackX", "JumpAttackX"]) {
+    const handler = eveReg.resolve(clip);
+    const spawned = [];
+    const scheduled = [];
+    const host = {
+      manifest: mergedManifest,
+      spawnRaw() {},
+      spawnTemplet(name, opts) { spawned.push({ name, opts }); },
+      scheduleAt(_seq, _t, fire) { scheduled.push(fire); },
+    };
+    const ctx = {
+      pose: { anim_clip: clip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
+      wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
+    };
+    handler.onActionStart?.(host, ctx);
+    for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 0.5 } });
+    const tris = spawned.filter((s) => s.name === "Mesh_Eve_AttackX3_Triangle01");
+    assert.ok(tris.length >= 1, `Eve '${clip}' missing Mesh_Eve_AttackX3_Triangle01`);
+    for (const t of tris) {
+      assert.ok(!t.opts?.spinY, `Eve '${clip}' must NOT apply spinY to XY-plane Mesh_Eve_AttackX3_Triangle01`);
+    }
   }
 });
 

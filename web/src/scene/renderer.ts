@@ -107,7 +107,12 @@ export class ElswordRenderer {
     // Centralized graphic-novel lighting rig with light-space texel-snapped directional shadow camera
     this.lightingRig = new GraphicNovelLightingRig(this.scene, this.qualityProfile);
     this.shaderGlobals = this.lightingRig.shaderGlobals;
-    this.skillFx = new SkillFxManager(this.scene);
+    this.skillFx = new SkillFxManager(
+      this.scene,
+      undefined,
+      this.shaderGlobals,
+      this.maxAnisotropy
+    );
     this.skillFx.setMaxActiveFx(this.qualityProfile.maxActiveFx);
     this.equipmentVisuals = new EquipmentVisualManager(this.shaderGlobals, this.maxAnisotropy);
 

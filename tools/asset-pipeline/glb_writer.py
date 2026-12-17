@@ -1012,12 +1012,13 @@ def export_electron_ball_glb(
         })
         return midx
 
-    # 4 authentic KOG GameMajorParticle2 layers
+    # 4 precision-calibrated KOG GameMajorParticle2 layers (rich electric cyan-blue core, halo,
+    # crackling lightning, and counter-rotating outer ring — calibrated opacity prevents white blowout!)
     layers = [
-        ("CorePulse", radius * 0.95, "White_pulse01.dds", (0.55, 0.85, 1.0, 1.0), 3, 1.0),
-        ("OuterHalo", radius * 1.45, "Particle_Blur.dds", (0.25, 0.65, 1.0, 0.78), 3, -0.7),
-        ("LightningArcs", radius * (1.55 if is_mega else 1.25), "Lightning_Piercing01.dds", (0.85, 0.95, 1.0, 0.95), 2, 2.0),
-        ("EnergyRing", radius * (1.75 if is_mega else 1.35), "Arme_Ring2.dds", (0.45, 0.75, 1.0, 0.72), 2, -1.5),
+        ("CorePulse", radius * 0.85, "White_pulse01.dds", (0.62, 0.90, 1.0, 0.88), 2, 1.0),
+        ("OuterHalo", radius * 1.40, "Particle_Blur.dds", (0.12, 0.52, 1.0, 0.54), 1, -0.5),
+        ("LightningArcs", radius * (1.42 if is_mega else 1.32), "Lightning_Piercing01.dds", (0.72, 0.92, 1.0, 0.86), 1, 2.0),
+        ("EnergyRing", radius * (1.55 if is_mega else 1.45), "Arme_Ring2.dds", (0.28, 0.74, 1.0, 0.64), 1, -1.5),
     ]
 
     channels: list[dict] = []

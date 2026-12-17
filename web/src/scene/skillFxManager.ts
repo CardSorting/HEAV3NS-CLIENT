@@ -11,6 +11,11 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { CharacterRuntimeProfile } from "../characters/types";
 import type { PlayerPose } from "../wasm/coreBridge";
+import {
+  applyElswordCharacterShader,
+  disposeShadedObjectTree,
+  type ElswordShaderGlobals,
+} from "./characterShaders";
 import { evalColorTimeline, evalSizeTimeline, resolveKogTemplet } from "../skills/kogCurves";
 import { PersistentArmageddonBladeController } from "../skills/persistentBuffs";
 import { SkillFactory, type SkillHandlerRegistry } from "../skills/skillRegistry";
@@ -49,6 +54,7 @@ interface ActiveFxInstance {
   traceOffsetLocal: THREE.Vector3;
   baseColor: [number, number, number, number];
   fadeStartRatio: number;
+  usesCharacterShader: boolean;
 }
 
 interface ScheduledCue {
@@ -84,6 +90,8 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   private readonly active: ActiveFxInstance[] = [];
   private readonly scheduled: ScheduledCue[] = [];
   private readonly scene: THREE.Scene;
+  private readonly shaderGlobals: ElswordShaderGlobals | null;
+  private readonly maxAnisotropy: number;
   public readonly slashTrace: SlashTraceRibbon;
   public registry: SkillHandlerRegistry;
   private readonly armageddonBuff = new PersistentArmageddonBladeController();
@@ -100,9 +108,16 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   public loadedCount = 0;
   private maxActiveFx = 48;
 
-  constructor(scene: THREE.Scene, registry: SkillHandlerRegistry = SkillFactory.createElswordRegistry()) {
+  constructor(
+    scene: THREE.Scene,
+    registry: SkillHandlerRegistry = SkillFactory.createElswordRegistry(),
+    shaderGlobals: ElswordShaderGlobals | null = null,
+    maxAnisotropy = 4
+  ) {
     this.scene = scene;
     this.registry = registry;
+    this.shaderGlobals = shaderGlobals;
+    this.maxAnisotropy = maxAnisotropy;
     this.slashTrace = new SlashTraceRibbon(scene);
   }
 
@@ -124,8 +139,12 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       fx.mixer.stopAllAction();
       fx.mixer.uncacheRoot(fx.mixer.getRoot());
     }
-    this.scene.remove(fx.obj);
-    for (const m of fx.materials) m.dispose();
+    if (fx.usesCharacterShader) {
+      disposeShadedObjectTree(fx.obj);
+    } else {
+      this.scene.remove(fx.obj);
+      for (const m of fx.materials) m.dispose();
+    }
     this.active.splice(index, 1);
   }
 
@@ -269,12 +288,35 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     opacity = 0.9,
     blending: THREE.Blending = THREE.AdditiveBlending,
     zWrite = false
-  ): { obj: THREE.Object3D; mats: THREE.MeshBasicMaterial[]; tpl: FxTemplate } | null {
+  ): {
+    obj: THREE.Object3D;
+    mats: THREE.MeshBasicMaterial[];
+    tpl: FxTemplate;
+    usesCharacterShader: boolean;
+  } | null {
     const tpl = this.templates.get(key);
     if (!tpl) return null;
     // Use SkeletonUtils.clone for SkinnedMesh summon rigs (Century/Blader/Guardian) so bone bindings stay valid!
     const clone = tpl.hasSkin ? SkeletonUtils.clone(tpl.root) : tpl.root.clone(true);
     const mats: THREE.MeshBasicMaterial[] = [];
+
+    // Skinned 3D summons (e.g. Eve's Century/Blader/Guardian) get authentic graphic-novel cel shading + ink outlines!
+    const useCharShader =
+      tpl.hasSkin && Boolean(this.shaderGlobals) && zWrite && blending === THREE.NormalBlending;
+    if (useCharShader && this.shaderGlobals) {
+      const toUpgrade: (THREE.Mesh | THREE.SkinnedMesh)[] = [];
+      clone.traverse((node) => {
+        if ((node as THREE.SkinnedMesh).isSkinnedMesh || (node as THREE.Mesh).isMesh) {
+          node.frustumCulled = false;
+          toUpgrade.push(node as THREE.Mesh | THREE.SkinnedMesh);
+        }
+      });
+      for (const m of toUpgrade) {
+        applyElswordCharacterShader(m, this.shaderGlobals, m.name, this.maxAnisotropy);
+      }
+      return { obj: clone, mats, tpl, usesCharacterShader: true };
+    }
+
     const baseTint = new THREE.Color(tint);
     clone.traverse((node) => {
       if ((node as THREE.Mesh).isMesh) {
@@ -310,7 +352,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         mats.push(mat);
       }
     });
-    return { obj: clone, mats, tpl };
+    return { obj: clone, mats, tpl, usesCharacterShader: false };
   }
 
   spawnTemplet(templetName: string, opts: SpawnTempletOptions): void {
@@ -325,7 +367,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     for (let pass = 0; pass < passes; pass++) {
       const built = this.createMeshClone(tmpl.fx_key, 0xffffff, initColor[3], blending, tmpl.z_write);
       if (!built) continue;
-      const { obj, mats, tpl } = built;
+      const { obj, mats, tpl, usesCharacterShader } = built;
 
       const anchor = new THREE.Group();
       anchor.name = templetName;
@@ -384,6 +426,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         traceOffsetLocal: new THREE.Vector3(...(opts.traceOffsetLocal ?? [0, 0, 0])),
         baseColor: [...initColor],
         fadeStartRatio: 1.0,
+        usesCharacterShader,
       });
     }
   }
@@ -442,6 +485,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       traceOffsetLocal: new THREE.Vector3(...(opts.traceOffsetLocal ?? [0, 0, 0])),
       baseColor: [col.r, col.g, col.b, opts.opacity ?? 0.9],
       fadeStartRatio: 0.72,
+      usesCharacterShader: false,
     });
   }
 
@@ -541,17 +585,28 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       if (fx.templet) {
         const c = evalColorTimeline(fx.templet.initial_color, fx.templet.color_fades, fx.age);
         const s = evalSizeTimeline(fx.templet.initial_size, fx.templet.size_fades, fx.age);
-        fx.obj.scale.set(s[0] * fx.baseScale.x, s[1] * fx.baseScale.y, s[2] * fx.baseScale.z);
-        const tailFade =
-          fx.templet.color_fades.length === 0 && u > 0.8 ? Math.max(0, 1 - (u - 0.8) / 0.2) : 1.0;
-        for (const m of fx.materials) {
-          const bc = m.userData.baseColor as THREE.Color | undefined;
-          if (bc) {
-            m.color.setRGB(bc.r * c[0], bc.g * c[1], bc.b * c[2]);
-          } else {
-            m.color.setRGB(c[0], c[1], c[2]);
+        // Smooth summon warp-out scale collapse on cel-shaded opaque summons during final 0.22s
+        const warpScale =
+          fx.usesCharacterShader && fx.lifetime - fx.age < 0.22
+            ? Math.max(0.05, (fx.lifetime - fx.age) / 0.22)
+            : 1.0;
+        fx.obj.scale.set(
+          s[0] * fx.baseScale.x * warpScale,
+          s[1] * fx.baseScale.y,
+          s[2] * fx.baseScale.z * warpScale
+        );
+        if (!fx.usesCharacterShader) {
+          const tailFade =
+            fx.templet.color_fades.length === 0 && u > 0.8 ? Math.max(0, 1 - (u - 0.8) / 0.2) : 1.0;
+          for (const m of fx.materials) {
+            const bc = m.userData.baseColor as THREE.Color | undefined;
+            if (bc) {
+              m.color.setRGB(bc.r * c[0], bc.g * c[1], bc.b * c[2]);
+            } else {
+              m.color.setRGB(c[0], c[1], c[2]);
+            }
+            m.opacity = c[3] * tailFade;
           }
-          m.opacity = c[3] * tailFade;
         }
       } else {
         if (fx.startScale && fx.endScale) {
