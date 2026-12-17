@@ -16,6 +16,9 @@
   <body>
     <canvas id="viewport"></canvas>
 
+    <!-- TOP-CENTER: PvP Queue Pill, Match Found Ready Modal & In-Arena Match Scoreboard -->
+    <div id="pvp-overlays"></div>
+
     <!-- LEFT-SIDE: Authentic Special Active Anime Cut-In -->
     <div id="el-cutin" aria-hidden="true">
       <div class="el-cutin-ribbon">
@@ -87,7 +90,7 @@
     <div id="el-minimap">
       <div class="el-mm-header">
         <div class="el-mm-title">
-          <span>Ruben Village</span>
+          <span id="el-mm-title-text">Ruben Village</span>
           <span id="boot-badge" class="el-status-pill warn">BOOT</span>
         </div>
         <button id="net-badge" class="el-status-pill" title="Open Production Server Connection (O)">OFFLINE</button>
@@ -212,6 +215,10 @@
 
     <!-- BOTTOM-RIGHT: Authentic Elsword System Menu Bar (DLG_Menu_Button_New1) -->
     <div id="el-menu-bar">
+      <button class="el-menu-btn el-menu-pvp" id="menu-pvp" data-win="win-pvp" title="Official PvP Queue & Arena Stages (P)">
+        <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP" />
+        <span class="k">P Arena</span>
+      </button>
       <button class="el-menu-btn" id="menu-char" data-win="win-char" title="Character Status (U)">
         <img src="/staging/assets/ui/menu_myinfo.png" alt="Char" />
         <span class="k">U Char</span>
@@ -248,9 +255,12 @@
 
     <!-- MOBILE-FIRST TOP-RIGHT MINIMAL GLASS BAR (Replaces cluttered minimap + 7-icon menu strip) -->
     <div id="mob-top-actions" aria-label="Mobile Quick Utilities">
-      <button id="mob-btn-map" class="mob-top-pill" type="button" title="Toggle Ruben Village Minimap">
+      <button id="mob-btn-map" class="mob-top-pill" type="button" title="Toggle Stage Minimap">
         <span id="mob-net-dot" class="mob-net-dot"></span>
-        <span class="mob-map-name">Ruben</span>
+        <span id="mob-map-name" class="mob-map-name">Ruben</span>
+      </button>
+      <button id="mob-btn-pvp" class="mob-top-pill mob-pvp-pill" type="button" data-mob-win="win-pvp" title="Official PvP Queue & Arena Stages (P)">
+        ⚔ PvP
       </button>
       <button id="btn-mobile-chat" class="mob-top-ico" type="button" title="Toggle Chat Log (Enter)" aria-label="Chat">
         💬
@@ -271,6 +281,11 @@
         <button id="mob-menu-close" class="mob-drawer-close" type="button" aria-label="Close Menu">✕</button>
       </div>
       <div class="mob-drawer-grid">
+        <button class="mob-drawer-card mob-drawer-pvp" type="button" data-mob-win="win-pvp">
+          <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP Arena" />
+          <span class="mdc-name">PvP Arena</span>
+          <span class="mdc-key">P</span>
+        </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-char">
           <img src="/staging/assets/ui/menu_myinfo.png" alt="Character" />
           <span class="mdc-name">Character</span>
@@ -409,6 +424,11 @@
     <!-- FULLSCREEN OVERLAY: Original Elsword Character Select & Create Character Lobby -->
     <div id="el-lobby-root" class="lobby-overlay" role="region" aria-label="Character Select and Create Lobby"></div>
 
+    <!-- FLOATING WINDOW: Official Season 2 PvP Queue & 13-Stage Arena Picker (P) -->
+    <div id="win-pvp" class="el-window pvp-window" role="dialog" aria-modal="true" aria-label="Official PvP Arena and Queue">
+      <div id="pvp-mount" class="pvp-mount"></div>
+    </div>
+
     <!-- FLOATING WINDOW: Mobile-First + Desktop Adaptive Item Bag & Equipment (I) -->
     <div id="win-bag" class="el-window inv-window">
       <div id="inventory-mount" class="inv-mount"></div>
@@ -486,7 +506,7 @@
         <div class="el-combo-row"><span>Skill Slot B / Swap A↔B</span><b>Q · W · E · R · Space</b></div>
         <div class="el-combo-row"><span>Awakening (Boost)</span><b>Left Ctrl</b></div>
         <div class="el-combo-row"><span>PvP Ruleset</span><b>Lv.65 · All Skills Unlocked · No QuickSlots</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>U Char · I Bag · K Skill · M Shop · O Net · Esc</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>P Arena · U Char · I Bag · K Skill · M Shop · O Net · Esc</b></div>
         <div class="el-win-row" style="margin-top:12px;">
           <button id="btn-toggle-rail" class="el-btn sec">Toggle 2.5D LineMap Rail (`)</button>
         </div>

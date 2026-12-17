@@ -164,6 +164,29 @@ export class StatusPlateWidget implements HudWidget {
     }
   }
 
+  public setArenaHp(curHp: number, maxHp?: number): void {
+    if (typeof maxHp === "number" && maxHp > 0) {
+      this.maxHp = Math.round(maxHp);
+    }
+    const prev = this.curHp;
+    this.curHp = Math.max(0, Math.min(this.maxHp, Math.round(curHp)));
+    const hpPct = Math.max(0, Math.min(100, (this.curHp / Math.max(1, this.maxHp)) * 100));
+    this.hpFill.style.width = `${hpPct.toFixed(1)}%`;
+    this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
+    if (this.curHp < prev) {
+      const plate = document.getElementById("el-status");
+      if (plate) {
+        plate.classList.remove("el-hp-damaged");
+        void plate.offsetWidth;
+        plate.classList.add("el-hp-damaged");
+      }
+    }
+  }
+
+  public getArenaHp(): { curHp: number; maxHp: number } {
+    return { curHp: this.curHp, maxHp: this.maxHp };
+  }
+
   public update(pose: PlayerPose, _dt: number): void {
     const hpPct = Math.max(0, Math.min(100, (this.curHp / this.maxHp) * 100));
     const mpPct = Math.max(0, Math.min(100, (pose.mp / pose.max_mp) * 100));

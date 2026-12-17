@@ -73,6 +73,15 @@ export class ElswordHud {
     this.bus.emit("consumable:used", { result });
   }
 
+  /** Authoritatively updates Player HP in StatusPlateWidget so Arena combat damage persists across HUD frames. */
+  public setPlayerHp(curHp: number, maxHp?: number): void {
+    this.getWidget<StatusPlateWidget>("statusPlate")?.setArenaHp(curHp, maxHp);
+  }
+
+  public getPlayerHp(): { curHp: number; maxHp: number } {
+    return this.getWidget<StatusPlateWidget>("statusPlate")?.getArenaHp() ?? { curHp: 11250, maxHp: 11250 };
+  }
+
   public syncSkillBarDisplay(activeBar: "A" | "B"): void {
     this.getWidget<SkillHotbarWidget>("skillHotbar")?.syncSkillBarDisplay(activeBar);
   }

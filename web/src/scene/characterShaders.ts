@@ -132,6 +132,7 @@ export function getCharacterShaderRole(
   const combined = `${meshName} ${slotHint}`.toLowerCase();
   if (combined.includes("face")) return "face";
   if (combined.includes("hair")) return "hair";
+  if (combined.includes("accessory_")) return "accessory";
   if (combined.includes("weapon") || combined.includes("sword") || combined.includes("blade")) {
     return "weapon";
   }

@@ -16,6 +16,8 @@ import {
   type ElswordShaderGlobals,
 } from "./characterShaders";
 import { EquipmentVisualManager, type GearManifest } from "./equipmentVisuals";
+import type { BoxVolume25D } from "../pvp/combatHitbox";
+import { EpicNpcVisualController } from "../pvp/epicNpc/epicNpcRenderer";
 import { compute25DCharacterYaw } from "./orientation";
 import { buildGraphicNovelEnvironment } from "./rendering/environmentBuilder";
 import { GraphicNovelLightingRig } from "./rendering/lightingRig";
@@ -29,11 +31,44 @@ import {
 import { RenderTelemetryTracker, type RenderTelemetrySnapshot } from "./rendering/renderTelemetry";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
 
+export interface WorldAtmosphereOptions {
+  skyColor?: string;
+  fogColor?: string;
+  fogNear?: number;
+  fogFar?: number;
+}
+
+export interface WorldSpawnMarker {
+  pos: [number, number, number];
+  team: "red" | "blue";
+}
+
+function disposeWorldTree(root: THREE.Object3D): void {
+  const seenMats = new Set<THREE.Material>();
+  const seenTex = new Set<THREE.Texture>();
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (m.geometry) m.geometry.dispose();
+    const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+    for (const mat of mats) {
+      if (!mat || seenMats.has(mat)) continue;
+      seenMats.add(mat);
+      const std = mat as THREE.MeshStandardMaterial;
+      if (std.map && !seenTex.has(std.map)) {
+        seenTex.add(std.map);
+        std.map.dispose();
+      }
+      mat.dispose();
+    }
+  });
+}
+
 export class ElswordRenderer {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   public readonly skillFx: SkillFxManager;
+  public readonly epicNpc: EpicNpcVisualController;
   public readonly equipmentVisuals: EquipmentVisualManager;
   public readonly lightingRig: GraphicNovelLightingRig;
   public readonly shaderGlobals: ElswordShaderGlobals;
@@ -47,6 +82,11 @@ export class ElswordRenderer {
 
   private contactShadow: THREE.Mesh | null = null;
   private lastGroundY = 0.68;
+
+  private worldRoot: THREE.Group | null = null;
+  private readonly worldGlbCache = new Map<string, ArrayBuffer>();
+  private activeWorldKey = "ruben_village";
+  private worldLoadSeq = 0;
 
   private playerRoot: THREE.Group | null = null;
   private activeProfile: CharacterRuntimeProfile | null = null;
@@ -72,6 +112,14 @@ export class ElswordRenderer {
 
   private auraObj: THREE.Object3D | null = null;
   private auraLight: THREE.PointLight | null = null;
+  private playerHitFlashSecs = 0;
+  private hitboxDebugGroup: THREE.Group | null = null;
+  private hitboxWireMeshes: {
+    playerHurt: THREE.LineSegments;
+    npcHurt: THREE.LineSegments;
+    playerHit: THREE.LineSegments;
+    npcHit: THREE.LineSegments;
+  } | null = null;
 
   public onActionStarted: ((clipName: string) => void) | null = null;
 
@@ -114,6 +162,12 @@ export class ElswordRenderer {
       this.maxAnisotropy
     );
     this.skillFx.setMaxActiveFx(this.qualityProfile.maxActiveFx);
+    this.epicNpc = new EpicNpcVisualController(
+      this.scene,
+      this.shaderGlobals,
+      this.maxAnisotropy,
+      this.worldScale
+    );
     this.equipmentVisuals = new EquipmentVisualManager(this.shaderGlobals, this.maxAnisotropy);
 
     window.addEventListener("resize", () => this.handleViewportResize());
@@ -188,16 +242,83 @@ export class ElswordRenderer {
     this.auraObj = built.obj;
   }
 
-  async loadWorldGlb(buffer: ArrayBuffer): Promise<number> {
+  public applyAtmosphere(atmosphere?: WorldAtmosphereOptions): void {
+    const sky = atmosphere?.skyColor ?? "#9be2e8";
+    const fog = atmosphere?.fogColor ?? "#c1f2e6";
+    const near = atmosphere?.fogNear ?? 58.0;
+    const far = atmosphere?.fogFar ?? 265.0;
+    this.scene.background = new THREE.Color(sky);
+    this.scene.fog = new THREE.Fog(fog, near, far);
+  }
+
+  public getActiveWorldKey(): string {
+    return this.activeWorldKey;
+  }
+
+  async loadWorldGlb(
+    buffer: ArrayBuffer,
+    worldKey = "ruben_village",
+    atmosphere?: WorldAtmosphereOptions,
+    expectedSeq?: number
+  ): Promise<number> {
+    const seq = expectedSeq ?? ++this.worldLoadSeq;
+    if (!this.worldGlbCache.has(worldKey)) {
+      this.worldGlbCache.set(worldKey, buffer.slice(0));
+    }
     const gltf = await this.loader.parseAsync(buffer, "");
+    if (seq !== this.worldLoadSeq) return 0;
+
+    if (this.worldRoot) {
+      this.scene.remove(this.worldRoot);
+      disposeWorldTree(this.worldRoot);
+      this.worldRoot = null;
+    }
+
     const { root, stats } = buildGraphicNovelEnvironment(
       gltf.scene,
       this.shaderGlobals,
       this.qualityProfile
     );
+    root.name = `World_${worldKey}`;
+    this.worldRoot = root;
+    this.activeWorldKey = worldKey;
+    this.applyAtmosphere(atmosphere);
     this.telemetry.recordWorldStats(stats);
     this.scene.add(root);
+    this.camInit = false;
     return stats.finalMeshCount;
+  }
+
+  /** Hot-swaps the active 3D stage (Ruben Village <-> any Official PvP Arena Stage) with full GPU disposal & caching. */
+  async switchWorldStage(
+    worldKey: string,
+    glbUrl: string,
+    segments: LineSegmentInput[],
+    options?: {
+      atmosphere?: WorldAtmosphereOptions;
+      spawnMarkers?: WorldSpawnMarker[];
+    }
+  ): Promise<{ meshCount: number; fromCache: boolean }> {
+    const seq = ++this.worldLoadSeq;
+    let buf = this.worldGlbCache.get(worldKey);
+    const fromCache = Boolean(buf);
+    if (!buf) {
+      const resp = await fetch(glbUrl);
+      if (!resp.ok) {
+        throw new Error(`Failed to fetch stage GLB '${worldKey}': ${glbUrl} (${resp.status})`);
+      }
+      buf = await resp.arrayBuffer();
+      this.worldGlbCache.set(worldKey, buf);
+    }
+    if (seq !== this.worldLoadSeq) {
+      return { meshCount: 0, fromCache };
+    }
+    const meshCount = await this.loadWorldGlb(buf.slice(0), worldKey, options?.atmosphere, seq);
+    if (seq !== this.worldLoadSeq) {
+      return { meshCount: 0, fromCache };
+    }
+    this.buildLineMapOverlay(segments, options?.spawnMarkers);
+    return { meshCount, fromCache };
   }
 
   getActiveCharacterId(): string {
@@ -338,9 +459,15 @@ export class ElswordRenderer {
     return this.clipNames;
   }
 
-  buildLineMapOverlay(segments: LineSegmentInput[]): void {
+  buildLineMapOverlay(segments: LineSegmentInput[], spawnMarkers?: WorldSpawnMarker[]): void {
+    const wasVisible = this.lineMapGroup?.visible ?? false;
+    if (this.lineMapGroup) {
+      this.scene.remove(this.lineMapGroup);
+      disposeWorldTree(this.lineMapGroup);
+      this.lineMapGroup = null;
+    }
     const g = new THREE.Group();
-    g.visible = false;
+    g.visible = wasVisible;
     const mat = new THREE.LineBasicMaterial({ color: 0x00ff88 });
     const pts: THREE.Vector3[] = [];
     for (const s of segments) {
@@ -351,6 +478,20 @@ export class ElswordRenderer {
     }
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
     g.add(new THREE.LineSegments(geo, mat));
+
+    if (spawnMarkers && spawnMarkers.length > 0) {
+      const ringGeo = new THREE.RingGeometry(0.28, 0.44, 20);
+      ringGeo.rotateX(-Math.PI / 2);
+      const redMat = new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide });
+      const blueMat = new THREE.MeshBasicMaterial({ color: 0x3b82f6, side: THREE.DoubleSide });
+      for (const sm of spawnMarkers) {
+        const ring = new THREE.Mesh(ringGeo.clone(), sm.team === "red" ? redMat : blueMat);
+        ring.position.set(sm.pos[0] * this.worldScale, sm.pos[1] * this.worldScale + 0.06, -sm.pos[2] * this.worldScale);
+        g.add(ring);
+      }
+      ringGeo.dispose();
+    }
+
     this.scene.add(g);
     this.lineMapGroup = g;
   }
@@ -358,7 +499,83 @@ export class ElswordRenderer {
   toggleLineMap(): boolean {
     if (!this.lineMapGroup) return false;
     this.lineMapGroup.visible = !this.lineMapGroup.visible;
+    if (this.hitboxDebugGroup) {
+      this.hitboxDebugGroup.visible = this.lineMapGroup.visible;
+    }
     return this.lineMapGroup.visible;
+  }
+
+  public triggerImpactFeedback(shakeAmp: number, flashPlayerRed = false): void {
+    this.shakeAmp = Math.max(this.shakeAmp, shakeAmp);
+    this.shakeTimer = Math.max(this.shakeTimer, 0.2);
+    if (flashPlayerRed) {
+      this.playerHitFlashSecs = 0.24;
+    }
+  }
+
+  private ensureHitboxDebugGroup(): void {
+    if (this.hitboxDebugGroup && this.hitboxWireMeshes) return;
+    const unitBox = new THREE.BoxGeometry(2, 2, 2);
+    const edges = new THREE.EdgesGeometry(unitBox);
+    unitBox.dispose();
+
+    const makeWire = (hex: number) => {
+      const m = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: hex }));
+      m.visible = false;
+      m.frustumCulled = false;
+      return m;
+    };
+    const g = new THREE.Group();
+    g.name = "CombatHitboxDebug";
+    g.visible = this.lineMapGroup?.visible ?? false;
+    const playerHurt = makeWire(0x22c55e);
+    const npcHurt = makeWire(0x38bdf8);
+    const playerHit = makeWire(0xfacc15);
+    const npcHit = makeWire(0xef4444);
+    g.add(playerHurt, npcHurt, playerHit, npcHit);
+    this.scene.add(g);
+    this.hitboxDebugGroup = g;
+    this.hitboxWireMeshes = { playerHurt, npcHurt, playerHit, npcHit };
+  }
+
+  private applyBoxToWire(wire: THREE.LineSegments, box: BoxVolume25D | null): void {
+    if (!box) {
+      wire.visible = false;
+      return;
+    }
+    wire.visible = true;
+    wire.position.set(
+      box.center[0] * this.worldScale,
+      box.center[1] * this.worldScale,
+      -box.center[2] * this.worldScale
+    );
+    wire.scale.set(
+      box.halfLength * this.worldScale,
+      box.halfHeight * this.worldScale,
+      box.halfDepth * this.worldScale
+    );
+    wire.rotation.y = Math.atan2(box.axisXZ[1], box.axisXZ[0]);
+  }
+
+  public updateCombatDebugBoxes(
+    boxes: {
+      playerHurtbox: BoxVolume25D;
+      npcHurtbox: BoxVolume25D;
+      playerHitbox: BoxVolume25D | null;
+      npcHitbox: BoxVolume25D | null;
+    } | null
+  ): void {
+    if (!boxes) {
+      if (this.hitboxDebugGroup) this.hitboxDebugGroup.visible = false;
+      return;
+    }
+    this.ensureHitboxDebugGroup();
+    if (!this.hitboxDebugGroup || !this.hitboxWireMeshes) return;
+    this.hitboxDebugGroup.visible = this.lineMapGroup?.visible ?? false;
+    this.applyBoxToWire(this.hitboxWireMeshes.playerHurt, boxes.playerHurtbox);
+    this.applyBoxToWire(this.hitboxWireMeshes.npcHurt, boxes.npcHurtbox);
+    this.applyBoxToWire(this.hitboxWireMeshes.playerHit, boxes.playerHitbox);
+    this.applyBoxToWire(this.hitboxWireMeshes.npcHit, boxes.npcHitbox);
   }
 
   forceClipPreview(name: string | null): void {
@@ -517,11 +734,15 @@ export class ElswordRenderer {
       mat.opacity = Math.max(0.18, 0.92 - airHeight * 0.25);
     }
 
+    this.playerHitFlashSecs = Math.max(0, this.playerHitFlashSecs - dt);
     if (this.auraObj && this.auraLight) {
       const awake = pose.awakened_secs > 0;
       const arma = pose.armageddon_secs > 0;
       this.auraObj.visible = awake;
-      if (awake) {
+      if (this.playerHitFlashSecs > 0) {
+        this.auraLight.color.setHex(0xff1e2d);
+        this.auraLight.intensity = 3.8;
+      } else if (awake) {
         const pulse = 0.85 + 0.14 * Math.sin(performance.now() * 0.012);
         this.auraObj.scale.set(pulse, 0.65, pulse);
         this.auraObj.rotation.y += dt * 3.0;
@@ -557,13 +778,17 @@ export class ElswordRenderer {
     const rx = pose.tangent[0];
     const rz = -pose.tangent[2];
     const rlen = Math.hypot(rx, rz) || 1;
-    const nx = -rz / rlen;
-    const nz = rx / rlen;
-    // 2.5D side-scroller camera perpendicular to the LineMap rail tangent;
-    // slightly pull back & raise look target on compact mobile landscape so Elsword frames cleanly above thumb zones.
+    let nx = -rz / rlen;
+    let nz = rx / rlen;
+    // Guard against reversed rail tangents ever flipping the camera behind a PvP stage backdrop
+    if (nz < -0.25) {
+      nx = -nx;
+      nz = -nz;
+    }
+    const isArena = this.activeWorldKey !== "ruben_village";
     const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
-    const camDist = compact ? 10.6 : 9.5;
-    const camY = compact ? 2.55 : 2.6;
+    const camDist = isArena ? (compact ? 12.2 : 11.4) : compact ? 10.6 : 9.5;
+    const camY = isArena ? (compact ? 2.85 : 2.95) : compact ? 2.55 : 2.6;
     const lookY = compact ? 0.95 : 1.25;
     this.tmpTargetCam.set(wx + nx * camDist, wy + camY, wz + nz * camDist);
     this.tmpTargetLook.set(wx, wy + lookY, wz);

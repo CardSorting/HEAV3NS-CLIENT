@@ -13,6 +13,8 @@ import type { CharacterRuntimeProfile } from "./characters/types";
 import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
 import { ProductionWsTransport } from "./net/wsTransport";
+import { CombatDamageOverlay } from "./pvp/damageNumbers";
+import { EpicNpcBrain } from "./pvp/epicNpc/epicNpcBrain";
 import {
   fetchVerifiedArtifact,
   loadVerifiedManifest,
@@ -26,6 +28,7 @@ import { CashShopController } from "./ui/cashShopUi";
 import { ElswordHud } from "./ui/elswordHud";
 import { InventoryController } from "./ui/inventoryUi";
 import { LobbyController } from "./ui/lobbyUi";
+import { PvpArenaController } from "./ui/pvpUi";
 import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
 import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
 
@@ -67,7 +70,10 @@ async function bootstrap(): Promise<void> {
     },
     onWindowChange: (openWinId) => {
       modalBlocked =
-        openWinId === "win-skill" || openWinId === "win-shop" || openWinId === "win-bag";
+        openWinId === "win-pvp" ||
+        openWinId === "win-skill" ||
+        openWinId === "win-shop" ||
+        openWinId === "win-bag";
       syncCombatBlock();
     },
   });
@@ -104,6 +110,7 @@ async function bootstrap(): Promise<void> {
   };
 
   let skillTreeRef: SkillTreeController | null = null;
+  let pvpArenaRef: PvpArenaController | null = null;
   const characterFactory = createDefaultCharacterFactory();
   const classFactory = createDefaultClassFactory();
   const classSkillFactory = createDefaultClassSkillFactory();
@@ -286,6 +293,7 @@ async function bootstrap(): Promise<void> {
       skillAudio.setActiveCharacterProfile(profile);
       const cutinOverride = char.cutinImage ? `/staging/assets/${char.cutinImage}` : undefined;
       hud.applyCharacterProfile(profile, char.nickname, char.classTitle, char.level, cutinOverride);
+      pvpArenaRef?.setFighterIdentity(char.nickname, char.classTitle);
 
       const deckSlots = skillTreeRef
         ? skillTreeRef.setActiveClass(char.characterId, char.secondClassId)
@@ -414,6 +422,25 @@ async function bootstrap(): Promise<void> {
   };
 
   let pose: PlayerPose = core.loadLineMap(linemap.world_id, linemap.segments, linemap.spawn);
+  let activeStageLandHeight = -400;
+  let activeStageSpawn: [number, number, number] = [...linemap.spawn];
+  let activeStageLineMap = linemap.segments;
+  let activeStageWorldId = linemap.world_id;
+  let activeEpicBrain: EpicNpcBrain | null = null;
+  let lastEpicHpUiSync = 0;
+  const damageOverlay = new CombatDamageOverlay(0.01);
+  const mmTitleEl = document.getElementById("el-mm-title-text");
+  const mobMapNameEl = document.getElementById("mob-map-name");
+
+  function syncPlayerArenaHpBar(hp: number, maxHp: number): void {
+    hud.setPlayerHp(hp, maxHp);
+  }
+
+  function setStageHeaderLabels(fullName: string, shortName: string): void {
+    if (mmTitleEl) mmTitleEl.textContent = fullName;
+    if (mobMapNameEl) mobMapNameEl.textContent = shortName;
+  }
+
   const bootMs = Math.round(performance.now() - bootStart);
 
   bootBadge.textContent = "READY";
@@ -453,6 +480,119 @@ async function bootstrap(): Promise<void> {
     onStats(tx, rx, udp) {
       netStats.innerHTML = `TX: <b>${tx}</b> | RX: <b>${rx}</b> | UDP: <b>${udp}</b>`;
     },
+  });
+
+  // Official Season 2 PvP Queue & 13-Stage Arena Controller (P)
+  const pvpArena = new PvpArenaController(
+    $<HTMLDivElement>("pvp-mount"),
+    $<HTMLDivElement>("pvp-overlays"),
+    {
+      async onEnterArenaStage(stage, stageLineMap, match) {
+        const spawnMarkers = [
+          ...stageLineMap.red_spawns.map((s) => ({ pos: s.pos, team: "red" as const })),
+          ...stageLineMap.blue_spawns.map((s) => ({ pos: s.pos, team: "blue" as const })),
+        ];
+        await renderer.switchWorldStage(
+          stage.slug,
+          `/staging/assets/${stage.glb_path}`,
+          stageLineMap.segments,
+          {
+            atmosphere: {
+              skyColor: stage.atmosphere.sky_color,
+              fogColor: stage.atmosphere.fog_color,
+              fogNear: stage.atmosphere.fog_near,
+              fogFar: stage.atmosphere.fog_far,
+            },
+            spawnMarkers,
+          }
+        );
+        activeStageWorldId = stageLineMap.world_id;
+        activeStageLineMap = stageLineMap.segments;
+        activeStageSpawn = [...stageLineMap.spawn];
+        activeStageLandHeight = stageLineMap.land_height;
+        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+        setStageHeaderLabels(stage.name, stage.name.split(" ")[0] ?? "Arena");
+
+        // Spawn Official Epic PvP Hero NPC on Solo Queue / Arena Match at Blue Team spawn!
+        activeEpicBrain = null;
+        renderer.epicNpc.despawn();
+        const stats = inventory.state.computeStats();
+        syncPlayerArenaHpBar(stats.maxHp, stats.maxHp);
+
+        if (match.epicNpc) {
+          const blueSpawn = stageLineMap.blue_spawns[0]?.pos ?? [
+            stageLineMap.spawn[0] + 650,
+            stageLineMap.spawn[1],
+            stageLineMap.spawn[2],
+          ];
+          const brain = new EpicNpcBrain({
+            spec: match.epicNpc,
+            segments: stageLineMap.segments,
+            spawnPos: [blueSpawn[0], blueSpawn[1], blueSpawn[2]],
+            landHeight: stageLineMap.land_height,
+            winKills: match.winKills,
+            playerMaxHp: stats.maxHp,
+          });
+          await renderer.epicNpc.spawn(match.epicNpc, "/staging/assets");
+          activeEpicBrain = brain;
+          const initialNpcPose = brain.getPose();
+          renderer.epicNpc.update(initialNpcPose, 0.016);
+          pvpArena.syncEpicNpcClash(initialNpcPose, 0, 0, null);
+          hud.appendChat(
+            `[EPIC NPC] Lv.${match.epicNpc.level} ${match.epicNpc.name} (${match.epicNpc.title} · ${match.epicNpc.class_title} · Rank ${match.epicNpc.rank_code.toUpperCase()}) spawned on Blue Team!`,
+            "combat"
+          );
+        }
+      },
+      async onReturnToVillage() {
+        activeEpicBrain = null;
+        renderer.epicNpc.despawn();
+        renderer.updateCombatDebugBoxes(null);
+        damageOverlay.clear();
+        const stats = inventory.state.computeStats();
+        syncPlayerArenaHpBar(stats.maxHp, stats.maxHp);
+        await renderer.switchWorldStage(
+          "ruben_village",
+          `/staging/assets/${manifest.artifacts.ruben_village.path}`,
+          linemap.segments,
+          {
+            atmosphere: {
+              skyColor: "#9be2e8",
+              fogColor: "#c1f2e6",
+              fogNear: 58.0,
+              fogFar: 265.0,
+            },
+          }
+        );
+        activeStageWorldId = linemap.world_id;
+        activeStageLineMap = linemap.segments;
+        activeStageSpawn = [...linemap.spawn];
+        activeStageLandHeight = -400;
+        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+        setStageHeaderLabels("Ruben Village", "Ruben");
+      },
+      onOpenWindow() {
+        if (!inLobby) hud.toggleWindow("win-pvp");
+      },
+      onCloseWindow() {
+        hud.closeWindows();
+      },
+      onLog(msg) {
+        hud.appendChat(msg, "system");
+      },
+      getOnlineSession() {
+        if (!net.activeUnit) return null;
+        return { username: inpUser.value.trim(), unitUid: net.activeUnit.unit_uid };
+      },
+    }
+  );
+  pvpArenaRef = pvpArena;
+  const pvpManifest = await pvpArena.load();
+  if (initialSelected) {
+    pvpArena.setFighterIdentity(initialSelected.nickname, initialSelected.classTitle);
+  }
+  document.getElementById("mob-btn-pvp")?.addEventListener("click", () => {
+    if (!inLobby) hud.toggleWindow("win-pvp");
   });
 
   input.onToggleLineMap = () => {
@@ -502,8 +642,12 @@ async function bootstrap(): Promise<void> {
     sfxCount: fxManifest.sfx_count,
     skillTreeCount: stManifest.skill_count,
     cashShopCount: csManifest.product_count,
+    pvpStageCount: pvpManifest?.stage_count ?? 0,
     lobbyCharacterCount: lobbyManifest.character_count,
     getPose: () => pose,
+    getPlayerHp: () => hud.getPlayerHp(),
+    getEpicNpcPose: () => activeEpicBrain?.getPose() ?? null,
+    getActiveWorldKey: () => renderer.getActiveWorldKey(),
     getRenderTelemetry: () => renderer.getTelemetry(),
     setQualityTier: (tier?: "high" | "balanced" | "mobile-lite") => renderer.setQualityTier(tier),
     hud,
@@ -514,6 +658,7 @@ async function bootstrap(): Promise<void> {
     skillAudio,
     skillTree,
     cashShop,
+    pvpArena,
     inventory,
     lobby,
     characterFactory,
@@ -556,7 +701,83 @@ async function bootstrap(): Promise<void> {
       renderer.forceClipPreview(null);
     }
     const nextPose = core.stepPlayer(sampled);
-    if (nextPose) pose = nextPose;
+    if (nextPose) {
+      pose = nextPose;
+      // Arena bungee/pit safety respawn when falling below stage SetLandHeight
+      if (pose.pos[1] < activeStageLandHeight - 180) {
+        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+        hud.appendChat("[ARENA] Ring-out! Respawned at Red Team spawn.", "combat");
+      }
+    }
+
+    // Step live Epic PvP Hero NPC AI & bidirectional 2.5D Hitbox/Hurtbox clash when in Arena!
+    if (activeEpicBrain) {
+      const clash = activeEpicBrain.step(dt, pose);
+      renderer.epicNpc.update(clash.npcPose, dt);
+      renderer.updateCombatDebugBoxes(clash.debugBoxes);
+      if (clash.npcTookDamage > 0) {
+        const hitPos = clash.npcImpactPos ?? clash.npcPose.pos;
+        const isBig = pose.is_special_active || clash.npcTookDamage >= 700;
+        damageOverlay.spawnAtWorld(
+          hitPos,
+          `${clash.npcTookDamage.toLocaleString()}${isBig ? "!" : ""}`,
+          isBig ? "player-crit" : "player-hit",
+          renderer.camera
+        );
+        renderer.triggerImpactFeedback(isBig ? 0.14 : 0.06, false);
+        hud.appendChat(
+          `[HIT] Dealt ${clash.npcTookDamage.toLocaleString()} DMG to ${clash.npcPose.name} (${clash.npcPose.hp.toLocaleString()}/${clash.npcPose.maxHp.toLocaleString()} HP)`,
+          "combat"
+        );
+      }
+      if (clash.playerTookDamage > 0) {
+        syncPlayerArenaHpBar(clash.playerHp, clash.playerMaxHp);
+        const hitPos = clash.playerImpactPos ?? pose.pos;
+        damageOverlay.spawnAtWorld(
+          hitPos,
+          `-${clash.playerTookDamage.toLocaleString()}`,
+          "npc-hit",
+          renderer.camera
+        );
+        damageOverlay.flashPlayerHit();
+        renderer.triggerImpactFeedback(clash.playerTookDamage >= 600 ? 0.2 : 0.1, true);
+        hud.appendChat(
+          `[DAMAGE] ${clash.npcPose.name} hit you for ${clash.playerTookDamage.toLocaleString()} DMG! (${clash.playerHp.toLocaleString()}/${clash.playerMaxHp.toLocaleString()} HP)`,
+          "combat"
+        );
+      }
+      if (clash.npcCastSkillName) {
+        hud.appendChat(
+          `[EPIC NPC] ${clash.npcPose.name} activates ${clash.npcCastSkillName}!`,
+          "combat"
+        );
+      }
+      if (clash.npcKoTriggered) {
+        damageOverlay.spawnAtWorld(clash.npcPose.pos, "KO!", "ko", renderer.camera);
+        hud.appendChat(
+          `[KO] You defeated ${clash.npcPose.name}! Score: RED ${activeEpicBrain.redScore} - ${activeEpicBrain.blueScore} BLUE`,
+          "combat"
+        );
+      }
+      if (clash.playerKoTriggered) {
+        damageOverlay.spawnAtWorld(pose.pos, "K.O.!", "ko", renderer.camera);
+        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+        syncPlayerArenaHpBar(clash.playerMaxHp, clash.playerMaxHp);
+        hud.appendChat(
+          `[KO] ${clash.npcPose.name} scored a KO! Respawned at Red Team spawn (RED ${activeEpicBrain.redScore} - ${activeEpicBrain.blueScore} BLUE)`,
+          "combat"
+        );
+      }
+      if (clash.matchWinner || clash.npcTookDamage > 0 || clash.playerTookDamage > 0 || now - lastEpicHpUiSync >= 140) {
+        lastEpicHpUiSync = now;
+        pvpArena.syncEpicNpcClash(
+          clash.npcPose,
+          activeEpicBrain.redScore,
+          activeEpicBrain.blueScore,
+          clash.matchWinner
+        );
+      }
+    }
 
     renderer.update(pose, dt);
     skillAudio.update(pose);

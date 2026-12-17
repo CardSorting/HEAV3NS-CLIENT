@@ -64,6 +64,7 @@ export class WindowManagerWidget implements HudWidget {
   private ctx!: HudContext;
   private openWindowId: string | null = null;
   private readonly windowIds = [
+    "win-pvp",
     "win-bag",
     "win-char",
     "win-skill",
@@ -98,7 +99,7 @@ export class WindowManagerWidget implements HudWidget {
     }
     document.body.classList.toggle(
       "skill-tree-open",
-      next === "win-skill" || next === "win-shop" || next === "win-bag"
+      next === "win-pvp" || next === "win-skill" || next === "win-shop" || next === "win-bag"
     );
     document.querySelectorAll<HTMLButtonElement>(".el-menu-btn[data-win]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.win === next);

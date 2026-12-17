@@ -434,6 +434,98 @@ def export_static_world_glb(
     return gb.finish_glb(scene_nodes)
 
 
+def _d3dx_euler_deg_to_gltf_quat(rx_deg: float, ry_deg: float, rz_deg: float) -> tuple[float, float, float, float]:
+    """Converts D3DX left-handed Euler degrees (Pitch X, Yaw Y, Roll Z -> Rz*Rx*Ry row-major) to glTF RH quaternion."""
+    rx, ry, rz = math.radians(rx_deg), math.radians(ry_deg), math.radians(rz_deg)
+    cx, sx = math.cos(rx), math.sin(rx)
+    cy, sy = math.cos(ry), math.sin(ry)
+    cz, sz = math.cos(rz), math.sin(rz)
+
+    # Row-major D3DX rotation matrices: R_z * R_x * R_y (D3DXMatrixRotationYawPitchRoll)
+    def mul4(a: list[float], b: list[float]) -> list[float]:
+        out = [0.0] * 16
+        for r in range(4):
+            for c in range(4):
+                out[r * 4 + c] = sum(a[r * 4 + k] * b[k * 4 + c] for k in range(4))
+        return out
+
+    m_x = [1, 0, 0, 0, 0, cx, sx, 0, 0, -sx, cx, 0, 0, 0, 0, 1]
+    m_y = [cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1]
+    m_z = [cz, sz, 0, 0, -sz, cz, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    m_lh = mul4(mul4(m_z, m_x), m_y)
+    m_gltf = d3dx_mat_to_gltf_col_major(tuple(m_lh))
+    _, quat, _ = decompose_gltf_mat4(m_gltf)
+    return quat
+
+
+def export_positioned_world_glb(
+    mesh_catalog: dict[str, list[XMesh]],
+    instances: list[dict],
+    tex_loader: Callable[[str], bytes | None],
+    scale_factor: float = 0.01,
+) -> bytes:
+    """Exports placed DirectX .Y world objects & SkyDomes into one glTF 2.0 GLB with mesh instancing.
+
+    Each instance dict may contain:
+      - `name`: node display name
+      - `mesh_key`: key into `mesh_catalog`
+      - `alpha_blend`: bool
+      - `pos`: (x, y, z) in D3DX cm coordinates (converted via `(x*s, y*s, -z*s)`)
+      - `rot_deg`: (rx, ry, rz) in D3DX degrees
+      - `scale`: (sx, sy, sz)
+    """
+    gb = _GlbBuilder()
+    scene_nodes: list[int] = []
+    built_mesh_cache: dict[tuple[str, bool], int | None] = {}
+
+    for inst in instances:
+        mesh_key = str(inst["mesh_key"])
+        alpha_blend = bool(inst.get("alpha_blend", False))
+        cache_k = (mesh_key.lower(), alpha_blend)
+        if cache_k not in built_mesh_cache:
+            xmeshes = mesh_catalog.get(mesh_key, [])
+            prims: list[dict] = []
+            for xm in xmeshes:
+                prims.extend(
+                    _mesh_to_primitives(
+                        gb,
+                        xm,
+                        tex_loader,
+                        bake_world=True,
+                        alpha_blend=alpha_blend,
+                        scale_factor=scale_factor,
+                    )
+                )
+            if prims:
+                mesh_idx = len(gb.meshes)
+                gb.meshes.append({"name": mesh_key, "primitives": prims})
+                built_mesh_cache[cache_k] = mesh_idx
+            else:
+                built_mesh_cache[cache_k] = None
+
+        mesh_idx = built_mesh_cache[cache_k]
+        if mesh_idx is None:
+            continue
+
+        node: dict = {"name": str(inst.get("name", mesh_key)), "mesh": mesh_idx}
+        px, py, pz = inst.get("pos", (0.0, 0.0, 0.0))
+        if abs(px) > 1e-4 or abs(py) > 1e-4 or abs(pz) > 1e-4:
+            node["translation"] = [round(px * scale_factor, 5), round(py * scale_factor, 5), round(-pz * scale_factor, 5)]
+        rx, ry, rz = inst.get("rot_deg", (0.0, 0.0, 0.0))
+        if abs(rx) > 1e-4 or abs(ry) > 1e-4 or abs(rz) > 1e-4:
+            q = _d3dx_euler_deg_to_gltf_quat(rx, ry, rz)
+            node["rotation"] = [round(q[0], 6), round(q[1], 6), round(q[2], 6), round(q[3], 6)]
+        sx, sy, sz = inst.get("scale", (1.0, 1.0, 1.0))
+        if abs(sx - 1.0) > 1e-4 or abs(sy - 1.0) > 1e-4 or abs(sz - 1.0) > 1e-4:
+            node["scale"] = [round(sx, 5), round(sy, 5), round(sz, 5)]
+
+        node_idx = len(gb.nodes)
+        gb.nodes.append(node)
+        scene_nodes.append(node_idx)
+
+    return gb.finish_glb(scene_nodes)
+
+
 def _quat_slerp(
     q0: tuple[float, float, float, float],
     q1: tuple[float, float, float, float],
@@ -580,10 +672,16 @@ def export_skinned_character_glb(
         joint_nodes.append(nidx)
         mat_col = d3dx_mat_to_gltf_col_major(b.local_matrix_row_major)
         node: dict = {"name": safe_bname}
-        # Only set explicit translation/rotation/scale or matrix; animations target TRS,
-        # so decompose identity/translation cleanly (KSM rest bones are almost all identity!)
+        # Preserve full TRS (translation + rotation + scale) for non-identity KSM rest bones
+        # (critical for Epic NPC rigs where 48-61 bones carry non-identity rest orientations!)
         if any(abs(mat_col[i] - (1.0 if i in (0, 5, 10, 15) else 0.0)) > 1e-5 for i in range(16)):
-            node["translation"] = [mat_col[12], mat_col[13], mat_col[14]]
+            t_vec, r_quat, s_vec = decompose_gltf_mat4(mat_col)
+            if any(abs(v) > 1e-5 for v in t_vec):
+                node["translation"] = [round(t_vec[0], 6), round(t_vec[1], 6), round(t_vec[2], 6)]
+            if abs(r_quat[0]) > 1e-5 or abs(r_quat[1]) > 1e-5 or abs(r_quat[2]) > 1e-5 or abs(r_quat[3] - 1.0) > 1e-5:
+                node["rotation"] = [round(r_quat[0], 6), round(r_quat[1], 6), round(r_quat[2], 6), round(r_quat[3], 6)]
+            if any(abs(v - 1.0) > 1e-4 for v in s_vec):
+                node["scale"] = [round(s_vec[0], 6), round(s_vec[1], 6), round(s_vec[2], 6)]
         ch = children_by_bone.get(b.index)
         if ch:
             node["children"] = [bone_node_base + ci for ci in ch]

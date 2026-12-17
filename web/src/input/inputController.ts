@@ -86,7 +86,10 @@ export class InputController {
       }
 
       if (!e.repeat) {
-        if (e.code === "KeyI") {
+        if (e.code === "KeyP") {
+          this.onToggleWindow?.("win-pvp");
+          return;
+        } else if (e.code === "KeyI") {
           this.onToggleWindow?.("win-bag");
           return;
         } else if (e.code === "KeyU") {
