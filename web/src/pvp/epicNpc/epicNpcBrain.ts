@@ -43,12 +43,19 @@ const PLAYER_DEFAULT_MAX_HP = 11250;
 const MIN_FIGHTER_SEPARATION_CM = 82; // Authentic 2.5D body pushbox prevents grounded overlap/sliding through!
 const PUSHBOX_VERTICAL_BAND_CM = 95; // Allows clean aerial launches & overhead jump-overs!
 
-/** Authentic per-Epic-NPC KOG Lua launcher chains (verified in PVP_HERO_*.lua). */
-const EPIC_COMBO_CHAINS: Record<string, string[][]> = {
-  low: [["ComboZ1"], ["ComboZ2"], ["ComboX3a", "DashAttackX", "LK_ComboX4", "ComboZ3"]],
-  edan: [["ComboZ1"], ["ComboZ2"], ["ComboZ3a2", "ST_DashComboZ3", "ComboZ3"]],
-  lime: [["ComboZ1"], ["ComboZ2"], ["DashComboZ2", "LWS_ComboZ5Front", "ComboZ3"]],
-  penensio: [["ComboZ1"], ["ComboZ2"], ["ComboX3a", "DashAttackX", "ComboZ3"]],
+/** Authentic KOG grounded bread-and-butter pressure (`Z -> ZZ -> ZZZ`) + occasional telegraphed launcher mix-ups! */
+const EPIC_GROUND_COMBO_CHAINS: Record<string, string[][]> = {
+  low: [["ComboZ1"], ["ComboZ2"], ["ComboZ3"]],
+  edan: [["ComboZ1"], ["ComboZ2"], ["ComboZ3"]],
+  lime: [["ComboZ1"], ["ComboZ2"], ["ComboZ3"]],
+  penensio: [["ComboZ1"], ["ComboZ2"], ["ComboZ3"]],
+};
+
+const EPIC_LAUNCHER_FINISHERS: Record<string, string[]> = {
+  low: ["ComboX3a", "DashAttackX", "ComboZ3"],
+  edan: ["ComboZ3a2", "ST_DashComboZ3", "ComboZ3"],
+  lime: ["DashComboZ2", "ComboZ3"],
+  penensio: ["ComboX3a", "DashAttackX", "ComboZ3"],
 };
 
 interface GroundProjection {
@@ -115,8 +122,9 @@ export class EpicNpcBrain {
   private activeSkill: EpicNpcSignatureSkill | null = null;
   private skillCastSeq = 0;
   private comboStage = 0;
+  private comboCycleCount = 0;
   private decisionCooldown = 0.25;
-  private skillCooldown = 3.5;
+  private skillCooldown = 5.5;
 
   // Player -> Epic NPC per-window hit tracking (exact KOG multi-hit `ATTACK_TIME0..N` cadence!)
   private lastPlayerActionSeq = -1;
@@ -477,35 +485,42 @@ export class EpicNpcBrain {
     const isSkill = this.aiState === "skill";
     const fd = this.currentNpcFrameData;
     const isAirAttack = this.animClip === "JumpAttackZ" || this.animClip === "JumpAttackX";
-    const isKdFinisher = isSkill && this.attackHitCount >= 1;
-    const isLauncher =
-      !isKdFinisher &&
-      (fd?.reaction_type === "launch" ||
-        (!fd && ((!isSkill && this.comboStage >= 2) || (isSkill && this.attackHitCount === 0))));
-    const isFly = !isKdFinisher && fd?.reaction_type === "fly_knockdown";
-    const reactionType: HitReactionKind = isKdFinisher
-      ? "knockdown"
-      : isAirAttack
-        ? this.animClip === "JumpAttackX"
-          ? "knockdown"
-          : "air_juggle"
-        : isFly
-          ? "fly_knockdown"
-          : isLauncher
-            ? "launch"
-            : fd?.reaction_type ?? (this.comboStage === 1 ? "heavy" : "flinch");
+    // Strictly respect authentic KOG Lua `REACT_TYPE` — NEVER force grounded skills to launch or knockdown!
+    const reactionType: HitReactionKind = isAirAttack
+      ? this.animClip === "JumpAttackX"
+        ? "knockdown"
+        : "air_juggle"
+      : fd?.reaction_type ?? (isSkill ? "heavy" : this.comboStage === 2 ? "heavy" : "flinch");
 
-    const launchVx = isKdFinisher
-      ? Math.max(740, fd?.back_speed_x ?? 980)
-      : fd?.back_speed_x || (isFly ? 1480 : isLauncher ? 740 : this.comboStage === 1 ? 620 : 420);
-    const launchVy = isKdFinisher
-      ? Math.max(960, fd?.back_speed_y ?? 1050)
-      : fd?.back_speed_y || (isFly ? 1150 : isLauncher ? 1800 : isAirAttack ? 980 : 0);
-    const kdValue = isKdFinisher
-      ? 100
-      : fd?.force_down ?? (isFly ? 100 : isLauncher ? 15 : this.comboStage === 1 ? 15 : 8);
-    const hitstopSecs = fd?.hitstop_secs ?? (isSkill ? 0.095 : isLauncher ? 0.08 : 0.055);
-    const hitType = fd?.hit_type ?? (isSkill || isLauncher ? "HT_SWORD_SLASH2" : "HT_SWORD_SLASH");
+    const launchVx = fd
+      ? fd.back_speed_x
+      : reactionType === "fly_knockdown"
+        ? 1480
+        : reactionType === "launch"
+          ? 740
+          : reactionType === "knockdown"
+            ? 740
+            : this.comboStage === 0
+              ? 0
+              : 420;
+    const launchVy = fd
+      ? fd.back_speed_y
+      : reactionType === "launch"
+        ? 1750
+        : reactionType === "fly_knockdown"
+          ? 1100
+          : 0;
+    const kdValue = fd
+      ? fd.force_down
+      : reactionType === "knockdown" || reactionType === "fly_knockdown"
+        ? 100
+        : isSkill
+          ? 0
+          : this.comboStage === 2
+            ? 12
+            : 7;
+    const hitstopSecs = fd?.hitstop_secs ?? (isSkill ? 0.085 : 0.055);
+    const hitType = fd?.hit_type ?? (isSkill || reactionType === "launch" ? "HT_SWORD_SLASH2" : "HT_SWORD_SLASH");
 
     return buildForwardHitbox({
       pos: this.pos,
@@ -519,7 +534,7 @@ export class EpicNpcBrain {
       damage: this.currentAttackDamage,
       knockbackX: launchVx,
       knockbackY: launchVy,
-      hitstunSecs: isSkill ? 0.55 : this.comboStage >= 1 ? 0.4 : 0.34,
+      hitstunSecs: isSkill ? 0.48 : this.comboStage >= 1 ? 0.38 : 0.34,
       hitstopSecs,
       reactionType,
       hitType,
@@ -730,17 +745,9 @@ export class EpicNpcBrain {
           const pushDir = playerPose.is_right ? 1 : -1;
           this.isRight = !playerPose.is_right;
 
-          // Multi-hit Special Actives launch on hits 1..2 and slam down on final hit #3!
-          let effectiveReaction = playerHitbox.reactionType;
-          let kdAdd = playerHitbox.kdValue;
-          if (playerHitbox.isSpecial && maxHitsForAction > 1 && this.playerActionHitsLanded < maxHitsForAction) {
-            effectiveReaction = "launch";
-            kdAdd = Math.min(28, Math.max(15, playerHitbox.kdValue));
-          } else if (playerHitbox.isSpecial && this.playerActionHitsLanded >= maxHitsForAction) {
-            effectiveReaction =
-              playerHitbox.reactionType === "fly_knockdown" ? "fly_knockdown" : "knockdown";
-            kdAdd = FORCE_DOWN_GAGE_MAX;
-          }
+          // Strictly honor authentic KOG Lua `REACT_TYPE` & `FORCE_DOWN` (never artificially force grounded skills to launch/KD!)
+          const effectiveReaction = playerHitbox.reactionType;
+          const kdAdd = playerHitbox.kdValue;
 
           this.kdGauge = Math.min(FORCE_DOWN_GAGE_MAX, this.kdGauge + kdAdd);
 
@@ -751,8 +758,8 @@ export class EpicNpcBrain {
             this.kdGauge = 0;
             this.juggleCount = 0;
             this.hitstopSecs = 0.1;
-            this.velX = pushDir * 320;
-            this.velY = 980;
+            this.velX = pushDir * 280;
+            this.velY = 720;
             this.onGround = false;
             npcReactionApplied = "knockdown";
             if (this.redScore >= this.winKills) {
@@ -764,52 +771,58 @@ export class EpicNpcBrain {
           } else {
             const forceKd =
               this.kdGauge >= FORCE_DOWN_GAGE_MAX ||
-              this.juggleCount >= 4 ||
+              this.juggleCount >= 8 ||
               effectiveReaction === "knockdown" ||
               effectiveReaction === "fly_knockdown";
 
             if (forceKd) {
-              // Authentic KOG `RT_FLY` / `RT_DOWN` -> single bounce `DamageAirDownLanding` -> `DamageDownFront` -> `DamageStandUpFront`
+              // Authentic KOG `RT_FLY` (sweeping blow-away) vs `RT_DOWN` (crisp low ground knockdown!)
               const isFly = effectiveReaction === "fly_knockdown";
               this.kdBounced = false;
               const rawVx = Math.abs(playerHitbox.launchVx || (isFly ? 1480 : 740));
               this.velX = isFly
-                ? pushDir * Math.max(320, Math.min(820, rawVx * 0.42))
-                : pushDir * Math.max(220, Math.min(460, rawVx * 0.34));
+                ? pushDir * Math.max(260, Math.min(580, rawVx * 0.30))
+                : pushDir * Math.max(150, Math.min(320, rawVx * 0.22));
               this.velY = isFly
-                ? Math.max(840, Math.min(1480, Math.abs(playerHitbox.launchVy || 1150)))
-                : Math.max(820, Math.min(1220, Math.abs(playerHitbox.launchVy || 940)));
+                ? Math.max(760, Math.min(1120, Math.abs(playerHitbox.launchVy || 1100) * 0.78))
+                : Math.abs(playerHitbox.launchVy) > 100
+                  ? Math.max(560, Math.min(780, Math.abs(playerHitbox.launchVy) * 0.65))
+                  : 620;
               this.onGround = false;
-              this.hitstopSecs = Math.max(0.08, playerHitbox.hitstopSecs);
+              this.hitstopSecs = Math.max(0.075, playerHitbox.hitstopSecs);
               npcReactionApplied = isFly ? "fly_knockdown" : "knockdown";
               npcReactionCallout = "KNOCKDOWN!";
-              this.transition("knockdown_air", ["DamageAirDown", "DamageBigFront"], false, 2.2);
+              this.transition("knockdown_air", ["DamageAirDown", "DamageBigFront"], false, 2.0);
             } else if (!this.onGround || effectiveReaction === "air_juggle") {
-              // Authentic KOG Mid-Air Juggle Pop (`DamageAirSmall`, diminishing pop under G_ACCEL = 4000!)
+              // Authentic KOG Mid-Air Juggle Pop (`DamageAirSmall`, eye-level juggle arc under G_ACCEL = 4000!)
               this.juggleCount += 1;
-              const basePop = Math.abs(playerHitbox.launchVy) > 100 ? Math.min(1260, Math.abs(playerHitbox.launchVy)) : 1040;
-              const popVy = Math.max(580, Math.min(1240, basePop - this.juggleCount * 95));
-              this.velX = pushDir * Math.max(60, Math.min(210, Math.abs(playerHitbox.launchVx || 360) * 0.25));
+              const basePop =
+                Math.abs(playerHitbox.launchVy) > 100
+                  ? Math.max(680, Math.min(960, Math.abs(playerHitbox.launchVy) * 0.62))
+                  : 840;
+              const popVy = Math.max(460, Math.min(940, basePop - this.juggleCount * 55));
+              this.velX = pushDir * Math.max(40, Math.min(145, Math.abs(playerHitbox.launchVx || 360) * 0.16));
               this.velY = popVy;
               this.onGround = false;
-              this.hitstopSecs = Math.max(0.055, Math.min(0.085, playerHitbox.hitstopSecs));
+              this.hitstopSecs = Math.max(0.05, Math.min(0.08, playerHitbox.hitstopSecs));
               npcReactionApplied = "air_juggle";
               npcReactionCallout = "AIR COMBO!";
               this.transition("air_juggle", ["DamageAirSmall", "DamageAirUp", "DamageSmallFront"], false, 0.24);
             } else if (effectiveReaction === "launch") {
-              // Authentic KOG `RT_UP` Ballistic Launcher (`BACK_SPEED_Y = 1250..2050 cm/s` under `G_ACCEL = 4000`)!
+              // Authentic KOG `RT_UP` Ballistic Launcher (170..275cm eye-level PvP juggle arc!)
               this.juggleCount = 1;
-              this.velX = pushDir * Math.max(95, Math.min(340, Math.abs(playerHitbox.launchVx || 740) * 0.28));
-              this.velY = Math.max(1250, Math.min(2050, Math.abs(playerHitbox.launchVy || 1750)));
+              this.velX = pushDir * Math.max(65, Math.min(210, Math.abs(playerHitbox.launchVx || 740) * 0.18));
+              this.velY = Math.max(1150, Math.min(1480, Math.abs(playerHitbox.launchVy || 1750) * 0.72));
               this.onGround = false;
-              this.hitstopSecs = Math.max(0.07, playerHitbox.hitstopSecs);
+              this.hitstopSecs = Math.max(0.065, playerHitbox.hitstopSecs);
               npcReactionApplied = "launch";
               npcReactionCallout = "LAUNCH!";
-              this.transition("air_launch", ["DamageAirUp", "DamageAirSmall", "DamageBigFront"], false, 2.2);
+              this.transition("air_launch", ["DamageAirUp", "DamageAirSmall", "DamageBigFront"], false, 1.9);
             } else {
-              // Grounded flinch or heavy stagger with tight high-friction micro-recoil (zero sliding!)
-              this.velX = pushDir * Math.min(115, Math.max(0, Math.abs(playerHitbox.launchVx || 480) * 0.14));
-              this.hitstopSecs = Math.max(0.045, Math.min(0.095, playerHitbox.hitstopSecs));
+              // Grounded flinch or heavy stagger: true 0 recoil when Lua BSX=0 (`ComboZ1`/`ComboX1`), minimal step otherwise!
+              const rawVx = Math.abs(playerHitbox.launchVx);
+              this.velX = rawVx < 1 ? 0 : pushDir * Math.max(18, Math.min(72, rawVx * 0.08));
+              this.hitstopSecs = Math.max(0.04, Math.min(0.085, playerHitbox.hitstopSecs));
               npcReactionApplied = effectiveReaction === "heavy" ? "heavy" : "flinch";
               this.transition(
                 "hitstun",
@@ -839,7 +852,7 @@ export class EpicNpcBrain {
       }
     } else if (this.aiState === "intro" || this.aiState === "hitstun") {
       this.stateTimer -= safeDt;
-      this.velX *= Math.exp(-24 * safeDt);
+      this.velX *= Math.exp(-28 * safeDt);
       if (Math.abs(this.velX) < 4) this.velX = 0;
       if (this.stateTimer <= 0) {
         this.velX = 0;
@@ -929,7 +942,7 @@ export class EpicNpcBrain {
               npcHitbox.reactionType === "knockdown" ||
               npcHitbox.reactionType === "fly_knockdown" ||
               (playerPose.kd_gauge ?? 0) + npcHitbox.kdValue >= FORCE_DOWN_GAGE_MAX ||
-              (playerPose.juggle_count ?? 0) >= 4;
+              (playerPose.juggle_count ?? 0) >= 8;
             const reactionKind: HitReactionKind = willForceKd
               ? npcHitbox.reactionType === "fly_knockdown"
                 ? "fly_knockdown"
@@ -1075,8 +1088,8 @@ export class EpicNpcBrain {
           if (!this.kdBounced) {
             // Single authentic KOG ground micro-bounce on hard knockdown slam!
             this.kdBounced = true;
-            this.velX *= 0.28;
-            this.velY = 460;
+            this.velX *= 0.25;
+            this.velY = 320;
             this.onGround = false;
             npcGroundSlammed = true;
             this.animClip = this.pickClip(["DamageAirDownLanding", "DamageDownFront"]);
@@ -1208,8 +1221,15 @@ export class EpicNpcBrain {
 
   private startMeleeStep(stage: number): void {
     this.comboStage = stage;
-    const chains = EPIC_COMBO_CHAINS[this.spec.id] ?? [["ComboZ1"], ["ComboZ2"], ["ComboZ3", "ComboX2"]];
-    const clipChoices = chains[Math.min(stage, chains.length - 1)] ?? ["ComboZ1"];
+    if (stage === 0) {
+      this.comboCycleCount += 1;
+    }
+    const groundChains = EPIC_GROUND_COMBO_CHAINS[this.spec.id] ?? [["ComboZ1"], ["ComboZ2"], ["ComboZ3"]];
+    // Authentic Elsword PvP pacing: 75% grounded `ZZZ` combo pressure, 25% deliberate launcher mix-up!
+    const useLauncherMixup = stage === 2 && this.comboCycleCount % 4 === 0;
+    const clipChoices = useLauncherMixup
+      ? EPIC_LAUNCHER_FINISHERS[this.spec.id] ?? ["ComboZ3"]
+      : groundChains[Math.min(stage, groundChains.length - 1)] ?? ["ComboZ1"];
     const clip = this.pickClip(clipChoices);
     const fd = combatFrameData.getEpicNpcClip(this.spec.id, clip);
     this.currentNpcFrameData = fd;
@@ -1247,7 +1267,7 @@ export class EpicNpcBrain {
 
   private startSignatureSkill(skill: EpicNpcSignatureSkill): void {
     this.mp = Math.max(0, this.mp - skill.mp_cost);
-    this.skillCooldown = 6.0;
+    this.skillCooldown = 8.5;
     this.skillCastSeq += 1;
     this.activeSkill = skill;
     const fd = combatFrameData.getEpicNpcClip(this.spec.id, skill.clip);

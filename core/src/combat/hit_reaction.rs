@@ -174,7 +174,7 @@ impl HitReactionState {
         self.elapsed = 0.0;
 
         let force_kd = self.kd_gauge >= FORCE_DOWN_GAGE_MAX
-            || self.juggle_count >= 4
+            || self.juggle_count >= 8
             || matches!(
                 input.kind,
                 HitReactionKind::Knockdown | HitReactionKind::FlyKnockdown
@@ -182,20 +182,23 @@ impl HitReactionState {
 
         if force_kd {
             let is_fly = input.kind == HitReactionKind::FlyKnockdown;
-            // Authentic KOG `RT_FLY` (e.g. ComboZ4a `BSX=1998, BSY=1150`) vs `RT_DOWN` (`BSX=740..1110, BSY=820`)
+            // Authentic KOG `RT_FLY` (sweeping blow-away, e.g. ComboZ4a) vs `RT_DOWN` (low ground knockdown, e.g. ComboZ4/MegaSlash)
             let launch_vx = if is_fly {
-                dir * (input.vx.abs() * 0.42).clamp(320.0, 820.0)
+                dir * (input.vx.abs() * 0.30).clamp(260.0, 580.0)
             } else {
-                dir * (input.vx.abs() * 0.34).clamp(220.0, 460.0)
+                dir * (input.vx.abs() * 0.22).clamp(150.0, 320.0)
             };
             let launch_vy = if is_fly {
-                input.vy.abs().clamp(840.0, 1480.0)
+                (input.vy.abs() * 0.78).clamp(760.0, 1120.0)
+            } else if input.vy.abs() > 100.0 {
+                (input.vy.abs() * 0.65).clamp(560.0, 780.0)
             } else {
-                input.vy.abs().clamp(820.0, 1220.0)
+                // Authentic KOG `RT_DOWN` (`BACK_SPEED_Y = 0`): crisp low knockdown arc (~45-65cm), NOT a sky rocket!
+                620.0
             };
             self.phase = HitReactionPhase::AirKnockdown;
             self.clip_name = "DamageAirDown";
-            self.timer = 2.2;
+            self.timer = 2.0;
             self.bounced = false;
             self.rail_vel_x = launch_vx;
             kin.vel_x = tx * launch_vx;
@@ -206,15 +209,15 @@ impl HitReactionState {
         }
 
         if !kin.on_ground || input.kind == HitReactionKind::AirJuggle {
-            // Mid-air juggle pop! Diminishing vertical pop under KOG G_ACCEL=4000 prevents infinite air locks.
+            // Mid-air juggle pop! Readable eye-level juggle arc under KOG G_ACCEL=4000.
             self.juggle_count = self.juggle_count.saturating_add(1);
             let base_pop = if input.vy.abs() > 100.0 {
-                input.vy.abs().min(1260.0)
+                (input.vy.abs() * 0.62).clamp(680.0, 960.0)
             } else {
-                1040.0
+                840.0
             };
-            let pop_vy = (base_pop - (self.juggle_count as f32) * 95.0).clamp(580.0, 1240.0);
-            let push_vx = dir * (input.vx.abs() * 0.25).clamp(60.0, 210.0);
+            let pop_vy = (base_pop - (self.juggle_count as f32) * 55.0).clamp(460.0, 940.0);
+            let push_vx = dir * (input.vx.abs() * 0.16).clamp(40.0, 145.0);
             self.phase = HitReactionPhase::AirJuggle;
             self.clip_name = "DamageAirSmall";
             self.timer = 0.24;
@@ -227,13 +230,13 @@ impl HitReactionState {
         }
 
         if input.kind == HitReactionKind::Launch {
-            // Authentic KOG `RT_UP` launcher (`BACK_SPEED_Y = 1250..2050 cm/s` under `G_ACCEL = 4000` -> 195-525cm arc!)
+            // Authentic KOG `RT_UP` launcher (damped defender launch -> 1150..1480 cm/s under G=4000 = 170..275cm eye-level PvP juggle!)
             self.juggle_count = 1;
-            let launch_vy = input.vy.abs().clamp(1250.0, 2050.0);
-            let launch_vx = dir * (input.vx.abs() * 0.28).clamp(95.0, 340.0);
+            let launch_vy = (input.vy.abs() * 0.72).clamp(1150.0, 1480.0);
+            let launch_vx = dir * (input.vx.abs() * 0.18).clamp(65.0, 210.0);
             self.phase = HitReactionPhase::AirLaunch;
             self.clip_name = "DamageAirUp";
-            self.timer = 2.0;
+            self.timer = 1.9;
             self.rail_vel_x = launch_vx;
             kin.vel_x = tx * launch_vx;
             kin.vel_z = tz * launch_vx;
@@ -242,8 +245,13 @@ impl HitReactionState {
             return true;
         }
 
-        // Grounded flinch or heavy stagger with crisp high-friction micro-recoil (zero ice skating!)
-        let recoil_vx = dir * (input.vx.abs() * 0.14).clamp(0.0, 115.0);
+        // Grounded flinch or heavy stagger: true 0 recoil when Lua `BACK_SPEED_X = 0` (`ComboZ1`/`ComboX1`),
+        // and tight micro-step (`<= 72 cm/s`) so grounded `ZZZ` combos never push targets out of melee range!
+        let recoil_vx = if input.vx.abs() < 1.0 {
+            0.0
+        } else {
+            dir * (input.vx.abs() * 0.08).clamp(18.0, 72.0)
+        };
         self.phase = HitReactionPhase::GroundFlinch;
         self.clip_name = if input.kind == HitReactionKind::Heavy {
             "DamageBigFront"
@@ -287,8 +295,8 @@ impl HitReactionState {
         match self.phase {
             HitReactionPhase::None => return false,
             HitReactionPhase::GroundFlinch => {
-                // High ground friction stops micro-recoil cleanly in < 0.08s (zero sliding!)
-                self.rail_vel_x *= (-24.0 * dt).exp();
+                // Crisp ground friction stops micro-recoil in < 0.06s (zero sliding, keeps ZZZ combos tight!)
+                self.rail_vel_x *= (-28.0 * dt).exp();
                 if self.rail_vel_x.abs() < 4.0 {
                     self.rail_vel_x = 0.0;
                 }
@@ -401,10 +409,10 @@ impl HitReactionState {
                     if !self.bounced {
                         // Authentic KOG single ground micro-bounce on hard knockdown slam!
                         self.bounced = true;
-                        self.rail_vel_x *= 0.28;
+                        self.rail_vel_x *= 0.25;
                         kin.vel_x = tx * self.rail_vel_x;
                         kin.vel_z = tz * self.rail_vel_x;
-                        kin.vel_y = 460.0;
+                        kin.vel_y = 320.0;
                         kin.on_ground = false;
                         self.clip_name = "DamageAirDownLanding";
                         self.elapsed = 0.0;

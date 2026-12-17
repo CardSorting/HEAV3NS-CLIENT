@@ -171,6 +171,15 @@ test("EpicNpcBrain pursues player along real Wally's Castle Roof LineMap, trades
   assert.ok(afterDist < initialDist - 300, `Expected Low to close distance (${initialDist} -> ${afterDist})`);
   assert.ok(sawPlayerDamaged, "Expected Epic NPC Low to land melee/skill hits when player stands still");
 
+  // Step back briefly so Low's grounded ZZZ combo hitstun expires cleanly before testing player counter-attack
+  for (let i = 0; i < 25; i++) {
+    const r = brain.step(
+      0.03,
+      makePlayerPose({ pos: [brain.getPose().pos[0] - 420, brain.getPose().pos[1], brain.getPose().pos[2]] })
+    );
+    if (r.playerHitstunSecs <= 0 && r.hitstopSecs <= 0) break;
+  }
+
   // Now test full-window player melee hit (hit_triggered=false, attack_active=true) connects cleanly!
   const npcNow = brain.getPose();
   const meleeHit = brain.step(
@@ -206,8 +215,8 @@ test("EpicNpcBrain pursues player along real Wally's Castle Roof LineMap, trades
     });
     const res = brain.step(0.04, attackPose);
     totalDmg += res.npcTookDamage;
-    // Space out safely while Low finishes aerial knockdown + bounce + stand-up wake-up i-frames
-    for (let j = 0; j < 70; j++) {
+    // Space out briefly so hitstop + hit cooldown clear between casts
+    for (let j = 0; j < 25; j++) {
       finalRes = brain.step(
         0.04,
         makePlayerPose({ pos: [npcPos[0] - 420, npcPos[1], npcPos[2]], in_hitstun: false })
@@ -393,12 +402,17 @@ test("Aerial launch, mid-air juggle (DamageAirSmall), single bounce knockdown (D
 
   let maxNpcY = baseY;
   let sawAirFall = false;
-  for (let i = 0; i < 32; i++) {
+  // Step 22 frames (0.44s): passes apex (~0.32s) into DamageAirFall while cleanly airborne at eye level.
+  for (let i = 0; i < 22; i++) {
     const r = brain.step(0.02, makePlayerPose({ pos: [brain.getPose().pos[0] - 110, baseY, brain.getPose().pos[2]] }), "elsword");
     maxNpcY = Math.max(maxNpcY, r.npcPose.pos[1]);
     if (r.npcPose.animClip === "DamageAirFall") sawAirFall = true;
   }
-  assert.ok(maxNpcY > baseY + 260, `Authentic RT_UP Launcher must lift NPC > 260cm above ground (got +${(maxNpcY - baseY).toFixed(1)}cm)`);
+  const liftCm = maxNpcY - baseY;
+  assert.ok(
+    liftCm > 160 && liftCm < 320,
+    `Authentic RT_UP Launcher must lift NPC into eye-level 160..320cm PvP juggle arc (got +${liftCm.toFixed(1)}cm)`
+  );
   assert.ok(sawAirFall, "Launched NPC must transition from DamageAirUp to DamageAirFall past apex");
 
   // Hit 2: Mid-air ComboZ1 automatically upgrades to air-juggle (DamageAirSmall, AIR COMBO!)
@@ -512,13 +526,138 @@ test("Aerial launch, mid-air juggle (DamageAirSmall), single bounce knockdown (D
   assert.equal(wasmLaunch.hit_reaction_phase, "air_launch");
 
   let wasmMaxY = wasmLaunch.pos[1];
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 22; i++) {
     const p = callJson(ex.session_step_player, { move_x: 1, sprint: true, jump: true, dt: 0.02 });
     wasmMaxY = Math.max(wasmMaxY, p.pos[1]);
   }
+  const wasmLiftCm = wasmMaxY - trainLm.spawn[1];
   assert.ok(
-    wasmMaxY > trainLm.spawn[1] + 260,
-    `WASM RT_UP launch (vy=1800) must lift player > 260cm above ground (got +${(wasmMaxY - trainLm.spawn[1]).toFixed(1)}cm)`
+    wasmLiftCm > 160 && wasmLiftCm < 320,
+    `WASM RT_UP launch (vy=1800) must lift player into eye-level 160..320cm PvP juggle arc (got +${wasmLiftCm.toFixed(1)}cm)`
+  );
+});
+
+test("Authentic PvP launch, knockback & KD frequency: grounded ZZZ & Special Actives keep target grounded with 0-KD/tight recoil; only true RT_UP/RT_DOWN/RT_FLY launch or knock down", () => {
+  const fdManifest = JSON.parse(fs.readFileSync(FRAMEDATA_MANIFEST_PATH, "utf8"));
+  combatFrameData.loadFromObject(fdManifest);
+
+  // 1. Grounded Special Actives MUST classify as heavy (RT_BIG_DAMAGE) with 0 KD — NEVER launch/KD!
+  for (const [clip, label, heroId] of [
+    ["SP1a_AssaultSlash", "Assault Slash", "elsword"],
+    ["SP2a_FlameGeyser", "Flame Geyser", "elsword"],
+    ["SP3a_ArmageddonBlade", "Armageddon Blade", "elsword"],
+    ["CR_SP1a_SpinningKick", "Spinning Kick", "rena"],
+  ]) {
+    const spec = classifyAttackReaction(clip, label, true, heroId);
+    assert.equal(spec.reactionType, "heavy", `${label} (${clip}) must be grounded heavy hitstun, not ${spec.reactionType}`);
+    assert.equal(spec.kdValue, 0, `${label} (${clip}) Special Active must add 0 KD (got ${spec.kdValue})`);
+  }
+
+  // 2. Grounded ComboZ1 -> ComboZ2 -> ComboZ3 + Grounded Special Active on EpicNpcBrain stays strictly grounded!
+  const epicManifest = JSON.parse(fs.readFileSync(EPIC_MANIFEST_PATH, "utf8"));
+  const trainLm = JSON.parse(
+    fs.readFileSync(path.join(ASSETS_DIR, "pvp/stages/training_room.linemap.json"), "utf8")
+  );
+  const lowSpec = epicManifest.epic_npcs.find((e) => e.id === "low");
+  assert.ok(lowSpec);
+
+  const brain = new EpicNpcBrain({
+    spec: lowSpec,
+    segments: trainLm.segments,
+    spawnPos: [trainLm.spawn[0] + 115, trainLm.spawn[1], trainLm.spawn[2]],
+    landHeight: trainLm.land_height,
+    winKills: 3,
+  });
+
+  // Finish intro grace
+  for (let i = 0; i < 36; i++) {
+    brain.step(0.03, makePlayerPose({ pos: [trainLm.spawn[0] - 400, trainLm.spawn[1], trainLm.spawn[2]] }), "elsword");
+  }
+
+  const startX = brain.getPose().pos[0];
+  const baseY = brain.getPose().pos[1];
+
+  // Grounded Special Active: Assault Slash must keep Low grounded with 0 KD!
+  const saRes = brain.step(
+    0.02,
+    makePlayerPose({
+      pos: [brain.getPose().pos[0] - 110, baseY, brain.getPose().pos[2]],
+      is_right: true,
+      attack_active: true,
+      is_special_active: true,
+      anim_clip: "SP1a_AssaultSlash",
+      active_action_name: "Assault Slash",
+      action_seq: 101,
+    }),
+    "elsword"
+  );
+  assert.ok(saRes.npcTookDamage > 0, "Assault Slash must deal damage");
+  assert.equal(saRes.npcReactionApplied, "heavy", "Assault Slash must apply grounded heavy hitstun");
+  assert.equal(saRes.npcPose.aiState, "hitstun", "Assault Slash must keep NPC in grounded hitstun");
+  assert.equal(saRes.npcPose.onGround, true, "Assault Slash must NOT launch NPC off ground");
+  assert.equal(saRes.npcPose.kdGauge, 0, "Grounded Special Active must add 0 KD");
+
+  // Clear hitstop + hit cooldown
+  for (let i = 0; i < 10; i++) {
+    brain.step(0.02, makePlayerPose({ pos: [brain.getPose().pos[0] - 110, baseY, brain.getPose().pos[2]] }), "elsword");
+  }
+
+  // Grounded ComboZ1 -> ComboZ2 -> ComboZ3 bread-and-butter string: tight melee pushback, zero launch/KD!
+  let seq = 110;
+  for (const clip of ["ComboZ1", "ComboZ2", "ComboZ3"]) {
+    const r = brain.step(
+      0.02,
+      makePlayerPose({
+        pos: [brain.getPose().pos[0] - 105, baseY, brain.getPose().pos[2]],
+        is_right: true,
+        attack_active: true,
+        anim_clip: clip,
+        active_action_name: clip,
+        action_seq: ++seq,
+      }),
+      "elsword"
+    );
+    assert.ok(r.npcTookDamage > 0, `${clip} must connect`);
+    assert.equal(r.npcPose.aiState, "hitstun", `${clip} must stay in grounded hitstun (not launch/KD)`);
+    assert.equal(r.npcPose.onGround, true, `${clip} must stay grounded`);
+    for (let k = 0; k < 8; k++) {
+      brain.step(0.02, makePlayerPose({ pos: [brain.getPose().pos[0] - 105, baseY, brain.getPose().pos[2]] }), "elsword");
+    }
+  }
+  const totalPushback = Math.abs(brain.getPose().pos[0] - startX);
+  assert.ok(
+    totalPushback < 95,
+    `Grounded Assault Slash + ZZZ must keep target tightly in melee range (total pushback=${totalPushback.toFixed(1)}cm)`
+  );
+  assert.ok(
+    brain.getPose().kdGauge > 0 && brain.getPose().kdGauge <= 40,
+    `Grounded ZZZ should only accumulate moderate KD (got ${brain.getPose().kdGauge})`
+  );
+
+  // Intentional RT_DOWN finisher (ComboZ4) must deliver a crisp LOW ground-skimming knockdown (< 100cm lift)!
+  const z4Res = brain.step(
+    0.02,
+    makePlayerPose({
+      pos: [brain.getPose().pos[0] - 105, baseY, brain.getPose().pos[2]],
+      is_right: true,
+      attack_active: true,
+      anim_clip: "ComboZ4",
+      active_action_name: "ComboZ4",
+      action_seq: ++seq,
+    }),
+    "elsword"
+  );
+  assert.equal(z4Res.npcReactionApplied, "knockdown");
+  assert.equal(z4Res.npcPose.aiState, "knockdown_air");
+  let z4MaxY = baseY;
+  for (let i = 0; i < 40; i++) {
+    const r = brain.step(0.02, makePlayerPose({ pos: [trainLm.spawn[0] - 500, baseY, trainLm.spawn[2]] }), "elsword");
+    z4MaxY = Math.max(z4MaxY, r.npcPose.pos[1]);
+  }
+  const z4Lift = z4MaxY - baseY;
+  assert.ok(
+    z4Lift > 15 && z4Lift < 105,
+    `Grounded RT_DOWN knockdown must be low ground-skimming arc (15..105cm), not sky-rocket (got +${z4Lift.toFixed(1)}cm)`
   );
 });
 

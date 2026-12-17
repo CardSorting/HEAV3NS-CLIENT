@@ -444,6 +444,40 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
         .unwrap();
     assert_eq!(atk.anim_clip, "ComboZ1");
 
+    // 0. Grounded Special Active / Heavy hit (`vx = 0`, `kd_add = 0`) must keep player strictly grounded
+    //    with ZERO horizontal slide and ZERO KD gain (authentic Elsword PvP Special Active rule).
+    let grounded_x0 = atk.pos[0];
+    let heavy_pose = client
+        .apply_hit_reaction(&HitReactionInput {
+            kind: HitReactionKind::Heavy,
+            dir_x: 1.0,
+            vx: 0.0,
+            vy: 0.0,
+            stun_secs: 0.42,
+            kd_add: 0.0,
+        })
+        .unwrap();
+    assert!(heavy_pose.in_hitstun);
+    assert!(heavy_pose.on_ground);
+    assert_eq!(heavy_pose.anim_clip, "DamageBigFront");
+    assert_eq!(heavy_pose.hit_reaction_phase, "ground_flinch");
+    assert_eq!(heavy_pose.kd_gauge, 0.0);
+    for _ in 0..24 {
+        let p = client
+            .step_player(&PlayerInput {
+                move_x: 0,
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(p.on_ground, "grounded Heavy hit must never lift fighter off ground");
+        assert!(
+            (p.pos[0] - grounded_x0).abs() < 1.0,
+            "vx=0 grounded hit must have zero pushback slide (got dx={})",
+            (p.pos[0] - grounded_x0).abs()
+        );
+    }
+
     let launch_pose = client
         .apply_hit_reaction(&HitReactionInput {
             kind: HitReactionKind::Launch,
@@ -462,7 +496,8 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
 
     let mut max_y = launch_pose.pos[1];
     let mut saw_air_fall = false;
-    for _ in 0..32 {
+    // Step 22 frames (0.44s): passes apex (~0.32s) into DamageAirFall while cleanly airborne at eye level.
+    for _ in 0..22 {
         let p = client
             .step_player(&PlayerInput {
                 move_x: -1,
@@ -482,8 +517,8 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
         }
     }
     assert!(
-        max_y > 380.0,
-        "authentic KOG RT_UP (vy=1800) must lift character > 280 cm above ground Y=100 (got max_y={max_y:.1})"
+        max_y > 270.0 && max_y < 420.0,
+        "authentic KOG RT_UP (vy=1800) must lift into eye-level 170..320cm PvP juggle arc above Y=100 (got max_y={max_y:.1})"
     );
     assert!(saw_air_fall, "launch must transition from DamageAirUp to DamageAirFall past apex");
 
@@ -500,7 +535,7 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
         .unwrap();
     assert_eq!(juggle_pose.anim_clip, "DamageAirSmall");
     assert_eq!(juggle_pose.hit_reaction_phase, "air_juggle");
-    assert!(juggle_pose.vel[1] > 750.0, "juggle pop must re-apply upward vel_y");
+    assert!(juggle_pose.vel[1] > 500.0, "juggle pop must re-apply upward vel_y");
     assert_eq!(juggle_pose.juggle_count, 2);
 
     // 3. KOG RT_FLY (`FlyKnockdown`, e.g., ComboZ4a) -> DamageAirDown -> single ground bounce (ground_slammed)

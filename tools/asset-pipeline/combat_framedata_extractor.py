@@ -307,19 +307,20 @@ def parse_fighter_lua(fighter_id: str, lua_path: pathlib.Path) -> dict[str, Any]
             anim_speed = float(asm.group(1))
 
         react_type = map_kog_react_type(kog_react, back_speed_y)
-        is_special = (
-            anim_name.startswith(("SP1", "SP2", "SP3", "SI_SA_", "RS_", "CR_SP", "SK_"))
-            and damage_mult >= 1.5
-        )
+        is_skill_clip = anim_name.startswith(("SP1", "SP2", "SP3", "SI_", "RS_", "CR_SP", "SK_", "RBM_"))
+        is_special = is_skill_clip and damage_mult >= 1.5
         if force_down is None:
             if react_type in ("knockdown", "fly_knockdown"):
                 force_down = 100.0
+            elif is_skill_clip:
+                # Authentic Elsword PvP: Special Actives / Actives without explicit FORCE_DOWN add 0 KD!
+                force_down = 0.0
             elif react_type == "launch":
-                force_down = 15.0
+                force_down = 12.0
             elif react_type == "heavy":
-                force_down = 15.0
+                force_down = 12.0
             else:
-                force_down = 8.0
+                force_down = 7.0
 
         off_fwd, off_y, half_len, half_h = compute_box_dimensions(
             fighter_id, anim_name, attack_boxes, is_special, react_type
@@ -356,11 +357,24 @@ def parse_fighter_lua(fighter_id: str, lua_path: pathlib.Path) -> dict[str, Any]
         }
 
         prev = clips.get(anim_name)
+        is_canonical_sa = bool(re.search(r"_(SI[123]|SA|SPECIAL_ATTACK)_", state_name))
+        prev_is_canonical_sa = bool(
+            prev and re.search(r"_(SI[123]|SA|SPECIAL_ATTACK)_", prev["state"])
+        )
         if prev is None:
             clips[anim_name] = entry
         elif not is_hyper and (
-            (not prev["attack_windows"] and entry["attack_windows"])
-            or (prev["kog_react_type"] == "RT_SMALL_DAMAGE" and entry["kog_react_type"] != "RT_SMALL_DAMAGE")
+            (is_skill_clip and is_canonical_sa and not prev_is_canonical_sa)
+            or (
+                is_canonical_sa == prev_is_canonical_sa
+                and (
+                    (not prev["attack_windows"] and entry["attack_windows"])
+                    or (
+                        prev["kog_react_type"] == "RT_SMALL_DAMAGE"
+                        and entry["kog_react_type"] != "RT_SMALL_DAMAGE"
+                    )
+                )
+            )
         ):
             clips[anim_name] = entry
 

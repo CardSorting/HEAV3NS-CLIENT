@@ -48,12 +48,12 @@ export interface ClassifiedReaction {
   hitType: string;
 }
 
-/** Authentic KOG `RT_FLY` sweeping blow-away knockdowns (from ClientScript/Major/*.lua). */
+/** Authentic KOG `RT_FLY` sweeping blow-away knockdowns (strictly verified in ClientScript/Major/*.lua). */
 const FLY_KNOCKDOWN_PATTERNS = [
   "COMBOZ4A",
   "LK_COMBOX4",
-  "COMBOX4",
   "LWS_COMBOZ5FRONT",
+  "LWS_DASHCOMBOX3",
   "COMBOZZZZ",
   "COMBOZZZX_END",
   "DASH_COMBO_ZZ",
@@ -61,31 +61,18 @@ const FLY_KNOCKDOWN_PATTERNS = [
   "MEGA_SLASH",
   "MEGASLASH",
   "LUNA_BLADE",
-  "STORM_BLADE",
-  "UNLIMITED_BLADE",
-  "DOUBLE_SLASH",
-  "GIGA_DRIVE",
-  "HYPER_SONIC",
-  "IGNIS_CRUSHER",
-  "ANCIENT_FIRE",
 ];
 
-/** Authentic KOG `RT_DOWN` hard knockdowns (from ClientScript/Major/*.lua). */
+/** Authentic KOG `RT_DOWN` hard knockdowns (strictly verified in ClientScript/Major/*.lua). */
 const KNOCKDOWN_PATTERNS = [
   "COMBOZ4",
   "COMBOX3",
   "JUMPATTACKX",
   "DASHCOMBOZ2",
-  "ARMAGEDDON_BLADE",
-  "WINDMILL",
-  "BLOODY_ACCEL",
-  "SWALLOW_ASSAULT",
-  "VIOLENT_ATTACK",
-  "DIVE_KICK",
-  "SHOOTING_STAR",
+  "COMBO_ZZZX",
 ];
 
-/** Authentic KOG `RT_UP` upward juggle launchers (from ClientScript/Major/*.lua & PVP_HERO_*.lua). */
+/** Authentic KOG `RT_UP` upward juggle launchers ONLY (strictly verified in ClientScript/Major/*.lua & PVP_HERO_*.lua). */
 const LAUNCHER_PATTERNS = [
   "COMBOX3A",
   "DASHATTACKX",
@@ -99,29 +86,6 @@ const LAUNCHER_PATTERNS = [
   "KNIGHT_DASHCOMBOZ3A",
   "KNIGHT_DASHJUMPCOMBOX3",
   "SI_A_EL_DODGE_AND_SLASH",
-  "FLAME_GEYSER",
-  "FLAMEGEYSER",
-  "RISING_SLASH",
-  "RISINGSLASH",
-  "ASSAULT_SLASH",
-  "ASSAULTSLASH",
-  "SHARP_FALL",
-  "SPINNING_KICK",
-  "BURST_WAVE",
-  "PHOENIX_STRIKE",
-  "SCALDIC_SWORD",
-  "FIRE_PLAY",
-  "BLAZING_DANCE",
-  "SHADOW_KNOT",
-  "FLYING_KITE",
-  "MATCHLESS_TRUTH",
-  "TIGER_STANCE",
-  "DRAGON_STANCE",
-  "POWER_ASSAULT",
-  "SHOCKWAVE",
-  "UPPER",
-  "LAUNCH",
-  "RISE",
 ];
 
 /**
@@ -143,10 +107,10 @@ export function classifyAttackReaction(
       const isKd = fd.reaction_type === "knockdown";
       return {
         reactionType: fd.reaction_type,
-        launchVx: fd.back_speed_x || (isFly ? 1400 : isKd ? 740 : isLauncher ? 740 : 400),
-        launchVy: fd.back_speed_y || (isLauncher ? 1750 : isFly ? 1150 : isKd ? 920 : 0),
+        launchVx: fd.back_speed_x,
+        launchVy: fd.back_speed_y || (isLauncher ? 1650 : isFly ? 1100 : 0),
         kdValue: fd.force_down,
-        hitstunSecs: isSpecial ? 0.56 : fd.reaction_type === "heavy" ? 0.42 : 0.34,
+        hitstunSecs: isSpecial ? 0.52 : fd.reaction_type === "heavy" ? 0.40 : 0.34,
         hitstopSecs: fd.hitstop_secs,
         hitType: fd.hit_type,
       };
@@ -203,13 +167,15 @@ export function classifyAttackReaction(
   }
 
   if (isSpecial) {
+    // Authentic Elsword PvP: Special Actives default to grounded heavy hitstun (`RT_BIG_DAMAGE`, 0 KD)
+    // so players can extend combos rather than launching/knocking down on every skill cast!
     return {
-      reactionType: "launch",
-      launchVx: 820,
-      launchVy: 1750,
-      kdValue: 24,
-      hitstunSecs: 0.56,
-      hitstopSecs: 0.1,
+      reactionType: "heavy",
+      launchVx: 360,
+      launchVy: 0,
+      kdValue: 0,
+      hitstunSecs: 0.48,
+      hitstopSecs: 0.085,
       hitType: "HT_SWORD_SLASH2",
     };
   }
@@ -218,20 +184,20 @@ export function classifyAttackReaction(
   if (isHeavy) {
     return {
       reactionType: "heavy",
-      launchVx: 740,
+      launchVx: compact === "COMBOX1" ? 0 : 480,
       launchVy: 0,
-      kdValue: 15,
-      hitstunSecs: 0.4,
-      hitstopSecs: 0.08,
+      kdValue: key.startsWith("SK_") || key.startsWith("SI_") ? 0 : 12,
+      hitstunSecs: 0.38,
+      hitstopSecs: 0.07,
       hitType: "HT_SWORD_SLASH",
     };
   }
 
   return {
     reactionType: "flinch",
-    launchVx: 480,
+    launchVx: compact === "COMBOZ1" ? 0 : 360,
     launchVy: 0,
-    kdValue: 8,
+    kdValue: 7,
     hitstunSecs: 0.34,
     hitstopSecs: 0.055,
     hitType: "HT_SWORD_SLASH",
