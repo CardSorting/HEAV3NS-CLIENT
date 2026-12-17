@@ -5,8 +5,7 @@
  *   - Skill Slot A: A, S, D, C (swaps with Slot B on Space!)
  *   - Skill Slot B: Q, W, E, R (direct access, or active on A, S, D, C when swapped!)
  *   - Awakening: Left Ctrl (or Right Ctrl)
- *   - QuickSlots (Consumables): 1, 2, 3, 4, 5, 6
- *   - Interfaces: I (Item Bag), U (Character), K (Skills), L (Quest), O/N (Server), H/F1 (Controls), Esc (Close)
+ *   - Interfaces: I (Item Bag), U (Character), K (Skills), M (Shop), O/N (Server), H/F1 (Controls), Esc (Close)
  */
 import type { PlayerInput } from "../wasm/coreBridge";
 
@@ -55,7 +54,6 @@ export class InputController {
 
   public onSwapSkillBar: ((bar: "A" | "B") => void) | null = null;
   public onUnboundSkillKey: ((hudSlotIdx: number) => void) | null = null;
-  public onQuickSlot: ((slot: number) => void) | null = null;
   public onToggleLineMap: (() => void) | null = null;
   public onFocusChat: (() => void) | null = null;
   public onToggleWindow: ((winId: string) => void) | null = null;
@@ -99,9 +97,6 @@ export class InputController {
           return;
         } else if (e.code === "KeyM") {
           this.onToggleWindow?.("win-shop");
-          return;
-        } else if (e.code === "KeyL") {
-          this.onToggleWindow?.("win-quest");
           return;
         } else if (e.code === "KeyO" || e.code === "KeyN") {
           this.onToggleWindow?.("win-server");
@@ -160,9 +155,6 @@ export class InputController {
           const base = SECONDARY_SKILL_KEYS[e.code] - 4;
           const hudSlot = this.activeSkillBar === "A" ? base + 4 : base;
           this.triggerHudSlot(hudSlot);
-        } else if (e.code >= "Digit1" && e.code <= "Digit6") {
-          this.onQuickSlot?.(Number(e.code.slice(5)));
-          return;
         }
       }
 

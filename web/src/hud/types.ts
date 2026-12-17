@@ -7,13 +7,11 @@ import type { PlayerPose, UnitSummary } from "../wasm/coreBridge.ts";
 
 export type HudWidgetId =
   | "statusPlate"
-  | "quickSlotBar"
   | "skillHotbar"
   | "comboCounter"
   | "cutinBanner"
   | "minimap"
   | "chatBox"
-  | "questLog"
   | "windowManager";
 
 export type ChatCategory = "normal" | "system" | "combat";

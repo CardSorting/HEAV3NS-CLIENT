@@ -5729,3 +5729,435 @@ body.lobby-mode #el-rotate-hint {
   .lob-cta-primary { min-height: 40px; font-size: 13px; }
   .lob-cta-sec { min-height: 34px; font-size: 11.5px; }
 }
+
+/* =========================================================================
+   SHOW, DON'T TELL — 2ND-CLASS ARRAY & VISUAL PVP PEDAGOGY DECK
+   ========================================================================= */
+.lob-stage-bottom-stack {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 680px;
+}
+.lob-sc-array-dock {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(197, 161, 85, 0.55);
+  background: linear-gradient(180deg, rgba(11, 17, 32, 0.9), rgba(6, 10, 20, 0.95));
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.lob-sc-array-head {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.9px;
+  color: #fef08a;
+  margin-bottom: 6px;
+  text-transform: uppercase;
+}
+.lob-sc-array-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 7px;
+}
+.lob-sc-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 7px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.8);
+  color: #e2e8f0;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.1s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+.lob-sc-card:hover {
+  border-color: var(--sc-accent, #fde047);
+  background: rgba(30, 41, 68, 0.92);
+  transform: translateY(-1px);
+}
+.lob-sc-card.active {
+  border-color: var(--sc-accent, #fde047);
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.08), rgba(15, 23, 42, 0.96));
+  box-shadow: 0 0 0 1px var(--sc-accent, #fde047), 0 8px 20px rgba(0, 0, 0, 0.5);
+}
+.lob-sc-art {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1.5px solid var(--sc-accent, rgba(255, 255, 255, 0.28));
+  background: #070b15;
+  flex-shrink: 0;
+}
+.lob-sc-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 14%;
+  display: block;
+}
+.lob-sc-code {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(6, 10, 20, 0.88);
+  color: #fef08a;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+}
+.lob-sc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.lob-sc-name {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #f8fafc;
+  line-height: 1.15;
+  white-space: normal;
+  word-break: break-word;
+}
+.lob-sc-card.active .lob-sc-name {
+  color: #fef08a;
+}
+.lob-sc-arch {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+.lob-mini-zones {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.lob-mz-track {
+  width: 5px;
+  height: 22px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.lob-mz-track i {
+  display: block;
+  width: 100%;
+  border-radius: 3px;
+}
+
+/* Right Pedagogy Deck */
+.lob-pedagogy-card {
+  padding: 12px 14px;
+  gap: 9px;
+}
+.lob-sc-hero-banner {
+  position: relative;
+  height: 92px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1.5px solid var(--sc-accent, rgba(253, 224, 71, 0.5));
+  background: #070b15;
+  flex-shrink: 0;
+}
+.lob-sc-banner-art {
+  position: absolute;
+  right: -8px;
+  top: -18px;
+  height: 158px;
+  width: auto;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 0 14px rgba(0, 0, 0, 0.75));
+}
+.lob-sc-banner-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(8, 13, 25, 0.96) 36%, rgba(8, 13, 25, 0.55) 70%, rgba(8, 13, 25, 0.12) 100%);
+}
+.lob-sc-banner-meta {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.lob-sc-banner-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.lob-pill.pvp-lv {
+  background: rgba(217, 119, 6, 0.35);
+  border-color: #fde047;
+  color: #fef08a;
+}
+.lob-pill.unlocked {
+  background: rgba(21, 128, 61, 0.42);
+  border-color: #4ade80;
+  color: #dcfce7;
+}
+.lob-pill.arch {
+  background: rgba(15, 23, 42, 0.85);
+  border-color: var(--sc-accent, #38bdf8);
+  color: #f8fafc;
+}
+
+/* 3-Step Visual Gameplan Strip */
+.lob-loop-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.lob-loop-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+.lob-loop-node i {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--sc-accent, #fde047);
+  color: #070b15;
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 900;
+}
+.lob-loop-arrow {
+  color: #fde047;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+/* Arena SVG & Split Visual Pedagogy Blocks */
+.lob-ped-block {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(8, 13, 25, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lob-ped-block.compact {
+  padding: 7px 8px;
+}
+.lob-ped-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.lob-ped-hint {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+.lob-arena-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.lob-svg-lbl {
+  font-size: 8.5px;
+  font-weight: 900;
+  fill: #cbd5e1;
+  letter-spacing: 0.6px;
+}
+.lob-svg-val {
+  font-size: 9px;
+  font-weight: 900;
+  fill: #ffffff;
+}
+.lob-svg-you {
+  font-size: 8.5px;
+  font-weight: 900;
+  fill: #fef08a;
+}
+.lob-svg-foe {
+  font-size: 8.5px;
+  font-weight: 900;
+  fill: #94a3b8;
+}
+.lob-zone-col .lob-zone-fill {
+  transition: fill-opacity 0.15s ease, filter 0.15s ease;
+}
+.lob-zone-col.pulse-zone .lob-zone-fill {
+  fill-opacity: 0.96 !important;
+  filter: drop-shadow(0 0 8px #fef08a);
+}
+.lob-zone-col.pulse-zone rect:first-child {
+  stroke: #fef08a;
+  stroke-width: 1.8;
+}
+
+.lob-ped-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.lob-radar-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.lob-radar-lbl {
+  font-size: 7.8px;
+  font-weight: 900;
+  fill: #cbd5e1;
+  letter-spacing: 0.3px;
+}
+
+/* Tactile Combo Keycaps */
+.lob-combos-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lob-combo-chain {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.lob-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-bottom-width: 2.5px;
+  background: #1e293b;
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 900;
+}
+.lob-kbd.z {
+  background: #991b1b;
+  border-color: #f87171;
+  color: #fef2f2;
+}
+.lob-kbd.x {
+  background: #1e40af;
+  border-color: #60a5fa;
+  color: #eff6ff;
+}
+.lob-kbd.dir {
+  background: #334155;
+  border-color: #fde047;
+  color: #fef08a;
+}
+.lob-kbd-sep {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+/* Signature Skill Kit Tiles */
+.lob-kit-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.lob-kit-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 2px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.9);
+  cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.1s ease;
+}
+.lob-kit-tile:hover,
+.lob-kit-tile.active-zone {
+  border-color: #fde047;
+  transform: translateY(-1px);
+  box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.55);
+}
+.lob-kit-tile img {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  display: block;
+}
+.lob-kit-role {
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+  color: #fef08a;
+  text-transform: uppercase;
+}
+
+@media (max-width: 920px) {
+  .lob-stage-bottom-stack {
+    max-width: 100%;
+    gap: 5px;
+  }
+  .lob-sc-array-dock {
+    padding: 6px 8px;
+  }
+  .lob-sc-array-head { display: none; }
+  .lob-sc-array-row {
+    display: flex;
+    overflow-x: auto;
+    gap: 6px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .lob-sc-card {
+    min-width: 138px;
+    padding: 5px 7px;
+  }
+  .lob-sc-art { width: 34px; height: 34px; }
+  .lob-sc-hero-banner { height: 68px; }
+  .lob-sc-banner-art { height: 112px; }
+  .lob-pedagogy-card {
+    max-height: 40vh;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .lob-ped-split {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+}

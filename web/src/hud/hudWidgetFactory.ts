@@ -1,26 +1,24 @@
 /**
- * Modular Elsword HUD Widget Factory (`HudWidgetFactory`).
+ * Modular Elsword PvP HUD Widget Factory (`HudWidgetFactory`).
  *
- * Breaks the former monolithic `ElswordHud` into 9 independently registered,
- * swappable widgets coordinated through a typed `HudEventBus`:
- *   statusPlate, quickSlotBar, skillHotbar, comboCounter,
- *   cutinBanner, minimap, chatBox, questLog, windowManager.
+ * Composes 7 independently registered, swappable PvP HUD widgets coordinated
+ * through a typed `HudEventBus` (QuickSlots & QuestLog removed for PvP focus):
+ *   statusPlate, skillHotbar, comboCounter,
+ *   cutinBanner, minimap, chatBox, windowManager.
  */
 import type { HudWidget, HudWidgetCreator, HudWidgetId } from "./types.ts";
 import { ComboCounterWidget, CutinWidget, MinimapWidget } from "./widgets/combatOverlayWidgets.ts";
-import { QuickSlotWidget, SkillHotbarWidget } from "./widgets/hotbarWidgets.ts";
+import { SkillHotbarWidget } from "./widgets/hotbarWidgets.ts";
 import { StatusPlateWidget } from "./widgets/statusPlateWidget.ts";
-import { ChatWidget, QuestLogWidget, WindowManagerWidget } from "./widgets/utilityWidgets.ts";
+import { ChatWidget, WindowManagerWidget } from "./widgets/utilityWidgets.ts";
 
 export const DEFAULT_HUD_WIDGET_ORDER: readonly HudWidgetId[] = [
   "statusPlate",
-  "quickSlotBar",
   "skillHotbar",
   "comboCounter",
   "cutinBanner",
   "minimap",
   "chatBox",
-  "questLog",
   "windowManager",
 ] as const;
 
@@ -35,13 +33,11 @@ export class HudWidgetFactory {
 
   private registerDefaultWidgets(): void {
     this.register("statusPlate", () => new StatusPlateWidget())
-      .register("quickSlotBar", () => new QuickSlotWidget())
       .register("skillHotbar", () => new SkillHotbarWidget())
       .register("comboCounter", () => new ComboCounterWidget())
       .register("cutinBanner", () => new CutinWidget())
       .register("minimap", () => new MinimapWidget())
       .register("chatBox", () => new ChatWidget())
-      .register("questLog", () => new QuestLogWidget())
       .register("windowManager", () => new WindowManagerWidget());
   }
 

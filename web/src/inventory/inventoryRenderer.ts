@@ -188,9 +188,6 @@ export function renderInventoryDom(
         ? `<span class="inv-cell-tag avatar">${slotLabel(item.equipSlot)}</span>`
         : `<span class="inv-cell-tag eq">${slotLabel(item.equipSlot)}</span>`;
     }
-    if (item.quickSlot) {
-      return `<span class="inv-cell-tag qs">QS ${item.quickSlot}</span>`;
-    }
     const shortTab: Record<InventoryTab, string> = {
       all: "ITEM",
       equip: "EQUIP",
@@ -198,7 +195,7 @@ export function renderInventoryDom(
       consume: "USE",
       special: "SPEC",
       material: "MAT",
-      quest: "QUEST",
+      quest: "MISC",
     };
     return `<span class="inv-cell-tag misc">${shortTab[item.tab] ?? item.tab.toUpperCase()}</span>`;
   };

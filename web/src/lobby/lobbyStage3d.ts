@@ -120,6 +120,13 @@ export class LobbyStage3D {
     this.resize();
   }
 
+  public setAccentColor(hex: string): void {
+    const mat = this.ringMesh.material as THREE.MeshBasicMaterial;
+    if (mat && hex) {
+      mat.color.set(hex);
+    }
+  }
+
   private bindPointerTurntable(): void {
     this.canvas.addEventListener("pointerdown", (e) => {
       this.dragging = true;

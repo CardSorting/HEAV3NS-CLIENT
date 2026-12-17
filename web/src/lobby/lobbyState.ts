@@ -1,14 +1,16 @@
 /**
- * Pure State Machine for Character Select Roster & Character Creation (`lobbyState.ts`).
+ * Pure State Machine for PvP Character Select Roster & 2nd-Class Creation (`lobbyState.ts`).
  *
- * Manages up to 6 playable character slots, authentic KOG nickname validation,
- * localStorage persistence, and optional sync with live `elsword-rust` server units.
+ * Manages up to 6 playable Lv.65 PvP character slots, 22 available 2nd-job classes,
+ * authentic KOG nickname validation, localStorage persistence, and automatic migration
+ * of any legacy Lv.1 base-class entries to Lv.65 2nd-job PvP characters.
  */
 import type {
   CreateCharacterResult,
   LobbyCharacterTemplate,
   LobbyManifest,
   LobbyScreenMode,
+  LobbySecondClassSpec,
   SavedLobbyCharacter,
 } from "./types.ts";
 
@@ -17,6 +19,7 @@ const SELECTED_STORAGE_KEY = "heav3ns_lobby_selected_v1";
 const NICK_RE = /^[\p{L}\p{N}_-]{2,12}$/u;
 
 export const MAX_CHARACTER_SLOTS = 6;
+export const PVP_START_LEVEL = 65;
 
 export function validateNickname(
   nickname: string,
@@ -51,6 +54,7 @@ export class LobbyState {
   public roster: SavedLobbyCharacter[] = [];
   public selectedUid = "";
   public createTemplateId = "elsword";
+  public createSecondClassId = "";
   public nicknameDraft = "";
   public feedbackMessage = "";
   public feedbackKind: "ok" | "err" | "info" = "info";
@@ -60,6 +64,7 @@ export class LobbyState {
     this.manifest = manifest;
     this.persist = persist;
     this.createTemplateId = manifest.characters[0]?.id ?? "elsword";
+    this.createSecondClassId = this.getDefaultSecondClass(this.createTemplateId)?.id ?? "";
     this.loadRoster();
     if (this.roster.length === 0) {
       this.seedDefaultStarter();
@@ -67,6 +72,36 @@ export class LobbyState {
     const savedSel = this.loadSelectedUid();
     this.selectedUid =
       this.roster.find((c) => c.uid === savedSel)?.uid ?? this.roster[0]?.uid ?? "";
+  }
+
+  public getSecondClasses(charId: string): LobbySecondClassSpec[] {
+    const tpl = this.getTemplate(charId);
+    return tpl?.secondClasses ?? [];
+  }
+
+  public getDefaultSecondClass(charId: string): LobbySecondClassSpec | null {
+    const list = this.getSecondClasses(charId);
+    return list[0] ?? null;
+  }
+
+  public getSecondClass(charId: string, secondClassId?: string): LobbySecondClassSpec | null {
+    const list = this.getSecondClasses(charId);
+    if (list.length === 0) return null;
+    if (secondClassId) {
+      const exact = list.find((sc) => sc.id === secondClassId);
+      if (exact) return exact;
+    }
+    return list[0];
+  }
+
+  public getActiveCreateSecondClass(): LobbySecondClassSpec | null {
+    return this.getSecondClass(this.createTemplateId, this.createSecondClassId);
+  }
+
+  public getSelectedSecondClass(): LobbySecondClassSpec | null {
+    const sel = this.getSelectedCharacter();
+    if (!sel) return this.getActiveCreateSecondClass();
+    return this.getSecondClass(sel.characterId, sel.secondClassId);
   }
 
   private loadSelectedUid(): string {
@@ -90,19 +125,37 @@ export class LobbyState {
   private seedDefaultStarter(): void {
     const els = this.getTemplate("elsword") ?? this.manifest.characters[0];
     if (!els) return;
+    const sc = this.getDefaultSecondClass(els.id);
     this.roster = [
       {
         uid: "char_starter_elsword",
         characterId: els.id,
-        unitClass: els.unitClass,
+        secondClassId: sc?.id,
+        unitClass: sc?.unitClass ?? els.unitClass,
         nickname: "Elsword",
-        level: 1,
-        classTitle: "Swordman",
-        location: "Ruben Village",
+        level: PVP_START_LEVEL,
+        classTitle: sc?.name ?? els.paths[0] ?? "Lord Knight",
+        cutinImage: sc?.cutinImage ?? els.cutinImage,
+        location: "PvP Arena · Ruben",
         createdAt: Date.now(),
       },
     ];
     this.saveRoster();
+  }
+
+  private migrateCharacterToPvp(ch: SavedLobbyCharacter): SavedLobbyCharacter {
+    const tpl = this.getTemplate(ch.characterId);
+    const sc = this.getSecondClass(ch.characterId, ch.secondClassId);
+    const isBaseClass = !ch.secondClassId || (tpl && ch.unitClass === tpl.unitClass);
+    return {
+      ...ch,
+      level: Math.max(PVP_START_LEVEL, ch.level || PVP_START_LEVEL),
+      secondClassId: sc?.id ?? ch.secondClassId,
+      unitClass: isBaseClass && sc ? sc.unitClass : ch.unitClass,
+      classTitle: isBaseClass && sc ? sc.name : ch.classTitle,
+      cutinImage: ch.cutinImage ?? sc?.cutinImage ?? tpl?.cutinImage,
+      location: ch.location === "Ruben Village" ? "PvP Arena · Ruben" : ch.location,
+    };
   }
 
   private loadRoster(): void {
@@ -112,7 +165,10 @@ export class LobbyState {
       if (!raw) return;
       const parsed = JSON.parse(raw) as SavedLobbyCharacter[];
       if (Array.isArray(parsed) && parsed.length > 0) {
-        this.roster = parsed.slice(0, MAX_CHARACTER_SLOTS);
+        this.roster = parsed
+          .slice(0, MAX_CHARACTER_SLOTS)
+          .map((ch) => this.migrateCharacterToPvp(ch));
+        this.saveRoster();
       }
     } catch {
       // Ignore corrupt localStorage and re-seed cleanly
@@ -133,7 +189,9 @@ export class LobbyState {
   }
 
   public getTemplateByUnitClass(unitClass: number): LobbyCharacterTemplate | undefined {
-    return this.manifest.characters.find((c) => c.unitClass === unitClass);
+    return this.manifest.characters.find(
+      (c) => c.unitClass === unitClass || (c.secondClasses ?? []).some((sc) => sc.unitClass === unitClass)
+    );
   }
 
   public getSelectedCharacter(): SavedLobbyCharacter | null {
@@ -155,6 +213,7 @@ export class LobbyState {
     if (defaultCharId && this.getTemplate(defaultCharId)) {
       this.createTemplateId = defaultCharId;
     }
+    this.createSecondClassId = this.getDefaultSecondClass(this.createTemplateId)?.id ?? "";
     this.nicknameDraft = "";
     this.feedbackMessage = "";
     this.screen = "create";
@@ -181,11 +240,25 @@ export class LobbyState {
     const tpl = this.getTemplate(charId);
     if (!tpl) return null;
     this.createTemplateId = tpl.id;
+    this.createSecondClassId = this.getDefaultSecondClass(tpl.id)?.id ?? "";
     this.feedbackMessage = "";
     return tpl;
   }
 
-  public createCharacter(charId: string, nickname: string): CreateCharacterResult {
+  public selectCreateSecondClass(secondClassId: string): LobbySecondClassSpec | null {
+    const list = this.getSecondClasses(this.createTemplateId);
+    const found = list.find((sc) => sc.id === secondClassId);
+    if (!found) return null;
+    this.createSecondClassId = found.id;
+    this.feedbackMessage = "";
+    return found;
+  }
+
+  public createCharacter(
+    charId: string,
+    nickname: string,
+    secondClassId?: string
+  ): CreateCharacterResult {
     if (this.roster.length >= MAX_CHARACTER_SLOTS) {
       const error = `All ${MAX_CHARACTER_SLOTS} character slots are full. Delete a slot first.`;
       this.feedbackMessage = error;
@@ -206,21 +279,27 @@ export class LobbyState {
       return { ok: false, error: check.error };
     }
 
+    const desiredScId =
+      secondClassId ?? (charId === this.createTemplateId ? this.createSecondClassId : undefined);
+    const sc = this.getSecondClass(tpl.id, desiredScId);
+
     const created: SavedLobbyCharacter = {
       uid: `char_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
       characterId: tpl.id,
-      unitClass: tpl.unitClass,
+      secondClassId: sc?.id,
+      unitClass: sc?.unitClass ?? tpl.unitClass,
       nickname: check.normalized,
-      level: 1,
-      classTitle: tpl.id === "elsword" ? "Swordman" : tpl.title,
-      location: "Ruben Village",
+      level: PVP_START_LEVEL,
+      classTitle: sc?.name ?? tpl.paths[0] ?? tpl.title,
+      cutinImage: sc?.cutinImage ?? tpl.cutinImage,
+      location: "PvP Arena · Ruben",
       createdAt: Date.now(),
     };
     this.roster.push(created);
     this.selectedUid = created.uid;
     this.nicknameDraft = "";
     this.screen = "select";
-    this.feedbackMessage = `Created ${created.nickname} (${tpl.name} · ${created.classTitle})!`;
+    this.feedbackMessage = `Created Lv.${PVP_START_LEVEL} ${created.nickname} (${created.classTitle}) — All Skills Unlocked!`;
     this.feedbackKind = "ok";
     this.saveRoster();
     this.saveSelectedUid();

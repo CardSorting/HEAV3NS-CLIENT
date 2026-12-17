@@ -1,10 +1,10 @@
 /**
- * Authentic Elsword In-Game HUD Facade (`ElswordHud`).
+ * Authentic Elsword PvP In-Game HUD Facade (`ElswordHud`).
  *
- * Composes 9 independent HUD widgets instantiated via `HudWidgetFactory` and
- * decoupled through `HudEventBus`:
- *   statusPlate, quickSlotBar, skillHotbar, comboCounter,
- *   cutinBanner, minimap, chatBox, questLog, windowManager.
+ * Composes 7 independent PvP HUD widgets instantiated via `HudWidgetFactory` and
+ * decoupled through `HudEventBus` (QuickSlots & QuestLog removed):
+ *   statusPlate, skillHotbar, comboCounter,
+ *   cutinBanner, minimap, chatBox, windowManager.
  */
 import type { CashShopDeliveredBagItem } from "../cashshop/types.ts";
 import type { CharacterRuntimeProfile } from "../characters/types.ts";
@@ -18,7 +18,7 @@ import type {
   HudWidgetId,
 } from "../hud/types.ts";
 import type { CutinWidget } from "../hud/widgets/combatOverlayWidgets.ts";
-import type { QuickSlotWidget, SkillHotbarWidget } from "../hud/widgets/hotbarWidgets.ts";
+import type { SkillHotbarWidget } from "../hud/widgets/hotbarWidgets.ts";
 import type { StatusPlateWidget } from "../hud/widgets/statusPlateWidget.ts";
 import type { WindowManagerWidget } from "../hud/widgets/utilityWidgets.ts";
 import type { ComputedCharacterStats, ConsumeMutationResult } from "../inventory/types.ts";
@@ -77,10 +77,6 @@ export class ElswordHud {
     this.getWidget<SkillHotbarWidget>("skillHotbar")?.syncSkillBarDisplay(activeBar);
   }
 
-  public useQuickSlot(slot: number): void {
-    this.getWidget<QuickSlotWidget>("quickSlotBar")?.useQuickSlot(slot);
-  }
-
   public applyEquippedSlots(slots: EquippedSlotInfo[]): void {
     this.getWidget<SkillHotbarWidget>("skillHotbar")?.applyEquippedSlots(slots);
   }
@@ -107,7 +103,8 @@ export class ElswordHud {
     profile: CharacterRuntimeProfile,
     nickname: string,
     classTitle: string,
-    level: number
+    level: number,
+    cutinOverrideUrl?: string
   ): void {
     this.getWidget<StatusPlateWidget>("statusPlate")?.applyCharacterProfile(
       profile,
@@ -115,13 +112,23 @@ export class ElswordHud {
       classTitle,
       level
     );
-    this.getWidget<CutinWidget>("cutinBanner")?.applyCharacterProfile(profile);
+    const cutinWidget = this.getWidget<CutinWidget>("cutinBanner");
+    if (cutinWidget) {
+      cutinWidget.applyCharacterProfile(
+        cutinOverrideUrl
+          ? {
+              ...profile,
+              meshes: { ...profile.meshes, cutinUrl: cutinOverrideUrl },
+            }
+          : profile
+      );
+    }
     this.getWidget<SkillHotbarWidget>("skillHotbar")?.setClipDisplayNames(
       profile.skills.clipToDisplayName
     );
     const stTitle = typeof document !== "undefined" ? document.getElementById("skill-tree-title") : null;
     if (stTitle) {
-      stTitle.textContent = `Skill Tree — ${profile.name} (K)`;
+      stTitle.textContent = `Skill Tree — ${classTitle} · Lv.${level} PvP (K)`;
     }
   }
 

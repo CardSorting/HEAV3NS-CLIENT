@@ -23,6 +23,35 @@ export interface LobbyAudioCueSpec {
   rate: number;
 }
 
+export interface LobbySecondClassKitItem {
+  slot: number;
+  name: string;
+  role: string;
+  zone: "close" | "mid" | "long";
+  icon: string;
+}
+
+export interface LobbySecondClassSpec {
+  id: string;
+  unitClass: number;
+  unitClassKey: string;
+  name: string;
+  shortCode: string;
+  archetype: string;
+  accent: string;
+  cutinImage: string;
+  rangeZones: [number, number, number];
+  pvpMetrics: {
+    neutral: number;
+    catch: number;
+    burst: number;
+    mobility: number;
+  };
+  gameplanLoop: string[];
+  signatureCombos: string[];
+  kitPreview: LobbySecondClassKitItem[];
+}
+
 export interface LobbyCharacterTemplate {
   id: string;
   unitClass: number;
@@ -39,6 +68,7 @@ export interface LobbyCharacterTemplate {
     defense: number;
   };
   paths: string[];
+  secondClasses?: LobbySecondClassSpec[];
   summary: string;
   playableInField: boolean;
   lobbyGlb: string;
@@ -70,10 +100,12 @@ export interface LobbyManifest {
 export interface SavedLobbyCharacter {
   uid: string;
   characterId: string;
+  secondClassId?: string;
   unitClass: number;
   nickname: string;
   level: number;
   classTitle: string;
+  cutinImage?: string;
   location: string;
   createdAt: number;
   serverUnitUid?: number;

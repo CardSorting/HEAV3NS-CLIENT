@@ -77,6 +77,16 @@ export class SkillTreeController {
     return this.state?.getSummary() ?? null;
   }
 
+  public selectPath(pathId: string): boolean {
+    if (!this.state) return false;
+    const changed = this.state.selectPath(pathId);
+    if (changed) {
+      this.mobileUiState.inspectorSheetOpen = false;
+      this.render();
+    }
+    return changed;
+  }
+
   public render(): void {
     const st = this.state;
     if (!st) return;

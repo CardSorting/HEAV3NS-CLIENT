@@ -19,7 +19,7 @@
     <!-- LEFT-SIDE: Authentic Special Active Anime Cut-In -->
     <div id="el-cutin" aria-hidden="true">
       <div class="el-cutin-ribbon">
-        <img id="el-cutin-art" class="el-cutin-art" src="/staging/assets/ui/cutin_elsword_1.png" alt="Elsword Cut-In" />
+        <img id="el-cutin-art" class="el-cutin-art" src="/staging/assets/lobby/cutins_2nd/lord_knight.png" alt="Lord Knight Cut-In" />
         <div class="el-cutin-text">
           <div class="el-cutin-sub">SPECIAL ACTIVE</div>
           <div id="el-cutin-title" class="el-cutin-title">MEGA SLASH!</div>
@@ -31,13 +31,13 @@
     <div id="el-status">
       <div class="el-portrait-wrap">
         <img class="el-portrait-img" src="/staging/assets/ui/portrait_elsword.png" alt="Elsword" />
-        <span id="el-lv-tag" class="el-lv-tag">Lv.1</span>
+        <span id="el-lv-tag" class="el-lv-tag">Lv.65</span>
         <span id="awake-badge" class="el-awake-badge">AWAKENED</span>
       </div>
       <div class="el-bars-col">
         <div class="el-name-row">
           <span id="el-char-name" class="el-char-name">Elsword</span>
-          <span class="el-class-tag">Swordman</span>
+          <span class="el-class-tag">Lord Knight</span>
         </div>
         <div class="el-gage-frame">
           <img class="el-gage-bg" src="/staging/assets/ui/gage_bg.png" alt="" />
@@ -131,53 +131,8 @@
       </div>
     </div>
 
-    <!-- BOTTOM-CENTER: Authentic 6-Item QuickSlot (1..6) + 4x2 Skill Slot A/B (A/S/D/C + Q/W/E/R + Space Swap + Ctrl Awaken) -->
+    <!-- BOTTOM-CENTER: PvP Focused 4x2 Skill Slot A/B Bar (A/S/D/C + Q/W/E/R + Space Swap + Ctrl Awaken — QuickSlots Removed) -->
     <div id="el-hotbar">
-      <!-- Authentic 6-Slot Consumable QuickSlot Bar (Keys 1..6) -->
-      <div class="el-dock-panel">
-        <div class="el-bar-group">
-          <div class="el-bar-label"><span>Quick Slot (1–6)</span></div>
-          <div class="el-slot-row" id="quickslot-row">
-            <button class="el-qslot" id="btn-qs-1" data-qs="1" title="[1] Intermediate HP Potion — Restores +3,500 HP">
-              <span class="el-slot-key">1</span>
-              <img src="/staging/assets/ui/icon_potion_hp.png" alt="HP Potion" />
-              <span class="el-slot-qty" id="qs-qty-1">99</span>
-              <span class="skill-cd"></span>
-            </button>
-            <button class="el-qslot" id="btn-qs-2" data-qs="2" title="[2] Intermediate MP Potion — Restores +100 MP">
-              <span class="el-slot-key">2</span>
-              <img src="/staging/assets/ui/icon_potion_mp.png" alt="MP Potion" />
-              <span class="el-slot-qty" id="qs-qty-2">99</span>
-              <span class="skill-cd"></span>
-            </button>
-            <button class="el-qslot" id="btn-qs-3" data-qs="3" title="[3] Complete Recovery Potion — Full HP & 300 MP + Reset CDs">
-              <span class="el-slot-key">3</span>
-              <img src="/staging/assets/ui/icon_potion_complete.png" alt="Complete Recovery" />
-              <span class="el-slot-qty" id="qs-qty-3">25</span>
-              <span class="skill-cd"></span>
-            </button>
-            <button class="el-qslot" id="btn-qs-4" data-qs="4" title="[4] Advanced Mana Potion — Restores +150 MP">
-              <span class="el-slot-key">4</span>
-              <img src="/staging/assets/ui/icon_potion_mana_adv.png" alt="Advanced Mana" />
-              <span class="el-slot-qty" id="qs-qty-4">50</span>
-              <span class="skill-cd"></span>
-            </button>
-            <button class="el-qslot" id="btn-qs-5" data-qs="5" title="[5] El Shard (Mystery) — Elemental Surge (+50 MP)">
-              <span class="el-slot-key">5</span>
-              <img src="/staging/assets/ui/icon_el_shard.png" alt="El Shard" />
-              <span class="el-slot-qty" id="qs-qty-5">15</span>
-              <span class="skill-cd"></span>
-            </button>
-            <button class="el-qslot" id="btn-qs-6" data-qs="6" title="[6] Resurrection Stone — Emergency Full Recovery">
-              <span class="el-slot-key">6</span>
-              <img src="/staging/assets/ui/icon_resurrection_stone.png" alt="Resurrection Stone" />
-              <span class="el-slot-qty" id="qs-qty-6">10</span>
-              <span class="skill-cd"></span>
-            </button>
-          </div>
-        </div>
-      </div>
-
       <!-- Authentic 4x2 Stacked Skill Slot A/B Bar (DLG_GAME_SKILL_SLOT_NEW) -->
       <div class="el-dock-panel">
         <div class="el-side-col">
@@ -273,10 +228,6 @@
         <img src="/staging/assets/ui/menu_shop.png" alt="Shop" />
         <span class="k">M Shop</span>
       </button>
-      <button class="el-menu-btn" id="menu-quest" data-win="win-quest" title="Quest Log (L)">
-        <img src="/staging/assets/ui/menu_quest.png" alt="Quest" />
-        <span class="k">L Quest</span>
-      </button>
       <button class="el-menu-btn" id="menu-server" data-win="win-server" title="Community / Production Server (O)">
         <img src="/staging/assets/ui/menu_community.png" alt="Server" />
         <span class="k">O Net</span>
@@ -339,11 +290,6 @@
           <img src="/staging/assets/ui/menu_shop.png" alt="Cash Shop" />
           <span class="mdc-name">Cash Shop</span>
           <span class="mdc-key">M</span>
-        </button>
-        <button class="mob-drawer-card" type="button" data-mob-win="win-quest">
-          <img src="/staging/assets/ui/menu_quest.png" alt="Quest Log" />
-          <span class="mdc-name">Quests</span>
-          <span class="mdc-key">L</span>
         </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-server">
           <img src="/staging/assets/ui/menu_community.png" alt="Server" />
@@ -506,15 +452,6 @@
       <div id="cashshop-mount" class="cs-mount"></div>
     </div>
 
-    <!-- FLOATING WINDOW: Authentic Quest Log (L) -->
-    <div id="win-quest" class="el-window el-win-quest" role="dialog" aria-modal="true" aria-label="Ruben Village Quest Log">
-      <div class="el-win-head">
-        <span>Ruben Village Quest Log (L)</span>
-        <button class="el-win-close" data-close="win-quest" aria-label="Close Quest Log">×</button>
-      </div>
-      <div class="el-win-body" id="quest-list"></div>
-    </div>
-
     <!-- FLOATING WINDOW: Community & Production Server Connection (O / N) -->
     <div id="win-server" class="el-window el-win-server" role="dialog" aria-modal="true" aria-label="Production Rust Server">
       <div class="el-win-head">
@@ -548,8 +485,8 @@
         <div class="el-combo-row"><span>Skill Slot A (Primary)</span><b>A · S · D · C</b></div>
         <div class="el-combo-row"><span>Skill Slot B / Swap A↔B</span><b>Q · W · E · R · Space</b></div>
         <div class="el-combo-row"><span>Awakening (Boost)</span><b>Left Ctrl</b></div>
-        <div class="el-combo-row"><span>Consumable QuickSlots</span><b>1 · 2 · 3 · 4 · 5 · 6</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>U Char · I Bag · K Skill · M Shop · L Quest · O Net · Esc</b></div>
+        <div class="el-combo-row"><span>PvP Ruleset</span><b>Lv.65 · All Skills Unlocked · No QuickSlots</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>U Char · I Bag · K Skill · M Shop · O Net · Esc</b></div>
         <div class="el-win-row" style="margin-top:12px;">
           <button id="btn-toggle-rail" class="el-btn sec">Toggle 2.5D LineMap Rail (`)</button>
         </div>

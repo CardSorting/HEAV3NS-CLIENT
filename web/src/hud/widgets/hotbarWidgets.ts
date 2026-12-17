@@ -1,88 +1,13 @@
 /**
- * Bottom-Center Hotbar Widgets:
- *   - `QuickSlotWidget`: 6-slot Consumable QuickSlots (Keys 1..6)
+ * Bottom-Center PvP Skill Hotbar Widget:
  *   - `SkillHotbarWidget`: 4×2 Skill Slot A/B Bar (A/S/D/C ↔ Q/W/E/R + Space Swap + Ctrl Awaken)
+ *   - Consumable QuickSlots (1..6) intentionally removed for PvP-focused gameplay.
  */
-import type { ConsumeMutationResult } from "../../inventory/types.ts";
 import type { EquippedSlotInfo } from "../../ui/skillTreeUi.ts";
 import type { PlayerPose } from "../../wasm/coreBridge.ts";
 import type { HudContext, HudWidget } from "../types.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-
-export class QuickSlotWidget implements HudWidget {
-  public readonly id = "quickSlotBar" as const;
-
-  private ctx!: HudContext;
-  private unsubs: Array<() => void> = [];
-  private readonly qsBtns: HTMLButtonElement[] = [];
-  private readonly qsCooldowns = [0, 0, 0, 0, 0, 0];
-
-  public mount(ctx: HudContext): void {
-    this.ctx = ctx;
-    this.qsBtns.length = 0;
-
-    for (let qs = 1; qs <= 6; qs++) {
-      const btn = $<HTMLButtonElement>(`btn-qs-${qs}`);
-      btn.onclick = () => this.useQuickSlot(qs);
-      this.qsBtns.push(btn);
-    }
-
-    this.unsubs.push(
-      ctx.bus.on("consumable:used", ({ result }) => this.syncConsumedResult(result))
-    );
-  }
-
-  public useQuickSlot(slot: number): void {
-    if (slot < 1 || slot > 6) return;
-    const idx = slot - 1;
-    if (this.qsCooldowns[idx] > 0.05) {
-      this.ctx.bus.emit("chat:append", {
-        line: `[ITEM] QuickSlot [${slot}] cooling down (${this.qsCooldowns[idx].toFixed(1)}s)`,
-        category: "system",
-      });
-      return;
-    }
-    const res = this.ctx.getInventory()?.useQuickSlotItem(slot);
-    if (!res?.ok && res?.reason) {
-      this.ctx.bus.emit("chat:append", { line: `[ITEM] ${res.reason}`, category: "system" });
-    }
-  }
-
-  private syncConsumedResult(res: ConsumeMutationResult): void {
-    if (!res.ok || !res.item) return;
-    const item = res.item;
-    if (item.quickSlot && item.cdSecs) {
-      this.qsCooldowns[item.quickSlot - 1] = item.cdSecs;
-      const qtyEl = document.getElementById(`qs-qty-${item.quickSlot}`);
-      if (qtyEl) qtyEl.textContent = String(item.qty);
-      this.qsBtns[item.quickSlot - 1]?.classList.toggle("empty", item.qty <= 0);
-    }
-  }
-
-  public update(_pose: PlayerPose, dt: number): void {
-    for (let i = 0; i < 6; i++) {
-      if (this.qsCooldowns[i] > 0) {
-        this.qsCooldowns[i] = Math.max(0, this.qsCooldowns[i] - dt);
-      }
-      const btn = this.qsBtns[i];
-      if (!btn) continue;
-      const cd = this.qsCooldowns[i];
-      const cdEl = btn.querySelector(".skill-cd") as HTMLSpanElement | null;
-      if (cd > 0.05) {
-        btn.classList.add("on-cd");
-        if (cdEl) cdEl.textContent = `${cd.toFixed(1)}`;
-      } else {
-        btn.classList.remove("on-cd");
-      }
-    }
-  }
-
-  public dispose(): void {
-    for (const off of this.unsubs) off();
-    this.unsubs = [];
-  }
-}
 
 export class SkillHotbarWidget implements HudWidget {
   public readonly id = "skillHotbar" as const;

@@ -16,10 +16,12 @@ import {
 } from "../src/hud/hudWidgetFactory.ts";
 import { ElswordHud } from "../src/ui/elswordHud.ts";
 
-test("HudWidgetFactory registers all 9 modular Elsword HUD widgets by default", () => {
+test("HudWidgetFactory registers all 7 modular PvP HUD widgets by default (QuickSlots & QuestLog removed)", () => {
   const factory = createDefaultHudWidgetFactory();
   assert.deepEqual(factory.getRegisteredIds(), [...DEFAULT_HUD_WIDGET_ORDER]);
-  assert.equal(factory.getRegisteredIds().length, 9);
+  assert.equal(factory.getRegisteredIds().length, 7);
+  assert.equal(factory.has("quickSlotBar"), false, "QuickSlots must be removed for PvP client");
+  assert.equal(factory.has("questLog"), false, "QuestLog must be removed for PvP client");
 
   for (const id of DEFAULT_HUD_WIDGET_ORDER) {
     assert.equal(factory.has(id), true);

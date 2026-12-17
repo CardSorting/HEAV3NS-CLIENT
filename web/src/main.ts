@@ -1,9 +1,9 @@
 /**
  * HEAV3NS-CLIENT Entry Point:
  * Independent browser-native Elsword client — zero x2.exe, zero BROCWIN runtime.
- * Authentic Elsword default controls (←/→/↑, Z/X, A/S/D/C + Q/W/E/R + Space swap + Ctrl Awaken, 1–6 QuickSlots),
- * original extracted KOM UI sprites, Item Bag (I), Quest Log (L), Character (U), Skill Tree (K),
- * and live production KNC/UDP networking.
+ * Authentic Elsword PvP default controls (←/→/↑, Z/X, A/S/D/C + Q/W/E/R + Space swap + Ctrl Awaken),
+ * Level 65 PvP start with all skills unlocked, 2nd-class creation lobby, Item Bag (I), Character (U),
+ * Skill Tree (K), Cash Shop (M), and live production KNC/UDP networking.
  */
 import "./ui/elswordHud.css";
 import { SkillAudioPlayer } from "./audio/skillAudio";
@@ -100,7 +100,6 @@ async function bootstrap(): Promise<void> {
     touchControls.syncActiveBar(bar);
     hud.appendChat(`[SKILL] Switched primary A·S·D·C keys to Skill Slot ${bar}`, "system");
   };
-  input.onQuickSlot = (qs) => hud.useQuickSlot(qs);
 
   let skillTreeRef: SkillTreeController | null = null;
   const characterFactory = createDefaultCharacterFactory();
@@ -216,7 +215,11 @@ async function bootstrap(): Promise<void> {
 
       skillAudio.setActiveCharacterProfile(profile);
       syncCoreHeroSkills(profile);
-      hud.applyCharacterProfile(profile, char.nickname, char.classTitle, char.level);
+      const cutinOverride = char.cutinImage ? `/staging/assets/${char.cutinImage}` : undefined;
+      hud.applyCharacterProfile(profile, char.nickname, char.classTitle, char.level, cutinOverride);
+      if (char.secondClassId && skillTreeRef) {
+        skillTreeRef.selectPath(char.secondClassId);
+      }
 
       const slotsToApply =
         profile.capabilities.supportsSkillTreeCustomEquip && customSkillTreeSlots.length === 8
@@ -229,7 +232,7 @@ async function bootstrap(): Promise<void> {
       }
 
       hud.appendChat(
-        `[LOBBY] Entered Ruben Village as ${char.nickname} (${profile.name} · ${char.classTitle}) via CharacterFactory`,
+        `[PVP] Entered Arena as Lv.${char.level} ${char.nickname} (${char.classTitle}) — All Skills Unlocked`,
         "system"
       );
     },

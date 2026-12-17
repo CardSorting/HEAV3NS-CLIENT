@@ -45,6 +45,7 @@ export class StatusPlateWidget implements HudWidget {
   private wosBalance = -35;
   private walkedNotified = false;
   private supportsArmageddonBuff = true;
+  private activeClassTitle = "Lord Knight";
   private clipToSkillName = new Map<string, string>();
 
   public mount(ctx: HudContext): void {
@@ -110,13 +111,14 @@ export class StatusPlateWidget implements HudWidget {
   }
 
   public applyUnitInfo(u: UnitSummary): void {
+    const pvpLevel = Math.max(65, u.level || 65);
     this.maxHp = Math.max(1, u.total_hp || 11250);
     this.curHp = this.maxHp;
     this.charNameEl.textContent = u.nickname;
-    this.lvTagEl.textContent = `Lv.${u.level}`;
+    this.lvTagEl.textContent = `Lv.${pvpLevel}`;
     this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
     this.charHpStat.textContent = this.maxHp.toLocaleString();
-    this.charLine.textContent = `${u.nickname} (Swordman · Lv.${u.level})`;
+    this.charLine.textContent = `${u.nickname} (${this.activeClassTitle} · Lv.${pvpLevel})`;
     this.edVal.textContent = u.ed.toLocaleString();
   }
 
@@ -126,6 +128,7 @@ export class StatusPlateWidget implements HudWidget {
     classTitle: string,
     level: number
   ): void {
+    this.activeClassTitle = classTitle;
     this.supportsArmageddonBuff = profile.capabilities.supportsArmageddonBuff;
     this.clipToSkillName = new Map(Object.entries(profile.skills.clipToDisplayName));
     this.charNameEl.textContent = nickname;

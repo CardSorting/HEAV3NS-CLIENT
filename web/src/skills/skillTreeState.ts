@@ -13,7 +13,9 @@ import type {
   SkillTreeSkill,
 } from "./types";
 
-export const TOTAL_SP_POOL = 180;
+export const PVP_START_LEVEL = 65;
+export const PVP_UNLOCKED_SKILL_LEVEL = 5;
+export const TOTAL_SP_POOL = 1200;
 export const HUD_SLOT_KEYS = ["A", "S", "D", "C", "Q", "W", "E", "R"] as const;
 
 export const DEFAULT_EQUIPPED_SKILL_IDS: readonly number[] = [
@@ -42,6 +44,10 @@ const INITIAL_LEARNED_SKILLS: readonly [number, number][] = [
 
 export interface SkillTreeStateSummary {
   pathId: string;
+  pvpLevel: number;
+  allSkillsUnlocked: boolean;
+  unlockedCount: number;
+  sealedCount: number;
   remainingSp: number;
   spentSp: number;
   hasPending: boolean;
@@ -54,6 +60,7 @@ export interface SkillTreeStateSummary {
 export class SkillTreeState {
   public readonly manifest: SkillTreeManifest;
   public readonly baseUrl: string;
+  public readonly pvpLevel = PVP_START_LEVEL;
 
   public activePathId = "lord_knight";
   public viewMode: "tree" | "commands" = "tree";
@@ -61,14 +68,20 @@ export class SkillTreeState {
 
   private committedLevels = new Map<number, number>();
   private stagedLevels = new Map<number, number>();
-  private unsealedIds = new Set<number>([1005]);
+  private unsealedIds = new Set<number>();
   public equippedIds: number[] = [...DEFAULT_EQUIPPED_SKILL_IDS];
 
   constructor(manifest: SkillTreeManifest, baseUrl = "/staging/assets") {
     this.manifest = manifest;
     this.baseUrl = baseUrl;
+    // PvP Client Invariant: Every player starts at Level 65 with ALL skills unsealed & unlocked!
+    for (const sk of Object.values(manifest.skills)) {
+      this.unsealedIds.add(sk.id);
+      this.committedLevels.set(sk.id, PVP_UNLOCKED_SKILL_LEVEL);
+    }
     for (const [sid, lv] of INITIAL_LEARNED_SKILLS) {
-      this.committedLevels.set(sid, lv);
+      const cur = this.committedLevels.get(sid) ?? 0;
+      this.committedLevels.set(sid, Math.max(cur, lv));
     }
     this.stagedLevels = new Map(this.committedLevels);
   }
@@ -85,8 +98,9 @@ export class SkillTreeState {
     return this.stagedLevels.get(skillId) ?? 0;
   }
 
-  isSealed(sk: SkillTreeSkill): boolean {
-    return sk.born_sealed && !this.unsealedIds.has(sk.id);
+  isSealed(_sk: SkillTreeSkill): boolean {
+    // PvP Level 65: All Camilla-sealed skills are pre-unlocked.
+    return false;
   }
 
   getSpentSp(levels: Map<number, number> = this.stagedLevels): number {
@@ -126,12 +140,9 @@ export class SkillTreeState {
     return false;
   }
 
-  isLockedByChoicePair(path: SkillTreePath, node: SkillTreeNode): boolean {
-    if (!node.choice_pair) return false;
-    const otherCol = node.col === 0 ? 1 : 0;
-    const pair = path.nodes.find((n) => n.row === node.row && n.col === otherCol);
-    if (!pair) return false;
-    return this.getLevel(pair.skill_id) > 0;
+  isLockedByChoicePair(_path: SkillTreePath, _node: SkillTreeNode): boolean {
+    // PvP Level 65: Every skill across both columns is unlocked simultaneously.
+    return false;
   }
 
   canLearnOrUpgrade(path: SkillTreePath, node: SkillTreeNode, sk: SkillTreeSkill): boolean {
@@ -258,8 +269,15 @@ export class SkillTreeState {
 
   getSummary(): SkillTreeStateSummary {
     const sk = this.getSkill(this.selectedSkillId);
+    const allSkills = Object.values(this.manifest.skills);
+    const unlockedCount = allSkills.filter((s) => this.getLevel(s.id) > 0).length;
+    const sealedCount = allSkills.filter((s) => this.isSealed(s)).length;
     return {
       pathId: this.activePathId,
+      pvpLevel: this.pvpLevel,
+      allSkillsUnlocked: unlockedCount === allSkills.length && sealedCount === 0,
+      unlockedCount,
+      sealedCount,
       remainingSp: this.getRemainingSp(),
       spentSp: this.getSpentSp(this.stagedLevels),
       hasPending: this.hasPendingChanges(),

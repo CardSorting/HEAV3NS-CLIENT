@@ -101,6 +101,13 @@ export class LobbyController {
 
     if (inLobby) {
       this.stage?.setFramingMode(this.state.screen === "create" ? "create" : "select");
+      const activeSc =
+        this.state.screen === "create"
+          ? this.state.getActiveCreateSecondClass()
+          : this.state.getSelectedSecondClass();
+      if (activeSc?.accent) {
+        this.stage?.setAccentColor(activeSc.accent);
+      }
       this.render();
       this.stage?.start();
       void this.stage?.showCharacter(this.state.getActivePreviewTemplate(), true);
@@ -138,9 +145,19 @@ export class LobbyController {
     renderLobbyChrome(this.chromeEl, this.bgImgEl, st, this.baseUrl, this.serverStatus, {
       onSelectCreateTemplate: (charId) => {
         const tpl = st.selectCreateTemplate(charId);
+        const sc = st.getActiveCreateSecondClass();
+        if (sc?.accent) this.stage?.setAccentColor(sc.accent);
         this.render();
         if (tpl) {
           void this.stage?.showCharacter(tpl, true);
+        }
+      },
+      onSelectSecondClass: (secondClassId) => {
+        const sc = st.selectCreateSecondClass(secondClassId);
+        if (sc) {
+          this.stage?.setAccentColor(sc.accent);
+          this.stage?.playReadyAction();
+          this.render();
         }
       },
       onNicknameInput: (val) => {
@@ -151,14 +168,20 @@ export class LobbyController {
         }
       },
       onConfirmCreate: () => {
-        const res = st.createCharacter(st.createTemplateId, st.nicknameDraft);
+        const res = st.createCharacter(
+          st.createTemplateId,
+          st.nicknameDraft,
+          st.createSecondClassId
+        );
         if (res.ok && res.character) {
           this.cb.onCharacterCreated?.(res.character);
           this.cb.onLog(
-            `[LOBBY] Created character '${res.character.nickname}' (${res.character.classTitle})`
+            `[LOBBY] Created Lv.${res.character.level} '${res.character.nickname}' (${res.character.classTitle}) — All Skills Unlocked`
           );
           this.cb.onModeChanged?.(st.screen);
           this.stage?.setFramingMode(st.screen === "create" ? "create" : "select");
+          const selSc = st.getSelectedSecondClass();
+          if (selSc?.accent) this.stage?.setAccentColor(selSc.accent);
           this.render();
           void this.stage?.showCharacter(st.getActivePreviewTemplate(), true);
         } else {
@@ -173,6 +196,8 @@ export class LobbyController {
       },
       onSelectRosterChar: (uid) => {
         const ch = st.selectCharacter(uid);
+        const selSc = st.getSelectedSecondClass();
+        if (selSc?.accent) this.stage?.setAccentColor(selSc.accent);
         this.render();
         if (ch) {
           void this.stage?.showCharacter(st.getActivePreviewTemplate(), true);

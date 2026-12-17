@@ -39,48 +39,47 @@ test("KOG XMeshPlayer color & size timeline evaluators interpolate exact keyfram
   assert.ok(html.includes('&lt;script&gt;<span style="color:#4488FF;font-weight:700;">Vitality</span><br />'));
 });
 
-test("SkillTreeState enforces SP budget, exclusive choice pairs, Camilla unsealing, staged Apply/Cancel, and Slot A/B equip", () => {
+test("SkillTreeState starts at PvP Lv.65 with ALL skills unlocked, zero seals, staged Apply/Cancel, and Slot A/B equip", () => {
   const manifest = JSON.parse(fs.readFileSync(SKILL_TREE_MANIFEST_PATH, "utf-8"));
   const state = new SkillTreeState(manifest, "/staging/assets");
 
-  assert.equal(state.getSummary().pathId, "lord_knight");
-  assert.equal(state.getRemainingSp(), 100);
+  const summary = state.getSummary();
+  assert.equal(summary.pathId, "lord_knight");
+  assert.equal(summary.pvpLevel, 65);
+  assert.equal(summary.allSkillsUnlocked, true, "All PvP skills must start unlocked at Lv.65");
+  assert.equal(summary.sealedCount, 0, "Zero skills may remain Camilla-sealed in PvP mode");
+  assert.equal(summary.unlockedCount, Object.keys(manifest.skills).length);
   assert.equal(state.hasPendingChanges(), false);
 
-  // 1. Armageddon Blade (1005) Lv.5 -> Lv.6 deducts 3 SP and keeps paired Double Slash (1006) choice-locked
+  // 1. Both skills in a formerly exclusive choice pair (1005 & 1006) are simultaneously unlocked & learnable in PvP
   const path = state.getActivePath();
   assert.ok(path);
   const doubleSlashNode = path.nodes.find((n) => n.skill_id === 1006);
   assert.ok(doubleSlashNode);
-  assert.equal(state.isLockedByChoicePair(path, doubleSlashNode), true);
-  assert.equal(state.learnSkill(1006), false, "Choice-locked pair must not be learnable");
+  assert.equal(state.isLockedByChoicePair(path, doubleSlashNode), false);
+  assert.ok(state.getLevel(1006) >= 5, "Double Slash must start unlocked at Lv.65");
 
+  const spBefore = state.getRemainingSp();
   assert.equal(state.learnSkill(1005), true);
   assert.equal(state.getLevel(1005), 6);
-  assert.equal(state.getRemainingSp(), 97);
+  assert.ok(state.getRemainingSp() < spBefore);
   assert.equal(state.hasPendingChanges(), true);
 
   // Cancel reverts staged SP change cleanly
   state.cancelPending();
   assert.equal(state.getLevel(1005), 5);
-  assert.equal(state.getRemainingSp(), 100);
+  assert.equal(state.getRemainingSp(), spBefore);
   assert.equal(state.hasPendingChanges(), false);
 
-  // 2. Refunding Armageddon Blade (1005) down to Lv.0 unlocks Double Slash (1006)
-  for (let i = 0; i < 5; i++) assert.equal(state.refundSkill(1005), true);
-  assert.equal(state.getLevel(1005), 0);
-  assert.equal(state.isLockedByChoicePair(path, doubleSlashNode), false);
-  assert.equal(state.learnSkill(1006), true);
-  assert.equal(state.getLevel(1006), 1);
-
-  // 3. Sealed skill (Armor Break 1209) cannot be learned until Camilla unseal
-  assert.equal(state.learnSkill(1209), false);
-  assert.ok(state.unsealSkill(1209));
+  // 2. Formerly sealed skill (Armor Break 1209) is immediately unsealed & upgradeable at Lv.65
+  const armorBreak = state.getSkill(1209);
+  assert.ok(armorBreak);
+  assert.equal(state.isSealed(armorBreak), false);
   assert.equal(state.learnSkill(1209), true);
   assert.equal(state.applyPending(), true);
   assert.equal(state.hasPendingChanges(), false);
 
-  // 4. Class path switch to Rune Slayer + Slot A/B equip swap
+  // 3. Class path switch to Rune Slayer + Slot A/B equip swap
   assert.equal(state.selectPath("rune_slayer"), true);
   assert.equal(state.selectedSkillId, 1009); // Rising Slash
   const eq = state.equipSkillToSlot(1009, 0);

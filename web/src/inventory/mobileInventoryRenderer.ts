@@ -166,16 +166,12 @@ export function renderMobileInventoryDom(
                 ? "kind-style"
                 : item.equipSlot
                   ? "kind-gear"
-                  : item.quickSlot
-                    ? "kind-quick"
-                    : "kind-misc";
+                  : "kind-misc";
               const cornerDot = item.isCashAvatar
                 ? `<span class="minv-tile-dot style" aria-hidden="true">✨</span>`
                 : item.equipSlot
                   ? `<span class="minv-tile-dot gear" aria-hidden="true">⚔</span>`
-                  : item.quickSlot
-                    ? `<span class="minv-tile-dot qs" aria-hidden="true">${item.quickSlot}</span>`
-                    : "";
+                  : "";
               return `<button
                 type="button"
                 role="option"

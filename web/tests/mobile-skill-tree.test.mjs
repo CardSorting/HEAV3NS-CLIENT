@@ -51,34 +51,25 @@ test("Mobile skill tree tier model preserves all 3 job tiers and exclusive choic
   }
 });
 
-test("Mobile skill action model resolves choice-lock partner name, seal state, and Slot A/B equip grouping", () => {
+test("Mobile skill action model unlocks all PvP Lv.65 skills and preserves Slot A/B equip grouping", () => {
   const st = loadRealState();
   const activePath = st.getActivePath();
   assert.ok(activePath);
 
-  // Find a real exclusive choice pair on Lord Knight
+  // Every skill in a pair row is unlocked, unsealed, and equippable in Lv.65 PvP mode
   const pairNode0 = activePath.nodes.find((n) => n.choice_pair && n.col === 0);
   assert.ok(pairNode0);
   const pairNode1 = activePath.nodes.find((n) => n.row === pairNode0.row && n.col === 1);
   assert.ok(pairNode1);
 
-  // Ensure node0 is unsealed & learned -> node1 must report lockedByChoice + partner name
-  st.unsealSkill(pairNode0.skill_id);
-  st.unsealSkill(pairNode1.skill_id);
-  if (st.getLevel(pairNode1.skill_id) > 0) {
-    while (st.refundSkill(pairNode1.skill_id)) {
-      // refund partner first
-    }
-  }
-  if (st.getLevel(pairNode0.skill_id) === 0) {
-    assert.equal(st.learnSkill(pairNode0.skill_id), true);
-  }
-  const lockedModel = computeSkillActionModel(st, activePath, pairNode1.skill_id);
-  assert.ok(lockedModel);
-  assert.equal(lockedModel.lockedByChoice, true);
-  assert.equal(lockedModel.canLearn, false);
-  assert.equal(lockedModel.canEquip, false);
-  assert.equal(lockedModel.choicePartnerName, st.getSkill(pairNode0.skill_id)?.name ?? null);
+  const model0 = computeSkillActionModel(st, activePath, pairNode0.skill_id);
+  const model1 = computeSkillActionModel(st, activePath, pairNode1.skill_id);
+  assert.ok(model0 && model1);
+  assert.equal(model0.sealed, false);
+  assert.equal(model1.sealed, false);
+  assert.equal(model1.lockedByChoice, false);
+  assert.ok(model1.level >= 5);
+  assert.equal(model1.canLearn, true);
 
   // Check Slot A (A,S,D,C) and Slot B (Q,W,E,R) grouping
   st.selectedSkillId = 1005; // Armageddon Blade on Slot E (idx 6 -> Bar B)

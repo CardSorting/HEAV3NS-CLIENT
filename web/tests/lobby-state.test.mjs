@@ -10,7 +10,12 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { LobbyState, MAX_CHARACTER_SLOTS, validateNickname } from "../src/lobby/lobbyState.ts";
+import {
+  LobbyState,
+  MAX_CHARACTER_SLOTS,
+  PVP_START_LEVEL,
+  validateNickname,
+} from "../src/lobby/lobbyState.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STAGING_ASSETS = path.resolve(__dirname, "../../staging/assets");
@@ -64,7 +69,20 @@ test("KOM lobby_manifest.json has all 8 original characters with real GLB & spri
       assert.ok(sk.icon && fs.existsSync(path.join(STAGING_ASSETS, sk.icon)), `${c.id} slot ${sk.slot} missing KOM icon`);
       assert.ok(sk.voice && fs.existsSync(path.join(STAGING_ASSETS, sk.voice)), `${c.id} slot ${sk.slot} missing KOM voice .ogg`);
     }
+
+    // Verify available 2nd-job classes with authentic KOM 2nd-job cut-ins & Show-Don't-Tell pedagogy data
+    assert.ok(Array.isArray(c.secondClasses) && c.secondClasses.length >= 2, `${c.id} must define >= 2 second classes`);
+    for (const sc of c.secondClasses) {
+      assert.ok(sc.unitClass >= 100, `${sc.id} must use a 2nd-job UNIT_CLASS >= 100`);
+      assert.ok(sc.cutinImage && fs.existsSync(path.join(STAGING_ASSETS, sc.cutinImage)), `${sc.id} missing 2nd-job cutin PNG`);
+      assert.equal(sc.rangeZones?.length, 3, `${sc.id} must have [close, mid, long] rangeZones`);
+      assert.equal(sc.gameplanLoop?.length, 3, `${sc.id} must have 3-step visual gameplanLoop`);
+      assert.equal(sc.kitPreview?.length, 3, `${sc.id} must have 3 interactive kitPreview icons`);
+    }
   }
+
+  const totalSecondClasses = manifest.characters.reduce((acc, c) => acc + c.secondClasses.length, 0);
+  assert.equal(totalSecondClasses, 22, "All 22 verified 2nd-job classes must be present in lobby_manifest.json");
 });
 
 test("validateNickname enforces 2-12 char alphanumeric/underscore/hyphen & duplicate rules", () => {
@@ -81,27 +99,36 @@ test("validateNickname enforces 2-12 char alphanumeric/underscore/hyphen & dupli
   assert.equal(okRes.normalized, "Flame_01");
 });
 
-test("LobbyState lifecycle: starter seed, create -> select, delete, 6-slot cap, empty -> create", () => {
+test("LobbyState PvP lifecycle: Lv.65 2nd-class starter, 2nd-class creation, select, delete, 6-slot cap", () => {
   const manifest = loadManifest();
   const st = new LobbyState(manifest, false);
 
   assert.equal(st.screen, "select");
   assert.equal(st.roster.length, 1);
   assert.equal(st.getSelectedCharacter()?.characterId, "elsword");
+  assert.equal(st.getSelectedCharacter()?.level, PVP_START_LEVEL);
+  assert.equal(st.getSelectedCharacter()?.secondClassId, "lord_knight");
+  assert.equal(st.getSelectedCharacter()?.classTitle, "Lord Knight");
+  assert.equal(st.getSelectedCharacter()?.unitClass, 100);
 
-  // Open create lobby & switch template to Elesis
+  // Open create lobby, switch hero to Elesis, and choose Blazing Heart (2nd job)
   st.openCreateLobby();
   assert.equal(st.screen, "create");
   const tpl = st.selectCreateTemplate("elesis");
   assert.equal(tpl?.id, "elesis");
   assert.equal(st.getActivePreviewTemplate().id, "elesis");
+  assert.equal(st.getActiveCreateSecondClass()?.id, "grand_master");
+
+  const bh = st.selectCreateSecondClass("blazing_heart");
+  assert.equal(bh?.id, "blazing_heart");
+  assert.equal(bh?.unitClass, 121);
 
   // Reject invalid nickname
   const bad = st.createCharacter("elesis", "!");
   assert.equal(bad.ok, false);
   assert.equal(st.screen, "create");
 
-  // Create valid Elesis -> auto-transitions to Select Screen with new hero selected
+  // Create valid Lv.65 Blazing Heart -> auto-transitions to Select Screen with 2nd class persisted
   const created = st.createCharacter("elesis", "CrimsonKnight");
   assert.equal(created.ok, false, "13 chars should be rejected");
   const createdOk = st.createCharacter("elesis", "CrimsonRed");
@@ -110,16 +137,23 @@ test("LobbyState lifecycle: starter seed, create -> select, delete, 6-slot cap, 
   assert.equal(st.roster.length, 2);
   assert.equal(st.getSelectedCharacter()?.nickname, "CrimsonRed");
   assert.equal(st.getSelectedCharacter()?.characterId, "elesis");
+  assert.equal(st.getSelectedCharacter()?.level, 65);
+  assert.equal(st.getSelectedCharacter()?.secondClassId, "blazing_heart");
+  assert.equal(st.getSelectedCharacter()?.classTitle, "Blazing Heart");
+  assert.equal(st.getSelectedCharacter()?.unitClass, 121);
 
-  // Fill remaining slots up to MAX_CHARACTER_SLOTS (6)
+  // Fill remaining slots up to MAX_CHARACTER_SLOTS (6) across distinct 2nd classes
   const extraChars = [
-    ["aisha", "ArcaneMage"],
-    ["rena", "WindRanger"],
-    ["raven", "BladeArm"],
-    ["eve", "NasodQueen"],
+    ["aisha", "ArcaneMage", "void_princess"],
+    ["rena", "WindRanger", "night_watcher"],
+    ["raven", "BladeArm", "blade_master"],
+    ["eve", "NasodQueen", "code_empress"],
   ];
-  for (const [cid, nick] of extraChars) {
-    assert.equal(st.createCharacter(cid, nick).ok, true);
+  for (const [cid, nick, scId] of extraChars) {
+    const res = st.createCharacter(cid, nick, scId);
+    assert.equal(res.ok, true);
+    assert.equal(res.character?.level, 65);
+    assert.equal(res.character?.secondClassId, scId);
   }
   assert.equal(st.roster.length, MAX_CHARACTER_SLOTS);
 
