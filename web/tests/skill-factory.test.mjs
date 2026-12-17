@@ -98,7 +98,7 @@ test("SkillTreeState enforces SP-free Lv.65 PvP decks across ALL 22 2nd classes 
   // Switching active class to Elesis -> Blazing Heart shows real Elesis skills, and keeps Eve's loadout isolated
   assert.equal(state.setActiveClass("elesis", "blazing_heart"), true);
   const bhSkills = state.getActiveClassSkills();
-  assert.ok(bhSkills.some((s) => s.name === "Blazing Dance"));
+  assert.ok(bhSkills.some((s) => s.name === "Infernal Blade"));
   assert.ok(bhSkills.some((s) => s.name === "Eternal Fire"));
   assert.equal(bhSkills.some((s) => s.name === "Oberon Guard"), false);
 
