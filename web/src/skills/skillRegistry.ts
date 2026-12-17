@@ -17,6 +17,7 @@ import {
   KickSkillHandler,
 } from "./handlers/baseHandlers.ts";
 import { createChungHandlers } from "./handlers/chungHandlers.ts";
+import { ClassComboFxFactory } from "./handlers/classComboFxFactory.ts";
 import { createElesisHandlers } from "./handlers/elesisHandlers.ts";
 import { createEveHandlers } from "./handlers/eveHandlers.ts";
 import { ArmageddonBladeSkillHandler, RisingSlashSkillHandler } from "./handlers/knightHandlers.ts";
@@ -190,13 +191,26 @@ export class SkillFactory {
     return reg;
   }
 
-  /** Creates the dedicated real-KOG 3D FX `SkillHandlerRegistry` for any of the 8 playable heroes. */
-  static createRegistryForHero(characterId: string): SkillHandlerRegistry {
+  /** Creates the dedicated real-KOG 3D FX `SkillHandlerRegistry` for any hero + optional 2nd-job class. */
+  static createRegistryForHero(characterId: string, secondClassId?: string): SkillHandlerRegistry {
     const normalized = characterId.trim().toLowerCase();
     const builder = HERO_REGISTRY_BUILDERS[normalized];
-    if (builder) return builder();
-    if (normalized === "elsword") return SkillFactory.createElswordRegistry();
-    throw new Error(`SkillFactory: unknown hero '${characterId}' (zero Elsword fallback)`);
+    let reg: SkillHandlerRegistry;
+    if (builder) {
+      reg = builder();
+    } else if (normalized === "elsword") {
+      reg = SkillFactory.createElswordRegistry();
+    } else {
+      throw new Error(`SkillFactory: unknown hero '${characterId}' (zero Elsword fallback)`);
+    }
+    if (secondClassId) {
+      const classComboHandler = ClassComboFxFactory.createForClass(secondClassId);
+      if (classComboHandler && classComboHandler.spec.heroId === normalized) {
+        reg.setFallback(classComboHandler);
+        reg.register(classComboHandler);
+      }
+    }
+    return reg;
   }
 
   static listSupportedHeroIds(): string[] {

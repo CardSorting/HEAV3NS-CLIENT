@@ -5,7 +5,7 @@
  * voice bank, 3D FX policy, and runtime capabilities into one typed `CharacterRuntimeProfile`
  * so renderer, audio, FX, equipment visuals, and HUD stay 100% decoupled from hero-ID branching.
  */
-import type { LobbyCharacterTemplate } from "../lobby/types.ts";
+import type { LobbyCharacterTemplate, LobbyComboPhysicsSpec } from "../lobby/types.ts";
 import type { EquippedSlotInfo } from "../ui/skillTreeUi.ts";
 
 export type CharacterId =
@@ -59,6 +59,7 @@ export interface CharacterSkillProfile {
   equippedSlots: EquippedSlotInfo[];
   clipToDisplayName: Record<string, string>;
   awakeDuration: number;
+  baseComboPhysics: Record<string, LobbyComboPhysicsSpec>;
 }
 
 export interface CharacterAudioCue {

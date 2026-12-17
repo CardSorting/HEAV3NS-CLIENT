@@ -129,6 +129,7 @@ export function buildCharacterRuntimeProfile(
       clipToDisplayName,
       awakeDuration:
         typeof tpl.awakeDuration === "number" && tpl.awakeDuration > 0.4 ? tpl.awakeDuration : 1.2,
+      baseComboPhysics: tpl.baseComboPhysics ?? {},
     },
     voices: {
       timelines,

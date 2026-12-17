@@ -224,6 +224,67 @@ def _parse_lua_sound_timelines(
     return out
 
 
+def _parse_lua_combo_physics(
+    lua_path: pathlib.Path,
+    preferred_state_prefix: str = "",
+) -> dict[str, dict[str, Any]]:
+    """Parses authentic KOG `APPLY_ANIM_MOVE` and `SPEED_TIME0..N = { vx, vy, t, mode }` per `ANIM_NAME`."""
+    if not lua_path.is_file():
+        return {}
+    txt = lua_path.read_text(encoding="utf-8-sig", errors="replace")
+    txt = re.sub(r"--[^\n]*", "", txt)
+    out: dict[str, dict[str, Any]] = {}
+    out_priority: dict[str, int] = {}
+    pref_upper = preferred_state_prefix.upper()
+
+    for m in re.finditer(r'ANIM_NAME\s*=\s*"([^"]+)"', txt):
+        an = m.group(1).strip()
+        an_key = an.lower()
+        open_idx = txt.rfind("{", 0, m.start())
+        hdr = txt[max(0, open_idx - 120) : open_idx] if open_idx >= 0 else ""
+        hm = re.search(r"([A-Z0-9_]+)\s*=\s*$", hdr)
+        state_name = hm.group(1) if hm else ""
+        if "_HYPER" in state_name:
+            prio = 0
+        elif pref_upper and state_name.startswith(pref_upper):
+            prio = 3
+        elif state_name:
+            prio = 2
+        else:
+            prio = 1
+
+        seg = _extract_enclosing_state_block(txt, m.start())
+        aam_m = re.search(r"\bAPPLY_ANIM_MOVE\s*=\s*(TRUE|FALSE)\b", seg, re.I)
+        apply_anim_move = (aam_m.group(1).upper() != "FALSE") if aam_m else True
+
+        speed_by_slot: dict[int, list[float]] = {}
+        for sm in re.finditer(
+            r"\bSPEED_TIME(\d+)\s*=\s*\{\s*([-+]?[0-9.]+)\s*,\s*([-+]?[0-9.]+)\s*,\s*([-+]?[0-9.]+)(?:\s*,\s*(\d+))?",
+            seg,
+            re.I,
+        ):
+            idx_s = int(sm.group(1))
+            if idx_s in speed_by_slot:
+                continue
+            vx = max(-2500.0, min(2500.0, float(sm.group(2))))
+            vy = max(-1500.0, min(1500.0, float(sm.group(3))))
+            t_trig = max(0.0, float(sm.group(4)))
+            mode = int(sm.group(5)) if sm.group(5) else 2
+            speed_by_slot[idx_s] = [round(vx, 2), round(vy, 2), round(t_trig, 4), mode]
+
+        speed_events = sorted(speed_by_slot.values(), key=lambda ev: ev[2])
+        # Prefer states that actually have SPEED_TIME or higher class-prefix priority
+        score = prio * 10 + (5 if speed_events else 0)
+        if an_key in out and score <= out_priority.get(an_key, -1):
+            continue
+        out[an_key] = {
+            "applyAnimMove": apply_anim_move,
+            "speedEvents": speed_events,
+        }
+        out_priority[an_key] = score
+    return out
+
+
 FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
     "elsword": {
         "commonMotion": "Motion_Elsword_Common.x",
@@ -1344,12 +1405,25 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
             "eve": "ENSI_",
             "chung": "CSI_",
             "ara": "AMSI_",
-            "elesis": "ELSI_",
+            "elesis": "ESI_",
         }.get(cid, "")
         lua_file = elsword_root / "ClientScript" / "Major" / CHARACTER_STATE_LUA.get(cid, "")
         lua_timelines = _parse_lua_sound_timelines(lua_file, base_state_prefix)
+        lua_physics = _parse_lua_combo_physics(lua_file, base_state_prefix)
         clip_map = fcfg.get("clipMap", {})
         audio_timelines_out: dict[str, list[dict[str, Any]]] = {}
+        base_combo_physics: dict[str, dict[str, Any]] = {}
+        for canon_clip in CANON_COMBAT_CLIPS:
+            if canon_clip in SKILL_CANON_CLIPS or canon_clip == "BoostPower":
+                continue
+            src_spec = clip_map.get(canon_clip, canon_clip)
+            src_list = src_spec if isinstance(src_spec, list) else [src_spec]
+            p_info = lua_physics.get(src_list[0].lower())
+            if p_info and (p_info["speedEvents"] or not p_info["applyAnimMove"]):
+                base_combo_physics[canon_clip] = {
+                    "applyAnimMove": p_info["applyAnimMove"],
+                    "speedEvents": p_info["speedEvents"],
+                }
 
         for canon_clip in CANON_COMBAT_CLIPS:
             src_spec = clip_map.get(canon_clip, canon_clip)
@@ -1608,6 +1682,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                         # Reuse base clip directly when this entry only adds a 2nd-class branch off a base opener
                         if len(src_clips) == 1 and src_clips[0] == slot_key and slot_key in base_clip_dur_map:
                             dur_c = round(float(base_clip_dur_map[slot_key]), 4)
+                            base_phys = base_combo_physics.get(slot_key, {})
                             sc_list.append({
                                 "slot": slot_key,
                                 "clipName": slot_key,
@@ -1619,6 +1694,8 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                                 "nextX": cdef.get("next_x"),
                                 "sourceMotion": mf_c,
                                 "sourceClips": src_clips,
+                                "applyAnimMove": base_phys.get("applyAnimMove", True),
+                                "speedEvents": base_phys.get("speedEvents", []),
                             })
                             continue
 
@@ -1633,6 +1710,26 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                         mapped_combat.append(clip_obj)
                         total_class_combo_clips += 1
                         dur_c = round(float(clip_obj.duration_seconds), 4)
+
+                        # Merge authentic KOG Lua SPEED_TIME0..N physics across all concatenated stages
+                        merged_speed_events: list[list[float]] = []
+                        merged_aam = True
+                        stage_offset = 0.0
+                        for part_obj, sn in zip(c_parts, [s for s in src_clips if s in ex_c]):
+                            p_info = lua_physics.get(sn.lower())
+                            if p_info:
+                                if not p_info["applyAnimMove"]:
+                                    merged_aam = False
+                                for ev in p_info["speedEvents"]:
+                                    merged_speed_events.append([
+                                        ev[0],
+                                        ev[1],
+                                        round(stage_offset + ev[2], 4),
+                                        ev[3],
+                                    ])
+                            stage_offset += float(part_obj.duration_seconds)
+                        merged_speed_events.sort(key=lambda ev: ev[2])
+
                         sc_list.append({
                             "slot": slot_key,
                             "clipName": cls_clip_name,
@@ -1644,6 +1741,8 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                             "nextX": cdef.get("next_x"),
                             "sourceMotion": mf_c,
                             "sourceClips": src_clips,
+                            "applyAnimMove": merged_aam,
+                            "speedEvents": merged_speed_events,
                         })
 
                         # Extract authentic Lua SOUND_PLAY cues for this class combo (strictly NO skill voicelines!)
@@ -1784,6 +1883,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "fieldGlb": field_glb_rel,
                 "fieldGlbBytes": field_glb_bytes,
                 "combatMeta": combat_meta_rel,
+                "baseComboPhysics": base_combo_physics,
                 "cutinImage": cutin_rel,
                 "awakeDuration": awake_duration,
                 "skills": skills_out,

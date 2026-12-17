@@ -31,6 +31,12 @@ export interface LobbySecondClassKitItem {
   icon: string;
 }
 
+export interface LobbyComboPhysicsSpec {
+  applyAnimMove: boolean;
+  /** Authentic KOG Lua `SPEED_TIME0..N` entries: `[speedX_cm_s, speedY_cm_s, triggerTime_s, mode]`. */
+  speedEvents: [number, number, number, number][];
+}
+
 export interface LobbyClassComboSpec {
   slot: string;
   clipName: string;
@@ -42,6 +48,8 @@ export interface LobbyClassComboSpec {
   nextX: string | null;
   sourceMotion: string;
   sourceClips: string[];
+  applyAnimMove?: boolean;
+  speedEvents?: [number, number, number, number][];
 }
 
 export interface LobbySecondClassSpec {
@@ -91,6 +99,7 @@ export interface LobbyCharacterTemplate {
   fieldGlb: string;
   fieldGlbBytes: number;
   combatMeta?: string;
+  baseComboPhysics?: Record<string, LobbyComboPhysicsSpec>;
   cutinImage: string;
   awakeDuration?: number;
   skills?: LobbySkillSpec[];

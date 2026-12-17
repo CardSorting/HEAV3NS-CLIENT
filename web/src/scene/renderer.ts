@@ -208,10 +208,13 @@ export class ElswordRenderer {
     return this.activeProfile;
   }
 
-  /** Hot-swaps the active playable 3D hero in Ruben Village using a `CharacterFactory` profile. */
-  async switchPlayableCharacter(profile: CharacterRuntimeProfile): Promise<string[]> {
+  /** Hot-swaps the active playable 3D hero in Ruben Village using a `CharacterFactory` profile & 2nd-job class. */
+  async switchPlayableCharacter(
+    profile: CharacterRuntimeProfile,
+    secondClassId?: string
+  ): Promise<string[]> {
     this.activeProfile = profile;
-    this.skillFx.applyCharacterProfile(profile);
+    this.skillFx.applyCharacterProfile(profile, secondClassId);
     this.equipmentVisuals.applyCharacterProfile(profile);
 
     if (this.activeCharacterId === profile.id && this.playerRoot) {
@@ -234,7 +237,7 @@ export class ElswordRenderer {
         this.characterGlbCache.set(profile.id, buf);
       }
       if (seq !== this.characterLoadSeq) return this.clipNames;
-      return this.loadCharacterGlb(buf.slice(0), profile, seq);
+      return this.loadCharacterGlb(buf.slice(0), profile, seq, secondClassId);
     })().finally(() => {
       if (this.inFlightCharacter?.id === profile.id) {
         this.inFlightCharacter = null;
@@ -247,7 +250,8 @@ export class ElswordRenderer {
   async loadCharacterGlb(
     buffer: ArrayBuffer,
     profileOrId: CharacterRuntimeProfile | string = "elsword",
-    expectedSeq?: number
+    expectedSeq?: number,
+    secondClassId?: string
   ): Promise<string[]> {
     const profile = typeof profileOrId === "string" ? null : profileOrId;
     const characterId = typeof profileOrId === "string" ? profileOrId : profileOrId.id;
@@ -280,7 +284,7 @@ export class ElswordRenderer {
     this.activeCharacterId = characterId;
     if (profile) {
       this.activeProfile = profile;
-      this.skillFx.applyCharacterProfile(profile);
+      this.skillFx.applyCharacterProfile(profile, secondClassId);
     }
     const wrapper = new THREE.Group();
     wrapper.name = `Player_${characterId}`;

@@ -6,9 +6,9 @@ pub mod types;
 
 pub use skills::SKILL_SLOTS;
 pub use types::{
-    ActionSpec, ClassComboOverride, CombatAction, CombatStepOutput, HeroSkillProfileInput,
-    HeroSkillSlotOverride, SkillSlotSpec, COMBO_ACTION_COUNT, MAX_MP, PASSIVE_MP_REGEN_PER_SEC,
-    SKILL_SLOT_COUNT,
+    ActionSpec, BaseComboPhysicsOverride, ClassComboOverride, CombatAction, CombatStepOutput,
+    HeroSkillProfileInput, HeroSkillSlotOverride, SkillSlotSpec, COMBO_ACTION_COUNT, MAX_MP,
+    PASSIVE_MP_REGEN_PER_SEC, SKILL_SLOT_COUNT,
 };
 
 impl CombatAction {
@@ -138,10 +138,16 @@ pub struct CombatState {
     pub hit_count: u32,
     pub fired_hit_mask: u16,
     pub fired_shake_mask: u16,
+    pub fired_speed_mask: u16,
+    /// Active KOG `SPEED_TIME` horizontal velocity along facing direction (cm/s) & friction drag (cm/s^2).
+    pub combo_vel_x: f32,
+    pub combo_vel_drag: f32,
     /// Active hero's per-slot skill overrides (MP cost, cooldown, authentic KAC duration, display name).
     pub skill_overrides: [Option<HeroSkillSlotOverride>; SKILL_SLOT_COUNT],
     /// Active 2nd-job class-specific combo animation & branch overrides (27 combo nodes).
     pub combo_overrides: [Option<ClassComboOverride>; COMBO_ACTION_COUNT],
+    /// Per-hero base combo KOG Lua `SPEED_TIME` & `APPLY_ANIM_MOVE` physics (e.g. Elesis / Ara).
+    pub base_combo_physics: [Option<BaseComboPhysicsOverride>; COMBO_ACTION_COUNT],
     pub awake_duration_override: Option<f32>,
     pub supports_armageddon_buff: bool,
 }
@@ -169,8 +175,12 @@ impl CombatState {
             hit_count: 0,
             fired_hit_mask: 0,
             fired_shake_mask: 0,
+            fired_speed_mask: 0,
+            combo_vel_x: 0.0,
+            combo_vel_drag: 2400.0,
             skill_overrides: std::array::from_fn(|_| None),
             combo_overrides: std::array::from_fn(|_| None),
+            base_combo_physics: std::array::from_fn(|_| None),
             awake_duration_override: None,
             supports_armageddon_buff: true,
         }
@@ -180,6 +190,7 @@ impl CombatState {
     pub fn set_hero_skills(&mut self, profile: HeroSkillProfileInput) {
         self.skill_overrides = std::array::from_fn(|_| None);
         self.combo_overrides = std::array::from_fn(|_| None);
+        self.base_combo_physics = std::array::from_fn(|_| None);
         for mut ov in profile.slots {
             if (1..=SKILL_SLOT_COUNT as u8).contains(&ov.slot) {
                 let idx = (ov.slot - 1) as usize;
@@ -199,10 +210,20 @@ impl CombatState {
                 }
             }
         }
+        for bph in profile.base_combo_physics {
+            if let Some(act) = CombatAction::from_combo_key(bph.slot.trim()) {
+                if let Some(cidx) = act.combo_slot_index() {
+                    self.base_combo_physics[cidx] = Some(bph);
+                }
+            }
+        }
         self.awake_duration_override = profile.awake_duration.map(|d| d.clamp(0.5, 4.0));
         self.supports_armageddon_buff = profile.supports_armageddon_buff;
         self.active = None;
         self.elapsed = 0.0;
+        self.fired_speed_mask = 0;
+        self.combo_vel_x = 0.0;
+        self.combo_vel_drag = 2400.0;
         self.cooldowns = [0.0; SKILL_SLOT_COUNT];
         self.awake_cooldown = 0.0;
         if !self.supports_armageddon_buff {
@@ -309,6 +330,26 @@ impl CombatState {
         (spec.cancel_start, spec.cancel_end, spec.next_z, spec.next_x)
     }
 
+    pub fn effective_combo_physics(&self, action: CombatAction) -> (bool, &[[f32; 4]]) {
+        if let Some(cidx) = action.combo_slot_index() {
+            if let Some(cov) = &self.combo_overrides[cidx] {
+                if !cov.speed_events.is_empty() {
+                    return (cov.apply_anim_move, &cov.speed_events);
+                }
+                if let Some(bph) = &self.base_combo_physics[cidx] {
+                    if cov.clip_name == action.spec().clip_name && !bph.speed_events.is_empty() {
+                        return (bph.apply_anim_move, &bph.speed_events);
+                    }
+                }
+                return (cov.apply_anim_move, &cov.speed_events);
+            }
+            if let Some(bph) = &self.base_combo_physics[cidx] {
+                return (bph.apply_anim_move, &bph.speed_events);
+            }
+        }
+        (true, &[])
+    }
+
     pub fn refill_resources(&mut self) {
         self.mp = MAX_MP;
         self.cooldowns = [0.0; SKILL_SLOT_COUNT];
@@ -325,6 +366,9 @@ impl CombatState {
         self.buffered_x = false;
         self.fired_hit_mask = 0;
         self.fired_shake_mask = 0;
+        self.fired_speed_mask = 0;
+        self.combo_vel_x = 0.0;
+        self.combo_vel_drag = 2400.0;
         if spec.mp_gain > 0.0 {
             self.mp = (self.mp + spec.mp_gain).min(MAX_MP);
         }
@@ -457,6 +501,10 @@ impl CombatState {
         }
 
         let mut attack_active = false;
+        let mut speed_impulse_x = 0.0f32;
+        let mut speed_impulse_y: Option<f32> = None;
+        let mut use_root_motion = true;
+
         if let Some(cur) = self.active {
             let spec = cur.spec();
             let (eff_duration, _, eff_speed, _, _) = self.effective_action_timing(cur);
@@ -470,6 +518,7 @@ impl CombatState {
             if spec.air_only && on_ground {
                 self.active = None;
                 self.elapsed = 0.0;
+                self.combo_vel_x = 0.0;
             } else {
                 let mut chained = false;
                 let (eff_cancel_start, eff_cancel_end, eff_next_z, eff_next_x) =
@@ -493,7 +542,50 @@ impl CombatState {
                     if self.elapsed >= eff_duration {
                         self.active = None;
                         self.elapsed = 0.0;
+                        self.combo_vel_x = 0.0;
                     } else {
+                        // Authentic KOG Lua `SPEED_TIME0..N` physics impulses along facing rail tangent
+                        let (apply_anim_move, speed_events_len, triggered_events) = {
+                            let (aam, evs) = self.effective_combo_physics(cur);
+                            let mut fired: [(usize, [f32; 4]); 4] = [(0, [0.0; 4]); 4];
+                            let mut count = 0usize;
+                            for (i, ev) in evs.iter().enumerate().take(16) {
+                                if self.elapsed >= ev[2]
+                                    && (self.fired_speed_mask & (1u16 << i)) == 0
+                                    && count < 4
+                                {
+                                    fired[count] = (i, *ev);
+                                    count += 1;
+                                }
+                            }
+                            (aam, evs.len(), (fired, count))
+                        };
+                        for &(idx_ev, ev) in &triggered_events.0[..triggered_events.1] {
+                            self.fired_speed_mask |= 1u16 << idx_ev;
+                            self.combo_vel_x = ev[0].clamp(-2500.0, 2500.0);
+                            // Mode 1 = KOG passive glide (gentle drag); Mode 2 = crisp burst impulse
+                            self.combo_vel_drag = if (ev[3] - 1.0).abs() < 0.5 {
+                                950.0
+                            } else {
+                                2400.0
+                            };
+                            if ev[1].abs() > 10.0 {
+                                speed_impulse_y = Some(ev[1].clamp(-1500.0, 1500.0));
+                            }
+                        }
+                        speed_impulse_x = self.combo_vel_x;
+                        if self.combo_vel_x.abs() > 1e-2 {
+                            let decay = self.combo_vel_drag * dt;
+                            if self.combo_vel_x > 0.0 {
+                                self.combo_vel_x = (self.combo_vel_x - decay).max(0.0);
+                            } else {
+                                self.combo_vel_x = (self.combo_vel_x + decay).min(0.0);
+                            }
+                        }
+                        // Never stand still: use Bip01 root motion when no SPEED_TIME events exist,
+                        // or when KOG explicitly enables APPLY_ANIM_MOVE = TRUE alongside SPEED_TIME.
+                        use_root_motion = speed_events_len == 0 || apply_anim_move;
+
                         for (i, &(t0, t1)) in spec.hit_windows.iter().enumerate() {
                             let s0 = t0 * time_ratio;
                             let s1 = t1 * time_ratio;
@@ -523,6 +615,9 @@ impl CombatState {
             camera_shake,
             notice,
             hit_triggered,
+            speed_impulse_x,
+            speed_impulse_y,
+            use_root_motion,
         }
     }
 }

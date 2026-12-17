@@ -372,3 +372,140 @@ test("compiled elsword_client_core.wasm executes real 2nd-job class-specific com
     "CLS_deadly_chaser_ComboZXXX",
   ]);
 });
+
+test("Elesis & Blazing Heart KOG SPEED_TIME + Bip01 combo locomotion advances smoothly along 2.5D LineMap (zero standing-in-place)", async () => {
+  const { ex, writeBytes, readOut } = await loadWasm();
+  const linemap = JSON.parse(fs.readFileSync(LINEMAP_PATH, "utf-8"));
+  const lobbyManifest = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../../staging/assets/lobby_manifest.json"), "utf-8")
+  );
+  const elesisMeta = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../../staging/assets/lobby/combat_meta_elesis.json"), "utf-8")
+  );
+  const sampleRm = (clip, t) => {
+    const keys = elesisMeta?.clips?.[clip]?.root_motion_x;
+    if (!keys || keys.length === 0) return 0;
+    if (t <= keys[0][0]) return keys[0][1];
+    const last = keys[keys.length - 1];
+    if (t >= last[0]) return last[1];
+    for (let i = 1; i < keys.length; i++) {
+      if (t <= keys[i][0]) {
+        const [t0, x0] = keys[i - 1];
+        const [t1, x1] = keys[i];
+        return x0 + ((t - t0) / Math.max(t1 - t0, 1e-6)) * (x1 - x0);
+      }
+    }
+    return last[1];
+  };
+
+  const segBytes = enc.encode(JSON.stringify(linemap.segments));
+  const pSeg = writeBytes(segBytes);
+  ex.session_load_linemap(
+    linemap.world_id,
+    pSeg,
+    segBytes.length,
+    linemap.spawn[0],
+    linemap.spawn[1],
+    linemap.spawn[2]
+  );
+  ex.wasm_free(pSeg, segBytes.length);
+
+  const callJson = (fn, payload) => {
+    const bytes = enc.encode(JSON.stringify(payload));
+    const ptr = writeBytes(bytes);
+    fn(ptr, bytes.length);
+    ex.wasm_free(ptr, bytes.length);
+    return JSON.parse(dec.decode(readOut()));
+  };
+
+  const elesisCh = lobbyManifest.characters.find((c) => c.id === "elesis");
+  const bh = elesisCh.secondClasses.find((s) => s.id === "blazing_heart");
+  callJson(ex.session_set_hero_skills, {
+    slots: [],
+    combos: bh.combos.map((c) => ({
+      slot: c.slot,
+      clip_name: c.clipName,
+      name: c.name,
+      duration: c.duration,
+      cancel_start: c.cancelStart,
+      cancel_end: c.cancelEnd,
+      next_z: c.nextZ,
+      next_x: c.nextX,
+      apply_anim_move: c.applyAnimMove ?? true,
+      speed_events: c.speedEvents ?? [],
+    })),
+    base_combo_physics: Object.entries(elesisCh.baseComboPhysics ?? {}).map(([slot, phys]) => ({
+      slot,
+      apply_anim_move: phys.applyAnimMove,
+      speed_events: phys.speedEvents ?? [],
+    })),
+  });
+
+  let pose = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.02 });
+  const stepWithRm = (extra = {}) => {
+    const dt = 0.02;
+    const rmDx = !pose.anim_loop
+      ? sampleRm(pose.anim_clip, pose.anim_time + dt) - sampleRm(pose.anim_clip, pose.anim_time)
+      : 0;
+    pose = callJson(ex.session_step_player, {
+      move_x: 0,
+      sprint: false,
+      jump: false,
+      dt,
+      root_motion_dx: rmDx,
+      ...extra,
+    });
+    return pose;
+  };
+  const settleIdle = () => {
+    for (let i = 0; i < 120 && !pose.anim_loop; i++) stepWithRm();
+  };
+
+  // 1. Base ComboZ1 (previously stood in place with Bip01 dX = 0!) MUST lunge forward via KOG SPEED_TIME0 = 600 cm/s!
+  const z1StartX = pose.pos[0];
+  stepWithRm({ attack_z: true });
+  assert.equal(pose.anim_clip, "ComboZ1");
+  settleIdle();
+  const z1Delta = pose.pos[0] - z1StartX;
+  assert.ok(z1Delta > 55, `Elesis ComboZ1 MUST advance via SPEED_TIME0 (expected > 55cm, got ${z1Delta.toFixed(1)}cm)`);
+
+  // 2. Blazing Heart Dash+X -> X -> X (Bip01 dX = 0 on DashAttackX & DashAttackX2!) MUST glide forward > 350 cm!
+  const dashStartX = pose.pos[0];
+  stepWithRm({ move_x: 1, sprint: true, attack_x: true });
+  assert.equal(pose.anim_clip, "CLS_blazing_heart_DashAttackX");
+  let sawDashX2 = false;
+  let sawDashX3 = false;
+  for (let i = 0; i < 160; i++) {
+    stepWithRm({ attack_x: i === 12 || i === 32 });
+    if (pose.anim_clip === "CLS_blazing_heart_DashAttackX2") sawDashX2 = true;
+    if (pose.anim_clip === "CLS_blazing_heart_DashAttackX3") sawDashX3 = true;
+    if (pose.anim_loop && i > 40) break;
+  }
+  const dashDelta = pose.pos[0] - dashStartX;
+  assert.equal(sawDashX2, true, "Must chain into CLS_blazing_heart_DashAttackX2");
+  assert.equal(sawDashX3, true, "Must chain into CLS_blazing_heart_DashAttackX3");
+  assert.ok(
+    dashDelta > 350,
+    `Blazing Heart Dash+X->X->X MUST glide forward via KOG SPEED_TIME (expected > 350cm, got ${dashDelta.toFixed(1)}cm)`
+  );
+
+  // 3. Blazing Heart X -> Z -> Z -> Z (Blazing Waltz) MUST advance > 300 cm across all 4 stages!
+  settleIdle();
+  const waltzStartX = pose.pos[0];
+  stepWithRm({ attack_x: true });
+  assert.equal(pose.anim_clip, "ComboX1");
+  const waltzSeen = new Set([pose.anim_clip]);
+  for (let i = 0; i < 200; i++) {
+    stepWithRm({ attack_z: i === 14 || i === 38 || i === 65 });
+    waltzSeen.add(pose.anim_clip);
+    if (pose.anim_loop && i > 70) break;
+  }
+  const waltzDelta = pose.pos[0] - waltzStartX;
+  assert.ok(waltzSeen.has("CLS_blazing_heart_ComboXZ"));
+  assert.ok(waltzSeen.has("CLS_blazing_heart_ComboXZZ"));
+  assert.ok(waltzSeen.has("CLS_blazing_heart_ComboXZZZ"));
+  assert.ok(
+    waltzDelta > 300,
+    `Blazing Heart X->Z->Z->Z MUST advance forward (expected > 300cm, got ${waltzDelta.toFixed(1)}cm)`
+  );
+});

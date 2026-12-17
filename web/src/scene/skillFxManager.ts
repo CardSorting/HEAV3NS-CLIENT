@@ -98,6 +98,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
   private rhandBone: THREE.Object3D | null = null;
   private activeHeroId = "elsword";
+  private activeClassId: string | undefined;
   private fxMode: "elsword-kog-registry" | "kog-skill-registry" | "hero-accent-burst" =
     "elsword-kog-registry";
   private supportsArmageddonBuff = true;
@@ -130,6 +131,14 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
   getActiveFxCount(): number {
     return this.active.length;
+  }
+
+  getActiveProjectileCount(): number {
+    return this.active.filter((fx) => fx.vel.lengthSq() > 1.0).length;
+  }
+
+  getActiveClassId(): string | undefined {
+    return this.activeClassId;
   }
 
   private evictAt(index: number): void {
@@ -221,10 +230,11 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     return manifest;
   }
 
-  applyCharacterProfile(profile: CharacterRuntimeProfile): void {
+  applyCharacterProfile(profile: CharacterRuntimeProfile, secondClassId?: string): void {
     this.activeHeroId = profile.id;
+    this.activeClassId = secondClassId;
     this.fxMode = profile.fx.mode;
-    this.registry = SkillFactory.createRegistryForHero(profile.id);
+    this.registry = SkillFactory.createRegistryForHero(profile.id, secondClassId);
     this.supportsArmageddonBuff = profile.fx.supportsArmageddonBuff;
     this.supportsSlashTrace = profile.fx.supportsSlashTrace;
     this.weaponAttachBone = profile.fx.weaponAttachBone || "Dummy1_Rhand";

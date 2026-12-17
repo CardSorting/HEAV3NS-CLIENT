@@ -12,6 +12,7 @@ import type { CharacterRuntimeProfile } from "../characters/types.ts";
 import type { ClassFactory } from "../characters/classes/classFactory.ts";
 import type { SecondClassRuntimeProfile } from "../characters/classes/types.ts";
 import type {
+  BaseComboPhysicsOverride,
   ClassComboOverride,
   HeroSkillProfileInput,
   HeroSkillSlotOverride,
@@ -118,6 +119,16 @@ export class ClassSkillFactory {
       cancel_end: c.cancelEnd,
       next_z: c.nextZ ?? null,
       next_x: c.nextX ?? null,
+      apply_anim_move: c.applyAnimMove ?? true,
+      speed_events: c.speedEvents ?? [],
+    }));
+
+    const base_combo_physics: BaseComboPhysicsOverride[] = Object.entries(
+      profile.skills.baseComboPhysics ?? {}
+    ).map(([slot, phys]) => ({
+      slot,
+      apply_anim_move: phys.applyAnimMove,
+      speed_events: phys.speedEvents ?? [],
     }));
 
     return {
@@ -125,6 +136,7 @@ export class ClassSkillFactory {
       awake_duration: profile.skills.awakeDuration,
       supports_armageddon_buff: profile.capabilities.supportsArmageddonBuff,
       combos,
+      base_combo_physics,
     };
   }
 

@@ -84,10 +84,17 @@ pub struct CombatStepOutput {
     pub camera_shake: f32,
     pub notice: String,
     pub hit_triggered: bool,
+    pub speed_impulse_x: f32,
+    pub speed_impulse_y: Option<f32>,
+    pub use_root_motion: bool,
 }
 
 fn default_anim_speed() -> f32 {
     1.0
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_recovered() -> bool {
@@ -125,6 +132,20 @@ pub struct ClassComboOverride {
     pub next_z: Option<String>,
     #[serde(default)]
     pub next_x: Option<String>,
+    #[serde(default = "default_true")]
+    pub apply_anim_move: bool,
+    /// Authentic KOG Lua `SPEED_TIME0..N` entries: `[speed_x_cm_s, speed_y_cm_s, trigger_time_s, mode]`.
+    #[serde(default)]
+    pub speed_events: Vec<[f32; 4]>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BaseComboPhysicsOverride {
+    pub slot: String,
+    #[serde(default = "default_true")]
+    pub apply_anim_move: bool,
+    #[serde(default)]
+    pub speed_events: Vec<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -136,4 +157,6 @@ pub struct HeroSkillProfileInput {
     pub supports_armageddon_buff: bool,
     #[serde(default)]
     pub combos: Vec<ClassComboOverride>,
+    #[serde(default)]
+    pub base_combo_physics: Vec<BaseComboPhysicsOverride>,
 }

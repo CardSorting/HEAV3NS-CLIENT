@@ -199,7 +199,16 @@ async function bootstrap(): Promise<void> {
         cancel_end: c.cancelEnd,
         next_z: c.nextZ ?? null,
         next_x: c.nextX ?? null,
+        apply_anim_move: c.applyAnimMove ?? true,
+        speed_events: c.speedEvents ?? [],
       })),
+      base_combo_physics: Object.entries(profile.skills.baseComboPhysics ?? {}).map(
+        ([slot, phys]) => ({
+          slot,
+          apply_anim_move: phys.applyAnimMove,
+          speed_events: phys.speedEvents ?? [],
+        })
+      ),
     });
   }
 
@@ -252,7 +261,7 @@ async function bootstrap(): Promise<void> {
       // Strictly await world + selected hero's 3D field GLB & root-motion BEFORE closing Lobby!
       const [, heroClips, heroMeta] = await Promise.all([
         worldReadyPromise,
-        renderer.switchPlayableCharacter(profile),
+        renderer.switchPlayableCharacter(profile, char.secondClassId),
         loadHeroCombatMeta(profile),
       ]);
       activeCombatMeta = heroMeta;
@@ -319,24 +328,17 @@ async function bootstrap(): Promise<void> {
   );
   activeCharacterProfile = initialProfile;
 
-  const [worldBuf, linemapBuf, combatMetaBuf] = await Promise.all([
+  const [worldBuf, linemapBuf] = await Promise.all([
     fetchVerifiedArtifact(manifest.artifacts.ruben_village),
     fetchVerifiedArtifact(manifest.artifacts.ruben_village_linemap),
-    manifest.artifacts.elsword_combat_meta
-      ? fetchVerifiedArtifact(manifest.artifacts.elsword_combat_meta)
-      : Promise.resolve(null),
   ]);
 
   const linemap = JSON.parse(new TextDecoder().decode(linemapBuf)) as LineMapData;
-  const elswordCombatMeta = combatMetaBuf
-    ? (JSON.parse(new TextDecoder().decode(combatMetaBuf)) as CombatMetaData)
-    : null;
-  combatMetaCache.set("elsword", elswordCombatMeta);
   activeCombatMeta = await loadHeroCombatMeta(initialProfile);
 
   const [worldMeshes, clipNames, fxManifest] = await Promise.all([
     renderer.loadWorldGlb(worldBuf),
-    renderer.switchPlayableCharacter(initialProfile),
+    renderer.switchPlayableCharacter(initialProfile, initialSelected?.secondClassId),
     renderer.loadSkillEffects("/staging/assets"),
     renderer.loadGearManifest("/staging/assets"),
   ]);

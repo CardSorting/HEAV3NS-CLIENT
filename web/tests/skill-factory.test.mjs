@@ -310,11 +310,11 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
   assert.ok(eveReg.resolve("ComboZ1"), "Basic combo Z1 must still resolve cleanly");
   assert.throws(() => SkillFactory.createRegistryForHero("unknown_nonexistent_hero"), /unknown hero/i);
 
-  // Verify ALL 22 2nd-job classes expose real class-specific combos present in binary GLBs with valid floats & motion!
+  // Verify ALL 22 2nd-job classes expose real class-specific combos present in binary GLBs with valid floats, motion & class FX!
   let totalClassComboClips = 0;
   for (const cls of classFactory.createAll()) {
     assert.ok(cls.combos.length >= 4, `Class '${cls.id}' must expose >= 4 2nd-class combo overrides (got ${cls.combos.length})`);
-    const reg = SkillFactory.createRegistryForHero(cls.characterId);
+    const reg = SkillFactory.createRegistryForHero(cls.characterId, cls.id);
     for (const c of cls.combos) {
       const st = glbStatsByHero[cls.characterId].get(c.clipName);
       assert.ok(st, `Binary GLB for ${cls.characterId} missing class combo clip '${c.clipName}' (${cls.id}:${c.slot})`);
@@ -322,9 +322,88 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
       assert.ok(st.maxTime >= 0.25, `Stub combo duration (${st.maxTime}s) in ${cls.id}:${c.clipName}`);
       assert.ok(st.maxKf >= 6, `Too few keyframes (${st.maxKf}) in ${cls.id}:${c.clipName}`);
       assert.ok(st.rotEnergy >= 5.0, `Frozen rotation energy (${st.rotEnergy}) in ${cls.id}:${c.clipName}`);
-      assert.ok(reg.resolve(c.clipName), `Hero ${cls.characterId} FX registry failed to resolve combo '${c.clipName}'`);
+      const h = reg.resolve(c.clipName);
+      assert.ok(h, `Hero ${cls.characterId}/${cls.id} FX registry failed to resolve combo '${c.clipName}'`);
+      assert.equal(h.id, `${cls.id}_class_combo`, `Class ${cls.id}:${c.clipName} did not bind ClassComboFxHandler!`);
+
+      const spawned = [];
+      const scheduled = [];
+      const host = {
+        manifest: mergedManifest,
+        spawnRaw(k, opts) { spawned.push({ kind: "raw", name: k, opts }); },
+        spawnTemplet(n, opts) { spawned.push({ kind: "templet", name: n, opts }); },
+        scheduleAt(_s, _t, f) { scheduled.push(f); },
+      };
+      const ctx = {
+        pose: { anim_clip: c.clipName, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
+        wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
+      };
+      h.onActionStart?.(host, ctx);
+      for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 0.3 } });
+      h.onHitTriggered?.(host, ctx);
+      assert.ok(spawned.length >= 1, `Class combo ${cls.id}:${c.clipName} spawned 0 FX!`);
+      for (const sp of spawned) {
+        if (sp.kind === "templet") {
+          assert.ok(validTemplets.has(sp.name), `Class combo ${cls.id}:${c.clipName} referenced missing templet '${sp.name}'`);
+        }
+      }
       if (c.clipName.startsWith("CLS_")) totalClassComboClips++;
     }
   }
   assert.ok(totalClassComboClips >= 165, `Expected >= 165 distinct CLS_ 2nd-class combo clips, got ${totalClassComboClips}`);
+
+  // Explicit Moving-Projectile Assertions for Blazing Heart & Iconic 2nd-Job Projectile Classes!
+  const assertProjectileSpawns = (heroId, classId, clips, expectedTempletPattern, minSpeed = 9.0) => {
+    const reg = SkillFactory.createRegistryForHero(heroId, classId);
+    for (const clip of clips) {
+      const h = reg.resolve(clip);
+      assert.ok(h, `${classId} missing handler for ${clip}`);
+      const spawned = [];
+      const scheduled = [];
+      const host = {
+        manifest: mergedManifest,
+        spawnRaw() {},
+        spawnTemplet(n, opts) { spawned.push({ name: n, opts }); },
+        scheduleAt(_s, _t, f) { scheduled.push(f); },
+      };
+      const ctx = {
+        pose: { anim_clip: clip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
+        wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
+      };
+      h.onActionStart?.(host, ctx);
+      for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 0.25 } });
+      const moving = spawned.filter((s) => {
+        const v = s.opts?.vel;
+        return Array.isArray(v) && Math.hypot(v[0], v[1], v[2]) >= minSpeed && expectedTempletPattern.test(s.name);
+      });
+      assert.ok(
+        moving.length >= 1,
+        `${classId}:${clip} MUST launch >= 1 moving projectile matching ${expectedTempletPattern} at >= ${minSpeed} m/s (got ${JSON.stringify(spawned)})`
+      );
+    }
+  };
+
+  assertProjectileSpawns(
+    "elesis",
+    "blazing_heart",
+    [
+      "ComboX1",
+      "CLS_blazing_heart_ComboXZ",
+      "CLS_blazing_heart_ComboXZZ",
+      "CLS_blazing_heart_ComboXZZZ",
+      "CLS_blazing_heart_DashAttackX",
+      "CLS_blazing_heart_DashAttackX2",
+      "CLS_blazing_heart_DashAttackX3",
+      "CLS_blazing_heart_JumpAttackX",
+      "CLS_blazing_heart_DashComboZ2",
+      "CLS_blazing_heart_DashComboZ3",
+    ],
+    /Mesh_Elesis_SBH_Fire_Ball_Damage_M01|Elesis_SBH_BlazeWing/,
+    11.0
+  );
+  assertProjectileSpawns("elsword", "rune_slayer", ["CLS_rune_slayer_ComboX2", "CLS_rune_slayer_ComboX3", "CLS_rune_slayer_JumpAttackX2"], /Elsword_RS_Rune/, 10.0);
+  assertProjectileSpawns("chung", "deadly_chaser", ["CLS_deadly_chaser_ComboX1", "CLS_deadly_chaser_ComboZXXX", "CLS_deadly_chaser_DashAttackX2"], /Chung_DC_Bullet/, 15.0);
+  assertProjectileSpawns("raven", "veteran_commander", ["CLS_veteran_commander_ComboX1", "CLS_veteran_commander_ComboX3", "CLS_veteran_commander_JumpAttackX"], /FireBall|Raven_MagnumBlaster/, 10.0);
+  assertProjectileSpawns("eve", "battle_seraph", ["CLS_battle_seraph_DashAttackX", "CLS_battle_seraph_ComboX3a"], /Wally_9th_RampageLaser|Eve_ElectronBall/, 12.0);
+  assertProjectileSpawns("ara", "yama_raja", ["CLS_yama_raja_ComboZX", "CLS_yama_raja_ComboZ4"], /Ara_ShadowKnot_Sphere/, 10.0);
 });

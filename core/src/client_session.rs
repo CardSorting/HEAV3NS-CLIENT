@@ -778,6 +778,9 @@ impl ClientSession {
             camera_shake: 0.0,
             notice: String::new(),
             hit_triggered: false,
+            speed_impulse_x: 0.0,
+            speed_impulse_y: None,
+            use_root_motion: true,
         };
         let pose = self.pose_from_kin(&graph, &kin, false, false, &idle_combat);
         self.world_graph = Some(graph);
@@ -842,17 +845,32 @@ impl ClientSession {
             kin.trigger_jump(&self.phys, input.sprint, dir);
         }
 
+        // Authentic KOG Lua `SPEED_TIME` vertical launch impulse (e.g. Blazing Heart aerial recoil hop)
+        if let Some(vy) = combat_out.speed_impulse_y {
+            if vy > 10.0 {
+                kin.vel_y = vy;
+                kin.on_ground = false;
+            }
+        }
+
         if kin.on_ground {
             if in_ground_combat {
                 // Advance strictly along the 2.5D LineMap rail by authentic Bip01.x root motion
+                // and/or KOG Lua `SPEED_TIME0..N` velocity impulses (zero standing-in-place!).
                 let face_sign = if kin.is_right { 1.0 } else { -1.0 };
-                let rm = input.root_motion_dx.clamp(-120.0, 120.0);
-                kin.vel_x = tx * (rm / dt) * face_sign;
-                kin.vel_z = tz * (rm / dt) * face_sign;
+                let rm = if combat_out.use_root_motion {
+                    input.root_motion_dx.clamp(-120.0, 120.0)
+                } else {
+                    0.0
+                };
+                let speed_dx = (combat_out.speed_impulse_x * dt).clamp(-120.0, 120.0);
+                let step_dx = (rm + speed_dx).clamp(-120.0, 120.0);
+                kin.vel_x = tx * (step_dx / dt) * face_sign;
+                kin.vel_z = tz * (step_dx / dt) * face_sign;
                 kin.vel_y = 0.0;
-                if rm.abs() > 1e-4 {
-                    let next_x = kin.pos[0] + tx * rm * face_sign;
-                    let next_z = kin.pos[2] + tz * rm * face_sign;
+                if step_dx.abs() > 1e-4 {
+                    let next_x = kin.pos[0] + tx * step_dx * face_sign;
+                    let next_z = kin.pos[2] + tz * step_dx * face_sign;
                     let (seg_idx, snapped_pos) =
                         project_along_rail(graph, kin.line_index, [next_x, kin.pos[1], next_z]);
                     kin.line_index = seg_idx;
@@ -878,8 +896,12 @@ impl ClientSession {
                 kin.pos = snapped_pos;
             }
         } else {
-            // Air control + authentic G_ACCEL = 4000, MAX_G_SPEED = -2000
-            if moving {
+            // Air control + authentic KOG `SPEED_TIME` aerial recoil/dash + G_ACCEL = 4000, MAX_G_SPEED = -2000
+            if combat_out.speed_impulse_x.abs() > 1.0 {
+                let face_sign = if kin.is_right { 1.0 } else { -1.0 };
+                kin.vel_x = tx * combat_out.speed_impulse_x * face_sign;
+                kin.vel_z = tz * combat_out.speed_impulse_x * face_sign;
+            } else if moving {
                 let speed = if input.sprint {
                     self.phys.run_speed * 0.9
                 } else {
