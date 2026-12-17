@@ -15,6 +15,7 @@ import type { CashShopItemFactory } from "./cashShopFactory.ts";
 import { resolveSpecHeroId } from "./itemHandlers.ts";
 import type {
   CashShopArchetype,
+  CashShopBoutiquePillar,
   CashShopBoutiqueShelf,
   CashShopCartEntry,
   CashShopCatalogItem,
@@ -39,6 +40,33 @@ export const CASHSHOP_TABS: readonly { id: CashShopMainTab; label: string }[] = 
   { id: "usable", label: "Usable" },
   { id: "setup", label: "Setup" },
   { id: "summon", label: "Pets & Mounts" },
+];
+
+export const BOUTIQUE_PILLARS: readonly {
+  id: CashShopBoutiquePillar;
+  icon: string;
+  label: string;
+}[] = [
+  { id: "showcase", icon: "✦", label: "Showcase" },
+  { id: "dressup", icon: "👗", label: "Dress-Up" },
+  { id: "fx", icon: "✨", label: "FX & Glow" },
+  { id: "items", icon: "🎁", label: "Items" },
+];
+
+export const DRESSUP_SHELVES: readonly {
+  id: CashShopBoutiqueShelf;
+  icon: string;
+  label: string;
+}[] = [
+  { id: "sets", icon: "👗", label: "Sets" },
+  { id: "weapon", icon: "⚔", label: "Weapon" },
+  { id: "hair", icon: "💇", label: "Hair" },
+  { id: "top", icon: "🧥", label: "Top" },
+  { id: "bottom", icon: "👖", label: "Bottom" },
+  { id: "gloves", icon: "🧤", label: "Gloves" },
+  { id: "shoes", icon: "👢", label: "Shoes" },
+  { id: "suit", icon: "🎭", label: "Suit" },
+  { id: "acc", icon: "🪽", label: "Acc" },
 ];
 
 export const BOUTIQUE_SHELVES: readonly {
@@ -127,13 +155,14 @@ export class CashShopState {
   public heroFilter: CashShopHeroFilter = "active";
   public activeTab: CashShopMainTab = "hot";
   public activeSubCategory = 0; // 0 = All subcategories in active tab
+  public activePillar: CashShopBoutiquePillar = "showcase";
   public activeShelf: CashShopBoutiqueShelf = "featured";
   public searchQuery = "";
   public sortMode: CashShopSortMode = "featured";
   public viewMode: CashShopViewMode = "browse";
   public selectedProductNo: number;
   public page = 1;
-  public readonly pageSize = 24;
+  public readonly pageSize = 18;
 
   private cart: CashShopCartEntry[] = [];
   private wishlist = new Set<number>();
@@ -185,15 +214,14 @@ export class CashShopState {
     return "n";
   }
 
-  /** Picks the active/filtered hero's signature Gacha Spotlight Banner item (Set or FX Glow weapon). */
-  getFeaturedBannerItem(): CashShopCatalogItem | null {
+  /** Picks up to `limit` top SSR Costume Sets / FX Weapons for the Gacha Spotlight Carousel. */
+  getSpotlightBanners(limit = 3): CashShopCatalogItem[] {
     const effHero = this.getEffectiveHeroFilter();
     const pool = this.items.filter((it) => {
       const h = this.getItemHeroId(it);
       if (effHero !== "all" && h !== effHero) return false;
-      return it.spec.has3dMesh && (it.handler.archetype === "package" || Boolean(it.spec.hasSpecialFx));
+      return Boolean(it.spec.has3dMesh) && (it.handler.archetype === "package" || Boolean(it.spec.hasSpecialFx));
     });
-    if (pool.length === 0) return this.queryVisibleItems()[0] ?? null;
     pool.sort((a, b) => {
       const pkgDiff =
         Number(b.handler.archetype === "package") - Number(a.handler.archetype === "package");
@@ -202,7 +230,120 @@ export class CashShopState {
       if (fxDiff !== 0) return fxDiff;
       return b.spec.packageItems.length - a.spec.packageItems.length || a.spec.productNo - b.spec.productNo;
     });
-    return pool[0] ?? null;
+    const out: CashShopCatalogItem[] = [];
+    const seenNames = new Set<string>();
+    for (const it of pool) {
+      const base = it.spec.name.replace(/\([^)]*\)/g, "").trim().toLowerCase();
+      if (seenNames.has(base)) continue;
+      seenNames.add(base);
+      out.push(it);
+      if (out.length >= limit) break;
+    }
+    return out.length > 0 ? out : this.queryVisibleItems().slice(0, 1);
+  }
+
+  /** Picks the active/filtered hero's signature Gacha Spotlight Banner item (Set or FX Glow weapon). */
+  getFeaturedBannerItem(): CashShopCatalogItem | null {
+    return this.getSpotlightBanners(1)[0] ?? null;
+  }
+
+  /** Switches one of the 4 crystal-clear Gacha Boutique pillars (Showcase / Dress-Up / FX & Glow / Items). */
+  setBoutiquePillar(pillar: CashShopBoutiquePillar): void {
+    this.activePillar = pillar;
+    this.viewMode = "browse";
+    this.page = 1;
+    if (pillar === "showcase") {
+      this.activeShelf = "featured";
+      this.activeTab = "hot";
+      this.activeSubCategory = 0;
+    } else if (pillar === "dressup") {
+      if (this.activeShelf === "featured" || this.activeShelf === "more") {
+        this.activeShelf = "sets";
+        this.activeTab = "package";
+        this.activeSubCategory = 0;
+      }
+    } else if (pillar === "fx") {
+      this.activeShelf = "featured";
+      this.activeTab = "hot";
+      this.activeSubCategory = 0;
+    } else if (pillar === "items") {
+      this.activeShelf = "more";
+      this.activeTab = "summon";
+      this.activeSubCategory = 0;
+    }
+    const visible = this.queryVisibleItems();
+    if (visible.length > 0 && !visible.some((i) => i.spec.productNo === this.selectedProductNo)) {
+      this.selectedProductNo = visible[0].spec.productNo;
+    }
+  }
+
+  hasFittingInShelf(shelf: CashShopBoutiqueShelf): boolean {
+    const slots = this.fittingSlots;
+    switch (shelf) {
+      case "weapon":
+        return slots.has("costume_weapon") || slots.has("weapon");
+      case "hair":
+        return slots.has("costume_hair");
+      case "top":
+        return slots.has("costume_top") || slots.has("top");
+      case "bottom":
+        return slots.has("costume_bottom") || slots.has("bottom");
+      case "gloves":
+        return slots.has("costume_gloves") || slots.has("gloves");
+      case "shoes":
+        return slots.has("costume_shoes") || slots.has("shoes");
+      case "suit":
+        return slots.has("costume_suit");
+      case "acc":
+        return slots.has("head_acc") || slots.has("back_acc") || slots.has("arm_acc") || slots.has("ring");
+      case "sets":
+        return Array.from(slots.values()).some((e) => Boolean(e.sourcePackageNo));
+      default:
+        return false;
+    }
+  }
+
+  /** "Style Me!" 1-tap dress-up makeover: tries on a random coordinated Costume Set + optional FX Glow piece! */
+  applyRandomStyleForActiveHero(seed?: number): {
+    ok: boolean;
+    styledName: string;
+    summary: FittingRoomSummary;
+  } {
+    const heroSets = this.items.filter(
+      (it) =>
+        this.getItemHeroId(it) === this.activeHeroId &&
+        it.handler.archetype === "package" &&
+        it.spec.has3dMesh
+    );
+    const fxPieces = this.items.filter(
+      (it) =>
+        this.isItemCompatibleWithActiveHero(it) &&
+        Boolean(it.spec.hasSpecialFx) &&
+        (it.handler.archetype === "costume" || it.handler.archetype === "accessory")
+    );
+    const pick = <T>(arr: T[], offset = 0): T | null => {
+      if (arr.length === 0) return null;
+      const idx =
+        seed !== undefined
+          ? Math.abs(Math.floor(seed + offset)) % arr.length
+          : Math.floor(Math.random() * arr.length);
+      return arr[idx];
+    };
+    this.fittingSlots.clear();
+    const chosenSet = pick(heroSets, 0);
+    let styledName = "";
+    if (chosenSet) {
+      this.toggleFittingRoomProduct(chosenSet.spec.productNo);
+      this.selectedProductNo = chosenSet.spec.productNo;
+      styledName = chosenSet.spec.name;
+    }
+    const chosenFx = pick(fxPieces, 3);
+    if (chosenFx && chosenFx.handler.archetype === "accessory") {
+      this.toggleFittingRoomProduct(chosenFx.spec.productNo);
+      styledName = styledName ? `${styledName} + ${chosenFx.spec.name}` : chosenFx.spec.name;
+    }
+    const summary = this.getFittingRoomSummary();
+    return { ok: summary.slots.length > 0, styledName: styledName || "Custom Outfit", summary };
   }
 
   setActiveHero(heroId: string): void {
@@ -231,6 +372,7 @@ export class CashShopState {
   /** Switches the iconic 1-tap Dress-Up Boutique shelf (maps cleanly onto canonical KOG tabs/subcats). */
   setBoutiqueShelf(shelf: CashShopBoutiqueShelf): void {
     this.activeShelf = shelf;
+    this.activePillar = shelf === "featured" ? "showcase" : shelf === "more" ? "items" : "dressup";
     this.viewMode = "browse";
     this.page = 1;
     switch (shelf) {
@@ -349,7 +491,10 @@ export class CashShopState {
           heroLbl.includes(q)
         );
       }
-      if (this.activeShelf === "more") {
+      if (this.activePillar === "fx") {
+        return Boolean(s.hasSpecialFx);
+      }
+      if (this.activeShelf === "more" || this.activePillar === "items") {
         return s.mainTab === "summon" || s.mainTab === "usable" || s.mainTab === "setup";
       }
       const matchesTab = this.activeTab === "hot" ? s.isHot : s.mainTab === this.activeTab;
@@ -595,6 +740,8 @@ export class CashShopState {
   setTab(tab: CashShopMainTab): void {
     this.activeTab = tab;
     this.activeSubCategory = 0;
+    this.activePillar =
+      tab === "hot" ? "showcase" : tab === "usable" || tab === "setup" || tab === "summon" ? "items" : "dressup";
     this.activeShelf =
       tab === "hot"
         ? "featured"

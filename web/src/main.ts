@@ -482,6 +482,12 @@ async function bootstrap(): Promise<void> {
     onCameraZoom(zoom) {
       renderer.setBoutiqueZoom(zoom);
     },
+    onAwakenPreview(awakened) {
+      renderer.setBoutiqueAwakened(awakened);
+    },
+    onPosePreview(mode) {
+      renderer.forceClipPreview(mode === "action" ? "ComboZ1" : null);
+    },
     onResetCamera() {
       renderer.resetBoutiqueCamera();
     },

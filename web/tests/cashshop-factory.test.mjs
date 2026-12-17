@@ -220,4 +220,18 @@ test("Gacha Dress-Up Boutique shelves, rarity tiers, spotlight banner, and multi
   assert.equal(st.balance, balBefore - setItem.spec.salePrice);
   assert.ok((buyLook.deliveredItems?.length ?? 0) >= 4);
   assert.equal(st.getFittingRoomSummary().slots.length, 0);
+
+  // 7. 4-Pillar Navigation (Showcase / Dress-Up / FX & Glow / Items), Banner Carousel & Style Me!
+  st.setBoutiquePillar("showcase");
+  assert.ok(st.getSpotlightBanners(3).length >= 2, "Spotlight Carousel must return multiple distinct SSR sets");
+
+  st.setBoutiquePillar("fx");
+  const fxItems = st.queryVisibleItems();
+  assert.ok(fxItems.length >= 10, `FX & Glow pillar must surface >= 10 glowing/hyper items, got ${fxItems.length}`);
+  assert.ok(fxItems.every((i) => Boolean(i.spec.hasSpecialFx)));
+
+  const styled = st.applyRandomStyleForActiveHero(7);
+  assert.equal(styled.ok, true);
+  assert.ok(styled.summary.slots.length >= 4);
+  assert.equal(st.hasFittingInShelf("sets"), true);
 });

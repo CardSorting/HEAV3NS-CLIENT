@@ -1,9 +1,10 @@
 /**
- * Slim Modern Gacha & 3D Dress-Up Boutique UI Controller (`CashShopController`).
+ * Slim Flagship Gacha & 3D Dress-Up Boutique UI Controller (`CashShopController`).
  *
  * Composes `CashShopItemFactory`, `CashShopState`, and `renderCashShopDom`,
- * driving the Live 3D Fitting Room (multi-slot mix-and-match, 360° turntable spin,
- * Full-Body <-> Close-Up zoom) and delivering purchased outfits straight into the live Bag & 3D rig.
+ * driving the Live 3D Fashion Studio (multi-slot mix-and-match, vertical Paperdoll slots,
+ * 360° turntable spin, Zoom, 🔥 Awaken Hyper-Mesh preview, 🎭 Pose preview, 🎲 Style Me!)
+ * and delivering purchased outfits straight into the live Bag & 3D rig.
  */
 import { createDefaultCashShopFactory } from "../cashshop/cashShopFactory";
 import { renderCashShopDom, type CashShopUiState } from "../cashshop/cashShopRenderer";
@@ -21,6 +22,8 @@ export interface CashShopCallbacks {
   onPreview3d?: (preview: Partial<Record<EquipSlotId, InventoryItem>> | null) => void;
   onSpinRunway?: (deltaRad: number) => void;
   onCameraZoom?: (zoom: "full" | "closeup") => void;
+  onAwakenPreview?: (awakened: boolean) => void;
+  onPosePreview?: (pose: "idle" | "action") => void;
   onResetCamera?: () => void;
   onLog: (msg: string) => void;
   onOpenBag: () => void;
@@ -34,11 +37,15 @@ export class CashShopController {
   private pendingHeroId = "elsword";
   private ui: CashShopUiState = {
     detailSheetOpen: false,
+    heroPickerOpen: false,
+    bannerIndex: 0,
     buyQty: 1,
     giftRecipient: "",
     toastMessage: "",
     toastKind: "info",
     cameraZoom: "full",
+    awakenedPreview: false,
+    posePreview: "idle",
   };
 
   constructor(mountEl: HTMLElement, cb: CashShopCallbacks) {
@@ -61,6 +68,8 @@ export class CashShopController {
 
   public setActiveHero(heroId: string): void {
     this.pendingHeroId = heroId;
+    this.ui.bannerIndex = 0;
+    this.ui.heroPickerOpen = false;
     this.clearPreview3d(false);
     if (this.state) {
       this.state.setActiveHero(heroId);
@@ -70,6 +79,11 @@ export class CashShopController {
 
   public clearPreview3d(rerender = true): void {
     this.ui.cameraZoom = "full";
+    this.ui.awakenedPreview = false;
+    this.ui.posePreview = "idle";
+    this.ui.heroPickerOpen = false;
+    this.cb.onAwakenPreview?.(false);
+    this.cb.onPosePreview?.("idle");
     if (this.state) {
       const had = this.state.getFittingRoomSummary().slots.length > 0;
       this.state.clearFittingRoom();
@@ -98,6 +112,18 @@ export class CashShopController {
     renderCashShopDom(this.mountEl, st, this.ui, {
       onSelectHeroFilter: (filter) => {
         st.setHeroFilter(filter);
+        this.ui.bannerIndex = 0;
+        this.ui.buyQty = 1;
+        this.ui.heroPickerOpen = false;
+        this.ui.detailSheetOpen = false;
+        this.render();
+      },
+      onToggleHeroPicker: (open) => {
+        this.ui.heroPickerOpen = open;
+        this.render();
+      },
+      onSelectPillar: (pillar) => {
+        st.setBoutiquePillar(pillar);
         this.ui.buyQty = 1;
         this.ui.detailSheetOpen = false;
         this.render();
@@ -106,6 +132,10 @@ export class CashShopController {
         st.setBoutiqueShelf(shelf);
         this.ui.buyQty = 1;
         this.ui.detailSheetOpen = false;
+        this.render();
+      },
+      onSelectBannerIndex: (idx) => {
+        this.ui.bannerIndex = idx;
         this.render();
       },
       onSelectTab: (tab) => {
@@ -134,6 +164,7 @@ export class CashShopController {
       onSetView: (view) => {
         st.viewMode = view;
         this.ui.detailSheetOpen = false;
+        this.ui.heroPickerOpen = false;
         this.render();
       },
       onTapProductCard: (productNo) => {
@@ -146,7 +177,7 @@ export class CashShopController {
             this.cb.onPreview3d?.(res.summary.overlay);
             this.flashToast(
               res.action === "added"
-                ? `Trying on ${item.spec.name} live in 3D!`
+                ? `Wearing ${item.spec.name} in 3D Studio!`
                 : `Removed ${item.spec.name} from Fitting Room.`,
               res.action === "added" ? "ok" : "info"
             );
@@ -164,13 +195,27 @@ export class CashShopController {
           this.cb.onPreview3d?.(res.summary.overlay);
           this.flashToast(
             res.action === "added"
-              ? `Trying on ${item?.spec.name ?? "Set"} live in 3D!`
+              ? `Wearing ${item?.spec.name ?? "Set"} in 3D Studio!`
               : `Removed ${item?.spec.name ?? "Set"} from Fitting Room.`,
             res.action === "added" ? "ok" : "info"
           );
         } else if (res.reason) {
           this.flashToast(res.reason, "err");
         }
+        this.render();
+      },
+      onStyleMe: () => {
+        const res = st.applyRandomStyleForActiveHero();
+        if (res.ok) {
+          this.cb.onPreview3d?.(res.summary.overlay);
+          this.flashToast(`🎲 Styled with ${res.styledName}!`, "ok");
+        }
+        this.render();
+      },
+      onJumpToPaperdollSlot: (shelf) => {
+        st.setHeroFilter("active");
+        st.setBoutiqueShelf(shelf);
+        this.ui.detailSheetOpen = false;
         this.render();
       },
       onRemoveFittingSlot: (slot) => {
@@ -209,6 +254,22 @@ export class CashShopController {
         this.cb.onCameraZoom?.(this.ui.cameraZoom);
         this.render();
       },
+      onToggleAwakenedPreview: () => {
+        this.ui.awakenedPreview = !this.ui.awakenedPreview;
+        this.cb.onAwakenPreview?.(this.ui.awakenedPreview);
+        this.flashToast(
+          this.ui.awakenedPreview
+            ? "🔥 Awakening Preview ON — Hyper_Mesh_* forms & aura active!"
+            : "Awakening Preview OFF.",
+          "info"
+        );
+        this.render();
+      },
+      onTogglePosePreview: () => {
+        this.ui.posePreview = this.ui.posePreview === "idle" ? "action" : "idle";
+        this.cb.onPosePreview?.(this.ui.posePreview);
+        this.render();
+      },
       onResetCamera: () => {
         this.ui.cameraZoom = "full";
         this.cb.onResetCamera?.();
@@ -233,7 +294,7 @@ export class CashShopController {
         const res = st.buyNow(productNo, this.ui.buyQty);
         if (res.ok && res.entries?.[0]) {
           const ord = res.entries[0];
-          const msg = `Purchased ${ord.name} ×${ord.quantity} (${res.totalCost?.toLocaleString()} KC) → Sent to Cash Locker!`;
+          const msg = `Purchased ${ord.name} ×${ord.quantity} (${res.totalCost?.toLocaleString()} KC) → Cash Locker!`;
           this.flashToast(msg, "ok");
           this.cb.onLog(`[CASHSHOP] ${msg}`);
           this.ui.buyQty = 1;
@@ -252,7 +313,7 @@ export class CashShopController {
             const eq = this.cb.onBuyAndEquip(res.deliveredItems);
             const msg =
               eq.equippedCount > 0
-                ? `Purchased & Equipped ${res.entry.name} (${eq.equippedCount} piece${eq.equippedCount > 1 ? "s" : ""})!`
+                ? `Purchased & Equipped ${res.entry.name} (${eq.equippedCount} piece${eq.equippedCount > 1 ? "" : "s"})!`
                 : `Purchased ${res.entry.name} → Added to Item Bag!`;
             this.flashToast(msg, "ok");
             this.cb.onLog(`[CASHSHOP] ${msg}`);

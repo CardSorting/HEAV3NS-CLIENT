@@ -116,6 +116,7 @@ export class ElswordRenderer {
   private boutiqueActive = false;
   private boutiqueZoom: "full" | "closeup" = "full";
   private boutiqueYawOffset = 0.28;
+  private boutiqueAwakened = false;
 
   private auraObj: THREE.Object3D | null = null;
   private auraLight: THREE.PointLight | null = null;
@@ -261,11 +262,19 @@ export class ElswordRenderer {
     if (active) {
       this.boutiqueZoom = "full";
       this.boutiqueYawOffset = 0.28;
+      this.boutiqueAwakened = false;
+    } else {
+      this.boutiqueAwakened = false;
+      this.forceClipPreview(null);
     }
   }
 
   public setBoutiqueZoom(zoom: "full" | "closeup"): void {
     this.boutiqueZoom = zoom;
+  }
+
+  public setBoutiqueAwakened(awakened: boolean): void {
+    this.boutiqueAwakened = awakened;
   }
 
   public spinBoutiqueCharacter(deltaRad: number): void {
@@ -278,11 +287,17 @@ export class ElswordRenderer {
     this.boutiqueYawOffset = 0.28;
   }
 
-  public getBoutiqueCameraState(): { active: boolean; zoom: "full" | "closeup"; yawOffset: number } {
+  public getBoutiqueCameraState(): {
+    active: boolean;
+    zoom: "full" | "closeup";
+    yawOffset: number;
+    awakened: boolean;
+  } {
     return {
       active: this.boutiqueActive,
       zoom: this.boutiqueZoom,
       yawOffset: this.boutiqueYawOffset,
+      awakened: this.boutiqueAwakened,
     };
   }
 
@@ -836,8 +851,9 @@ export class ElswordRenderer {
     }
 
     this.playerHitFlashSecs = Math.max(0, this.playerHitFlashSecs - dt);
+    const effectiveAwakened = pose.awakened_secs > 0 || (this.boutiqueActive && this.boutiqueAwakened);
     if (this.auraObj && this.auraLight) {
-      const awake = pose.awakened_secs > 0;
+      const awake = effectiveAwakened;
       const arma = pose.armageddon_secs > 0;
       this.auraObj.visible = awake;
       if (this.playerHitFlashSecs > 0) {
@@ -867,7 +883,7 @@ export class ElswordRenderer {
       this.shakeAmp = Math.max(this.shakeAmp, pose.camera_shake * 0.24);
       this.shakeTimer = 0.22;
     }
-    this.equipmentVisuals.update(dt, pose.awakened_secs > 0);
+    this.equipmentVisuals.update(dt, effectiveAwakened);
     this.skillFx.update(
       dt,
       pose,
