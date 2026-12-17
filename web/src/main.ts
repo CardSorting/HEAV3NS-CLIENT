@@ -107,7 +107,6 @@ async function bootstrap(): Promise<void> {
   const combatMetaCache = new Map<string, CombatMetaData | null>();
   let activeCombatMeta: CombatMetaData | null = null;
   let activeCharacterProfile: CharacterRuntimeProfile | null = null;
-  let customSkillTreeSlots: EquippedSlotInfo[] = [];
 
   async function loadHeroCombatMeta(profile: CharacterRuntimeProfile): Promise<CombatMetaData | null> {
     if (combatMetaCache.has(profile.id)) return combatMetaCache.get(profile.id) ?? null;
@@ -150,22 +149,46 @@ async function bootstrap(): Promise<void> {
 
   let coreRef: WasmCoreBridge | null = null;
 
-  function syncCoreHeroSkills(profile: CharacterRuntimeProfile): void {
+  function syncCoreHeroSkills(
+    profile: CharacterRuntimeProfile,
+    equippedOverrides?: EquippedSlotInfo[]
+  ): void {
     if (!coreRef) return;
     const isElsword = profile.id === "elsword";
+    const overrideByPlayable = new Map<number, EquippedSlotInfo>();
+    if (equippedOverrides) {
+      for (const eq of equippedOverrides) {
+        if (eq.playableSlot >= 1 && eq.playableSlot <= 8 && !overrideByPlayable.has(eq.playableSlot)) {
+          overrideByPlayable.set(eq.playableSlot, eq);
+        }
+      }
+    }
     coreRef.setHeroSkills({
-      slots: profile.skills.slots.map((s) => ({
-        slot: s.slot,
-        name: s.name,
-        mp_cost: s.mpCost,
-        cooldown: s.cooldown,
-        duration: s.duration,
-        anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
-        anim_speed: isElsword && s.canonClip === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
-      })),
+      slots: profile.skills.slots.map((s) => {
+        const ov = overrideByPlayable.get(s.slot);
+        return {
+          slot: s.slot,
+          name: ov?.name ?? s.name,
+          mp_cost: ov ? ov.mpCost : s.mpCost,
+          cooldown: ov?.cooldown ?? s.cooldown,
+          duration: s.duration,
+          anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
+          anim_speed: isElsword && s.canonClip === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
+        };
+      }),
       awake_duration: profile.skills.awakeDuration,
       supports_armageddon_buff: profile.capabilities.supportsArmageddonBuff,
     });
+  }
+
+  function applyLiveEquippedSlots(slots: EquippedSlotInfo[]): void {
+    if (slots.length !== 8) return;
+    hud.applyEquippedSlots(slots);
+    touchControls.applyEquippedSlots(slots);
+    input.setSlotBindings(slots.map((s) => s.playableSlot));
+    if (activeCharacterProfile) {
+      syncCoreHeroSkills(activeCharacterProfile, slots);
+    }
   }
 
   function rebuildClipBar(clips: string[]): void {
@@ -214,21 +237,17 @@ async function bootstrap(): Promise<void> {
       }
 
       skillAudio.setActiveCharacterProfile(profile);
-      syncCoreHeroSkills(profile);
       const cutinOverride = char.cutinImage ? `/staging/assets/${char.cutinImage}` : undefined;
       hud.applyCharacterProfile(profile, char.nickname, char.classTitle, char.level, cutinOverride);
-      if (char.secondClassId && skillTreeRef) {
-        skillTreeRef.selectPath(char.secondClassId);
-      }
 
-      const slotsToApply =
-        profile.capabilities.supportsSkillTreeCustomEquip && customSkillTreeSlots.length === 8
-          ? customSkillTreeSlots
-          : profile.skills.equippedSlots;
+      const deckSlots = skillTreeRef
+        ? skillTreeRef.setActiveClass(char.characterId, char.secondClassId)
+        : [];
+      const slotsToApply = deckSlots.length === 8 ? deckSlots : profile.skills.equippedSlots;
       if (slotsToApply.length === 8) {
-        hud.applyEquippedSlots(slotsToApply);
-        touchControls.applyEquippedSlots(slotsToApply);
-        input.setSlotBindings(slotsToApply.map((s) => s.playableSlot));
+        applyLiveEquippedSlots(slotsToApply);
+      } else {
+        syncCoreHeroSkills(profile);
       }
 
       hud.appendChat(
@@ -307,15 +326,10 @@ async function bootstrap(): Promise<void> {
   renderer.buildLineMapOverlay(linemap.segments);
   resolveWorldReady();
 
-  // Authentic KOG Season-2 New Skill Tree (Desktop PC + Dedicated Mobile-First Adaptive Renderer)
+  // Unified SP-Free Show-Don't-Tell PvP Skill Deck (Identical on Desktop & Mobile, Strictly Class-Scoped)
   const skillTree = new SkillTreeController($<HTMLDivElement>("skill-tree-mount"), {
     onEquipChanged(slots) {
-      customSkillTreeSlots = slots;
-      if (activeCharacterProfile?.capabilities.supportsSkillTreeCustomEquip) {
-        hud.applyEquippedSlots(slots);
-        touchControls.applyEquippedSlots(slots);
-        input.setSlotBindings(slots.map((s) => s.playableSlot));
-      }
+      applyLiveEquippedSlots(slots);
     },
     onLog(msg) {
       hud.appendChat(msg, "system");
@@ -325,7 +339,11 @@ async function bootstrap(): Promise<void> {
     },
   });
   skillTreeRef = skillTree;
-  const stManifest = await skillTree.load("/staging/assets");
+  const stManifest = await skillTree.load(
+    "/staging/assets",
+    initialSelected?.characterId ?? initialProfile.id,
+    initialSelected?.secondClassId
+  );
 
   // Modular Factory-Pattern Elsword Cash Shop (M) synced live to Item Bag (I)
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {

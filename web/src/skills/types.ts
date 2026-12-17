@@ -154,59 +154,69 @@ export interface SkillEffectHandler {
   onHitTriggered?(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void;
 }
 
+export type SkillPvpRole =
+  | "CATCH"
+  | "PRESSURE"
+  | "ZONE"
+  | "SUMMON"
+  | "ARMOR"
+  | "MOBILITY"
+  | "BURST";
+
+export type SkillTierBucket = "quick" | "core" | "finisher";
+
+export type SkillHitboxShape =
+  | "melee"
+  | "dash"
+  | "projectile"
+  | "beam"
+  | "aoe"
+  | "summon"
+  | "self";
+
+export type SkillRangeZone = "close" | "mid" | "long" | "self";
+
 export interface SkillTreeSkill {
   id: number;
+  character_id: string;
+  character_ids: string[];
   name: string;
-  type_id: number;
   type_label: string;
-  is_passive: boolean;
-  wos_type: "None" | "Destruction" | "Vitality";
-  born_sealed: boolean;
-  learn_sp: number;
-  upgrade_sp: number;
-  req_level: number;
-  req_levels: number[];
   mp_cost: number;
   cooldown: number;
-  main_desc: string;
-  effective_desc: string[];
   icon: string;
-  preview: string;
   playable_slot: number;
-}
-
-export interface SkillTreeNode {
-  skill_id: number;
-  row: number;
-  col: number;
-  master_level: number;
-  choice_pair: boolean;
-}
-
-export interface SkillTreeTier {
-  tier: number;
-  name: string;
-  subtitle: string;
-  rows: [number, number];
-  portrait: string;
+  is_native_3d: boolean;
+  role: SkillPvpRole;
+  tier_bucket: SkillTierBucket;
+  mp_bars: 0 | 1 | 2 | 3;
+  hitbox_shape: SkillHitboxShape;
+  range_zone: SkillRangeZone;
+  when_to_use: string;
+  key_effect: string;
+  trade_off: string;
 }
 
 export interface SkillTreePath {
   id: string;
+  character_id: string;
   unit_class: string;
   title: string;
-  tiers: SkillTreeTier[];
-  default_skills: number[];
-  nodes: SkillTreeNode[];
+  archetype: string;
+  accent: string;
+  cutin: string;
+  skill_ids: number[];
+  default_equipped: number[];
 }
 
 export interface SkillTreeManifest {
   schema_version: number;
-  chrome_count: number;
+  pvp_level: number;
+  sp_removed: boolean;
+  source_scripts: string[];
+  class_count: number;
   skill_count: number;
   icon_count: number;
-  preview_count: number;
-  chrome: Record<string, { path: string; width: number; height: number }>;
   paths: SkillTreePath[];
   skills: Record<string, SkillTreeSkill>;
 }
@@ -218,4 +228,5 @@ export interface EquippedSlotInfo {
   name: string;
   iconUrl: string;
   mpCost: number;
+  cooldown?: number;
 }

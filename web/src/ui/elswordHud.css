@@ -6161,3 +6161,676 @@ body.lobby-mode #el-rotate-hint {
     gap: 6px;
   }
 }
+
+/* =========================================================================
+   UNIFIED SHOW-DON'T-TELL PVP SKILL DECK (Identical Desktop & Mobile Design)
+   Zero SP · Zero Unrelated Classes · Zero Clutter · Instant Visual Pedagogy
+   ========================================================================= */
+.el-window.kst-window {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(980px, 96vw);
+  height: min(640px, 88vh);
+  max-width: 96vw;
+  max-height: 88vh;
+  border-radius: 14px;
+  border: 1.5px solid rgba(197, 161, 85, 0.72);
+  background: linear-gradient(175deg, rgba(13, 19, 34, 0.97), rgba(7, 11, 21, 0.99));
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.88), inset 0 0 0 1px rgba(254, 240, 138, 0.14);
+  overflow: hidden;
+}
+.usd-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  color: #e2e8f0;
+}
+
+/* Active Class Header (Strictly ONE active class — Zero other-class tabs, Zero SP) */
+.usd-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: linear-gradient(90deg, rgba(17, 24, 43, 0.96), rgba(10, 15, 29, 0.92));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+}
+.usd-class-id {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+.usd-class-art {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: cover;
+  object-position: center 14%;
+  border: 1.5px solid var(--cls-accent, #fde047);
+  background: #070b15;
+  flex-shrink: 0;
+}
+.usd-class-title {
+  font-size: 16px;
+  font-weight: 900;
+  color: #fef08a;
+  line-height: 1.15;
+}
+.usd-class-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+}
+.usd-pill-lv,
+.usd-pill-arch,
+.usd-pill-ready {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+}
+.usd-pill-lv {
+  background: rgba(217, 119, 6, 0.32);
+  border: 1px solid #fde047;
+  color: #fef08a;
+}
+.usd-pill-arch {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid var(--cls-accent, #38bdf8);
+  color: #f8fafc;
+}
+.usd-pill-ready {
+  background: rgba(21, 128, 61, 0.32);
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  color: #dcfce7;
+}
+.usd-reset-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.usd-reset-btn:hover {
+  border-color: #fde047;
+  background: rgba(51, 65, 85, 0.88);
+  color: #fef08a;
+}
+
+/* Always-Visible Active 8-Slot PvP Loadout Bar (Bar A & Bar B) */
+.usd-loadout-strip {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 8px 14px;
+  background: rgba(6, 10, 20, 0.82);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+}
+.usd-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.usd-bar-lbl {
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.7px;
+  color: #94a3b8;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.usd-bar-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.usd-bar-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.86);
+  color: #f8fafc;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.usd-bar-slot:hover {
+  border-color: rgba(253, 224, 71, 0.65);
+}
+.usd-bar-slot.selected {
+  border-color: #fde047;
+  background: rgba(217, 119, 6, 0.22);
+  box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.45);
+}
+.usd-bar-slot img {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  display: block;
+}
+.usd-bar-key {
+  position: absolute;
+  top: -5px;
+  left: -4px;
+  min-width: 17px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #fde047;
+  color: #090d16;
+  font-size: 9.5px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.usd-bar-sname {
+  font-size: 10px;
+  font-weight: 800;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Unified 2-Pane Responsive Body */
+.usd-main-grid {
+  display: grid;
+  grid-template-columns: 1.28fr 0.96fr;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.usd-catalog-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid rgba(255, 255, 255, 0.1);
+}
+.usd-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  overflow-x: auto;
+  flex-shrink: 0;
+  scrollbar-width: none;
+}
+.usd-filter-row::-webkit-scrollbar { display: none; }
+.usd-filter-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.usd-filter-pill.active {
+  border-color: var(--cls-accent, #fde047);
+  background: rgba(253, 224, 71, 0.16);
+  color: #fef08a;
+}
+
+.usd-catalog-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.35) transparent;
+}
+.usd-tier-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.usd-tier-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 3px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.usd-tier-title {
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.85px;
+  color: #fef08a;
+}
+.usd-tier-sub {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+.usd-skill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.usd-skill-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(255, 255, 255, 0.11);
+  background: rgba(15, 23, 42, 0.78);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.08s ease;
+}
+.usd-skill-card:hover {
+  border-color: rgba(253, 224, 71, 0.55);
+  background: rgba(30, 41, 68, 0.88);
+}
+.usd-skill-card.equipped {
+  border-color: rgba(253, 224, 71, 0.42);
+}
+.usd-skill-card.selected {
+  border-color: var(--role-color, #fde047);
+  background: linear-gradient(120deg, rgba(255, 255, 255, 0.07), rgba(20, 30, 54, 0.96));
+  box-shadow: 0 0 0 1px var(--role-color, #fde047);
+}
+.usd-card-ico {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  overflow: visible;
+  flex-shrink: 0;
+  background: #070b15;
+}
+.usd-card-ico img {
+  width: 100%;
+  height: 100%;
+  border-radius: 7px;
+  object-fit: cover;
+  display: block;
+}
+.usd-eq-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: #fde047;
+  color: #090d16;
+  font-size: 10px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+.usd-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.usd-card-name {
+  font-size: 12px;
+  font-weight: 900;
+  color: #f8fafc;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.usd-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.usd-role-pill {
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid var(--role-color, #38bdf8);
+  color: var(--role-color, #38bdf8);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.45px;
+}
+.usd-role-pill.lg {
+  font-size: 10px;
+  padding: 2px 8px;
+}
+.usd-mp-chip {
+  font-size: 10px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+.usd-mp-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.usd-mp-cell {
+  display: inline-block;
+  width: 7px;
+  height: 6px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.usd-mp-cell.lit {
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.22);
+}
+
+/* Right Pane: Show, Don't Tell Skill Inspector & 1-Tap Equip */
+.usd-inspector-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: rgba(8, 12, 24, 0.72);
+}
+.usd-insp-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.35) transparent;
+}
+.usd-insp-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.usd-insp-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 10px;
+  border: 2px solid var(--role-color, #fde047);
+  background: #070b15;
+  flex-shrink: 0;
+}
+.usd-insp-title-col {
+  min-width: 0;
+  flex: 1;
+}
+.usd-insp-name {
+  font-size: 17px;
+  font-weight: 900;
+  color: #fef08a;
+  line-height: 1.15;
+  margin-bottom: 5px;
+}
+.usd-insp-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.usd-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #e2e8f0;
+}
+.usd-meta-pill.eq {
+  background: rgba(253, 224, 71, 0.18);
+  border-color: #fde047;
+  color: #fef08a;
+}
+
+/* Live SVG 2.5D Hitbox Card */
+.usd-hitbox-card {
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(5, 9, 18, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.usd-hitbox-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.usd-svg-pill {
+  font-size: 8px;
+  font-weight: 900;
+  fill: #fef08a;
+  letter-spacing: 0.6px;
+}
+.usd-svg-you {
+  font-size: 8.5px;
+  font-weight: 900;
+  fill: #fef08a;
+}
+.usd-svg-foe {
+  font-size: 8.5px;
+  font-weight: 900;
+  fill: #94a3b8;
+}
+
+/* 3 Crisp Show-Don't-Tell Takeaway Rows */
+.usd-takeaways {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.usd-take-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.usd-take-row.trade {
+  border-color: rgba(248, 113, 113, 0.28);
+  background: rgba(69, 10, 10, 0.24);
+}
+.usd-take-lbl {
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+.usd-take-val {
+  font-size: 12px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+/* 1-Tap Slot Assignment Grid */
+.usd-assign-panel {
+  margin-top: auto;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(197, 161, 85, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.usd-assign-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.7px;
+  color: #fef08a;
+}
+.usd-assign-hint {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0;
+}
+.usd-assign-group-lbl {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+.usd-assign-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.usd-assign-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  background: rgba(8, 13, 25, 0.9);
+  color: #e2e8f0;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.12s ease, transform 0.08s ease, background 0.12s ease;
+}
+.usd-assign-btn:hover {
+  border-color: #fde047;
+  background: rgba(30, 41, 68, 0.95);
+  transform: translateY(-1px);
+}
+.usd-assign-btn.active {
+  border-color: #fde047;
+  background: rgba(217, 119, 6, 0.32);
+  box-shadow: 0 0 0 1px #fde047;
+}
+.usd-assign-key {
+  font-size: 11px;
+  font-weight: 900;
+  color: #fef08a;
+  line-height: 1;
+}
+.usd-assign-btn img {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  display: block;
+}
+.usd-assign-sub {
+  width: 100%;
+  font-size: 9px;
+  font-weight: 800;
+  color: #cbd5e1;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.usd-assign-btn.active .usd-assign-sub {
+  color: #fef08a;
+}
+.usd-empty {
+  padding: 24px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Unified Responsive Rules (Same Design on Tablet & Mobile — Zero Separate Renderer!) */
+@media (max-width: 860px), (max-height: 540px) {
+  .el-window.kst-window {
+    top: 0;
+    left: 0;
+    transform: none;
+    width: 100vw;
+    height: 100dvh;
+    max-width: 100vw;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+  }
+  .usd-topbar {
+    padding: 8px 10px;
+  }
+  .usd-class-art {
+    width: 36px;
+    height: 36px;
+  }
+  .usd-class-title {
+    font-size: 14px;
+  }
+  .usd-loadout-strip {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 6px 10px;
+  }
+  .usd-bar-sname {
+    display: none;
+  }
+  .usd-bar-slot {
+    justify-content: center;
+    padding: 4px;
+  }
+  .usd-main-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .usd-catalog-pane {
+    border-right: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .usd-inspector-pane {
+    max-height: 46dvh;
+  }
+  .usd-skill-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 520px) {
+  .usd-skill-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,59 +1,35 @@
 /**
- * Pure, DOM-free KOG Season-2 Skill Tree State Store (`SkillTreeState`).
+ * Pure, SP-Free PvP Skill Loadout State Store (`SkillTreeState`).
  *
- * Encapsulates SP pool accounting, exclusive choice-pair mutual exclusion (C0 vs C1),
- * Camilla's Secret Manual unsealing, staged Apply/Cancel/Reset, class path switching,
- * and 8-slot (A/S/D/C + Q/W/E/R) hotbar equipping. Directly unit-testable in Node.
+ * Strictly scoped to the player's currently active character & 2nd-job class:
+ *   - Zero Skill Points (SP), zero seal locks, zero unrelated characters or classes.
+ *   - Every skill belonging to the active 2nd class is mastered at Lv.65 PvP and ready to equip.
+ *   - Persists independent 8-slot (Bar A: A·S·D·C | Bar B: Q·W·E·R) PvP loadouts per 2nd class.
+ *   - Directly unit-testable in Node with zero DOM dependencies.
  */
 import type {
   EquippedSlotInfo,
+  SkillTierBucket,
   SkillTreeManifest,
-  SkillTreeNode,
   SkillTreePath,
   SkillTreeSkill,
-} from "./types";
+} from "./types.ts";
 
 export const PVP_START_LEVEL = 65;
-export const PVP_UNLOCKED_SKILL_LEVEL = 5;
-export const TOTAL_SP_POOL = 1200;
 export const HUD_SLOT_KEYS = ["A", "S", "D", "C", "Q", "W", "E", "R"] as const;
 
-export const DEFAULT_EQUIPPED_SKILL_IDS: readonly number[] = [
-  1200, // A: Mega Slash (slot 1)
-  1201, // S: Assault Slash (slot 2)
-  1001, // D: Flame Geyser (slot 3)
-  1002, // C: Unlimited Blade (slot 4)
-  1204, // Q: Kick (slot 5)
-  1000, // W: Fatal Fury (slot 6)
-  1005, // E: Armageddon Blade (slot 7)
-  1009, // R: Rising Slash (slot 8)
-];
-
-const INITIAL_LEARNED_SKILLS: readonly [number, number][] = [
-  [1001, 5], // Flame Geyser
-  [1205, 1], // Roll (default)
-  [1200, 5], // Mega Slash
-  [1201, 5], // Assault Slash
-  [1002, 5], // Unlimited Blade
-  [1204, 5], // Kick
-  [1005, 5], // Armageddon Blade (pre-unsealed & learned)
-  [1009, 5], // Rising Slash
-  [100, 5], // Basic Physical Offense Training
-  [101, 5], // Basic Magical Offense Training
-];
+export type SkillDeckFilter = "all" | "equipped" | SkillTierBucket;
 
 export interface SkillTreeStateSummary {
+  characterId: string;
   pathId: string;
+  classTitle: string;
   pvpLevel: number;
-  allSkillsUnlocked: boolean;
-  unlockedCount: number;
-  sealedCount: number;
-  remainingSp: number;
-  spentSp: number;
-  hasPending: boolean;
+  spRemoved: true;
+  allSkillsUnlocked: true;
+  classSkillCount: number;
   selectedSkillId: number;
   selectedSkillName: string;
-  selectedLevel: number;
   equippedIds: number[];
 }
 
@@ -62,229 +38,196 @@ export class SkillTreeState {
   public readonly baseUrl: string;
   public readonly pvpLevel = PVP_START_LEVEL;
 
-  public activePathId = "lord_knight";
-  public viewMode: "tree" | "commands" = "tree";
-  public selectedSkillId = 1005;
+  public activePathId = "";
+  public activeCharacterId = "";
+  public filter: SkillDeckFilter = "all";
+  public selectedSkillId = 0;
 
-  private committedLevels = new Map<number, number>();
-  private stagedLevels = new Map<number, number>();
-  private unsealedIds = new Set<number>();
-  public equippedIds: number[] = [...DEFAULT_EQUIPPED_SKILL_IDS];
+  private readonly equippedByClassId = new Map<string, number[]>();
 
-  constructor(manifest: SkillTreeManifest, baseUrl = "/staging/assets") {
+  constructor(
+    manifest: SkillTreeManifest,
+    baseUrl = "/staging/assets",
+    initialCharacterId?: string,
+    initialSecondClassId?: string
+  ) {
     this.manifest = manifest;
     this.baseUrl = baseUrl;
-    // PvP Client Invariant: Every player starts at Level 65 with ALL skills unsealed & unlocked!
-    for (const sk of Object.values(manifest.skills)) {
-      this.unsealedIds.add(sk.id);
-      this.committedLevels.set(sk.id, PVP_UNLOCKED_SKILL_LEVEL);
+
+    for (const p of manifest.paths) {
+      this.equippedByClassId.set(p.id, [...p.default_equipped]);
     }
-    for (const [sid, lv] of INITIAL_LEARNED_SKILLS) {
-      const cur = this.committedLevels.get(sid) ?? 0;
-      this.committedLevels.set(sid, Math.max(cur, lv));
+
+    const firstPath =
+      (initialSecondClassId
+        ? manifest.paths.find((p) => p.id === initialSecondClassId)
+        : undefined) ??
+      (initialCharacterId
+        ? manifest.paths.find((p) => p.character_id === initialCharacterId)
+        : undefined) ??
+      manifest.paths[0];
+
+    if (firstPath) {
+      this.applyActivePath(firstPath);
     }
-    this.stagedLevels = new Map(this.committedLevels);
   }
 
-  getActivePath(): SkillTreePath | null {
+  private applyActivePath(path: SkillTreePath): void {
+    this.activePathId = path.id;
+    this.activeCharacterId = path.character_id;
+    this.filter = "all";
+    const eq = this.equippedByClassId.get(path.id) ?? [...path.default_equipped];
+    this.equippedByClassId.set(path.id, eq);
+    this.selectedSkillId = eq[0] ?? path.skill_ids[0] ?? 0;
+  }
+
+  /** Strictly scopes the entire Skill Deck to the active player's character & 2nd class. */
+  public setActiveClass(characterId: string, secondClassId?: string): boolean {
+    const exact =
+      secondClassId
+        ? this.manifest.paths.find(
+            (p) => p.id === secondClassId && p.character_id === characterId
+          )
+        : undefined;
+    const byClassOnly =
+      !exact && secondClassId
+        ? this.manifest.paths.find((p) => p.id === secondClassId)
+        : undefined;
+    const byHero =
+      !exact && !byClassOnly
+        ? this.manifest.paths.find((p) => p.character_id === characterId)
+        : undefined;
+    const target = exact ?? byClassOnly ?? byHero;
+    if (!target) return false;
+    if (target.id === this.activePathId && target.character_id === this.activeCharacterId) {
+      return false;
+    }
+    this.applyActivePath(target);
+    return true;
+  }
+
+  public getActivePath(): SkillTreePath | null {
     return this.manifest.paths.find((p) => p.id === this.activePathId) ?? this.manifest.paths[0] ?? null;
   }
 
-  getSkill(skillId: number): SkillTreeSkill | null {
+  public getEquippedIds(): number[] {
+    const path = this.getActivePath();
+    if (!path) return [];
+    let eq = this.equippedByClassId.get(path.id);
+    if (!eq) {
+      eq = [...path.default_equipped];
+      this.equippedByClassId.set(path.id, eq);
+    }
+    return eq;
+  }
+
+  public getSkill(skillId: number): SkillTreeSkill | null {
     return this.manifest.skills[String(skillId)] ?? null;
   }
 
-  getLevel(skillId: number): number {
-    return this.stagedLevels.get(skillId) ?? 0;
-  }
-
-  isSealed(_sk: SkillTreeSkill): boolean {
-    // PvP Level 65: All Camilla-sealed skills are pre-unlocked.
-    return false;
-  }
-
-  getSpentSp(levels: Map<number, number> = this.stagedLevels): number {
+  /** Returns ONLY active skills belonging to the player's current 2nd class (zero unrelated skills). */
+  public getActiveClassSkills(): SkillTreeSkill[] {
     const path = this.getActivePath();
-    if (!path) return 0;
-    const defaults = new Set(path.default_skills);
-    let spent = 0;
-    for (const node of path.nodes) {
-      const lv = levels.get(node.skill_id) ?? 0;
-      if (lv <= 0) continue;
-      const sk = this.getSkill(node.skill_id);
-      if (!sk) continue;
-      const freeFirst = defaults.has(node.skill_id) ? 1 : 0;
-      if (lv > freeFirst) {
-        if (freeFirst === 0) {
-          spent += sk.learn_sp + Math.max(0, lv - 1) * sk.upgrade_sp;
-        } else {
-          spent += (lv - 1) * sk.upgrade_sp;
-        }
-      }
+    if (!path) return [];
+    const out: SkillTreeSkill[] = [];
+    for (const sid of path.skill_ids) {
+      const sk = this.getSkill(sid);
+      if (sk) out.push(sk);
     }
-    return spent;
+    return out;
   }
 
-  getRemainingSp(): number {
-    return Math.max(0, TOTAL_SP_POOL - this.getSpentSp(this.stagedLevels));
-  }
-
-  hasPendingChanges(): boolean {
-    const path = this.getActivePath();
-    if (!path) return false;
-    for (const n of path.nodes) {
-      if ((this.stagedLevels.get(n.skill_id) ?? 0) !== (this.committedLevels.get(n.skill_id) ?? 0)) {
-        return true;
-      }
+  public getFilteredClassSkills(filter: SkillDeckFilter = this.filter): SkillTreeSkill[] {
+    const all = this.getActiveClassSkills();
+    if (filter === "all") return all;
+    if (filter === "equipped") {
+      const eq = new Set(this.getEquippedIds());
+      return all.filter((s) => eq.has(s.id));
     }
-    return false;
+    return all.filter((s) => s.tier_bucket === filter);
   }
 
-  isLockedByChoicePair(_path: SkillTreePath, _node: SkillTreeNode): boolean {
-    // PvP Level 65: Every skill across both columns is unlocked simultaneously.
-    return false;
+  public getEquippedSlotIndex(skillId: number): number {
+    return this.getEquippedIds().indexOf(skillId);
   }
 
-  canLearnOrUpgrade(path: SkillTreePath, node: SkillTreeNode, sk: SkillTreeSkill): boolean {
-    if (this.isSealed(sk)) return false;
-    if (this.isLockedByChoicePair(path, node)) return false;
-    const lv = this.getLevel(sk.id);
-    if (lv >= node.master_level) return false;
-    const cost = lv === 0 ? sk.learn_sp : sk.upgrade_sp;
-    return this.getRemainingSp() >= cost;
-  }
-
-  canRefund(path: SkillTreePath, node: SkillTreeNode): boolean {
-    const lv = this.getLevel(node.skill_id);
-    const minLv = path.default_skills.includes(node.skill_id) ? 1 : 0;
-    return lv > minLv;
-  }
-
-  learnSkill(skillId: number): boolean {
+  public selectSkill(skillId: number): boolean {
     const path = this.getActivePath();
-    const sk = this.getSkill(skillId);
-    if (!path || !sk) return false;
-    const node = path.nodes.find((n) => n.skill_id === skillId);
-    if (!node || !this.canLearnOrUpgrade(path, node, sk)) return false;
-    this.stagedLevels.set(skillId, this.getLevel(skillId) + 1);
+    if (!path || !path.skill_ids.includes(skillId)) return false;
     this.selectedSkillId = skillId;
     return true;
   }
 
-  refundSkill(skillId: number): boolean {
+  public setFilter(filter: SkillDeckFilter): void {
+    this.filter = filter;
+  }
+
+  /** Equips a skill belonging strictly to the active class into Bar A/B slot `0..7` (swapping cleanly if already equipped). */
+  public equipSkillToSlot(
+    skillId: number,
+    hudSlotIdx: number
+  ): { ok: boolean; reason?: string; skill?: SkillTreeSkill; replacedSkill?: SkillTreeSkill | null } {
+    if (hudSlotIdx < 0 || hudSlotIdx >= 8) {
+      return { ok: false, reason: "Invalid hotbar slot." };
+    }
+    const path = this.getActivePath();
+    if (!path || !path.skill_ids.includes(skillId)) {
+      return { ok: false, reason: "That skill does not belong to your active class." };
+    }
+    const sk = this.getSkill(skillId);
+    if (!sk) return { ok: false, reason: "Unknown skill." };
+
+    const eq = this.getEquippedIds();
+    const prevInSlot = eq[hudSlotIdx];
+    const replacedSkill = prevInSlot && prevInSlot !== skillId ? this.getSkill(prevInSlot) : null;
+
+    const existingIdx = eq.indexOf(skillId);
+    if (existingIdx !== -1 && existingIdx !== hudSlotIdx) {
+      eq[existingIdx] = prevInSlot;
+    }
+    eq[hudSlotIdx] = skillId;
+    this.selectedSkillId = skillId;
+    return { ok: true, skill: sk, replacedSkill };
+  }
+
+  public resetLoadoutToDefault(): boolean {
     const path = this.getActivePath();
     if (!path) return false;
-    const node = path.nodes.find((n) => n.skill_id === skillId);
-    if (!node || !this.canRefund(path, node)) return false;
-    const nextLv = Math.max(0, this.getLevel(skillId) - 1);
-    if (nextLv === 0) this.stagedLevels.delete(skillId);
-    else this.stagedLevels.set(skillId, nextLv);
-    this.selectedSkillId = skillId;
+    this.equippedByClassId.set(path.id, [...path.default_equipped]);
+    this.selectedSkillId = path.default_equipped[0] ?? path.skill_ids[0] ?? 0;
     return true;
   }
 
-  unsealSkill(skillId: number): SkillTreeSkill | null {
-    const sk = this.getSkill(skillId);
-    if (!sk) return null;
-    this.unsealedIds.add(skillId);
-    return sk;
-  }
-
-  applyPending(): boolean {
-    if (!this.hasPendingChanges()) return false;
-    this.committedLevels = new Map(this.stagedLevels);
-    return true;
-  }
-
-  cancelPending(): void {
-    this.stagedLevels = new Map(this.committedLevels);
-  }
-
-  resetAllSp(): SkillTreePath | null {
-    const path = this.getActivePath();
-    if (!path) return null;
-    for (const node of path.nodes) {
-      if (path.default_skills.includes(node.skill_id)) {
-        this.stagedLevels.set(node.skill_id, 1);
-      } else {
-        this.stagedLevels.delete(node.skill_id);
-      }
-    }
-    return path;
-  }
-
-  selectPath(pathId: string): boolean {
-    if (pathId === this.activePathId) return false;
-    const found = this.manifest.paths.find((p) => p.id === pathId);
-    if (!found) return false;
-    this.activePathId = pathId;
-    for (const sid of found.default_skills) {
-      if (!this.stagedLevels.has(sid)) {
-        this.stagedLevels.set(sid, 1);
-        this.committedLevels.set(sid, 1);
-      }
-    }
-    const sig = pathId === "rune_slayer" ? 1009 : pathId === "infinity_sword" ? 1016 : 1005;
-    if (found.nodes.some((n) => n.skill_id === sig)) {
-      this.selectedSkillId = sig;
-    }
-    return true;
-  }
-
-  equipSkillToSlot(skillId: number, hudSlotIdx: number): { ok: boolean; reason?: string; skill?: SkillTreeSkill } {
-    if (hudSlotIdx < 0 || hudSlotIdx >= 8) return { ok: false, reason: "Invalid slot index" };
-    const sk = this.getSkill(skillId);
-    if (!sk || sk.is_passive) return { ok: false, reason: "Passive skills cannot be equipped" };
-    if (this.getLevel(skillId) <= 0) {
-      if (!this.learnSkill(skillId)) {
-        return {
-          ok: false,
-          reason: `Learn ${sk.name} (Lv.1+) before equipping to [${HUD_SLOT_KEYS[hudSlotIdx]}].`,
-          skill: sk,
-        };
-      }
-    }
-    const existing = this.equippedIds.indexOf(skillId);
-    if (existing !== -1 && existing !== hudSlotIdx) {
-      this.equippedIds[existing] = this.equippedIds[hudSlotIdx];
-    }
-    this.equippedIds[hudSlotIdx] = skillId;
-    this.committedLevels = new Map(this.stagedLevels);
-    return { ok: true, skill: sk };
-  }
-
-  buildEquipSnapshot(): EquippedSlotInfo[] {
-    return this.equippedIds.map((sid, idx) => {
+  public buildEquipSnapshot(): EquippedSlotInfo[] {
+    const eq = this.getEquippedIds();
+    return eq.map((sid, idx) => {
       const sk = this.getSkill(sid);
       return {
         hudSlotIndex: idx,
         skillId: sid,
-        playableSlot: sk?.playable_slot ?? 0,
+        playableSlot: sk?.playable_slot ?? idx + 1,
         name: sk?.name ?? `Slot ${HUD_SLOT_KEYS[idx]}`,
         iconUrl: sk?.icon ? `${this.baseUrl}/${sk.icon}` : "/staging/assets/ui/icon_mega_slash.png",
         mpCost: sk?.mp_cost ?? 0,
+        cooldown: sk?.cooldown ?? 6,
       };
     });
   }
 
-  getSummary(): SkillTreeStateSummary {
+  public getSummary(): SkillTreeStateSummary {
+    const path = this.getActivePath();
     const sk = this.getSkill(this.selectedSkillId);
-    const allSkills = Object.values(this.manifest.skills);
-    const unlockedCount = allSkills.filter((s) => this.getLevel(s.id) > 0).length;
-    const sealedCount = allSkills.filter((s) => this.isSealed(s)).length;
     return {
+      characterId: this.activeCharacterId,
       pathId: this.activePathId,
+      classTitle: path?.title ?? "",
       pvpLevel: this.pvpLevel,
-      allSkillsUnlocked: unlockedCount === allSkills.length && sealedCount === 0,
-      unlockedCount,
-      sealedCount,
-      remainingSp: this.getRemainingSp(),
-      spentSp: this.getSpentSp(this.stagedLevels),
-      hasPending: this.hasPendingChanges(),
+      spRemoved: true,
+      allSkillsUnlocked: true,
+      classSkillCount: path?.skill_ids.length ?? 0,
       selectedSkillId: this.selectedSkillId,
       selectedSkillName: sk?.name ?? "",
-      selectedLevel: this.getLevel(this.selectedSkillId),
-      equippedIds: [...this.equippedIds],
+      equippedIds: [...this.getEquippedIds()],
     };
   }
 }

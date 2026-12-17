@@ -1,22 +1,20 @@
 /**
- * Adaptive Skill Tree UI Facade (`SkillTreeController`).
+ * Unified PvP Skill Deck Controller (`SkillTreeController`).
  *
- * Composes the pure `SkillTreeState` store (`web/src/skills/skillTreeState.ts`) with:
- *   - Desktop (> 1024px): Authentic KOG Season-2 PC renderer (`skillTreeRenderer.ts`)
- *   - Mobile (`body.mobile-ui` / touch / compact): Dedicated Mobile-First renderer (`mobileSkillTreeRenderer.ts`)
- *
- * Switches cleanly and synchronously on resize or touch-mode toggle with zero state loss.
+ * Renders the EXACT same clean, SP-free, Show-Don't-Tell Skill Loadout Deck across
+ * both Desktop and Mobile — strictly scoped to the player's currently active character
+ * and 2nd-job class (zero Elsword fallback, zero unrelated skills, zero SP bureaucracy).
  */
-import type { MobileTreeFilter } from "../skills/mobileSkillTreeModel";
 import {
-  renderMobileSkillTreeDom,
-  type MobileSkillTreeUiState,
-} from "../skills/mobileSkillTreeRenderer";
-import { renderSkillTreeDom, type SkillTreeDomActions } from "../skills/skillTreeRenderer";
-import { HUD_SLOT_KEYS, SkillTreeState, type SkillTreeStateSummary } from "../skills/skillTreeState";
-import type { EquippedSlotInfo, SkillTreeManifest } from "../skills/types";
+  HUD_SLOT_KEYS,
+  SkillTreeState,
+  type SkillDeckFilter,
+  type SkillTreeStateSummary,
+} from "../skills/skillTreeState.ts";
+import type { EquippedSlotInfo, SkillTreeManifest } from "../skills/types.ts";
+import { renderUnifiedSkillDeckDom } from "../skills/unifiedSkillDeckRenderer.ts";
 
-export type { EquippedSlotInfo, SkillTreeManifest } from "../skills/types";
+export type { EquippedSlotInfo, SkillTreeManifest } from "../skills/types.ts";
 
 export interface SkillTreeCallbacks {
   onEquipChanged: (slots: EquippedSlotInfo[]) => void;
@@ -28,42 +26,32 @@ export class SkillTreeController {
   private readonly mountEl: HTMLElement;
   private readonly cb: SkillTreeCallbacks;
   private state: SkillTreeState | null = null;
-  private lastRenderedMobile: boolean | null = null;
-  private mobileUiState: MobileSkillTreeUiState = {
-    filter: "all",
-    inspectorSheetOpen: false,
-  };
 
   constructor(mountEl: HTMLElement, cb: SkillTreeCallbacks) {
     this.mountEl = mountEl;
     this.cb = cb;
-    window.addEventListener("resize", () => this.syncLayoutMode());
-  }
-
-  private isMobileLayout(): boolean {
-    return (
-      document.body.classList.contains("mobile-ui") ||
-      window.innerWidth <= 1024 ||
-      window.innerHeight <= 540
-    );
   }
 
   public syncLayoutMode(): void {
-    if (!this.state) return;
-    const isMob = this.isMobileLayout();
-    if (this.lastRenderedMobile !== isMob) {
-      this.mobileUiState.inspectorSheetOpen = false;
-      this.render();
-    }
+    // Unified responsive layout automatically adapts via CSS without swapping renderers.
   }
 
-  async load(baseUrl = "/staging/assets"): Promise<SkillTreeManifest> {
+  public async load(
+    baseUrl = "/staging/assets",
+    initialCharacterId?: string,
+    initialSecondClassId?: string
+  ): Promise<SkillTreeManifest> {
     const resp = await fetch(`${baseUrl}/skill_tree_manifest.json`);
     if (!resp.ok) {
       throw new Error(`Failed to fetch skill_tree_manifest.json (${resp.status})`);
     }
     const manifest = (await resp.json()) as SkillTreeManifest;
-    this.state = new SkillTreeState(manifest, baseUrl);
+    this.state = new SkillTreeState(
+      manifest,
+      baseUrl,
+      initialCharacterId,
+      initialSecondClassId
+    );
     this.render();
     this.cb.onEquipChanged(this.state.buildEquipSnapshot());
     return manifest;
@@ -77,102 +65,53 @@ export class SkillTreeController {
     return this.state?.getSummary() ?? null;
   }
 
-  public selectPath(pathId: string): boolean {
-    if (!this.state) return false;
-    const changed = this.state.selectPath(pathId);
-    if (changed) {
-      this.mobileUiState.inspectorSheetOpen = false;
-      this.render();
-    }
-    return changed;
+  /** Strictly scopes the Skill Deck to the active character & 2nd-job class and emits its live 8-slot loadout. */
+  public setActiveClass(characterId: string, secondClassId?: string): EquippedSlotInfo[] {
+    if (!this.state) return [];
+    this.state.setActiveClass(characterId, secondClassId);
+    this.render();
+    const snapshot = this.state.buildEquipSnapshot();
+    this.cb.onEquipChanged(snapshot);
+    return snapshot;
+  }
+
+  public getActiveEquipSnapshot(): EquippedSlotInfo[] {
+    return this.state?.buildEquipSnapshot() ?? [];
   }
 
   public render(): void {
     const st = this.state;
     if (!st) return;
 
-    const isMob = this.isMobileLayout();
-    this.lastRenderedMobile = isMob;
-
-    const baseActions: SkillTreeDomActions = {
-      onSelectPath: (pathId) => {
-        if (st.selectPath(pathId)) {
-          this.mobileUiState.inspectorSheetOpen = false;
-          this.render();
-        }
-      },
+    renderUnifiedSkillDeckDom(this.mountEl, st, {
       onSelectSkill: (skillId) => {
-        st.selectedSkillId = skillId;
-        if (isMob) {
-          this.mobileUiState.inspectorSheetOpen = true;
-        }
+        if (st.selectSkill(skillId)) this.render();
+      },
+      onSetFilter: (filter: SkillDeckFilter) => {
+        st.setFilter(filter);
         this.render();
-      },
-      onLearn: (skillId) => {
-        if (st.learnSkill(skillId)) this.render();
-      },
-      onRefund: (skillId) => {
-        if (st.refundSkill(skillId)) this.render();
-      },
-      onUnseal: (skillId) => {
-        const sk = st.unsealSkill(skillId);
-        if (sk) {
-          this.cb.onLog(`[SKILL] Unsealed ${sk.name} using Camilla's Secret Manual!`);
-          this.render();
-        }
       },
       onEquipSlot: (skillId, hudSlotIdx) => {
         const res = st.equipSkillToSlot(skillId, hudSlotIdx);
         if (res.ok && res.skill) {
-          this.cb.onLog(`[SKILL] Equipped ${res.skill.name} to Slot [${HUD_SLOT_KEYS[hudSlotIdx]}].`);
+          this.cb.onLog(
+            `[SKILL] Equipped ${res.skill.name} to Slot [${HUD_SLOT_KEYS[hudSlotIdx]}]` +
+              (res.replacedSkill ? ` (swapped ${res.replacedSkill.name})` : "")
+          );
           this.render();
           this.cb.onEquipChanged(st.buildEquipSnapshot());
         } else if (res.reason) {
           this.cb.onLog(`[SKILL] ${res.reason}`);
         }
       },
-      onApply: () => {
-        if (st.applyPending()) {
-          this.cb.onLog(`[SKILL] Applied skill tree changes (${st.getRemainingSp()} SP remaining).`);
+      onResetDefault: () => {
+        if (st.resetLoadoutToDefault()) {
+          const path = st.getActivePath();
+          this.cb.onLog(`[SKILL] Restored default ${path?.title ?? "PvP"} 8-skill loadout.`);
           this.render();
           this.cb.onEquipChanged(st.buildEquipSnapshot());
         }
       },
-      onCancel: () => {
-        st.cancelPending();
-        this.render();
-      },
-      onReset: () => {
-        const path = st.resetAllSp();
-        if (path) {
-          this.cb.onLog(`[SKILL] Reset ${path.title} skill points (staged — click Apply to confirm).`);
-          this.render();
-        }
-      },
-      onToggleViewMode: () => {
-        st.viewMode = st.viewMode === "commands" ? "tree" : "commands";
-        this.render();
-      },
-    };
-
-    if (isMob) {
-      renderMobileSkillTreeDom(this.mountEl, st, this.mobileUiState, {
-        ...baseActions,
-        onSetFilter: (filter: MobileTreeFilter) => {
-          this.mobileUiState.filter = filter;
-          this.render();
-        },
-        onSetInspectorSheetOpen: (open: boolean) => {
-          this.mobileUiState.inspectorSheetOpen = open;
-          this.render();
-        },
-        onCloseModal: () => {
-          this.mobileUiState.inspectorSheetOpen = false;
-          this.cb.onClose?.();
-        },
-      });
-    } else {
-      renderSkillTreeDom(this.mountEl, st, baseActions);
-    }
+    });
   }
 }
