@@ -97,6 +97,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   private readonly armageddonBuff = new PersistentArmageddonBladeController();
 
   private rhandBone: THREE.Object3D | null = null;
+  private readonly tmpWeaponTip = new THREE.Vector3();
   private activeHeroId = "elsword";
   private activeClassId: string | undefined;
   private readonly skillImpactTimes = new Map<string, number>();
@@ -268,6 +269,209 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
   hasTemplate(key: string): boolean {
     return this.templates.has(key);
+  }
+
+  /** Returns live animated 3D weapon-tip position in KOG cm `(x, y, z)` for bone-aligned hitboxes. */
+  getWeaponTipWorldPosCm(): [number, number, number] | null {
+    if (!this.rhandBone) return null;
+    this.rhandBone.updateWorldMatrix(true, false);
+    const tipLocal = this.manifest?.slash_trace?.normal_start ?? [0, 0, 1.2];
+    this.tmpWeaponTip.set(tipLocal[0], tipLocal[1], tipLocal[2]);
+    this.rhandBone.localToWorld(this.tmpWeaponTip);
+    return [
+      this.tmpWeaponTip.x * 100,
+      this.tmpWeaponTip.y * 100,
+      -this.tmpWeaponTip.z * 100,
+    ];
+  }
+
+  /**
+   * Spawns authentic KOG 3D combat impact meshes (`shockwave`, `mega_slash_dust`, `flame_geyser_land`,
+   * `sword_wave`) at exact 3D contact or ground-slam coordinates!
+   */
+  spawnCombatImpactFx(
+    posCm: readonly [number, number, number],
+    kind: "hit" | "heavy" | "launch" | "air_juggle" | "knockdown" | "ground_slam",
+    hitType = "HT_SWORD_SLASH",
+    facingRight = true
+  ): void {
+    const pos = new THREE.Vector3(posCm[0] * 0.01, posCm[1] * 0.01, -posCm[2] * 0.01);
+    const yaw = facingRight ? 0 : Math.PI;
+    const isFire = hitType.includes("FIRE");
+    const isKick = hitType.includes("KICK") || hitType.includes("PUNCH");
+    const baseTint = isFire ? 0xff6b2b : isKick ? 0x38bdf8 : 0xfef08a;
+
+    if (kind === "ground_slam") {
+      const floorPos = new THREE.Vector3(pos.x, pos.y + 0.06, pos.z);
+      if (this.templates.has("mega_slash_dust")) {
+        this.spawnRaw("mega_slash_dust", {
+          pos: floorPos,
+          rotY: yaw,
+          startScale: [0.45, 0.35, 0.45],
+          endScale: [1.35, 0.72, 1.35],
+          tint: 0xe2e8f0,
+          opacity: 0.72,
+          lifetime: 0.36,
+          blending: THREE.NormalBlending,
+        });
+      }
+      if (this.templates.has("shockwave")) {
+        this.spawnRaw("shockwave", {
+          pos: floorPos,
+          rotX: 0,
+          rotY: yaw,
+          startScale: [0.35, 0.18, 0.35],
+          endScale: [1.45, 0.25, 1.45],
+          tint: 0xfde047,
+          opacity: 0.85,
+          lifetime: 0.3,
+        });
+      }
+      return;
+    }
+
+    if (kind === "launch") {
+      if (this.templates.has("shockwave")) {
+        this.spawnRaw("shockwave", {
+          pos,
+          rotX: 0.15,
+          rotY: yaw,
+          startScale: [0.3, 0.25, 0.3],
+          endScale: [1.35, 0.85, 1.35],
+          tint: isFire ? 0xff5a1f : 0x38bdf8,
+          opacity: 0.95,
+          lifetime: 0.34,
+          vel: [0, 1.4, 0],
+        });
+      }
+      if (this.templates.has("sword_wave")) {
+        this.spawnRaw("sword_wave", {
+          pos: pos.clone().add(new THREE.Vector3(0, -0.15, 0)),
+          rotY: yaw,
+          rotZ: facingRight ? 0.55 : -0.55,
+          startScale: [0.5, 0.75, 0.5],
+          endScale: [1.1, 1.45, 0.9],
+          tint: baseTint,
+          opacity: 0.9,
+          lifetime: 0.3,
+          vel: [0, 3.2, 0],
+        });
+      }
+      return;
+    }
+
+    if (kind === "knockdown") {
+      if (this.templates.has("shockwave")) {
+        this.spawnRaw("shockwave", {
+          pos,
+          rotX: Math.PI * 0.42,
+          rotY: yaw,
+          startScale: [0.38, 0.38, 0.38],
+          endScale: [1.55, 1.55, 1.55],
+          tint: 0xff4d2e,
+          opacity: 0.95,
+          lifetime: 0.32,
+        });
+      }
+      if (this.templates.has("mega_slash_dust")) {
+        this.spawnRaw("mega_slash_dust", {
+          pos,
+          rotY: yaw,
+          startScale: [0.4, 0.4, 0.4],
+          endScale: [1.2, 1.0, 1.2],
+          tint: 0xfef08a,
+          opacity: 0.78,
+          lifetime: 0.3,
+        });
+      }
+      return;
+    }
+
+    if (this.templates.has("shockwave")) {
+      const isAir = kind === "air_juggle";
+      const isHeavy = kind === "heavy";
+      this.spawnRaw("shockwave", {
+        pos,
+        rotX: isAir ? 0.35 : Math.PI * 0.46,
+        rotY: yaw,
+        startScale: [0.22, 0.22, 0.22],
+        endScale: isHeavy ? [1.15, 1.15, 1.15] : isAir ? [0.95, 0.95, 0.95] : [0.78, 0.78, 0.78],
+        tint: isAir ? 0x67e8f9 : baseTint,
+        opacity: 0.92,
+        lifetime: isHeavy ? 0.26 : 0.2,
+      });
+    }
+  }
+
+  /** Spawns authentic KOG 3D skill FX meshes when an Official Epic PvP Hero NPC casts a signature skill. */
+  spawnNpcSkillFx(
+    fxAction: string,
+    posCm: readonly [number, number, number],
+    tangent: readonly [number, number, number],
+    isRight: boolean
+  ): void {
+    const dir = isRight ? 1 : -1;
+    const tx = tangent[0] * dir;
+    const tz = -tangent[2] * dir;
+    const yaw = Math.atan2(-tz, tx);
+    const base = new THREE.Vector3(posCm[0] * 0.01, posCm[1] * 0.01, -posCm[2] * 0.01);
+    const fwd = (distM: number, yM: number) =>
+      new THREE.Vector3(base.x + tx * distM, base.y + yM, base.z + tz * distM);
+
+    if (fxAction === "SP1a_MegaSlash" && this.templates.has("mega_slash")) {
+      this.spawnRaw("mega_slash", {
+        pos: fwd(1.4, 0.95),
+        rotY: yaw,
+        startScale: [0.9, 0.9, 0.9],
+        endScale: [1.35, 1.35, 1.35],
+        tint: 0x60a5fa,
+        opacity: 0.95,
+        lifetime: 0.55,
+      });
+    } else if (fxAction === "SP2a_RisingSlash" && this.templates.has("rising_slash_blades")) {
+      for (const offset of [1.2, 2.5, 3.8]) {
+        this.spawnRaw("rising_slash_blades", {
+          pos: fwd(offset, 0.1),
+          rotY: yaw,
+          startScale: [0.85, 0.85, 0.85],
+          endScale: [1.15, 1.2, 1.15],
+          tint: 0x38bdf8,
+          opacity: 0.92,
+          lifetime: 0.65,
+        });
+      }
+    } else if (fxAction === "SP2a_FlameGeyser" && this.templates.has("flame_geyser")) {
+      this.spawnRaw("flame_geyser", {
+        pos: fwd(1.6, 0.05),
+        rotY: yaw,
+        startScale: [0.95, 0.95, 0.95],
+        endScale: [1.35, 1.4, 1.35],
+        tint: 0xfb7185,
+        opacity: 0.95,
+        lifetime: 0.72,
+      });
+    } else if (fxAction === "SP1a_AssaultSlash" && this.templates.has("assault_slash")) {
+      this.spawnRaw("assault_slash", {
+        pos: fwd(1.3, 0.95),
+        rotY: yaw,
+        startScale: [0.9, 0.9, 0.9],
+        endScale: [1.3, 1.3, 1.3],
+        tint: 0x60a5fa,
+        opacity: 0.92,
+        lifetime: 0.52,
+        vel: [tx * 4.5, 0, tz * 4.5],
+      });
+    } else if (this.templates.has("shockwave")) {
+      this.spawnRaw("shockwave", {
+        pos: fwd(1.1, 0.95),
+        rotY: yaw,
+        startScale: [0.5, 0.5, 0.5],
+        endScale: [1.8, 1.6, 1.8],
+        tint: 0x38bdf8,
+        opacity: 0.92,
+        lifetime: 0.45,
+      });
+    }
   }
 
   attachCharacterRig(characterRoot: THREE.Object3D): void {

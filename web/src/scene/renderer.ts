@@ -219,11 +219,18 @@ export class ElswordRenderer {
 
   async loadSkillEffects(baseUrl = "/staging/assets"): Promise<FxManifest> {
     const manifest = await this.skillFx.loadFromManifest(baseUrl);
+    if (manifest.slash_trace) {
+      this.epicNpc.configureSlashTrace(manifest.slash_trace, baseUrl);
+    }
     // Attach real extracted DownEffect_ShockWave.X crimson aura mesh to playerRoot when ready
     if (this.playerRoot && !this.auraObj) {
       this.attachRealAwakeningAura();
     }
     return manifest;
+  }
+
+  getPlayerWeaponTipWorldPosCm(): [number, number, number] | null {
+    return this.skillFx.getWeaponTipWorldPosCm();
   }
 
   async loadGearManifest(baseUrl = "/staging/assets"): Promise<GearManifest | null> {

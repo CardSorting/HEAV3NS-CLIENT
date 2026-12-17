@@ -263,6 +263,7 @@ pub struct PlayerPose {
     pub armageddon_secs: f32,
     pub armageddon_max_secs: f32,
     pub attack_active: bool,
+    pub hit_window_index: u8,
     pub hit_triggered: bool,
     pub hit_count: u32,
     pub camera_shake: f32,
@@ -274,6 +275,7 @@ pub struct PlayerPose {
     pub invulnerable_secs: f32,
     pub kd_gauge: f32,
     pub juggle_count: u8,
+    pub ground_slammed: bool,
 }
 
 pub struct ClientSession {
@@ -784,6 +786,7 @@ impl ClientSession {
         self.hit_reaction.reset();
         let idle_combat = CombatStepOutput {
             attack_active: false,
+            hit_window_index: 0,
             camera_shake: 0.0,
             notice: String::new(),
             hit_triggered: false,
@@ -827,6 +830,7 @@ impl ClientSession {
         let kin_copy = *kin;
         let idle_combat = CombatStepOutput {
             attack_active: false,
+            hit_window_index: 0,
             camera_shake: 0.0,
             notice: String::new(),
             hit_triggered: false,
@@ -975,7 +979,14 @@ impl ClientSession {
                 kin.vel_x = tx * speed * (input.move_x as f32);
                 kin.vel_z = tz * speed * (input.move_x as f32);
             }
-            kin.vel_y = (kin.vel_y - self.phys.g_accel * dt).max(-self.phys.max_g_speed);
+            // Authentic KOG air-combat gravity stall: executing an aerial combo/attack halves gravity so
+            // `JumpZ -> JumpZ2 -> JumpX` hangs cleanly beside a launched opponent!
+            let eff_gravity = if self.combat.active.is_some() {
+                self.phys.g_accel * 0.50
+            } else {
+                self.phys.g_accel
+            };
+            kin.vel_y = (kin.vel_y - eff_gravity * dt).max(-self.phys.max_g_speed);
             let prev_y = kin.pos[1];
             kin.pos[0] += kin.vel_x * dt;
             kin.pos[1] += kin.vel_y * dt;
@@ -1082,6 +1093,7 @@ impl ClientSession {
             armageddon_secs: self.combat.armageddon_secs,
             armageddon_max_secs: self.combat.armageddon_max_secs,
             attack_active: combat_out.attack_active,
+            hit_window_index: combat_out.hit_window_index,
             hit_triggered: combat_out.hit_triggered,
             hit_count: self.combat.hit_count,
             camera_shake: combat_out.camera_shake,
@@ -1093,6 +1105,7 @@ impl ClientSession {
             invulnerable_secs: self.hit_reaction.invulnerable_secs,
             kd_gauge: self.hit_reaction.kd_gauge,
             juggle_count: self.hit_reaction.juggle_count,
+            ground_slammed: self.hit_reaction.ground_slammed,
         }
     }
 }

@@ -81,6 +81,7 @@ pub struct SkillSlotSpec {
 
 pub struct CombatStepOutput {
     pub attack_active: bool,
+    pub hit_window_index: u8,
     pub camera_shake: f32,
     pub notice: String,
     pub hit_triggered: bool,
@@ -121,6 +122,12 @@ pub struct HeroSkillSlotOverride {
     /// Authentic KOG Lua `SPEED_TIME0..N` entries: `[speed_x_cm_s, speed_y_cm_s, trigger_time_s, mode]`.
     #[serde(default)]
     pub speed_events: Vec<[f32; 4]>,
+    /// Authentic KOG Lua `ATTACK_TIME0..N` windows `[[start_s, end_s], ...]`.
+    #[serde(default)]
+    pub hit_windows: Vec<[f32; 2]>,
+    /// Authentic KOG Lua `SPEED_Y` vertical stall impulse on aerial cast (cm/s).
+    #[serde(default)]
+    pub air_speed_y: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -144,6 +151,12 @@ pub struct ClassComboOverride {
     /// Authentic KOG Lua `SPEED_TIME0..N` entries: `[speed_x_cm_s, speed_y_cm_s, trigger_time_s, mode]`.
     #[serde(default)]
     pub speed_events: Vec<[f32; 4]>,
+    /// Authentic KOG Lua `ATTACK_TIME0..N` windows `[[start_s, end_s], ...]`.
+    #[serde(default)]
+    pub hit_windows: Vec<[f32; 2]>,
+    /// Authentic KOG Lua `SPEED_Y` vertical stall impulse on aerial combo (cm/s).
+    #[serde(default)]
+    pub air_speed_y: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,6 +168,12 @@ pub struct BaseComboPhysicsOverride {
     pub apply_anim_move: bool,
     #[serde(default)]
     pub speed_events: Vec<[f32; 4]>,
+    /// Authentic KOG Lua `ATTACK_TIME0..N` windows `[[start_s, end_s], ...]`.
+    #[serde(default)]
+    pub hit_windows: Vec<[f32; 2]>,
+    /// Authentic KOG Lua `SPEED_Y` vertical stall impulse on aerial combo (cm/s).
+    #[serde(default)]
+    pub air_speed_y: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

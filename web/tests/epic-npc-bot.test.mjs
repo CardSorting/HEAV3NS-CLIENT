@@ -5,6 +5,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  combatFrameData,
+  enrichWasmSkillProfileWithFrameData,
+} from "../src/pvp/combatFrameData.ts";
+import {
   buildFighterHurtbox,
   buildPlayerActiveHitbox,
   classifyAttackReaction,
@@ -17,6 +21,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS_DIR = path.resolve(__dirname, "../../staging/assets");
 const EPIC_MANIFEST_PATH = path.join(ASSETS_DIR, "pvp_epic_npcs_manifest.json");
 const PVP_MANIFEST_PATH = path.join(ASSETS_DIR, "pvp_manifest.json");
+const FRAMEDATA_MANIFEST_PATH = path.join(ASSETS_DIR, "combat_framedata_manifest.json");
 
 function makePlayerPose(overrides = {}) {
   return {
@@ -318,21 +323,41 @@ test("All 5 active playable hero field GLBs contain authentic KOG Damage/Hitstun
 });
 
 test("Aerial launch, mid-air juggle (DamageAirSmall), single bounce knockdown (DamageAirDownLanding -> DamageDownFront -> DamageStandUpFront), and zero-slide physics work on both EpicNpcBrain and compiled WASM", async () => {
-  // 1. Reaction classifier verification
-  assert.equal(classifyAttackReaction("ComboZ1", "ComboZ1", false).reactionType, "flinch");
-  assert.equal(classifyAttackReaction("ComboX1", "ComboX1", false).reactionType, "heavy");
-  assert.equal(classifyAttackReaction("ComboZ3", "ComboZ3", false).reactionType, "launch");
-  assert.equal(classifyAttackReaction("SP2a_FlameGeyser", "Flame Geyser", true).reactionType, "launch");
-  assert.equal(classifyAttackReaction("ComboX3a", "ComboX3a", false).reactionType, "knockdown");
-  assert.equal(classifyAttackReaction("SP1a_MegaSlash", "Mega Slash", true).reactionType, "knockdown");
+  // 0. Hydrate authentic KOG Lua combat frame-data manifest & verify exact KOG Lua truth!
+  assert.ok(fs.existsSync(FRAMEDATA_MANIFEST_PATH), "staging/assets/combat_framedata_manifest.json must exist");
+  const fdManifest = JSON.parse(fs.readFileSync(FRAMEDATA_MANIFEST_PATH, "utf8"));
+  assert.equal(fdManifest.hero_count, 5);
+  assert.equal(fdManifest.epic_npc_count, 4);
+  assert.ok(fdManifest.total_clips >= 300, `Expected >= 300 authentic KOG combat clips (got ${fdManifest.total_clips})`);
+  combatFrameData.loadFromObject(fdManifest);
 
-  // 2. Full EpicNpcBrain aerial launch -> air-juggle -> knockdown bounce -> zero-slide down -> standup i-frames!
+  // Authentic KOG Lua reactions (verified directly from Elsword_SwordMan.lua / RAVEN_FIGHTER.lua / Lire_ElvenRanger.lua)
+  assert.equal(classifyAttackReaction("ComboZ1", "ComboZ1", false, "elsword").reactionType, "flinch");
+  assert.equal(classifyAttackReaction("ComboX1", "ComboX1", false, "elsword").reactionType, "heavy");
+  assert.equal(classifyAttackReaction("ComboX3a", "Combo XXZ", false, "elsword").reactionType, "launch");
+  assert.equal(classifyAttackReaction("ComboX3a", "Combo XXZ", false, "elsword").launchVy, 1800);
+  assert.equal(classifyAttackReaction("DashAttackX", "Dash X", false, "elsword").reactionType, "launch");
+  assert.equal(classifyAttackReaction("DashAttackX", "Dash X", false, "elsword").launchVy, 1950);
+  assert.equal(classifyAttackReaction("ComboZ4a", "Combo ZZZX", false, "elsword").reactionType, "fly_knockdown");
+  assert.equal(classifyAttackReaction("ComboZ4", "Combo Z4", false, "elsword").reactionType, "knockdown");
+  assert.equal(classifyAttackReaction("ComboZ3a2", "Raven Launcher", false, "raven").reactionType, "launch");
+  assert.equal(classifyAttackReaction("DashComboZ2", "Rena Launcher", false, "rena").reactionType, "launch");
+
+  // Verify enrichWasmSkillProfileWithFrameData injects real KOG Lua ATTACK_TIME windows
+  const enriched = enrichWasmSkillProfileWithFrameData("elsword", {
+    slots: [{ slot: 1, name: "Mega Slash", mp_cost: 100, cooldown: 5, duration: 1.2, clip_name: "SP1a_MegaSlash" }],
+  });
+  assert.ok((enriched.base_combo_physics?.length ?? 0) >= 10, "Must enrich base combo hit_windows from KOG Lua");
+
+  // 2. Full EpicNpcBrain authentic KOG RT_UP (ComboX3a 1800 cm/s) -> air-juggle -> RT_FLY (ComboZ4a) bounce -> zero-slide down -> standup i-frames!
   const epicManifest = JSON.parse(fs.readFileSync(EPIC_MANIFEST_PATH, "utf8"));
   const trainLm = JSON.parse(
     fs.readFileSync(path.join(ASSETS_DIR, "pvp/stages/training_room.linemap.json"), "utf8")
   );
   const lowSpec = epicManifest.epic_npcs.find((e) => e.id === "low");
   assert.ok(lowSpec);
+  assert.ok(lowSpec.clips["ComboX3a"] > 0, "Epic NPC Low must export authentic ComboX3a launcher clip");
+  assert.ok(lowSpec.clips["JumpAttackZ"] > 0, "Epic NPC Low must export JumpAttackZ aerial juggle clip");
 
   const brain = new EpicNpcBrain({
     spec: lowSpec,
@@ -344,34 +369,36 @@ test("Aerial launch, mid-air juggle (DamageAirSmall), single bounce knockdown (D
 
   // Finish intro grace (~1.0s)
   for (let i = 0; i < 36; i++) {
-    brain.step(0.03, makePlayerPose({ pos: [trainLm.spawn[0] - 400, trainLm.spawn[1], trainLm.spawn[2]] }));
+    brain.step(0.03, makePlayerPose({ pos: [trainLm.spawn[0] - 400, trainLm.spawn[1], trainLm.spawn[2]] }), "elsword");
   }
 
   const baseY = brain.getPose().pos[1];
-  // Hit 1: Launcher ComboZ3 lifts NPC > 140 cm!
+  // Hit 1: Authentic Elsword RT_UP Launcher ComboX3a (vy=1800) lifts NPC > 260 cm!
   const launchRes = brain.step(
     0.02,
     makePlayerPose({
       pos: [brain.getPose().pos[0] - 110, baseY, brain.getPose().pos[2]],
       is_right: true,
       attack_active: true,
-      anim_clip: "ComboZ3",
-      active_action_name: "ComboZ3",
+      anim_clip: "ComboX3a",
+      active_action_name: "Combo XXZ",
       action_seq: 50,
-    })
+    }),
+    "elsword"
   );
   assert.equal(launchRes.npcReactionCallout, "LAUNCH!");
+  assert.equal(launchRes.npcReactionApplied, "launch");
   assert.equal(launchRes.npcPose.aiState, "air_launch");
   assert.equal(launchRes.npcPose.animClip, "DamageAirUp");
 
   let maxNpcY = baseY;
   let sawAirFall = false;
-  for (let i = 0; i < 24; i++) {
-    const r = brain.step(0.02, makePlayerPose({ pos: [brain.getPose().pos[0] - 110, baseY, brain.getPose().pos[2]] }));
+  for (let i = 0; i < 32; i++) {
+    const r = brain.step(0.02, makePlayerPose({ pos: [brain.getPose().pos[0] - 110, baseY, brain.getPose().pos[2]] }), "elsword");
     maxNpcY = Math.max(maxNpcY, r.npcPose.pos[1]);
     if (r.npcPose.animClip === "DamageAirFall") sawAirFall = true;
   }
-  assert.ok(maxNpcY > baseY + 140, `Launcher must lift NPC > 140cm above ground (got +${(maxNpcY - baseY).toFixed(1)}cm)`);
+  assert.ok(maxNpcY > baseY + 260, `Authentic RT_UP Launcher must lift NPC > 260cm above ground (got +${(maxNpcY - baseY).toFixed(1)}cm)`);
   assert.ok(sawAirFall, "Launched NPC must transition from DamageAirUp to DamageAirFall past apex");
 
   // Hit 2: Mid-air ComboZ1 automatically upgrades to air-juggle (DamageAirSmall, AIR COMBO!)
@@ -385,15 +412,16 @@ test("Aerial launch, mid-air juggle (DamageAirSmall), single bounce knockdown (D
       anim_clip: "ComboZ1",
       active_action_name: "ComboZ1",
       action_seq: 51,
-    })
+    }),
+    "elsword"
   );
   assert.equal(juggleRes.npcReactionCallout, "AIR COMBO!");
   assert.equal(juggleRes.npcPose.aiState, "air_juggle");
   assert.equal(juggleRes.npcPose.animClip, "DamageAirSmall");
 
-  // Clear hitstop + hit cooldown, then Hit 3: Knockdown finisher (ComboX3a) -> bounce -> zero-slide down -> standup i-frames!
+  // Clear hitstop + hit cooldown, then Hit 3: Authentic RT_FLY finisher (ComboZ4a) -> bounce -> zero-slide down -> standup i-frames!
   for (let i = 0; i < 12; i++) {
-    brain.step(0.02, makePlayerPose({ pos: [brain.getPose().pos[0] - 100, baseY, brain.getPose().pos[2]] }));
+    brain.step(0.02, makePlayerPose({ pos: [brain.getPose().pos[0] - 100, baseY, brain.getPose().pos[2]] }), "elsword");
   }
   const airNpc2 = brain.getPose();
   const kdRes = brain.step(
@@ -402,22 +430,26 @@ test("Aerial launch, mid-air juggle (DamageAirSmall), single bounce knockdown (D
       pos: [airNpc2.pos[0] - 100, airNpc2.pos[1] - 10, airNpc2.pos[2]],
       is_right: true,
       attack_active: true,
-      anim_clip: "ComboX3a",
-      active_action_name: "ComboX3a",
+      anim_clip: "ComboZ4a",
+      active_action_name: "Combo ZZZX",
       action_seq: 52,
-    })
+    }),
+    "elsword"
   );
   assert.equal(kdRes.npcReactionCallout, "KNOCKDOWN!");
+  assert.equal(kdRes.npcReactionApplied, "fly_knockdown");
   assert.equal(kdRes.npcPose.aiState, "knockdown_air");
   assert.equal(kdRes.npcPose.animClip, "DamageAirDown");
 
   let sawBounce = false;
+  let sawSlam = false;
   let sawDownGround = false;
   let downX0 = null;
   let downMaxDrift = 0;
   let sawStandup = false;
-  for (let i = 0; i < 180; i++) {
-    const r = brain.step(0.02, makePlayerPose({ pos: [trainLm.spawn[0] - 500, baseY, trainLm.spawn[2]] }));
+  for (let i = 0; i < 220; i++) {
+    const r = brain.step(0.02, makePlayerPose({ pos: [trainLm.spawn[0] - 500, baseY, trainLm.spawn[2]] }), "elsword");
+    if (r.npcGroundSlammed) sawSlam = true;
     if (r.npcPose.animClip === "DamageAirDownLanding") sawBounce = true;
     if (r.npcPose.aiState === "down_ground") {
       sawDownGround = true;
@@ -434,11 +466,12 @@ test("Aerial launch, mid-air juggle (DamageAirSmall), single bounce knockdown (D
     }
   }
   assert.ok(sawBounce, "Hard knockdown must play DamageAirDownLanding on bounce");
+  assert.ok(sawSlam, "Hard knockdown touchdown must fire npcGroundSlammed for 3D slam FX");
   assert.ok(sawDownGround, "Hard knockdown must settle into DamageDownFront");
   assert.ok(downMaxDrift < 0.01, `Downed NPC must have zero ground slide (got drift=${downMaxDrift})`);
   assert.ok(sawStandup, "Downed NPC must wake up via DamageStandUpFront");
 
-  // 3. Direct compiled WASM binary verification (`session_apply_hit_reaction` + `session_step_player`)
+  // 3. Direct compiled WASM binary verification (`session_apply_hit_reaction` + `fly_knockdown` + `ground_slammed`)
   const wasmPath = path.resolve(__dirname, "../public/wasm/elsword_client_core.wasm");
   assert.ok(fs.existsSync(wasmPath), "Compiled elsword_client_core.wasm must exist");
   const wasmBytes = fs.readFileSync(wasmPath);
@@ -469,22 +502,22 @@ test("Aerial launch, mid-air juggle (DamageAirSmall), single bounce knockdown (D
   const wasmLaunch = callJson(ex.session_apply_hit_reaction, {
     kind: "launch",
     dir_x: -1,
-    vx: 145,
-    vy: 1300,
+    vx: 740,
+    vy: 1800,
     stun_secs: 0.4,
-    kd_add: 28,
+    kd_add: 15,
   });
   assert.equal(wasmLaunch.in_hitstun, true);
   assert.equal(wasmLaunch.anim_clip, "DamageAirUp");
   assert.equal(wasmLaunch.hit_reaction_phase, "air_launch");
 
   let wasmMaxY = wasmLaunch.pos[1];
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 30; i++) {
     const p = callJson(ex.session_step_player, { move_x: 1, sprint: true, jump: true, dt: 0.02 });
     wasmMaxY = Math.max(wasmMaxY, p.pos[1]);
   }
   assert.ok(
-    wasmMaxY > trainLm.spawn[1] + 150,
-    `WASM launch must lift player > 150cm above ground (got +${(wasmMaxY - trainLm.spawn[1]).toFixed(1)}cm)`
+    wasmMaxY > trainLm.spawn[1] + 260,
+    `WASM RT_UP launch (vy=1800) must lift player > 260cm above ground (got +${(wasmMaxY - trainLm.spawn[1]).toFixed(1)}cm)`
   );
 });

@@ -84,7 +84,13 @@ export interface PlayerInput {
   root_motion_dx?: number;
 }
 
-export type HitReactionKind = "flinch" | "heavy" | "launch" | "air_juggle" | "knockdown";
+export type HitReactionKind =
+  | "flinch"
+  | "heavy"
+  | "launch"
+  | "air_juggle"
+  | "fly_knockdown"
+  | "knockdown";
 
 export interface HitReactionInput {
   kind: HitReactionKind;
@@ -115,6 +121,7 @@ export interface PlayerPose {
   armageddon_secs: number;
   armageddon_max_secs: number;
   attack_active: boolean;
+  hit_window_index?: number;
   hit_triggered: boolean;
   hit_count: number;
   camera_shake: number;
@@ -126,6 +133,7 @@ export interface PlayerPose {
   invulnerable_secs?: number;
   kd_gauge?: number;
   juggle_count?: number;
+  ground_slammed?: boolean;
 }
 
 export interface HeroSkillSlotOverride {
@@ -140,6 +148,8 @@ export interface HeroSkillSlotOverride {
   anim_speed?: number;
   apply_anim_move?: boolean;
   speed_events?: [number, number, number, number][];
+  hit_windows?: [number, number][];
+  air_speed_y?: number;
 }
 
 export interface ClassComboOverride {
@@ -154,6 +164,8 @@ export interface ClassComboOverride {
   anim_speed?: number;
   apply_anim_move?: boolean;
   speed_events?: [number, number, number, number][];
+  hit_windows?: [number, number][];
+  air_speed_y?: number;
 }
 
 export interface BaseComboPhysicsOverride {
@@ -161,6 +173,8 @@ export interface BaseComboPhysicsOverride {
   anim_speed?: number;
   apply_anim_move: boolean;
   speed_events: [number, number, number, number][];
+  hit_windows?: [number, number][];
+  air_speed_y?: number;
 }
 
 export interface HeroSkillProfileInput {

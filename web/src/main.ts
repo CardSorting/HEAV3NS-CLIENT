@@ -13,6 +13,10 @@ import type { CharacterRuntimeProfile } from "./characters/types";
 import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
 import { ProductionWsTransport } from "./net/wsTransport";
+import {
+  combatFrameData,
+  enrichWasmSkillProfileWithFrameData,
+} from "./pvp/combatFrameData";
 import { CombatDamageOverlay } from "./pvp/damageNumbers";
 import { EpicNpcBrain } from "./pvp/epicNpc/epicNpcBrain";
 import {
@@ -178,57 +182,62 @@ async function bootstrap(): Promise<void> {
     const classProfile = resolveActiveClassProfile(profile.id, secondClassId);
     if (equippedOverrides && equippedOverrides.length === 8) {
       coreRef.setHeroSkills(
-        classSkillFactory.buildWasmSkillProfile(profile, equippedOverrides, classProfile)
+        enrichWasmSkillProfileWithFrameData(
+          profile.id,
+          classSkillFactory.buildWasmSkillProfile(profile, equippedOverrides, classProfile)
+        )
       );
       return;
     }
     const isElsword = profile.id === "elsword";
-    coreRef.setHeroSkills({
-      slots: profile.skills.slots.map((s) => {
-        const skPhys = profile.skills.skillPhysics?.[s.canonClip];
-        return {
-          slot: s.slot,
-          name: s.name,
-          mp_cost: s.mpCost,
-          cooldown: s.cooldown,
-          duration: s.duration,
-          clip_name: s.canonClip,
-          recovered: true,
-          anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
-          anim_speed:
-            skPhys?.animSpeed && Math.abs(skPhys.animSpeed - 1.0) > 0.01
-              ? skPhys.animSpeed
-              : isElsword && s.canonClip === "SP3a_ArmageddonBlade"
-                ? 1.3
-                : 1.0,
-          apply_anim_move: skPhys ? skPhys.applyAnimMove : true,
-          speed_events: skPhys ? skPhys.speedEvents : [],
-        };
-      }),
-      awake_duration: profile.skills.awakeDuration,
-      supports_armageddon_buff: profile.capabilities.supportsArmageddonBuff,
-      combos: (classProfile?.combos ?? []).map((c) => ({
-        slot: c.slot,
-        clip_name: c.clipName,
-        name: c.name,
-        duration: c.duration,
-        cancel_start: c.cancelStart,
-        cancel_end: c.cancelEnd,
-        next_z: c.nextZ ?? null,
-        next_x: c.nextX ?? null,
-        anim_speed: c.animSpeed ?? 1.0,
-        apply_anim_move: c.applyAnimMove ?? true,
-        speed_events: c.speedEvents ?? [],
-      })),
-      base_combo_physics: Object.entries(profile.skills.baseComboPhysics ?? {}).map(
-        ([slot, phys]) => ({
-          slot,
-          anim_speed: phys.animSpeed ?? 1.0,
-          apply_anim_move: phys.applyAnimMove,
-          speed_events: phys.speedEvents ?? [],
-        })
-      ),
-    });
+    coreRef.setHeroSkills(
+      enrichWasmSkillProfileWithFrameData(profile.id, {
+        slots: profile.skills.slots.map((s) => {
+          const skPhys = profile.skills.skillPhysics?.[s.canonClip];
+          return {
+            slot: s.slot,
+            name: s.name,
+            mp_cost: s.mpCost,
+            cooldown: s.cooldown,
+            duration: s.duration,
+            clip_name: s.canonClip,
+            recovered: true,
+            anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
+            anim_speed:
+              skPhys?.animSpeed && Math.abs(skPhys.animSpeed - 1.0) > 0.01
+                ? skPhys.animSpeed
+                : isElsword && s.canonClip === "SP3a_ArmageddonBlade"
+                  ? 1.3
+                  : 1.0,
+            apply_anim_move: skPhys ? skPhys.applyAnimMove : true,
+            speed_events: skPhys ? skPhys.speedEvents : [],
+          };
+        }),
+        awake_duration: profile.skills.awakeDuration,
+        supports_armageddon_buff: profile.capabilities.supportsArmageddonBuff,
+        combos: (classProfile?.combos ?? []).map((c) => ({
+          slot: c.slot,
+          clip_name: c.clipName,
+          name: c.name,
+          duration: c.duration,
+          cancel_start: c.cancelStart,
+          cancel_end: c.cancelEnd,
+          next_z: c.nextZ ?? null,
+          next_x: c.nextX ?? null,
+          anim_speed: c.animSpeed ?? 1.0,
+          apply_anim_move: c.applyAnimMove ?? true,
+          speed_events: c.speedEvents ?? [],
+        })),
+        base_combo_physics: Object.entries(profile.skills.baseComboPhysics ?? {}).map(
+          ([slot, phys]) => ({
+            slot,
+            anim_speed: phys.animSpeed ?? 1.0,
+            apply_anim_move: phys.applyAnimMove,
+            speed_events: phys.speedEvents ?? [],
+          })
+        ),
+      })
+    );
   }
 
   function applyLiveEquippedSlots(slots: EquippedSlotInfo[]): void {
@@ -334,6 +343,7 @@ async function bootstrap(): Promise<void> {
     WasmCoreBridge.load("/wasm/elsword_client_core.wasm"),
     loadVerifiedManifest("/staging/assets"),
     lobbyManifestPromise,
+    combatFrameData.loadFromUrl("/staging/assets/combat_framedata_manifest.json"),
   ]);
   coreRef = core;
 
@@ -672,6 +682,11 @@ async function bootstrap(): Promise<void> {
       return next;
     },
     getEpicNpcPose: () => activeEpicBrain?.getPose() ?? null,
+    getCombatFrameDataStats: () => ({
+      loaded: combatFrameData.isLoaded(),
+      totalClips: combatFrameData.getManifest()?.total_clips ?? 0,
+      activeFxCount: renderer.skillFx.getActiveFxCount(),
+    }),
     getActiveWorldKey: () => renderer.getActiveWorldKey(),
     getRenderTelemetry: () => renderer.getTelemetry(),
     setQualityTier: (tier?: "high" | "balanced" | "mobile-lite") => renderer.setQualityTier(tier),
@@ -760,6 +775,10 @@ async function bootstrap(): Promise<void> {
       const nextPose = core.stepPlayer(sampled);
       if (nextPose) {
         pose = nextPose;
+        if (pose.ground_slammed) {
+          renderer.skillFx.spawnCombatImpactFx(pose.pos, "ground_slam", "HT_GROUND_HIT", pose.is_right);
+          renderer.triggerImpactFeedback(0.14, false);
+        }
         // Arena bungee/pit safety respawn when falling below stage SetLandHeight
         if (pose.pos[1] < activeStageLandHeight - 180) {
           pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
@@ -771,12 +790,26 @@ async function bootstrap(): Promise<void> {
 
     // Step live Epic PvP Hero NPC AI & bidirectional 2.5D Hitbox/Hurtbox clash when in Arena!
     if (activeEpicBrain) {
-      const clash = activeEpicBrain.step(dt, pose);
+      const clash = activeEpicBrain.step(
+        dt,
+        pose,
+        activeCharacterProfile?.id,
+        renderer.getPlayerWeaponTipWorldPosCm()
+      );
       if (clash.playerHitReaction) {
         const hitPose = core.applyHitReaction(clash.playerHitReaction);
         if (hitPose) {
           pose = hitPose;
         }
+      }
+      if (clash.npcGroundSlammed) {
+        renderer.skillFx.spawnCombatImpactFx(
+          clash.npcPose.pos,
+          "ground_slam",
+          "HT_GROUND_HIT",
+          clash.npcPose.isRight
+        );
+        renderer.triggerImpactFeedback(0.12, false);
       }
       playerHitstunSecs = pose.in_hitstun ? Math.max(0.05, clash.playerHitstunSecs) : 0;
       arenaHitstopSecs = clash.hitstopSecs;
@@ -786,6 +819,22 @@ async function bootstrap(): Promise<void> {
       if (clash.npcTookDamage > 0) {
         const hitPos = clash.npcImpactPos ?? clash.npcPose.pos;
         const isBig = pose.is_special_active || clash.npcTookDamage >= 700;
+        const impactKind =
+          clash.npcReactionApplied === "launch"
+            ? "launch"
+            : clash.npcReactionApplied === "air_juggle"
+              ? "air_juggle"
+              : clash.npcReactionApplied === "knockdown" || clash.npcReactionApplied === "fly_knockdown"
+                ? "knockdown"
+                : clash.npcReactionApplied === "heavy"
+                  ? "heavy"
+                  : "hit";
+        renderer.skillFx.spawnCombatImpactFx(
+          hitPos,
+          impactKind,
+          clash.npcHitType ?? "HT_SWORD_SLASH",
+          pose.is_right
+        );
         damageOverlay.spawnAtWorld(
           hitPos,
           `${clash.npcTookDamage.toLocaleString()}${isBig ? "!" : ""}`,
@@ -809,6 +858,23 @@ async function bootstrap(): Promise<void> {
       if (clash.playerTookDamage > 0) {
         syncPlayerArenaHpBar(clash.playerHp, clash.playerMaxHp);
         const hitPos = clash.playerImpactPos ?? pose.pos;
+        const pKind =
+          clash.playerHitReaction?.kind === "launch"
+            ? "launch"
+            : clash.playerHitReaction?.kind === "air_juggle"
+              ? "air_juggle"
+              : clash.playerHitReaction?.kind === "knockdown" ||
+                  clash.playerHitReaction?.kind === "fly_knockdown"
+                ? "knockdown"
+                : clash.playerHitReaction?.kind === "heavy"
+                  ? "heavy"
+                  : "hit";
+        renderer.skillFx.spawnCombatImpactFx(
+          hitPos,
+          pKind,
+          clash.playerHitType ?? "HT_SWORD_SLASH",
+          clash.npcPose.isRight
+        );
         damageOverlay.spawnAtWorld(
           hitPos,
           `-${clash.playerTookDamage.toLocaleString()}`,
@@ -831,6 +897,14 @@ async function bootstrap(): Promise<void> {
         );
       }
       if (clash.npcCastSkillName) {
+        if (clash.npcCastFxAction) {
+          renderer.skillFx.spawnNpcSkillFx(
+            clash.npcCastFxAction,
+            clash.npcPose.pos,
+            clash.npcPose.tangent,
+            clash.npcPose.isRight
+          );
+        }
         hud.appendChat(
           `[EPIC NPC] ${clash.npcPose.name} activates ${clash.npcCastSkillName}!`,
           "combat"

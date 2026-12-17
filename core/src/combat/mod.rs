@@ -371,6 +371,59 @@ impl CombatState {
         (true, &[])
     }
 
+    pub fn effective_hit_windows(&self, action: CombatAction) -> Option<&[[f32; 2]]> {
+        if let Some(sidx) = action.skill_slot_index() {
+            if let Some(ov) = &self.skill_overrides[sidx] {
+                if !ov.hit_windows.is_empty() {
+                    return Some(&ov.hit_windows);
+                }
+            }
+        }
+        if let Some(cidx) = action.combo_slot_index() {
+            if let Some(cov) = &self.combo_overrides[cidx] {
+                if !cov.hit_windows.is_empty() {
+                    return Some(&cov.hit_windows);
+                }
+            }
+            if let Some(bph) = &self.base_combo_physics[cidx] {
+                if !bph.hit_windows.is_empty() {
+                    return Some(&bph.hit_windows);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn effective_air_speed_y(&self, action: CombatAction) -> Option<f32> {
+        if let Some(sidx) = action.skill_slot_index() {
+            if let Some(ov) = &self.skill_overrides[sidx] {
+                if ov.air_speed_y.is_some() {
+                    return ov.air_speed_y;
+                }
+            }
+        }
+        if let Some(cidx) = action.combo_slot_index() {
+            if let Some(cov) = &self.combo_overrides[cidx] {
+                if cov.air_speed_y.is_some() {
+                    return cov.air_speed_y;
+                }
+            }
+            if let Some(bph) = &self.base_combo_physics[cidx] {
+                if bph.air_speed_y.is_some() {
+                    return bph.air_speed_y;
+                }
+            }
+        }
+        // Authentic KOG aerial combo stall (`DashJumpComboZ1 = 500`, `JumpAttackZ = 440`, `JumpAttackZ2 = 360`)
+        match action {
+            CombatAction::JumpAttackZ => Some(440.0),
+            CombatAction::JumpAttackZ2 => Some(360.0),
+            CombatAction::JumpAttackX => Some(280.0),
+            CombatAction::JumpAttackX2 => Some(260.0),
+            _ => None,
+        }
+    }
+
     pub fn refill_resources(&mut self) {
         self.mp = MAX_MP;
         self.cooldowns = [0.0; SKILL_SLOT_COUNT];
@@ -530,9 +583,13 @@ impl CombatState {
         }
 
         let mut attack_active = false;
+        let mut hit_window_index = 0u8;
         let mut speed_impulse_x = 0.0f32;
         let mut speed_impulse_y: Option<f32> = None;
         let mut use_root_motion = true;
+
+        // Capture authentic KOG aerial stall impulse right when an air combo/attack begins!
+        let prev_seq_before_step = self.action_seq;
 
         if let Some(cur) = self.active {
             let spec = cur.spec();
@@ -615,15 +672,46 @@ impl CombatState {
                         // or when KOG explicitly enables APPLY_ANIM_MOVE = TRUE alongside SPEED_TIME.
                         use_root_motion = speed_events_len == 0 || apply_anim_move;
 
-                        for (i, &(t0, t1)) in spec.hit_windows.iter().enumerate() {
-                            let s0 = t0 * time_ratio;
-                            let s1 = t1 * time_ratio;
-                            if self.elapsed >= s0 && self.elapsed <= s1 {
+                        if !on_ground && self.elapsed <= dt * eff_speed * 1.5 {
+                            if let Some(air_vy) = self.effective_air_speed_y(cur) {
+                                speed_impulse_y = Some(air_vy);
+                            }
+                        }
+
+                        if let Some(custom_wins) = self.effective_hit_windows(cur) {
+                            let win_count = custom_wins.len().min(16);
+                            let mut active_idx = 0u8;
+                            let mut triggered_idx: Option<usize> = None;
+                            for (i, w) in custom_wins.iter().enumerate().take(win_count) {
+                                if self.elapsed >= w[0] && self.elapsed <= w[1] {
+                                    active_idx = (i + 1) as u8;
+                                    if (self.fired_hit_mask & (1u16 << i)) == 0 {
+                                        triggered_idx = Some(i);
+                                    }
+                                    break;
+                                }
+                            }
+                            if active_idx > 0 {
                                 attack_active = true;
-                                if (self.fired_hit_mask & (1u16 << i)) == 0 {
-                                    self.fired_hit_mask |= 1u16 << i;
-                                    self.hit_count = self.hit_count.wrapping_add(1);
-                                    hit_triggered = true;
+                                hit_window_index = active_idx;
+                            }
+                            if let Some(i) = triggered_idx {
+                                self.fired_hit_mask |= 1u16 << i;
+                                self.hit_count = self.hit_count.wrapping_add(1);
+                                hit_triggered = true;
+                            }
+                        } else {
+                            for (i, &(t0, t1)) in spec.hit_windows.iter().enumerate() {
+                                let s0 = t0 * time_ratio;
+                                let s1 = t1 * time_ratio;
+                                if self.elapsed >= s0 && self.elapsed <= s1 {
+                                    attack_active = true;
+                                    hit_window_index = (i + 1) as u8;
+                                    if (self.fired_hit_mask & (1u16 << i)) == 0 {
+                                        self.fired_hit_mask |= 1u16 << i;
+                                        self.hit_count = self.hit_count.wrapping_add(1);
+                                        hit_triggered = true;
+                                    }
                                 }
                             }
                         }
@@ -635,12 +723,19 @@ impl CombatState {
                             }
                         }
                     }
+                } else if !on_ground && self.action_seq != prev_seq_before_step {
+                    if let Some(next_act) = self.active {
+                        if let Some(air_vy) = self.effective_air_speed_y(next_act) {
+                            speed_impulse_y = Some(air_vy);
+                        }
+                    }
                 }
             }
         }
 
         CombatStepOutput {
             attack_active,
+            hit_window_index,
             camera_shake,
             notice,
             hit_triggered,

@@ -444,21 +444,21 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
         .apply_hit_reaction(&HitReactionInput {
             kind: HitReactionKind::Launch,
             dir_x: 1.0,
-            vx: 140.0,
-            vy: 1280.0,
+            vx: 740.0,
+            vy: 1800.0,
             stun_secs: 0.35,
-            kd_add: 25.0,
+            kd_add: 15.0,
         })
         .unwrap();
     assert!(launch_pose.in_hitstun);
     assert_eq!(launch_pose.anim_clip, "DamageAirUp");
     assert_eq!(launch_pose.hit_reaction_phase, "air_launch");
     assert!(!launch_pose.on_ground);
-    assert!((launch_pose.kd_gauge - 25.0).abs() < 0.01);
+    assert!((launch_pose.kd_gauge - 15.0).abs() < 0.01);
 
     let mut max_y = launch_pose.pos[1];
     let mut saw_air_fall = false;
-    for _ in 0..24 {
+    for _ in 0..32 {
         let p = client
             .step_player(&PlayerInput {
                 move_x: -1,
@@ -478,8 +478,8 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
         }
     }
     assert!(
-        max_y > 260.0,
-        "launch must lift character > 160 cm above ground Y=100 (got max_y={max_y:.1})"
+        max_y > 380.0,
+        "authentic KOG RT_UP (vy=1800) must lift character > 280 cm above ground Y=100 (got max_y={max_y:.1})"
     );
     assert!(saw_air_fall, "launch must transition from DamageAirUp to DamageAirFall past apex");
 
@@ -488,27 +488,27 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
         .apply_hit_reaction(&HitReactionInput {
             kind: HitReactionKind::Flinch,
             dir_x: 1.0,
-            vx: 95.0,
-            vy: 920.0,
+            vx: 320.0,
+            vy: 1040.0,
             stun_secs: 0.3,
             kd_add: 25.0,
         })
         .unwrap();
     assert_eq!(juggle_pose.anim_clip, "DamageAirSmall");
     assert_eq!(juggle_pose.hit_reaction_phase, "air_juggle");
-    assert!(juggle_pose.vel[1] > 650.0, "juggle pop must re-apply upward vel_y");
+    assert!(juggle_pose.vel[1] > 750.0, "juggle pop must re-apply upward vel_y");
     assert_eq!(juggle_pose.juggle_count, 2);
 
-    // 3. Push KD gauge to 100 -> forces AirKnockdown (DamageAirDown) -> single ground bounce (DamageAirDownLanding)
+    // 3. KOG RT_FLY (`FlyKnockdown`, e.g., ComboZ4a) -> DamageAirDown -> single ground bounce (ground_slammed)
     //    -> dead-stop DamageDownFront (0 cm slide!) -> DamageStandUpFront with wake-up i-frames!
     let kd_pose = client
         .apply_hit_reaction(&HitReactionInput {
-            kind: HitReactionKind::Flinch,
+            kind: HitReactionKind::FlyKnockdown,
             dir_x: 1.0,
-            vx: 260.0,
-            vy: 960.0,
+            vx: 1998.0,
+            vy: 1150.0,
             stun_secs: 0.3,
-            kd_add: 60.0,
+            kd_add: 100.0,
         })
         .unwrap();
     assert_eq!(kd_pose.anim_clip, "DamageAirDown");
@@ -516,13 +516,14 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
     assert!((kd_pose.kd_gauge - 100.0).abs() < 0.01);
 
     let mut saw_bounce_landing = false;
+    let mut saw_ground_slam = false;
     let mut saw_down_ground = false;
     let mut down_ground_x: Option<f32> = None;
     let mut down_ground_max_drift = 0.0f32;
     let mut saw_stand_up = false;
     let mut recovered = false;
 
-    for _ in 0..180 {
+    for _ in 0..220 {
         let p = client
             .step_player(&PlayerInput {
                 move_x: 1,
@@ -530,6 +531,9 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
                 ..Default::default()
             })
             .unwrap();
+        if p.ground_slammed {
+            saw_ground_slam = true;
+        }
         if p.anim_clip == "DamageAirDownLanding" {
             saw_bounce_landing = true;
         }
@@ -566,6 +570,7 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
         }
     }
     assert!(saw_bounce_landing, "hard knockdown must play DamageAirDownLanding on bounce");
+    assert!(saw_ground_slam, "touchdown must emit ground_slammed pulse for 3D slam FX + Down.ogg");
     assert!(saw_down_ground, "hard knockdown must enter DamageDownFront");
     assert!(
         down_ground_max_drift < 0.01,
@@ -573,4 +578,44 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
     );
     assert!(saw_stand_up, "downed character must transition to DamageStandUpFront");
     assert!(recovered, "character must cleanly recover control after stand-up");
+
+    // 4. Verify attacker air-combo gravity stall & JumpAttackZ -> JumpAttackZ2 -> JumpAttackX chain!
+    client.reset_hit_reaction();
+    let j = client
+        .step_player(&PlayerInput {
+            jump: true,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!j.on_ground);
+    // Step up slightly then trigger JumpAttackZ and buffer JumpAttackZ2
+    for _ in 0..6 {
+        client.step_player(&PlayerInput { dt: 0.02, ..Default::default() });
+    }
+    let jz1 = client
+        .step_player(&PlayerInput {
+            attack_z: true,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(jz1.anim_clip, "JumpAttackZ");
+    assert!(jz1.vel[1] > 350.0, "JumpAttackZ must apply KOG air-combat stall impulse (got vy={:.1})", jz1.vel[1]);
+
+    let mut saw_jz2 = false;
+    for step in 0..20 {
+        let p = client
+            .step_player(&PlayerInput {
+                attack_z: step == 5,
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+        if p.anim_clip == "JumpAttackZ2" || p.active_action_name.contains("Jump") && p.action_seq > jz1.action_seq {
+            saw_jz2 = true;
+            break;
+        }
+    }
+    assert!(saw_jz2, "JumpAttackZ must chain into JumpAttackZ2 for authentic aerial juggles");
 }

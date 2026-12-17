@@ -1,7 +1,7 @@
 /**
  * Official Epic PvP Hero NPC Type Contracts (`pvp_epic_npcs_manifest.json`).
  */
-import type { HitReactionInput } from "../../wasm/coreBridge.ts";
+import type { HitReactionInput, HitReactionKind } from "../../wasm/coreBridge.ts";
 import type { AttackHitboxSpec, BoxVolume25D } from "../combatHitbox.ts";
 
 export interface EpicNpcSignatureSkill {
@@ -108,8 +108,12 @@ export interface PvpClashTickResult {
   playerHitReaction: HitReactionInput | null;
   hitstopSecs: number;
   playerImpactPos: [number, number, number] | null;
+  playerHitType: string | null;
   npcTookDamage: number;
   npcImpactPos: [number, number, number] | null;
+  npcHitType: string | null;
+  npcReactionApplied: HitReactionKind | null;
+  npcGroundSlammed: boolean;
   npcReactionCallout: ReactionCallout | null;
   playerReactionCallout: ReactionCallout | null;
   playerKoTriggered: boolean;

@@ -15,6 +15,7 @@ import {
   type ElswordShaderGlobals,
 } from "../../scene/characterShaders.ts";
 import { compute25DCharacterYaw } from "../../scene/orientation.ts";
+import { SlashTraceRibbon, type SlashTraceSpec } from "../../scene/slashTrace.ts";
 import type { EpicNpcEntry, EpicNpcPose } from "./types.ts";
 
 export class EpicNpcVisualController {
@@ -29,6 +30,7 @@ export class EpicNpcVisualController {
   private contactShadow: THREE.Mesh | null = null;
   private teamRing: THREE.Mesh | null = null;
   private hitLight: THREE.PointLight | null = null;
+  private readonly slashTrace: SlashTraceRibbon;
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
   private activeClip = "";
@@ -48,6 +50,11 @@ export class EpicNpcVisualController {
     this.shaderGlobals = shaderGlobals;
     this.maxAnisotropy = maxAnisotropy;
     this.worldScale = worldScale;
+    this.slashTrace = new SlashTraceRibbon(scene);
+  }
+
+  public configureSlashTrace(spec: SlashTraceSpec, baseUrl = "/staging/assets"): void {
+    this.slashTrace.configure(spec, baseUrl);
   }
 
   public async spawn(spec: EpicNpcEntry, assetBase = "/staging/assets"): Promise<string[]> {
@@ -114,6 +121,12 @@ export class EpicNpcVisualController {
     this.scene.add(wrapper);
     this.root = wrapper;
 
+    const rhand =
+      gltf.scene.getObjectByName("Dummy1_Rhand") ??
+      gltf.scene.getObjectByName("Bip01_R_Hand") ??
+      null;
+    this.slashTrace.attachBone(rhand);
+
     this.mixer = new THREE.AnimationMixer(gltf.scene);
     this.actions.clear();
     this.clipNames = [];
@@ -147,6 +160,7 @@ export class EpicNpcVisualController {
     }
     this.teamRing = null;
     this.hitLight = null;
+    this.slashTrace.attachBone(null);
     this.actions.clear();
     this.clipNames = [];
     this.activeClip = "";
@@ -202,6 +216,13 @@ export class EpicNpcVisualController {
     this.root.position.set(wx, wy, wz);
     this.root.rotation.y = yaw;
     this.root.updateMatrixWorld(true);
+
+    // Emit authentic KOG 3D weapon SlashTrace ribbon during Epic NPC melee combos & signature skills!
+    const emittingTrace =
+      (pose.aiState === "attack" || pose.aiState === "skill") && pose.animTime >= 0.06;
+    const rivalBladeTint: [number, number, number] =
+      pose.aiState === "skill" ? [1.0, 0.35, 0.25] : [0.35, 0.72, 1.0];
+    this.slashTrace.update(dt, emittingTrace, false, pose.aiState === "skill", rivalBladeTint);
 
     if (pose.onGround) {
       this.lastGroundY = wy;

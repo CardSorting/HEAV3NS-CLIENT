@@ -16,9 +16,10 @@ use crate::domain::companion_physics::CompanionKinematics;
 use super::CombatState;
 
 pub const FORCE_DOWN_GAGE_MAX: f32 = 100.0;
-const BASE_LAUNCH_GRAVITY: f32 = 3400.0;
-const JUGGLE_GRAVITY_STEP: f32 = 320.0;
-const KNOCKDOWN_GRAVITY: f32 = 3800.0;
+/// Authentic KOG `INIT_PHYSIC.G_ACCEL = 4000` (cm/s^2).
+const BASE_LAUNCH_GRAVITY: f32 = 4000.0;
+const JUGGLE_GRAVITY_STEP: f32 = 340.0;
+const KNOCKDOWN_GRAVITY: f32 = 4100.0;
 const MAX_FALL_SPEED: f32 = 2050.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +29,7 @@ pub enum HitReactionKind {
     Heavy,
     Launch,
     AirJuggle,
+    FlyKnockdown,
     Knockdown,
 }
 
@@ -98,6 +100,8 @@ pub struct HitReactionState {
     pub invulnerable_secs: f32,
     pub bounced: bool,
     pub rail_vel_x: f32,
+    /// True on the exact frame a launched/knocked-down fighter slams into the LineMap floor.
+    pub ground_slammed: bool,
 }
 
 impl Default for HitReactionState {
@@ -119,6 +123,7 @@ impl HitReactionState {
             invulnerable_secs: 0.0,
             bounced: false,
             rail_vel_x: 0.0,
+            ground_slammed: false,
         }
     }
 
@@ -169,14 +174,27 @@ impl HitReactionState {
 
         let force_kd = self.kd_gauge >= FORCE_DOWN_GAGE_MAX
             || self.juggle_count >= 4
-            || input.kind == HitReactionKind::Knockdown;
+            || matches!(
+                input.kind,
+                HitReactionKind::Knockdown | HitReactionKind::FlyKnockdown
+            );
 
         if force_kd {
-            let launch_vx = dir * input.vx.abs().clamp(210.0, 360.0);
-            let launch_vy = input.vy.abs().clamp(880.0, 1180.0);
+            let is_fly = input.kind == HitReactionKind::FlyKnockdown;
+            // Authentic KOG `RT_FLY` (e.g. ComboZ4a `BSX=1998, BSY=1150`) vs `RT_DOWN` (`BSX=740..1110, BSY=820`)
+            let launch_vx = if is_fly {
+                dir * (input.vx.abs() * 0.42).clamp(320.0, 820.0)
+            } else {
+                dir * (input.vx.abs() * 0.34).clamp(220.0, 460.0)
+            };
+            let launch_vy = if is_fly {
+                input.vy.abs().clamp(840.0, 1480.0)
+            } else {
+                input.vy.abs().clamp(820.0, 1220.0)
+            };
             self.phase = HitReactionPhase::AirKnockdown;
             self.clip_name = "DamageAirDown";
-            self.timer = 2.0;
+            self.timer = 2.2;
             self.bounced = false;
             self.rail_vel_x = launch_vx;
             kin.vel_x = tx * launch_vx;
@@ -187,11 +205,15 @@ impl HitReactionState {
         }
 
         if !kin.on_ground || input.kind == HitReactionKind::AirJuggle {
-            // Mid-air juggle pop! Diminishing vertical pop prevents infinite air locks.
+            // Mid-air juggle pop! Diminishing vertical pop under KOG G_ACCEL=4000 prevents infinite air locks.
             self.juggle_count = self.juggle_count.saturating_add(1);
-            let pop_vy = (input.vy.abs().max(900.0) - (self.juggle_count as f32) * 85.0)
-                .clamp(520.0, 1060.0);
-            let push_vx = dir * input.vx.abs().clamp(60.0, 160.0);
+            let base_pop = if input.vy.abs() > 100.0 {
+                input.vy.abs().min(1260.0)
+            } else {
+                1040.0
+            };
+            let pop_vy = (base_pop - (self.juggle_count as f32) * 95.0).clamp(580.0, 1240.0);
+            let push_vx = dir * (input.vx.abs() * 0.25).clamp(60.0, 210.0);
             self.phase = HitReactionPhase::AirJuggle;
             self.clip_name = "DamageAirSmall";
             self.timer = 0.24;
@@ -204,12 +226,13 @@ impl HitReactionState {
         }
 
         if input.kind == HitReactionKind::Launch {
+            // Authentic KOG `RT_UP` launcher (`BACK_SPEED_Y = 1250..2050 cm/s` under `G_ACCEL = 4000` -> 195-525cm arc!)
             self.juggle_count = 1;
-            let launch_vy = input.vy.abs().clamp(1120.0, 1520.0);
-            let launch_vx = dir * input.vx.abs().clamp(95.0, 220.0);
+            let launch_vy = input.vy.abs().clamp(1250.0, 2050.0);
+            let launch_vx = dir * (input.vx.abs() * 0.28).clamp(95.0, 340.0);
             self.phase = HitReactionPhase::AirLaunch;
             self.clip_name = "DamageAirUp";
-            self.timer = 1.8;
+            self.timer = 2.0;
             self.rail_vel_x = launch_vx;
             kin.vel_x = tx * launch_vx;
             kin.vel_z = tz * launch_vx;
@@ -219,7 +242,7 @@ impl HitReactionState {
         }
 
         // Grounded flinch or heavy stagger with crisp high-friction micro-recoil (zero ice skating!)
-        let recoil_vx = dir * input.vx.abs().clamp(0.0, 95.0);
+        let recoil_vx = dir * (input.vx.abs() * 0.14).clamp(0.0, 115.0);
         self.phase = HitReactionPhase::GroundFlinch;
         self.clip_name = if input.kind == HitReactionKind::Heavy {
             "DamageBigFront"
@@ -248,6 +271,7 @@ impl HitReactionState {
     where
         F: Fn(&WorldLineMapGraph, u16, [f32; 3]) -> (u16, [f32; 3]),
     {
+        self.ground_slammed = false;
         if self.invulnerable_secs > 0.0 {
             self.invulnerable_secs = (self.invulnerable_secs - dt).max(0.0);
         }
@@ -344,8 +368,10 @@ impl HitReactionState {
                     self.rail_vel_x = 0.0;
                     self.phase = HitReactionPhase::DownLanding;
                     self.clip_name = "DamageAirDownLanding";
-                    self.timer = 0.22;
+                    // Authentic KOG `ESSI_DAMAGE_AIR_DOWN_LANDING` (`Down.ogg` @ 0.029s & 0.46s, INVINCIBLE={0,100})
+                    self.timer = 0.42;
                     self.elapsed = 0.0;
+                    self.ground_slammed = true;
                     self.hit_seq = self.hit_seq.wrapping_add(1);
                 }
             }
@@ -386,6 +412,7 @@ impl HitReactionState {
                         kin.on_ground = false;
                         self.clip_name = "DamageAirDownLanding";
                         self.elapsed = 0.0;
+                        self.ground_slammed = true;
                         self.hit_seq = self.hit_seq.wrapping_add(1);
                     } else {
                         // Dead-stop on second touch-down (zero ground sliding!)
@@ -398,6 +425,7 @@ impl HitReactionState {
                         self.clip_name = "DamageDownFront";
                         self.timer = 0.40;
                         self.elapsed = 0.0;
+                        self.ground_slammed = true;
                         self.hit_seq = self.hit_seq.wrapping_add(1);
                     }
                 }
