@@ -107,6 +107,7 @@ export class ElswordRenderer {
 
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
+  private prevCamNormal = { x: 0, z: 1 };
   private readonly tmpTargetCam = new THREE.Vector3();
   private readonly tmpTargetLook = new THREE.Vector3();
   private camInit = false;
@@ -296,6 +297,7 @@ export class ElswordRenderer {
     this.telemetry.recordWorldStats(stats);
     this.scene.add(root);
     this.camInit = false;
+    this.prevCamNormal = { x: 0, z: 1 };
     return stats.finalMeshCount;
   }
 
@@ -809,17 +811,23 @@ export class ElswordRenderer {
       this.equipmentVisuals.getActiveSlashTraceColor()
     );
 
-    // 2.5D side-scroller camera perpendicular to the LineMap rail tangent
+    // 2.5D side-scroller camera perpendicular to the LineMap rail tangent with smooth normal continuity
     const rx = pose.tangent[0];
     const rz = -pose.tangent[2];
     const rlen = Math.hypot(rx, rz) || 1;
     let nx = -rz / rlen;
     let nz = rx / rlen;
-    // Guard against reversed rail tangents ever flipping the camera behind a PvP stage backdrop
-    if (nz < -0.25) {
+    if (!this.camInit) {
+      if (nz < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+    } else if (nx * this.prevCamNormal.x + nz * this.prevCamNormal.z < 0) {
       nx = -nx;
       nz = -nz;
     }
+    this.prevCamNormal.x = nx;
+    this.prevCamNormal.z = nz;
     const isArena = this.activeWorldKey !== "ruben_village";
     const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
     const camDist = isArena ? (compact ? 12.2 : 11.4) : compact ? 10.6 : 9.5;

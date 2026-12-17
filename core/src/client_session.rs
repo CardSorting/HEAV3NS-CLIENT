@@ -9,8 +9,14 @@ use crate::combat::{
     CombatState, CombatStepOutput, HeroSkillProfileInput, HitReactionInput, HitReactionState,
     MAX_MP, SKILL_SLOT_COUNT,
 };
-use crate::domain::companion_nav::{LineSegment, WorldLineMapGraph, WorldSpawnPoint};
+use crate::domain::companion_nav::{
+    LineSegment, WorldLineMapGraph, WorldSpawnPoint, LINE_TYPE_POTAL,
+};
 use crate::domain::companion_physics::{CharacterPhysicsPriors, CompanionKinematics};
+use crate::domain::rail_physics::{
+    find_best_segment_3d, find_segment, has_drop_through_below, screen_right_tangent_xz,
+    step_airborne_rail, step_grounded_rail,
+};
 use crate::knc_security::{
     decrypt_inner, deserialize_event, serialize_event, try_encrypt_frame, KReader, KWriter,
     SecurityAssociation, DEFAULT_AUTH_KEY, DEFAULT_CRYPTO_KEY, EVENT_ACCEPT_CONNECTION_NOT,
@@ -210,6 +216,14 @@ pub enum UdpEvent {
     },
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_neg_one() -> i32 {
+    -1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LineSegmentInput {
     pub line_num: u16,
@@ -218,6 +232,28 @@ pub struct LineSegmentInput {
     pub next_line: i32,
     pub start: [f32; 3],
     pub end: [f32; 3],
+    #[serde(default = "default_true")]
+    pub can_down: bool,
+    #[serde(default = "default_neg_one")]
+    pub teleport_line: i32,
+    #[serde(default)]
+    pub potal_group: i32,
+}
+
+impl Default for LineSegmentInput {
+    fn default() -> Self {
+        Self {
+            line_num: 0,
+            line_type: 0,
+            before_line: -1,
+            next_line: -1,
+            start: [0.0; 3],
+            end: [0.0; 3],
+            can_down: true,
+            teleport_line: -1,
+            potal_group: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -226,6 +262,8 @@ pub struct PlayerInput {
     pub sprint: bool,
     pub jump: bool,
     pub dt: f32,
+    #[serde(default)]
+    pub drop_down: bool, // Drop through upper `can_down` platform (ArrowDown + Jump / double-tap Down)
     #[serde(default)]
     pub attack_z: bool,
     #[serde(default)]
@@ -289,6 +327,7 @@ pub struct ClientSession {
     kin: Option<CompanionKinematics>,
     combat: CombatState,
     hit_reaction: HitReactionState,
+    portal_cooldown: f32,
 }
 
 impl Default for ClientSession {
@@ -315,6 +354,7 @@ impl ClientSession {
             kin: None,
             combat: CombatState::new(),
             hit_reaction: HitReactionState::new(),
+            portal_cooldown: 0.0,
         }
     }
 
@@ -761,29 +801,28 @@ impl ClientSession {
                 before_line: s.before_line,
                 next_line: s.next_line,
                 line_set: 0,
-                potal_group: 0,
+                potal_group: s.potal_group,
                 start: s.start,
                 end: s.end,
-                teleport_line: -1,
+                teleport_line: s.teleport_line,
                 jump_speed_x: 0.0,
                 jump_speed_y: 0.0,
-                can_down: true,
+                can_down: s.can_down,
                 can_pass: true,
             })
             .collect();
         let graph = WorldLineMapGraph::from_segments(world_id, converted, self.phys.max_jump_reach());
-        let start_line = graph
-            .nearest_walkable_line(spawn_pos, None)
-            .unwrap_or(0);
+        let (start_line, snapped_spawn) = find_best_segment_3d(&graph, spawn_pos);
         let spawn = WorldSpawnPoint {
             world_id,
             spawn_idx: 0,
-            pos: spawn_pos,
+            pos: snapped_spawn,
             is_right: true,
             line_index: start_line as i32,
         };
         let kin = CompanionKinematics::at_spawn(&spawn);
         self.hit_reaction.reset();
+        self.portal_cooldown = 0.0;
         let idle_combat = CombatStepOutput {
             attack_active: false,
             hit_window_index: 0,
@@ -815,16 +854,9 @@ impl ClientSession {
     pub fn apply_hit_reaction(&mut self, input: &HitReactionInput) -> Option<PlayerPose> {
         let graph = self.world_graph.as_ref()?;
         let kin = self.kin.as_mut()?;
-        let cur_seg = graph
-            .segments
-            .iter()
-            .find(|s| s.line_num == kin.line_index)
+        let cur_seg = find_segment(graph, kin.line_index)
             .or_else(|| graph.segments.first())?;
-        let dx = cur_seg.end[0] - cur_seg.start[0];
-        let dz = cur_seg.end[2] - cur_seg.start[2];
-        let horiz_len = dx.hypot(dz).max(1e-3);
-        let tx = dx / horiz_len;
-        let tz = dz / horiz_len;
+        let [tx, tz] = screen_right_tangent_xz(cur_seg);
 
         self.hit_reaction.apply(input, kin, &mut self.combat, tx, tz);
         let kin_copy = *kin;
@@ -846,22 +878,15 @@ impl ClientSession {
         let graph = self.world_graph.as_ref()?;
         let kin = self.kin.as_mut()?;
         let dt = input.dt.clamp(0.001, 0.05);
+        if self.portal_cooldown > 0.0 {
+            self.portal_cooldown = (self.portal_cooldown - dt).max(0.0);
+        }
 
-        let cur_seg = graph
-            .segments
-            .iter()
-            .find(|s| s.line_num == kin.line_index)
+        let cur_seg = find_segment(graph, kin.line_index)
             .or_else(|| graph.segments.first())?;
-        let dx = cur_seg.end[0] - cur_seg.start[0];
-        let dz = cur_seg.end[2] - cur_seg.start[2];
-        let horiz_len = dx.hypot(dz).max(1e-3);
-        let tx = dx / horiz_len;
-        let tz = dz / horiz_len;
+        let [tx, tz] = screen_right_tangent_xz(cur_seg);
 
-        if self
-            .hit_reaction
-            .step(dt, kin, graph, tx, tz, project_along_rail)
-        {
+        if self.hit_reaction.step(dt, kin, graph, tx, tz) {
             // Player is in authoritative hitstun / aerial launch / juggle / knockdown / standup:
             // lock out all locomotion, jump, and attack inputs while still decaying cooldowns & buffs.
             let combat_out = self.combat.step(
@@ -909,9 +934,16 @@ impl ClientSession {
             .map(|a| !a.spec().air_only)
             .unwrap_or(false);
 
-        if !in_ground_combat && input.jump && kin.on_ground {
-            let dir = [tx * (input.move_x as f32), tz * (input.move_x as f32)];
-            kin.trigger_jump(&self.phys, input.sprint, dir);
+        if !in_ground_combat && kin.on_ground {
+            if input.drop_down && has_drop_through_below(graph, kin.line_index, kin.pos) {
+                // Authentic Elsword upper-platform drop-through (`CAN_DOWN = TRUE`)
+                kin.pos[1] -= 22.0;
+                kin.vel_y = -180.0;
+                kin.on_ground = false;
+            } else if input.jump {
+                let dir = [tx * (input.move_x as f32), tz * (input.move_x as f32)];
+                kin.trigger_jump(&self.phys, input.sprint, dir);
+            }
         }
 
         // Authentic KOG Lua `SPEED_TIME` vertical launch impulse (e.g. Blazing Heart aerial recoil hop)
@@ -923,9 +955,7 @@ impl ClientSession {
         }
 
         if kin.on_ground {
-            if in_ground_combat {
-                // Advance strictly along the 2.5D LineMap rail by authentic Bip01.x root motion
-                // and/or KOG Lua `SPEED_TIME0..N` velocity impulses (zero standing-in-place!).
+            let signed_ds = if in_ground_combat {
                 let face_sign = if kin.is_right { 1.0 } else { -1.0 };
                 let rm = if combat_out.use_root_motion {
                     input.root_motion_dx.clamp(-150.0, 150.0)
@@ -933,18 +963,7 @@ impl ClientSession {
                     0.0
                 };
                 let speed_dx = (combat_out.speed_impulse_x * dt).clamp(-150.0, 150.0);
-                let step_dx = (rm + speed_dx).clamp(-150.0, 150.0);
-                kin.vel_x = tx * (step_dx / dt) * face_sign;
-                kin.vel_z = tz * (step_dx / dt) * face_sign;
-                kin.vel_y = 0.0;
-                if step_dx.abs() > 1e-4 {
-                    let next_x = kin.pos[0] + tx * step_dx * face_sign;
-                    let next_z = kin.pos[2] + tz * step_dx * face_sign;
-                    let (seg_idx, snapped_pos) =
-                        project_along_rail(graph, kin.line_index, [next_x, kin.pos[1], next_z]);
-                    kin.line_index = seg_idx;
-                    kin.pos = snapped_pos;
-                }
+                (rm + speed_dx).clamp(-150.0, 150.0) * face_sign
             } else {
                 let speed = if !moving {
                     0.0
@@ -953,16 +972,50 @@ impl ClientSession {
                 } else {
                     self.phys.walk_speed
                 };
-                let sign = input.move_x as f32;
-                kin.vel_x = tx * speed * sign;
-                kin.vel_z = tz * speed * sign;
+                speed * (input.move_x as f32) * dt
+            };
+
+            if signed_ds.abs() > 1e-4 {
+                let gres = step_grounded_rail(graph, kin.line_index, kin.pos, signed_ds);
+                kin.line_index = gres.line_index;
+                kin.pos = gres.pos;
+                if gres.hit_wall {
+                    kin.vel_x = 0.0;
+                    kin.vel_z = 0.0;
+                    kin.vel_y = 0.0;
+                } else if gres.stepped_off_ledge {
+                    // Natural gravity drop off open elevated ledge (zero instant floor teleport!)
+                    let spd = (signed_ds / dt).clamp(-self.phys.run_speed, self.phys.run_speed);
+                    kin.vel_x = gres.tangent_xz[0] * spd * 0.72;
+                    kin.vel_z = gres.tangent_xz[1] * spd * 0.72;
+                    kin.vel_y = -40.0;
+                    kin.on_ground = false;
+                } else {
+                    let spd = signed_ds / dt;
+                    kin.vel_x = gres.tangent_xz[0] * spd;
+                    kin.vel_z = gres.tangent_xz[1] * spd;
+                    kin.vel_y = 0.0;
+                }
+            } else {
+                kin.vel_x = 0.0;
+                kin.vel_z = 0.0;
                 kin.vel_y = 0.0;
-                let next_x = kin.pos[0] + kin.vel_x * dt;
-                let next_z = kin.pos[2] + kin.vel_z * dt;
-                let (seg_idx, snapped_pos) =
-                    project_along_rail(graph, kin.line_index, [next_x, kin.pos[1], next_z]);
-                kin.line_index = seg_idx;
-                kin.pos = snapped_pos;
+            }
+
+            // Authentic KOG `LT_POTAL` warp (e.g. Spiral Corridor front <-> back corridor) with 1.0s cooldown
+            if kin.on_ground && self.portal_cooldown <= 0.0 {
+                if let Some(pseg) = find_segment(graph, kin.line_index) {
+                    if pseg.line_type == LINE_TYPE_POTAL && pseg.teleport_line >= 0 {
+                        if let Some(dst) = find_segment(graph, pseg.teleport_line as u16) {
+                            kin.line_index = dst.line_num;
+                            kin.pos = dst.midpoint();
+                            kin.vel_x = 0.0;
+                            kin.vel_z = 0.0;
+                            kin.vel_y = 0.0;
+                            self.portal_cooldown = 1.0;
+                        }
+                    }
+                }
             }
         } else {
             // Air control + authentic KOG `SPEED_TIME` aerial recoil/dash + G_ACCEL = 4000, MAX_G_SPEED = -2000
@@ -987,14 +1040,23 @@ impl ClientSession {
                 self.phys.g_accel
             };
             kin.vel_y = (kin.vel_y - eff_gravity * dt).max(-self.phys.max_g_speed);
-            let prev_y = kin.pos[1];
-            kin.pos[0] += kin.vel_x * dt;
-            kin.pos[1] += kin.vel_y * dt;
-            kin.pos[2] += kin.vel_z * dt;
-            let (seg_idx, rail_pt) = project_along_rail(graph, kin.line_index, kin.pos);
-            if kin.vel_y <= 0.0 && prev_y >= rail_pt[1] - 10.0 && kin.pos[1] <= rail_pt[1] {
-                kin.pos = rail_pt;
-                kin.line_index = seg_idx;
+            let prev_pos = kin.pos;
+            let ares = step_airborne_rail(
+                graph,
+                kin.line_index,
+                prev_pos,
+                prev_pos[0] + kin.vel_x * dt,
+                prev_pos[1] + kin.vel_y * dt,
+                prev_pos[2] + kin.vel_z * dt,
+                kin.vel_y,
+            );
+            kin.pos = ares.pos;
+            kin.line_index = ares.line_index;
+            if ares.hit_wall {
+                kin.vel_x = 0.0;
+                kin.vel_z = 0.0;
+            }
+            if ares.landed {
                 kin.vel_y = 0.0;
                 kin.on_ground = true;
             }
@@ -1012,17 +1074,15 @@ impl ClientSession {
         sprint: bool,
         combat_out: &CombatStepOutput,
     ) -> PlayerPose {
-        let seg = graph
-            .segments
-            .iter()
-            .find(|s| s.line_num == kin.line_index)
+        let seg = find_segment(graph, kin.line_index)
             .or_else(|| graph.segments.first());
         let tangent = if let Some(s) = seg {
-            let dx = s.end[0] - s.start[0];
-            let dy = s.end[1] - s.start[1];
-            let dz = s.end[2] - s.start[2];
-            let l = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-3);
-            [dx / l, dy / l, dz / l]
+            let [tx, tz] = screen_right_tangent_xz(s);
+            let dy = (s.end[1] - s.start[1])
+                * if s.end[0] - s.start[0] < -1e-2 { -1.0 } else { 1.0 };
+            let hl = (s.end[0] - s.start[0]).hypot(s.end[2] - s.start[2]).max(1e-3);
+            let l = (1.0 + (dy / hl).powi(2)).sqrt();
+            [tx / l, (dy / hl) / l, tz / l]
         } else {
             [1.0, 0.0, 0.0]
         };
@@ -1108,42 +1168,6 @@ impl ClientSession {
             ground_slammed: self.hit_reaction.ground_slammed,
         }
     }
-}
-
-fn project_along_rail(
-    graph: &WorldLineMapGraph,
-    cur_line: u16,
-    pos: [f32; 3],
-) -> (u16, [f32; 3]) {
-    let mut best_line = cur_line;
-    let mut best_pt = pos;
-    let mut best_d2 = f32::INFINITY;
-
-    for seg in &graph.segments {
-        if !seg.is_player_walkable() {
-            continue;
-        }
-        let abx = seg.end[0] - seg.start[0];
-        let aby = seg.end[1] - seg.start[1];
-        let abz = seg.end[2] - seg.start[2];
-        let len2 = abx * abx + abz * abz;
-        let t = if len2 > 1e-4 {
-            (((pos[0] - seg.start[0]) * abx + (pos[2] - seg.start[2]) * abz) / len2)
-                .clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let px = seg.start[0] + abx * t;
-        let py = seg.start[1] + aby * t;
-        let pz = seg.start[2] + abz * t;
-        let d2 = (pos[0] - px).powi(2) + (pos[2] - pz).powi(2);
-        if d2 < best_d2 {
-            best_d2 = d2;
-            best_line = seg.line_num;
-            best_pt = [px, py, pz];
-        }
-    }
-    (best_line, best_pt)
 }
 
 /// Parses the leading fixed + string fields of `KUnitInfo` matching `write_kunit_info`

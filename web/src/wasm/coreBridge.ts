@@ -68,6 +68,9 @@ export interface LineSegmentInput {
   next_line: number;
   start: [number, number, number];
   end: [number, number, number];
+  can_down?: boolean;
+  teleport_line?: number;
+  potal_group?: number;
 }
 
 export interface PlayerInput {
@@ -75,6 +78,7 @@ export interface PlayerInput {
   sprint: boolean;
   jump: boolean;
   dt: number;
+  drop_down?: boolean;
   attack_z?: boolean;
   attack_x?: boolean;
   skill_slot?: number;

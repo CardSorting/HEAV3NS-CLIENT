@@ -521,3 +521,105 @@ test("Aerial launch, mid-air juggle (DamageAirSmall), single bounce knockdown (D
     `WASM RT_UP launch (vy=1800) must lift player > 260cm above ground (got +${(wasmMaxY - trainLm.spawn[1]).toFixed(1)}cm)`
   );
 });
+
+test("ALL 13 PvP Arena Stages enforce zero vertical/Z teleportation and strict stage wall containment in BOTH compiled WASM and EpicNpcBrain", async () => {
+  const pvpManifest = JSON.parse(fs.readFileSync(PVP_MANIFEST_PATH, "utf8"));
+  const epicManifest = JSON.parse(fs.readFileSync(EPIC_MANIFEST_PATH, "utf8"));
+  const lowSpec = epicManifest.epic_npcs.find((e) => e.id === "low");
+  assert.ok(lowSpec);
+
+  // Verify Training Room Blue spawn is on the main sparring floor (Y=240), not corner upper ledge (Y=480)
+  const trainLm = JSON.parse(
+    fs.readFileSync(path.join(ASSETS_DIR, "pvp/stages/training_room.linemap.json"), "utf8")
+  );
+  assert.equal(trainLm.blue_spawns[0].pos[1], 240, "Training Room blue spawn must be on main ground floor Y=240");
+
+  const wasmPath = path.resolve(__dirname, "../public/wasm/elsword_client_core.wasm");
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasmPath), {});
+  const ex = instance.exports;
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const callJson = (fn, payload) => {
+    const bytes = enc.encode(JSON.stringify(payload));
+    const ptr = ex.wasm_alloc(bytes.length || 1);
+    new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
+    fn(ptr, bytes.length);
+    ex.wasm_free(ptr, bytes.length || 1);
+    const outPtr = ex.wasm_last_out_ptr();
+    const outLen = ex.wasm_last_out_len();
+    return JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, outPtr, outLen).slice()));
+  };
+
+  for (const st of pvpManifest.stages) {
+    const lm = JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, st.linemap_path), "utf8"));
+    const walkable = lm.segments.filter((s) => s.line_type === 0);
+    const minX = Math.min(...walkable.flatMap((s) => [s.start[0], s.end[0]]));
+    const maxX = Math.max(...walkable.flatMap((s) => [s.start[0], s.end[0]]));
+
+    // Load stage into compiled Rust WASM
+    const segBytes = enc.encode(JSON.stringify(lm.segments));
+    const segPtr = ex.wasm_alloc(segBytes.length);
+    new Uint8Array(ex.memory.buffer, segPtr, segBytes.length).set(segBytes);
+    ex.session_load_linemap(lm.world_id, segPtr, segBytes.length, lm.spawn[0], lm.spawn[1], lm.spawn[2]);
+    ex.wasm_free(segPtr, segBytes.length);
+
+    let prev = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.02 });
+    const hasPortal = lm.segments.some((s) => s.line_type === 2);
+
+    // Sprint right 140 frames (2.8s), then sprint left 140 frames, then dash-jump + RT_FLY launch!
+    for (let step = 0; step < 300; step++) {
+      const dir = step < 140 ? 1 : -1;
+      const doJump = step === 40 || step === 180 || step === 250;
+      const cur = callJson(ex.session_step_player, {
+        move_x: dir,
+        sprint: true,
+        jump: doJump,
+        dt: 0.02,
+      });
+      assert.ok(
+        cur.pos[0] >= minX - 25 && cur.pos[0] <= maxX + 25,
+        `Stage '${st.slug}' WASM player clipped outside X bounds [${minX}, ${maxX}]: X=${cur.pos[0].toFixed(1)} at step=${step}`
+      );
+      if (!hasPortal) {
+        const frameDist = Math.hypot(
+          cur.pos[0] - prev.pos[0],
+          cur.pos[1] - prev.pos[1],
+          cur.pos[2] - prev.pos[2]
+        );
+        assert.ok(
+          frameDist < 120,
+          `Stage '${st.slug}' WASM player teleported ${frameDist.toFixed(1)}cm in 1 frame (from ${prev.pos.map((v) => v.toFixed(0))} to ${cur.pos.map((v) => v.toFixed(0))})!`
+        );
+      }
+      prev = cur;
+    }
+
+    // Verify EpicNpcBrain also stays strictly inside stage bounds with zero teleportation!
+    const brain = new EpicNpcBrain({
+      spec: lowSpec,
+      segments: lm.segments,
+      spawnPos: lm.blue_spawns[0].pos,
+      landHeight: lm.land_height,
+      winKills: 3,
+    });
+    let prevNpc = brain.getPose();
+    for (let step = 0; step < 80; step++) {
+      const res = brain.step(0.03, makePlayerPose({ pos: [...lm.spawn], in_hitstun: false }), "elsword");
+      const curNpc = res.npcPose;
+      assert.ok(
+        curNpc.pos[0] >= minX - 25 && curNpc.pos[0] <= maxX + 25,
+        `Stage '${st.slug}' Epic NPC clipped outside X bounds [${minX}, ${maxX}]: X=${curNpc.pos[0].toFixed(1)}`
+      );
+      const npcDist = Math.hypot(
+        curNpc.pos[0] - prevNpc.pos[0],
+        curNpc.pos[1] - prevNpc.pos[1],
+        curNpc.pos[2] - prevNpc.pos[2]
+      );
+      assert.ok(
+        npcDist < 180,
+        `Stage '${st.slug}' Epic NPC teleported ${npcDist.toFixed(1)}cm in 1 frame!`
+      );
+      prevNpc = curNpc;
+    }
+  }
+});

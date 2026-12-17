@@ -26,6 +26,8 @@ const SECONDARY_SKILL_KEYS: Record<string, number> = {
 export class InputController {
   private readonly down = new Set<string>();
   private jumpQueued = false;
+  private dropDownQueued = false;
+  private lastDownTapTime = 0;
   private attackZQueued = false;
   private attackXQueued = false;
   private skillSlotQueued = 0;
@@ -143,7 +145,19 @@ export class InputController {
           }
         } else if (e.code === "ArrowUp") {
           e.preventDefault();
-          this.jumpQueued = true;
+          if (this.down.has("ArrowDown")) {
+            this.dropDownQueued = true;
+          } else {
+            this.jumpQueued = true;
+          }
+        } else if (e.code === "ArrowDown") {
+          e.preventDefault();
+          if (now - this.lastDownTapTime <= 260) {
+            this.dropDownQueued = true;
+            this.lastDownTapTime = 0;
+          } else {
+            this.lastDownTapTime = now;
+          }
         } else if (e.code === "KeyZ") {
           this.attackZQueued = true;
         } else if (e.code === "KeyX") {
@@ -192,6 +206,7 @@ export class InputController {
       this.doubleTapDashDir = 0;
       this.clearVirtualInputs();
       this.jumpQueued = false;
+      this.dropDownQueued = false;
       this.attackZQueued = false;
       this.attackXQueued = false;
       this.skillSlotQueued = 0;
@@ -316,6 +331,7 @@ export class InputController {
   sample(dt: number, rootMotionDx = 0): PlayerInput {
     if (this.combatBlocked) {
       this.jumpQueued = false;
+      this.dropDownQueued = false;
       this.attackZQueued = false;
       this.attackXQueued = false;
       this.skillSlotQueued = 0;
@@ -355,6 +371,7 @@ export class InputController {
       move_x,
       sprint,
       jump: this.jumpQueued,
+      drop_down: this.dropDownQueued,
       dt,
       attack_z: this.attackZQueued,
       attack_x: this.attackXQueued,
@@ -365,6 +382,7 @@ export class InputController {
       root_motion_dx: rootMotionDx,
     };
     this.jumpQueued = false;
+    this.dropDownQueued = false;
     this.attackZQueued = false;
     this.attackXQueued = false;
     this.skillSlotQueued = 0;

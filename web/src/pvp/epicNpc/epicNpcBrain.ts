@@ -160,10 +160,11 @@ export class EpicNpcBrain {
     this.playerHp = this.playerMaxHp;
 
     this.pos = [...this.spawnPos];
-    const ground = this.projectToRail(this.pos[0], this.pos[1]);
+    const ground = this.findBestSegment3D(this.pos);
     if (ground) {
-      this.pos[1] = ground.y;
-      this.pos[2] = ground.z;
+      this.pos[0] = ground.pos[0];
+      this.pos[1] = ground.pos[1];
+      this.pos[2] = ground.pos[2];
       this.lineIndex = ground.lineIndex;
       this.tangent = ground.tangent;
     }
@@ -182,40 +183,245 @@ export class EpicNpcBrain {
     return Math.max(0.25, this.spec.clips[clip] ?? fallback);
   }
 
-  private projectToRail(x: number, refY: number): GroundProjection | null {
+  private isWalkableSeg(s: LineSegmentInput): boolean {
+    return s.line_type === 0 || s.line_type === 2 || s.line_type === 4 || s.line_type === 5 || s.line_type === 8;
+  }
+
+  private segByNum(num: number): LineSegmentInput | null {
+    for (const s of this.segments) {
+      if (s.line_num === num) return s;
+    }
+    return null;
+  }
+
+  private segScreenRightTangent(s: LineSegmentInput): [number, number, number] {
+    const dx = s.end[0] - s.start[0];
+    const dz = s.end[2] - s.start[2];
+    const len = Math.hypot(dx, dz) || 1;
+    const sign = dx < -1e-2 ? -1 : 1;
+    return [(dx / len) * sign, 0, (dz / len) * sign];
+  }
+
+  private projectOnSeg(s: LineSegmentInput, x: number, z: number): {
+    pos: [number, number, number];
+    xzSq: number;
+    t: number;
+    overhangCm: number;
+  } {
+    const dx = s.end[0] - s.start[0];
+    const dy = s.end[1] - s.start[1];
+    const dz = s.end[2] - s.start[2];
+    const lenSq = dx * dx + dz * dz;
+    const tRaw = lenSq > 1e-4 ? ((x - s.start[0]) * dx + (z - s.start[2]) * dz) / lenSq : 0;
+    const t = Math.max(0, Math.min(1, tRaw));
+    const px = s.start[0] + dx * t;
+    const py = s.start[1] + dy * t;
+    const pz = s.start[2] + dz * t;
+    const xzSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    const len = Math.sqrt(Math.max(lenSq, 1e-4));
+    const overhangCm = tRaw < 0 ? -tRaw * len : tRaw > 1 ? (tRaw - 1) * len : 0;
+    return { pos: [px, py, pz], xzSq, t, overhangCm };
+  }
+
+  private findBestSegment3D(pos: readonly [number, number, number]): {
+    pos: [number, number, number];
+    lineIndex: number;
+    tangent: [number, number, number];
+  } | null {
     const pool = this.walkable.length > 0 ? this.walkable : this.segments;
-    let best: GroundProjection | null = null;
+    let best: { pos: [number, number, number]; lineIndex: number; tangent: [number, number, number] } | null = null;
     let bestScore = Infinity;
-
     for (const s of pool) {
-      const sx = s.start[0];
-      const ex = s.end[0];
-      const lo = Math.min(sx, ex);
-      const hi = Math.max(sx, ex);
-      const span = Math.max(1, hi - lo);
-      const clampedX = Math.max(lo, Math.min(hi, x));
-      const xDist = Math.abs(x - clampedX);
-      const t = Math.abs(ex - sx) > 1e-3 ? (clampedX - sx) / (ex - sx) : 0;
-      const y = s.start[1] + (s.end[1] - s.start[1]) * t;
-      const z = s.start[2] + (s.end[2] - s.start[2]) * t;
-
-      const yDist = Math.abs(y - refY);
-      const abovePenalty = y > refY + 45 ? 450 : 0;
-      const score = xDist * 3.0 + yDist + abovePenalty - Math.min(span, 200) * 0.01;
+      if (!this.isWalkableSeg(s)) continue;
+      const p = this.projectOnSeg(s, pos[0], pos[2]);
+      const dy = pos[1] - p.pos[1];
+      const score = p.xzSq + dy * dy * 6.25;
       if (score < bestScore) {
         bestScore = score;
-        const dx = ex - sx;
-        const dz = s.end[2] - s.start[2];
-        const len = Math.hypot(dx, dz) || 1;
         best = {
-          y,
-          z,
+          pos: p.pos,
           lineIndex: s.line_num,
-          tangent: [dx / len, 0, dz / len],
+          tangent: this.segScreenRightTangent(s),
         };
       }
     }
     return best;
+  }
+
+  private hasLowerPlatformBelow(edgePos: readonly [number, number, number], outX: number, outZ: number, fromLine: number): boolean {
+    const px = edgePos[0] + outX * 32;
+    const pz = edgePos[2] + outZ * 32;
+    for (const s of this.segments) {
+      if (s.line_num === fromLine || !this.isWalkableSeg(s)) continue;
+      const p = this.projectOnSeg(s, px, pz);
+      if (p.xzSq <= 145 * 145 && Math.abs(p.pos[2] - edgePos[2]) <= 380 && p.pos[1] < edgePos[1] - 20) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private stepGroundedRail(screenDs: number): { steppedOffLedge: boolean; hitWall: boolean } {
+    let initSeg = this.segByNum(this.lineIndex);
+    if (!initSeg || !this.isWalkableSeg(initSeg)) {
+      const f = this.findBestSegment3D(this.pos);
+      if (!f) return { steppedOffLedge: false, hitWall: false };
+      this.pos = [...f.pos];
+      this.lineIndex = f.lineIndex;
+      this.tangent = f.tangent;
+      initSeg = this.segByNum(this.lineIndex);
+      if (!initSeg) return { steppedOffLedge: false, hitWall: false };
+    }
+    let seg: LineSegmentInput = initSeg;
+
+    const proj = this.projectOnSeg(seg, this.pos[0], this.pos[2]);
+    let t = proj.t;
+    let rem = screenDs * (seg.end[0] - seg.start[0] < -1e-2 ? -1 : 1);
+
+    for (let hop = 0; hop < 8; hop++) {
+      const len = Math.max(1, Math.hypot(seg.end[0] - seg.start[0], seg.end[2] - seg.start[2]));
+      const tNext = t + rem / len;
+      if (tNext >= 0 && tNext <= 1) {
+        this.pos = [
+          seg.start[0] + (seg.end[0] - seg.start[0]) * tNext,
+          seg.start[1] + (seg.end[1] - seg.start[1]) * tNext,
+          seg.start[2] + (seg.end[2] - seg.start[2]) * tNext,
+        ];
+        this.lineIndex = seg.line_num;
+        this.tangent = this.segScreenRightTangent(seg);
+        return { steppedOffLedge: false, hitWall: false };
+      }
+
+      const crossedEnd = tNext > 1;
+      const edge: [number, number, number] = crossedEnd ? [...seg.end] : [...seg.start];
+      const excess = crossedEnd ? (tNext - 1) * len : -tNext * len;
+      const linked: number = crossedEnd ? seg.next_line : seg.before_line;
+
+      if (linked === -2) {
+        this.pos = edge;
+        this.lineIndex = seg.line_num;
+        this.tangent = this.segScreenRightTangent(seg);
+        return { steppedOffLedge: false, hitWall: true };
+      }
+
+      let nextSeg: LineSegmentInput | null = linked >= 0 ? this.segByNum(linked) : null;
+      if (nextSeg && (!this.isWalkableSeg(nextSeg) || nextSeg.line_num === seg.line_num)) {
+        nextSeg = null;
+      }
+      if (!nextSeg) {
+        let bestD = 48;
+        for (const cand of this.segments) {
+          if (cand.line_num === seg.line_num || !this.isWalkableSeg(cand)) continue;
+          const ds = Math.hypot(edge[0] - cand.start[0], edge[1] - cand.start[1], edge[2] - cand.start[2]);
+          const de = Math.hypot(edge[0] - cand.end[0], edge[1] - cand.end[1], edge[2] - cand.end[2]);
+          const d = Math.min(ds, de);
+          if (d < bestD) {
+            bestD = d;
+            nextSeg = cand;
+          }
+        }
+      }
+
+      if (nextSeg) {
+        const ds = Math.hypot(edge[0] - nextSeg.start[0], edge[1] - nextSeg.start[1], edge[2] - nextSeg.start[2]);
+        const de = Math.hypot(edge[0] - nextSeg.end[0], edge[1] - nextSeg.end[1], edge[2] - nextSeg.end[2]);
+        seg = nextSeg;
+        if (ds <= de) {
+          t = 0;
+          rem = excess;
+        } else {
+          t = 1;
+          rem = -excess;
+        }
+        continue;
+      }
+
+      const dx = seg.end[0] - seg.start[0];
+      const dz = seg.end[2] - seg.start[2];
+      const sl = Math.hypot(dx, dz) || 1;
+      const outX = (crossedEnd ? 1 : -1) * (dx / sl);
+      const outZ = (crossedEnd ? 1 : -1) * (dz / sl);
+      if (this.hasLowerPlatformBelow(edge, outX, outZ, seg.line_num)) {
+        const stepOff = Math.max(8, Math.min(28, excess));
+        this.pos = [edge[0] + outX * stepOff, edge[1], edge[2] + outZ * stepOff];
+        this.lineIndex = seg.line_num;
+        this.tangent = this.segScreenRightTangent(seg);
+        return { steppedOffLedge: true, hitWall: false };
+      }
+
+      this.pos = edge;
+      this.lineIndex = seg.line_num;
+      this.tangent = this.segScreenRightTangent(seg);
+      return { steppedOffLedge: false, hitWall: true };
+    }
+    return { steppedOffLedge: false, hitWall: false };
+  }
+
+  private stepAirborneRail(
+    prevPos: readonly [number, number, number],
+    candX: number,
+    candY: number,
+    candZ: number,
+    velY: number
+  ): { landed: boolean; hitWall: boolean } {
+    let bestLine = this.lineIndex;
+    let bestPt: [number, number, number] = [candX, candY, candZ];
+    let bestScore = Infinity;
+
+    for (const s of this.segments) {
+      if (!this.isWalkableSeg(s)) continue;
+      const p = this.projectOnSeg(s, candX, candZ);
+      if (Math.abs(p.pos[2] - prevPos[2]) > 380) continue;
+      const score = p.xzSq + Math.abs(p.pos[1] - prevPos[1]) * 0.01;
+      if (score < bestScore) {
+        bestScore = score;
+        bestLine = s.line_num;
+        bestPt = p.pos;
+      }
+    }
+
+    let confX = candX;
+    let confZ = candZ;
+    let hitWall = false;
+    if (Number.isFinite(bestScore)) {
+      const overshoot = Math.hypot(candX - bestPt[0], candZ - bestPt[2]);
+      confX = bestPt[0];
+      confZ = bestPt[2];
+      if (overshoot > 2.0) {
+        hitWall = true;
+      }
+    }
+
+    if (velY <= 0) {
+      let landedSeg: LineSegmentInput | null = null;
+      let landedPt: [number, number, number] = [confX, candY, confZ];
+      let bestSurfaceY = -Infinity;
+      for (const s of this.segments) {
+        if (!this.isWalkableSeg(s)) continue;
+        const p = this.projectOnSeg(s, confX, confZ);
+        if (p.overhangCm > 4.0) continue;
+        if (Math.abs(p.pos[2] - prevPos[2]) > 380) continue;
+        if (p.xzSq > 36 * 36) continue;
+        const sy = p.pos[1];
+        if (prevPos[1] >= sy - 18 && candY <= sy + 2 && sy > bestSurfaceY) {
+          bestSurfaceY = sy;
+          landedSeg = s;
+          landedPt = [p.pos[0], sy, p.pos[2]];
+        }
+      }
+      if (landedSeg) {
+        this.pos = landedPt;
+        this.lineIndex = landedSeg.line_num;
+        this.tangent = this.segScreenRightTangent(landedSeg);
+        return { landed: true, hitWall };
+      }
+    }
+
+    this.pos = [confX, candY, confZ];
+    this.lineIndex = bestLine;
+    const hSeg = this.segByNum(bestLine);
+    if (hSeg) this.tangent = this.segScreenRightTangent(hSeg);
+    return { landed: false, hitWall };
   }
 
   private transition(
@@ -847,39 +1053,7 @@ export class EpicNpcBrain {
       }
     }
 
-    // 3. Integrate 2.5D LineMap Kinematics, Ballistic Gravity, Corner Clamping & Elevation-Aware Body Pushbox
-    const nextX = this.pos[0] + this.velX * safeDt;
-    if (nextX <= this.minX || nextX >= this.maxX) {
-      this.pos[0] = Math.max(this.minX, Math.min(this.maxX, nextX));
-      if (this.isNpcAirReaction()) {
-        // Authentic corner juggle wall stop!
-        this.velX = 0;
-      }
-    } else {
-      this.pos[0] = nextX;
-    }
-
-    const playerDowned =
-      playerPose.hit_reaction_phase === "down_ground" || playerPose.hit_reaction_phase === "stand_up";
-    if (
-      !this.isNpcDownOrRecovering() &&
-      !playerDowned &&
-      Math.abs(this.pos[1] - playerPose.pos[1]) < PUSHBOX_VERTICAL_BAND_CM
-    ) {
-      const sepDx = this.pos[0] - playerPose.pos[0];
-      const absSep = Math.abs(sepDx);
-      if (absSep < MIN_FIGHTER_SEPARATION_CM) {
-        const pushSign = sepDx === 0 ? (this.isRight ? -1 : 1) : Math.sign(sepDx);
-        this.pos[0] = Math.max(
-          this.minX,
-          Math.min(this.maxX, playerPose.pos[0] + pushSign * MIN_FIGHTER_SEPARATION_CM)
-        );
-        if (Math.sign(this.velX) === -pushSign) {
-          this.velX = 0;
-        }
-      }
-    }
-
+    // 3. Integrate Authoritative 2.5D Rail Topology, Ballistic Gravity, Wall Clamping & Elevation-Aware Pushbox
     if (!this.onGround) {
       const effGravity =
         this.aiState === "air_launch" || this.aiState === "air_juggle"
@@ -888,14 +1062,15 @@ export class EpicNpcBrain {
             ? KNOCKDOWN_GRAVITY
             : GRAVITY;
       this.velY = Math.max(-MAX_FALL_SPEED, this.velY - effGravity * safeDt);
-      const prevY = this.pos[1];
-      this.pos[1] += this.velY * safeDt;
-      const proj = this.projectToRail(this.pos[0], this.pos[1]);
-      if (proj && this.velY <= 0 && (prevY >= proj.y - 28 || this.animTime > 0.08) && this.pos[1] <= proj.y + 8) {
-        this.pos[1] = proj.y;
-        this.pos[2] = proj.z;
-        this.lineIndex = proj.lineIndex;
-        this.tangent = proj.tangent;
+      const prevPos: [number, number, number] = [this.pos[0], this.pos[1], this.pos[2]];
+      const candX = prevPos[0] + this.tangent[0] * this.velX * safeDt;
+      const candY = prevPos[1] + this.velY * safeDt;
+      const candZ = prevPos[2] + this.tangent[2] * this.velX * safeDt;
+      const ares = this.stepAirborneRail(prevPos, candX, candY, candZ, this.velY);
+      if (ares.hitWall) {
+        this.velX = 0;
+      }
+      if (ares.landed) {
         if (this.aiState === "knockdown_air") {
           if (!this.kdBounced) {
             // Single authentic KOG ground micro-bounce on hard knockdown slam!
@@ -941,16 +1116,48 @@ export class EpicNpcBrain {
         }
       }
     } else {
-      const proj = this.projectToRail(this.pos[0], this.pos[1]);
-      if (proj) {
-        if (proj.y < this.pos[1] - 55) {
+      if (Math.abs(this.velX) > 1e-3) {
+        const gres = this.stepGroundedRail(this.velX * safeDt);
+        if (gres.hitWall) {
+          this.velX = 0;
+        } else if (gres.steppedOffLedge) {
           this.onGround = false;
-          this.velY = -120;
+          this.velY = -40;
+          this.velX *= 0.72;
+        }
+      }
+    }
+
+    // Elevation-aware 2.5D body pushbox along the rail tangent (never pushes NPC out of bounds or across Z!)
+    const playerDowned =
+      playerPose.hit_reaction_phase === "down_ground" || playerPose.hit_reaction_phase === "stand_up";
+    if (
+      !this.isNpcDownOrRecovering() &&
+      !playerDowned &&
+      Math.abs(this.pos[1] - playerPose.pos[1]) < PUSHBOX_VERTICAL_BAND_CM &&
+      Math.abs(this.pos[2] - playerPose.pos[2]) < 160
+    ) {
+      const sepAlong =
+        (this.pos[0] - playerPose.pos[0]) * this.tangent[0] +
+        (this.pos[2] - playerPose.pos[2]) * this.tangent[2];
+      const absSep = Math.abs(sepAlong);
+      if (absSep < MIN_FIGHTER_SEPARATION_CM) {
+        const pushSign = sepAlong === 0 ? (this.isRight ? -1 : 1) : Math.sign(sepAlong);
+        const pushAmt = pushSign * (MIN_FIGHTER_SEPARATION_CM - absSep);
+        if (this.onGround) {
+          this.stepGroundedRail(pushAmt);
         } else {
-          this.pos[1] = proj.y;
-          this.pos[2] = proj.z;
-          this.lineIndex = proj.lineIndex;
-          this.tangent = proj.tangent;
+          const prevP: [number, number, number] = [this.pos[0], this.pos[1], this.pos[2]];
+          this.stepAirborneRail(
+            prevP,
+            prevP[0] + this.tangent[0] * pushAmt,
+            prevP[1],
+            prevP[2] + this.tangent[2] * pushAmt,
+            10 // keep airborne during horizontal push separation
+          );
+        }
+        if (Math.sign(this.velX) === -pushSign) {
+          this.velX = 0;
         }
       }
     }
@@ -1060,10 +1267,11 @@ export class EpicNpcBrain {
 
   private respawnNpc(restoreHp = true): void {
     this.pos = [...this.spawnPos];
-    const proj = this.projectToRail(this.pos[0], this.pos[1]);
+    const proj = this.findBestSegment3D(this.pos);
     if (proj) {
-      this.pos[1] = proj.y;
-      this.pos[2] = proj.z;
+      this.pos[0] = proj.pos[0];
+      this.pos[1] = proj.pos[1];
+      this.pos[2] = proj.pos[2];
       this.lineIndex = proj.lineIndex;
       this.tangent = proj.tangent;
     }

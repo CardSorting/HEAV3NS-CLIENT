@@ -437,6 +437,10 @@ def parse_pvp_linemap_lua(lua_path: pathlib.Path, spec: PvpStageSpec) -> dict:
             ltype = 6
             has_bungee_pit = True
         can_pass = bool(re.search(r"CAN_PASS\s*=\s*TRUE", body))
+        can_down = not bool(re.search(r"CAN_DOWN\s*=\s*FALSE", body))
+        m_tp = re.search(r"TELEPORT_LINE\s*=\s*(-?\d+)", body)
+        m_pg = re.search(r"POTAL_GROUP\s*=\s*(-?\d+)", body)
+        m_sf = re.search(r"STOP_FACTOR\s*=\s*([-+0-9.eE]+)", body)
         m_speed = re.search(r"SPEED\s*=\s*([-+0-9.eE]+)", body)
         segments.append(
             {
@@ -447,11 +451,15 @@ def parse_pvp_linemap_lua(lua_path: pathlib.Path, spec: PvpStageSpec) -> dict:
                 "start": [round(float(m_start.group(1)), 3), round(float(m_start.group(2)), 3), round(float(m_start.group(3)), 3)],
                 "end": [round(float(m_end.group(1)), 3), round(float(m_end.group(2)), 3), round(float(m_end.group(3)), 3)],
                 "can_pass": can_pass,
+                "can_down": can_down,
+                "teleport_line": int(m_tp.group(1)) if m_tp else -1,
+                "potal_group": int(m_pg.group(1)) if m_pg else 0,
+                "stop_factor": float(m_sf.group(1)) if m_sf else 1.0,
                 "speed": float(m_speed.group(1)) if m_speed else 0.0,
             }
         )
 
-    # Pick authoritative spawn: first Red Team spawn -> first NPC spawn -> midpoint of first walkable segment
+    # Pick authoritative spawn: first Red Team spawn -> first NPC spawn -> midpoint of widest floor segment
     walkable = [s for s in segments if s["line_type"] == 0] or segments
     if red_spawns:
         default_spawn = list(red_spawns[0]["pos"])
@@ -467,20 +475,41 @@ def parse_pvp_linemap_lua(lua_path: pathlib.Path, spec: PvpStageSpec) -> dict:
     else:
         default_spawn = [0.0, land_height + 20.0, 0.0]
 
-    # Ensure blue_spawns always has at least 1 valid opposite-side spawn for Training Room
+    # Ensure blue_spawns always has a valid opposite-side ground spawn on the same primary floor
+    # (fixes Training Room spawning Blue Epic NPC perched on a narrow upper corner ledge!).
     if not blue_spawns and walkable:
-        s_last = walkable[-1]
-        blue_spawns.append(
-            {
-                "pos": [
-                    round((s_last["start"][0] + s_last["end"][0]) * 0.5, 3),
-                    round(max(s_last["start"][1], s_last["end"][1]) + 10.0, 3),
-                    round((s_last["start"][2] + s_last["end"][2]) * 0.5, 3),
-                ],
-                "is_right": False,
-                "line_index": s_last["line_num"],
-            }
-        )
+        same_floor_npcs = [
+            ns for ns in npc_spawns
+            if abs(ns["pos"][1] - default_spawn[1]) < 40.0
+            and abs(ns["pos"][2] - default_spawn[2]) < 120.0
+            and abs(ns["pos"][0] - default_spawn[0]) >= 350.0
+        ]
+        if same_floor_npcs:
+            best_ns = max(same_floor_npcs, key=lambda ns: abs(ns["pos"][0] - default_spawn[0]))
+            blue_spawns.append(
+                {
+                    "pos": list(best_ns["pos"]),
+                    "is_right": best_ns["pos"][0] < default_spawn[0],
+                    "line_index": best_ns["line_index"],
+                }
+            )
+        else:
+            widest = max(walkable, key=lambda s: abs(s["end"][0] - s["start"][0]))
+            mid_x = (widest["start"][0] + widest["end"][0]) * 0.5
+            bx = widest["end"][0] - 280.0 if default_spawn[0] < mid_x else widest["start"][0] + 280.0
+            t = (bx - widest["start"][0]) / max(1.0, widest["end"][0] - widest["start"][0])
+            t = max(0.1, min(0.9, t))
+            blue_spawns.append(
+                {
+                    "pos": [
+                        round(widest["start"][0] + (widest["end"][0] - widest["start"][0]) * t, 3),
+                        round(widest["start"][1] + (widest["end"][1] - widest["start"][1]) * t, 3),
+                        round(widest["start"][2] + (widest["end"][2] - widest["start"][2]) * t, 3),
+                    ],
+                    "is_right": bx < default_spawn[0],
+                    "line_index": widest["line_num"],
+                }
+            )
 
     # Compute real LineMap bounds & layout classification
     xs = [p for s in walkable for p in (s["start"][0], s["end"][0])] or [0.0]

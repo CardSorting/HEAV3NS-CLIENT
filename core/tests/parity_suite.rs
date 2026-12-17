@@ -186,6 +186,7 @@ fn parity_ruben_linemap_2_5d_movement_and_jump_arc() {
             next_line: 6,
             start: [2558.05, 58.096, 0.0],
             end: [2607.55, 68.122, 0.0],
+            ..Default::default()
         },
         LineSegmentInput {
             line_num: 6,
@@ -194,6 +195,7 @@ fn parity_ruben_linemap_2_5d_movement_and_jump_arc() {
             next_line: 7,
             start: [2607.55, 68.122, 0.0],
             end: [3662.35, 68.122, 0.0],
+            ..Default::default()
         },
     ];
     let mut client = ClientSession::new();
@@ -255,6 +257,7 @@ fn parity_swordman_combos_and_skill_activations() {
         next_line: -1,
         start: [2000.0, 68.122, 0.0],
         end: [4000.0, 68.122, 0.0],
+        ..Default::default()
     }];
     let mut client = ClientSession::new();
     let p0 = client.load_linemap(20000, &segs, [2500.0, 68.122, 0.0]);
@@ -424,6 +427,7 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
         next_line: -1,
         start: [1000.0, 100.0, 0.0],
         end: [3000.0, 100.0, 0.0],
+        ..Default::default()
     }];
     let mut client = ClientSession::new();
     let p0 = client.load_linemap(20001, &segs, [2000.0, 100.0, 0.0]);
@@ -618,4 +622,160 @@ fn parity_aerial_launch_juggle_and_knockdown_physics() {
         }
     }
     assert!(saw_jz2, "JumpAttackZ must chain into JumpAttackZ2 for authentic aerial juggles");
+}
+
+#[test]
+fn parity_zero_teleport_and_stage_wall_containment() {
+    use elsword_client_core::combat::{HitReactionInput, HitReactionKind};
+
+    // Exact Free Training Room LineMap (`#0` upper right ledge Y=480 appears BEFORE `#1` ground floor Y=240!)
+    // plus a disconnected parallel Z corridor (`#9` at Z=2842 like Spiral Corridor).
+    let segs = vec![
+        LineSegmentInput {
+            line_num: 0,
+            line_type: 0,
+            before_line: -1,
+            next_line: -2,
+            start: [1850.0, 480.0, 0.0],
+            end: [2130.0, 480.0, 0.0],
+            ..Default::default()
+        },
+        LineSegmentInput {
+            line_num: 1,
+            line_type: 0,
+            before_line: -1,
+            next_line: -1,
+            start: [-330.0, 240.0, 0.0],
+            end: [2130.0, 240.0, 0.0],
+            ..Default::default()
+        },
+        LineSegmentInput {
+            line_num: 2,
+            line_type: 0,
+            before_line: -2,
+            next_line: -1,
+            start: [-330.0, 480.0, 0.0],
+            end: [-50.0, 480.0, 0.0],
+            ..Default::default()
+        },
+        LineSegmentInput {
+            line_num: 9,
+            line_type: 0,
+            before_line: -2,
+            next_line: -2,
+            start: [-330.0, 240.0, 2842.0],
+            end: [2130.0, 240.0, 2842.0],
+            ..Default::default()
+        },
+    ];
+
+    let mut client = ClientSession::new();
+    let p0 = client.load_linemap(0, &segs, [1600.0, 240.0, 0.0]);
+    assert_eq!(p0.line_index, 1, "spawn must bind to ground #1 (Y=240), not #0 or #9");
+    assert!((p0.pos[1] - 240.0).abs() < 0.1);
+    assert!((p0.pos[2] - 0.0).abs() < 0.1);
+
+    // 1. Sprint all the way right underneath upper ledge #0 (X=1850..2130) AND into the right stage wall!
+    //    MUST NEVER teleport up to Y=480 AND MUST NEVER clip past X=2130!
+    let mut cur = p0;
+    for _ in 0..80 {
+        cur = client
+            .step_player(&PlayerInput {
+                move_x: 1,
+                sprint: true,
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(cur.line_index, 1, "walking under #0 must NEVER teleport onto upper platform #0!");
+        assert!((cur.pos[1] - 240.0).abs() < 0.1, "Y must stay strictly 240.0 (got {:.1})", cur.pos[1]);
+        assert!((cur.pos[2] - 0.0).abs() < 0.1, "Z must stay strictly 0.0 (got {:.1})", cur.pos[2]);
+        assert!(cur.pos[0] <= 2130.01, "player clipped outside right wall: X={:.1}", cur.pos[0]);
+    }
+    assert!((cur.pos[0] - 2130.0).abs() < 0.5, "should clamp cleanly at right wall X=2130");
+
+    // 2. Dash-jump AND get hit by RT_FLY rightwards against the right wall X=2130:
+    //    MUST NEVER clip outside X=2130 while airborne!
+    let jmp = client
+        .step_player(&PlayerInput {
+            move_x: 1,
+            sprint: true,
+            jump: true,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(jmp.pos[0] <= 2130.01);
+    client
+        .apply_hit_reaction(&HitReactionInput {
+            kind: HitReactionKind::FlyKnockdown,
+            dir_x: 1.0,
+            vx: 1998.0,
+            vy: 1150.0,
+            stun_secs: 0.4,
+            kd_add: 100.0,
+        })
+        .unwrap();
+    for _ in 0..90 {
+        cur = client.step_player(&PlayerInput { dt: 0.02, ..Default::default() }).unwrap();
+        assert!(
+            cur.pos[0] >= -330.01 && cur.pos[0] <= 2130.01,
+            "airborne launched fighter clipped outside stage walls: X={:.1}",
+            cur.pos[0]
+        );
+        assert!((cur.pos[2] - 0.0).abs() < 0.1, "airborne fighter teleported to Z={:.1}", cur.pos[2]);
+    }
+
+    // 3. Spawn on upper ledge #0 (Y=480), walk left off X=1850: MUST drop smoothly with gravity (NOT teleport in 1 frame!)
+    let p_top = client.load_linemap(0, &segs, [1920.0, 480.0, 0.0]);
+    assert_eq!(p_top.line_index, 0);
+    assert!((p_top.pos[1] - 480.0).abs() < 0.1);
+    let mut saw_airborne_drop = false;
+    let mut landed_floor = false;
+    let mut prev_y = p_top.pos[1];
+    for _ in 0..80 {
+        let p = client
+            .step_player(&PlayerInput {
+                move_x: -1,
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+        let dy = (p.pos[1] - prev_y).abs();
+        assert!(dy < 65.0, "instant vertical teleport detected on ledge drop: dy={dy:.1}cm in one frame!");
+        prev_y = p.pos[1];
+        if !p.on_ground && p.pos[1] > 260.0 && p.pos[1] < 479.0 {
+            saw_airborne_drop = true;
+        }
+        if saw_airborne_drop && p.on_ground && (p.pos[1] - 240.0).abs() < 1.0 {
+            assert_eq!(p.line_index, 1);
+            landed_floor = true;
+            break;
+        }
+    }
+    assert!(saw_airborne_drop, "walking off upper ledge must transition smoothly into gravity fall");
+    assert!(landed_floor, "falling off upper ledge must land cleanly on ground floor #1 (Y=240)");
+
+    // 4. Jump up from Y=240 underneath #0 (X=1950): must pass cleanly UP through Y=480 without snapping, then land on #0!
+    let p_under = client.load_linemap(0, &segs, [1950.0, 240.0, 0.0]);
+    assert_eq!(p_under.line_index, 1);
+    let mut cur_j = client
+        .step_player(&PlayerInput {
+            jump: true,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!cur_j.on_ground);
+    let mut landed_upper = false;
+    for _ in 0..70 {
+        cur_j = client.step_player(&PlayerInput { dt: 0.02, ..Default::default() }).unwrap();
+        if cur_j.on_ground {
+            if cur_j.line_index == 0 && (cur_j.pos[1] - 480.0).abs() < 1.0 {
+                landed_upper = true;
+            }
+            break;
+        }
+    }
+    assert!(landed_upper, "jumping up through upper platform #0 must land cleanly on #0 (Y=480) on descent");
 }

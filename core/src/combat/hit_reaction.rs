@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::companion_nav::WorldLineMapGraph;
 use crate::domain::companion_physics::CompanionKinematics;
+use crate::domain::rail_physics::{step_airborne_rail, step_grounded_rail};
 
 use super::CombatState;
 
@@ -257,20 +258,16 @@ impl HitReactionState {
         true
     }
 
-    /// Advances hit-reaction physics along the authoritative 2.5D LineMap rail.
+    /// Advances hit-reaction physics along the authoritative 2.5D LineMap rail topology.
     /// Returns `true` if hit-reaction owns player motion this frame (locking out normal inputs).
-    pub fn step<F>(
+    pub fn step(
         &mut self,
         dt: f32,
         kin: &mut CompanionKinematics,
         graph: &WorldLineMapGraph,
         tx: f32,
         tz: f32,
-        project_fn: F,
-    ) -> bool
-    where
-        F: Fn(&WorldLineMapGraph, u16, [f32; 3]) -> (u16, [f32; 3]),
-    {
+    ) -> bool {
         self.ground_slammed = false;
         if self.invulnerable_secs > 0.0 {
             self.invulnerable_secs = (self.invulnerable_secs - dt).max(0.0);
@@ -299,16 +296,22 @@ impl HitReactionState {
                 kin.vel_z = tz * self.rail_vel_x;
                 kin.vel_y = 0.0;
                 if self.rail_vel_x.abs() > 1e-3 {
-                    let next = [
-                        kin.pos[0] + kin.vel_x * dt,
-                        kin.pos[1],
-                        kin.pos[2] + kin.vel_z * dt,
-                    ];
-                    let (seg, snapped) = project_fn(graph, kin.line_index, next);
-                    kin.line_index = seg;
-                    kin.pos = snapped;
+                    let gres = step_grounded_rail(graph, kin.line_index, kin.pos, self.rail_vel_x * dt);
+                    kin.line_index = gres.line_index;
+                    kin.pos = gres.pos;
+                    if gres.hit_wall {
+                        self.rail_vel_x = 0.0;
+                        kin.vel_x = 0.0;
+                        kin.vel_z = 0.0;
+                    } else if gres.stepped_off_ledge {
+                        kin.on_ground = false;
+                        kin.vel_y = -40.0;
+                        self.phase = HitReactionPhase::AirLaunch;
+                        self.clip_name = "DamageAirFall";
+                        self.timer = 1.6;
+                    }
                 }
-                if self.timer <= 0.0 {
+                if self.timer <= 0.0 && self.phase == HitReactionPhase::GroundFlinch {
                     self.phase = HitReactionPhase::None;
                     self.rail_vel_x = 0.0;
                     kin.vel_x = 0.0;
@@ -322,18 +325,19 @@ impl HitReactionState {
                 kin.vel_x = tx * self.rail_vel_x;
                 kin.vel_z = tz * self.rail_vel_x;
 
-                let prev_y = kin.pos[1];
-                kin.pos[0] += kin.vel_x * dt;
-                kin.pos[1] += kin.vel_y * dt;
-                kin.pos[2] += kin.vel_z * dt;
-
-                let (seg, rail_pt) = project_fn(graph, kin.line_index, kin.pos);
-                // Keep launched fighter strictly on the 2.5D LineMap rail horizontally (corner wall clamp!)
-                let wall_dist = (kin.pos[0] - rail_pt[0]).hypot(kin.pos[2] - rail_pt[2]);
-                kin.pos[0] = rail_pt[0];
-                kin.pos[2] = rail_pt[2];
-                kin.line_index = seg;
-                if wall_dist > 2.0 {
+                let prev_pos = kin.pos;
+                let ares = step_airborne_rail(
+                    graph,
+                    kin.line_index,
+                    prev_pos,
+                    prev_pos[0] + kin.vel_x * dt,
+                    prev_pos[1] + kin.vel_y * dt,
+                    prev_pos[2] + kin.vel_z * dt,
+                    kin.vel_y,
+                );
+                kin.pos = ares.pos;
+                kin.line_index = ares.line_index;
+                if ares.hit_wall {
                     self.rail_vel_x = 0.0;
                     kin.vel_x = 0.0;
                     kin.vel_z = 0.0;
@@ -355,12 +359,7 @@ impl HitReactionState {
                     }
                 }
 
-                if kin.vel_y <= 0.0
-                    && (prev_y >= rail_pt[1] - 28.0 || self.elapsed > 0.08)
-                    && kin.pos[1] <= rail_pt[1]
-                {
-                    kin.pos = rail_pt;
-                    kin.line_index = seg;
+                if ares.landed {
                     kin.vel_x = 0.0;
                     kin.vel_z = 0.0;
                     kin.vel_y = 0.0;
@@ -381,27 +380,24 @@ impl HitReactionState {
                 kin.vel_x = tx * self.rail_vel_x;
                 kin.vel_z = tz * self.rail_vel_x;
 
-                let prev_y = kin.pos[1];
-                kin.pos[0] += kin.vel_x * dt;
-                kin.pos[1] += kin.vel_y * dt;
-                kin.pos[2] += kin.vel_z * dt;
-
-                let (seg, rail_pt) = project_fn(graph, kin.line_index, kin.pos);
-                let wall_dist = (kin.pos[0] - rail_pt[0]).hypot(kin.pos[2] - rail_pt[2]);
-                kin.pos[0] = rail_pt[0];
-                kin.pos[2] = rail_pt[2];
-                kin.line_index = seg;
-                if wall_dist > 2.0 {
+                let prev_pos = kin.pos;
+                let ares = step_airborne_rail(
+                    graph,
+                    kin.line_index,
+                    prev_pos,
+                    prev_pos[0] + kin.vel_x * dt,
+                    prev_pos[1] + kin.vel_y * dt,
+                    prev_pos[2] + kin.vel_z * dt,
+                    kin.vel_y,
+                );
+                kin.pos = ares.pos;
+                kin.line_index = ares.line_index;
+                if ares.hit_wall {
                     self.rail_vel_x = 0.0;
                     kin.vel_x = 0.0;
                     kin.vel_z = 0.0;
                 }
-                if kin.vel_y <= 0.0
-                    && (prev_y >= rail_pt[1] - 28.0 || self.elapsed > 0.08)
-                    && kin.pos[1] <= rail_pt[1]
-                {
-                    kin.pos = rail_pt;
-                    kin.line_index = seg;
+                if ares.landed {
                     if !self.bounced {
                         // Authentic KOG single ground micro-bounce on hard knockdown slam!
                         self.bounced = true;
