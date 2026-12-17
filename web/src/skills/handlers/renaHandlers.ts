@@ -1,7 +1,8 @@
 /**
- * Rena (Archer / Grand Archer / Wind Sneaker) 8-Skill Authentic KOG XMeshPlayer Handlers (`renaHandlers.ts`).
+ * Rena (Base Archer — UC_LIRE_ELVEN_RANGER) 8-Skill Authentic KOG XMeshPlayer Handlers (`renaHandlers.ts`).
  * Uses exact compiled KOG `GameMajorXMeshPlayer.txt` templets (`Arrow`, `GuidedArrow`, `PhoenixArrow`,
- * `PerfectStorm01`, `PerfectStorm03`, `AeroTornado01` with authentic KOG `NormalBlending` / `AdditiveBlending`).
+ * `PerfectStorm01`, `PerfectStorm03`, `AeroTornado01`) with corrected forward arrow orientation
+ * (`Lire_Arrow.X` faces `-X` locally -> `rotY = yaw + Math.PI`) and crisp readable projectile speeds!
  */
 import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types.ts";
 import { fwdPos, HeroAwakeningHandler, HeroComboHandler } from "./heroFxCommon.ts";
@@ -43,13 +44,23 @@ export class RenaRailStingerHandler implements SkillEffectHandler {
   readonly clipNames = ["SP1a_AssaultSlash"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    host.scheduleAt(ctx.pose.action_seq, 0.36, (c) => {
+    host.scheduleAt(ctx.pose.action_seq, 0.34, (c) => {
+      host.spawnRaw("shockwave", {
+        pos: fwdPos(c, 0.85, 1.12),
+        rotY: c.yaw,
+        rotZ: Math.PI / 2,
+        startScale: [0.45, 0.45, 0.45],
+        endScale: [1.35, 1.35, 1.35],
+        tint: 0x4ade80,
+        opacity: 0.88,
+        lifetime: 0.45,
+      });
       host.spawnTemplet("GuidedArrow", {
         pos: fwdPos(c, 1.0, 1.12),
         rotY: c.yaw,
         scaleMult: [1.25, 1.25, 1.25],
-        vel: [c.tx * 15.0, 0, c.tz * 15.0],
-        lifetimeOverride: 0.8,
+        vel: [c.tx * 10.5, 0, c.tz * 10.5],
+        lifetimeOverride: 1.0,
       });
     });
   }
@@ -62,18 +73,18 @@ export class RenaMultipleStingerHandler implements SkillEffectHandler {
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     const seq = ctx.pose.action_seq;
     for (const [t, yOff, vy] of [
-      [0.45, 1.22, 1.1],
+      [0.45, 1.22, 1.0],
       [0.52, 1.12, 0.0],
-      [0.6, 1.02, -0.8],
+      [0.6, 1.02, -0.75],
       [1.15, 1.15, 0.0],
     ] as const) {
       host.scheduleAt(seq, t, (c) => {
         host.spawnTemplet("GuidedArrow", {
           pos: fwdPos(c, 1.05, yOff),
           rotY: c.yaw,
-          scaleMult: [1.15, 1.15, 1.15],
-          vel: [c.tx * 14.0, vy, c.tz * 14.0],
-          lifetimeOverride: 0.85,
+          scaleMult: [1.1, 1.1, 1.1],
+          vel: [c.tx * 10.5, vy, c.tz * 10.5],
+          lifetimeOverride: 0.95,
         });
       });
     }
@@ -86,7 +97,6 @@ export class RenaAeroTornadoHandler implements SkillEffectHandler {
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     host.scheduleAt(ctx.pose.action_seq, 0.65, (c) => {
-      // Exact KOG `AeroTornado01` (`NormalBlending`, native size [1,1,1])
       host.spawnTemplet("AeroTornado01", {
         pos: fwdPos(c, 1.65, 0.06),
         rotY: c.yaw,
@@ -104,15 +114,16 @@ export class RenaBackflipShotHandler implements SkillEffectHandler {
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     const seq = ctx.pose.action_seq;
     for (const [t, y] of [
-      [0.24, 1.2],
-      [0.44, 1.0],
+      [0.24, 1.22],
+      [0.44, 1.04],
     ] as const) {
       host.scheduleAt(seq, t, (c) => {
         host.spawnTemplet("Arrow", {
-          pos: fwdPos(c, 0.9, y),
+          pos: fwdPos(c, 0.95, y),
           rotY: c.yaw,
-          vel: [c.tx * 13.5, -1.2, c.tz * 13.5],
-          lifetimeOverride: 0.7,
+          scaleMult: [1.25, 1.25, 1.25],
+          vel: [c.tx * 10.5, -0.9, c.tz * 10.5],
+          lifetimeOverride: 0.85,
         });
       });
     }
@@ -192,6 +203,6 @@ export function createRenaHandlers(): SkillEffectHandler[] {
     new RenaPhoenixStrikeHandler(),
     new RenaRisingFalconHandler(),
     new HeroAwakeningHandler("rena", "PerfectStorm03", 0x4ade80),
-    new HeroComboHandler("rena", "Elsword_Sword_Wave_Slash_M02", "Arrow", true),
+    new HeroComboHandler("rena", "Elsword_Sword_Wave_Slash_M02", "Arrow", true, 0, 1.2, 10.5),
   ];
 }

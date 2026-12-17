@@ -66,33 +66,45 @@ export class HeroComboHandler implements SkillEffectHandler {
   private readonly lightTemplet: string;
   private readonly heavyTemplet: string;
   private readonly projectileOnX: boolean;
+  private readonly projectileYawOffset: number;
+  private readonly projectileScale: number;
+  private readonly projectileSpeed: number;
 
   constructor(
     heroId: string,
     lightTemplet: string,
     heavyTemplet: string,
-    projectileOnX = false
+    projectileOnX = false,
+    projectileYawOffset = 0,
+    projectileScale = 0.88,
+    projectileSpeed = 9.0
   ) {
     this.id = `${heroId}_basic_combo`;
     this.lightTemplet = lightTemplet;
     this.heavyTemplet = heavyTemplet;
     this.projectileOnX = projectileOnX;
+    this.projectileYawOffset = projectileYawOffset;
+    this.projectileScale = projectileScale;
+    this.projectileSpeed = projectileSpeed;
   }
 
   onHitTriggered(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    const isHeavy = ctx.pose.anim_clip.includes("X") || ctx.pose.anim_clip.includes("4");
-    const tmpl = isHeavy ? this.heavyTemplet : this.lightTemplet;
+    const clip = ctx.pose.anim_clip;
+    const isRangedX =
+      this.projectileOnX && (clip.includes("X") || clip === "ComboZ4a");
+    const isHeavy = clip.includes("X") || clip.includes("4");
+    const tmpl = isRangedX || isHeavy ? this.heavyTemplet : this.lightTemplet;
+    const sc = isRangedX ? this.projectileScale : isHeavy ? 0.72 : 0.58;
     host.spawnTemplet(tmpl, {
-      pos: fwdPos(ctx, isHeavy ? 0.95 : 0.8, 0.95),
-      rotY: ctx.yaw,
-      rotZ: ctx.pose.hit_count % 2 === 0 ? 0.2 : -0.2,
-      scaleMult: isHeavy ? [0.72, 0.72, 0.72] : [0.58, 0.58, 0.58],
-      vel:
-        this.projectileOnX && isHeavy
-          ? [ctx.tx * 8.0, 0, ctx.tz * 8.0]
-          : undefined,
-      timeScale: isHeavy ? 1.3 : 1.7,
-      lifetimeOverride: this.projectileOnX && isHeavy ? 0.55 : 0.38,
+      pos: fwdPos(ctx, isRangedX ? 0.95 : 0.8, isRangedX ? 1.05 : 0.95),
+      rotY: isRangedX ? ctx.yaw + this.projectileYawOffset : ctx.yaw,
+      rotZ: isRangedX ? 0 : ctx.pose.hit_count % 2 === 0 ? 0.2 : -0.2,
+      scaleMult: [sc, sc, sc],
+      vel: isRangedX
+        ? [ctx.tx * this.projectileSpeed, 0, ctx.tz * this.projectileSpeed]
+        : undefined,
+      timeScale: isRangedX ? 1.15 : isHeavy ? 1.3 : 1.7,
+      lifetimeOverride: isRangedX ? 0.78 : 0.38,
     });
   }
 }

@@ -125,11 +125,31 @@ def _is_voice_ogg(ogg_name: str) -> bool:
     return "voice_" in ln or "_shout" in ln
 
 
-def _parse_lua_sound_timelines(lua_path: pathlib.Path) -> dict[str, list[tuple[float, str, int]]]:
-    """Parses authentic KOG `SOUND_PLAY0..N` tables per `ANIM_NAME` from a character state Lua file.
+def _extract_enclosing_state_block(txt: str, pos: int) -> str:
+    """Extracts strictly the enclosing Lua `{ ... }` state table around `pos` without bleeding into neighboring class states."""
+    open_idx = txt.rfind("{", 0, pos)
+    if open_idx < 0:
+        return txt[pos : pos + 1500]
+    depth = 0
+    for i in range(open_idx, min(len(txt), open_idx + 12000)):
+        ch = txt[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return txt[open_idx : i + 1]
+    return txt[open_idx : open_idx + 3500]
 
-    Strips Lua comments, scans each state block up to the next `ANIM_NAME`, takes only the
-    first branch for each `SOUND_PLAY` index (preventing random-case double playback), and
+
+def _parse_lua_sound_timelines(
+    lua_path: pathlib.Path,
+    preferred_state_prefix: str = "",
+) -> dict[str, list[tuple[float, str, int]]]:
+    """Parses authentic KOG `SOUND_PLAY0..N` tables per `ANIM_NAME` strictly inside each state's own `{ ... }` block.
+
+    Prevents cross-class state bleed (e.g. Base Eve `ENSI_*` never inherits Code:Exotic `EGSI_*`
+    or Code:Electra `EPSI_*` voice cues), takes only the first branch per `SOUND_PLAY` index, and
     deduplicates identical `(timestamp, ogg)` cues.
     """
     if not lua_path.is_file():
@@ -137,14 +157,29 @@ def _parse_lua_sound_timelines(lua_path: pathlib.Path) -> dict[str, list[tuple[f
     txt = lua_path.read_text(encoding="utf-8-sig", errors="replace")
     txt = re.sub(r"--[^\n]*", "", txt)
     out: dict[str, list[tuple[float, str, int]]] = {}
-    matches = list(re.finditer(r'ANIM_NAME\s*=\s*"([^"]+)"', txt))
-    for i, m in enumerate(matches):
+    out_priority: dict[str, int] = {}
+    pref_upper = preferred_state_prefix.upper()
+
+    for m in re.finditer(r'ANIM_NAME\s*=\s*"([^"]+)"', txt):
         an = m.group(1).strip()
-        if an in out:
+        # Check enclosing state header identifier before `{` for class-prefix priority
+        open_idx = txt.rfind("{", 0, m.start())
+        hdr = txt[max(0, open_idx - 120) : open_idx] if open_idx >= 0 else ""
+        hm = re.search(r"([A-Z0-9_]+)\s*=\s*$", hdr)
+        state_name = hm.group(1) if hm else ""
+        # Skip HYPER variants and deprioritize non-base-class state blocks
+        if "_HYPER" in state_name:
+            prio = 0
+        elif pref_upper and state_name.startswith(pref_upper):
+            prio = 3
+        elif state_name:
+            prio = 2
+        else:
+            prio = 1
+        if an in out and prio <= out_priority.get(an, 0):
             continue
-        start = m.start()
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(txt)
-        seg = txt[start : min(end, start + 3500)]
+
+        seg = _extract_enclosing_state_block(txt, m.start())
         cues_by_slot: dict[int, tuple[float, str, int]] = {}
         for sm in re.finditer(
             r'SOUND_PLAY(\d*)\s*=\s*\{\s*([0-9.]+)\s*,\s*"([^"]+\.ogg)"(?:\s*,\s*(\d+))?',
@@ -167,6 +202,7 @@ def _parse_lua_sound_timelines(lua_path: pathlib.Path) -> dict[str, list[tuple[f
                     seen_pair.add(key)
                     dedup.append((t, ogg, rate))
             out[an] = dedup
+            out_priority[an] = prio
     return out
 
 
@@ -305,7 +341,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             (5, "SI_A_ES_KICK", "Mega Electron Ball", 30, 5, "DLG_SKILL_EveActive_01.tga", "SI_A_EN_MEGA_ELECTRONBALL", "EveVoice_MegaElectronBall.ogg"),
             (6, "SP2a_FatalFury", "Dimension Link - Blader", 200, 9, "DLG_SKILL_EveActive_01.tga", "SI_SA_EN_DIMENSION_LINK_BLADER", "EveVoice_SP2_DimensionLinkBlader.ogg"),
             (7, "SP3a_ArmageddonBlade", "Dimension Link - Guardian", 300, 18, "DLG_SKILL_EveActive_01.tga", "SI_SA_EN_DIMENSION_LINK_GUARDIAN", "EveVoice_SP3_DimensionLinkGuardian.ogg"),
-            (8, "SP2a_RisingSlash", "Metal Dust Aura", 100, 8, "DLG_SKILL_EveActive_02.tga", "SI_A_EEG_METAL_DUST_AURA", "EveVoice_MetalDustAura.ogg"),
+            (8, "SP2a_RisingSlash", "Photon Flash", 50, 7, "DLG_SKILL_EveActive_03.tga", "SI_A_EN_PHOTON_BLINK", "EveVoice_PhotonBlink_1.ogg"),
         ],
         "clipMap": {
             "Wait": "Wait3",
@@ -320,7 +356,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             "SI_A_ES_KICK": "SI_A_EN_MEGA_ELECTRONBALL",
             "SP2a_FatalFury": "SP2a_DimensionLinkBlader",
             "SP3a_ArmageddonBlade": "SP3a_DimensionLinkGuardian",
-            "SP2a_RisingSlash": "SI_A_EEG_METAL_DUST_AURA",
+            "SP2a_RisingSlash": "SI_A_EVE_PHOTON_BLINK",
         },
     },
     "chung": {
@@ -898,9 +934,19 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "voice": voice_rel,
             })
 
-        # Parse literal KOG Lua SOUND_PLAY cues for EVERY combo, awakening, and skill clip of this hero
+        # Parse literal KOG Lua SOUND_PLAY cues strictly inside each base class's own state `{ ... }` blocks
+        base_state_prefix = {
+            "elsword": "ESSI_",
+            "aisha": "AVSI_",
+            "rena": "LESI_",
+            "raven": "RFSI_",
+            "eve": "ENSI_",
+            "chung": "CSI_",
+            "ara": "AMSI_",
+            "elesis": "ELSI_",
+        }.get(cid, "")
         lua_file = elsword_root / "ClientScript" / "Major" / CHARACTER_STATE_LUA.get(cid, "")
-        lua_timelines = _parse_lua_sound_timelines(lua_file)
+        lua_timelines = _parse_lua_sound_timelines(lua_file, base_state_prefix)
         clip_map = fcfg.get("clipMap", {})
         audio_timelines_out: dict[str, list[dict[str, Any]]] = {}
 

@@ -1,9 +1,10 @@
 /**
- * Chung (Guardian / Iron Paladin / Deadly Chaser) 8-Skill Authentic KOG XMeshPlayer Handlers (`chungHandlers.ts`).
- * Uses exact compiled KOG `GameMajorXMeshPlayer.txt` templets (`CHUNG_BRUTAL_SWING_01/02`,
- * `CHUNG_Cannon_Effect01/02`, `CHUNG_GIGANTIC_IMPACT04`, `CHUNG_ACELDAMA_SHELL_MainEffect`,
- * `CHUNG_Detonation_End04`, `MESH_MAJOR_CSI_SI_SA_CHUNG_SCARE_CHASE_SHELL`,
- * `CHUNG_LUNATIC_FURY_FireWave01`) synced to Chung's full concatenated multi-stage clips!
+ * Chung (Pure Base Guardian — UC_CHUNG_IRON_CANNON) 8-Skill Authentic KOG XMeshPlayer Handlers (`chungHandlers.ts`).
+ * Strictly decoupled from 1st/2nd job classes (ZERO Iron Paladin `Lunatic Fury` or Deadly Chaser
+ * `Artillery Strike` / untextured `CHUNG_BRUTAL_SWING_01` meshes). Uses strictly textured pure Base
+ * Chung (`CC`) templets: `CHUNG_BRUTAL_SWING_02`, `CHUNG_Cannon_Effect01/02/03`,
+ * `CHUNG_Cannon_Landing_Effect01`, `CHUNG_GIGANTIC_IMPACT04/05/06`, `CHUNG_ACELDAMA_SHELL_MainEffect`,
+ * and `CHUNG_Detonation_End04`, synced to Chung's full concatenated multi-stage clips!
  */
 import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types.ts";
 import { fwdPos, HeroAwakeningHandler, HeroComboHandler } from "./heroFxCommon.ts";
@@ -15,7 +16,7 @@ export class ChungBrutalSwingHandler implements SkillEffectHandler {
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     const seq = ctx.pose.action_seq;
     host.scheduleAt(seq, 0.22, (c) => {
-      host.spawnTemplet("CHUNG_BRUTAL_SWING_01", {
+      host.spawnTemplet("CHUNG_Cannon_Effect03", {
         pos: fwdPos(c, 1.15, 0.8),
         rotY: c.yaw,
       });
@@ -52,7 +53,7 @@ export class ChungGiganticImpactHandler implements SkillEffectHandler {
   readonly clipNames = ["SP2a_FlameGeyser"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    // Full 2.43s clip: Start leap (0..0.77s) -> Landing crater impact at ~1.05s!
+    // Full 2.47s clip: Start leap (0..0.77s) -> Landing crater impact (~1.05s)
     const seq = ctx.pose.action_seq;
     host.scheduleAt(seq, 0.2, (c) => {
       host.spawnTemplet("CHUNG_Cannon_Effect02", {
@@ -61,9 +62,17 @@ export class ChungGiganticImpactHandler implements SkillEffectHandler {
       });
     });
     host.scheduleAt(seq, 1.05, (c) => {
-      // Exact KOG `CHUNG_GIGANTIC_IMPACT04` (NormalBlending, ZWriteEnable=TRUE, size 0.8)
+      const impact = fwdPos(c, 1.35, 0.04);
+      host.spawnTemplet("CHUNG_Cannon_Landing_Effect01", {
+        pos: impact,
+        rotY: c.yaw,
+      });
       host.spawnTemplet("CHUNG_GIGANTIC_IMPACT04", {
-        pos: fwdPos(c, 1.35, 0.04),
+        pos: impact,
+        rotY: c.yaw,
+      });
+      host.spawnTemplet("CHUNG_GIGANTIC_IMPACT05", {
+        pos: impact,
         rotY: c.yaw,
       });
     });
@@ -117,11 +126,12 @@ export class ChungAimingShotHandler implements SkillEffectHandler {
         pos: fwdPos(c, 0.9, 1.0),
         rotY: c.yaw,
       });
-      host.spawnTemplet("MESH_MAJOR_CSI_SI_SA_CHUNG_SCARE_CHASE_SHELL", {
+      host.spawnTemplet("CHUNG_ACELDAMA_SHELL_MainEffect", {
         pos: fwdPos(c, 1.05, 1.02),
         rotY: c.yaw,
-        vel: [c.tx * 15.0, 0, c.tz * 15.0],
-        lifetimeOverride: 0.72,
+        scaleMult: [0.85, 0.85, 0.85],
+        vel: [c.tx * 11.5, 0, c.tz * 11.5],
+        lifetimeOverride: 0.8,
       });
     });
   }
@@ -132,10 +142,10 @@ export class ChungDetonationHandler implements SkillEffectHandler {
   readonly clipNames = ["SP2a_FatalFury"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    // Full 2.30s clip: Start charge (0..1.27s) -> End blast at ~1.40s!
+    // Full 2.30s clip: Start charge (0..1.27s) -> End blast (~1.40s)
     const seq = ctx.pose.action_seq;
     host.scheduleAt(seq, 0.35, (c) => {
-      host.spawnTemplet("CHUNG_Cannon_Effect02", {
+      host.spawnTemplet("CHUNG_Cannon_Effect03", {
         pos: fwdPos(c, 0.9, 0.8),
         rotY: c.yaw,
       });
@@ -154,7 +164,7 @@ export class ChungLunaticBlowHandler implements SkillEffectHandler {
   readonly clipNames = ["SP3a_ArmageddonBlade"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    // Full 2.63s clip: Explosion (0..0.87s) -> Explosion Finish slam at ~1.55s!
+    // Full 2.63s clip: Explosion (0..0.87s) -> Explosion Finish slam (~1.45s) — 100% pure Base Chung FX!
     const seq = ctx.pose.action_seq;
     host.scheduleAt(seq, 0.42, (c) => {
       host.spawnTemplet("CHUNG_Cannon_Effect01", {
@@ -164,14 +174,17 @@ export class ChungLunaticBlowHandler implements SkillEffectHandler {
     });
     host.scheduleAt(seq, 1.45, (c) => {
       const impact = fwdPos(c, 1.65, 0.05);
-      host.spawnTemplet("CHUNG_GIGANTIC_IMPACT04", {
+      host.spawnTemplet("CHUNG_GIGANTIC_IMPACT05", {
         pos: impact,
         rotY: c.yaw,
       });
-      host.spawnTemplet("CHUNG_LUNATIC_FURY_FireWave01", {
+      host.spawnTemplet("CHUNG_GIGANTIC_IMPACT06", {
         pos: impact,
         rotY: c.yaw,
-        scaleMult: [0.55, 0.45, 0.55],
+      });
+      host.spawnTemplet("CHUNG_Detonation_End04", {
+        pos: impact,
+        rotY: c.yaw,
       });
     });
   }
@@ -182,7 +195,7 @@ export class ChungImpactDetonationHandler implements SkillEffectHandler {
   readonly clipNames = ["SP2a_RisingSlash"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    // Full 1.93s clip: Ready (0..0.83s) -> Finish blasts at 0.95s & 1.30s!
+    // Full 1.93s clip: Ready (0..0.83s) -> Finish blasts at 0.95s & 1.30s
     const seq = ctx.pose.action_seq;
     for (const [t, fwd] of [
       [0.95, 1.25],
@@ -209,6 +222,6 @@ export function createChungHandlers(): SkillEffectHandler[] {
     new ChungLunaticBlowHandler(),
     new ChungImpactDetonationHandler(),
     new HeroAwakeningHandler("chung", "CHUNG_Cannon_Effect02", 0x38bdf8),
-    new HeroComboHandler("chung", "CHUNG_BRUTAL_SWING_01", "CHUNG_Cannon_Effect01", false),
+    new HeroComboHandler("chung", "CHUNG_BRUTAL_SWING_02", "CHUNG_Cannon_Effect01", false),
   ];
 }

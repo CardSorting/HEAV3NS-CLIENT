@@ -118,17 +118,34 @@ test("All 64 hero skills have unique verified KOG icons, authentic non-mismatche
     ["aisha", "Circle Flame", "SI_SA_AV_ICE_STORM"],
     ["raven", "Magnum Blaster", "SI_A_RF_MEGADRILL_BREAK"],
     ["eve", "Mega Electron Ball", "SI_A_EN_ILLUSION_RAY"],
-    ["eve", "Metal Dust Aura", "SI_A_EEL_SPECTRO_EL_CRYSTAL"],
+    ["eve", "Photon Flash", "SI_A_EEG_METAL_DUST_AURA"],
   ];
+
+  const STRICT_BASE_CLASS_ICON_PREFIX = {
+    aisha: ["SI_A_AV_", "SI_SA_AV_"],
+    rena: ["SI_A_LE_", "SI_SA_LE_"],
+    raven: ["SI_A_RF_", "SI_SA_RF_"],
+    eve: ["SI_A_EN_", "SI_SA_EN_"],
+    chung: ["SI_A_CC_", "SI_SA_CC_"],
+    ara: ["SI_A_AM_", "SI_SA_AM_"],
+    elesis: ["SI_A_EL_", "SI_SA_EL_"],
+  };
 
   for (const ch of lobbyManifest.characters) {
     assert.equal(ch.skills.length, 8, `${ch.id} must have 8 skills`);
     const seenKeys = new Set();
+    const basePrefs = STRICT_BASE_CLASS_ICON_PREFIX[ch.id];
     for (const sk of ch.skills) {
       assert.ok(sk.icon && fs.existsSync(path.join(STAGING_ASSETS, sk.icon)), `${ch.id} missing icon file for ${sk.name}`);
       assert.ok(sk.iconKey, `${ch.id} missing iconKey provenance for ${sk.name}`);
       assert.ok(!seenKeys.has(sk.iconKey), `${ch.id} has duplicate iconKey '${sk.iconKey}' on ${sk.name}`);
       seenKeys.add(sk.iconKey);
+      if (basePrefs) {
+        assert.ok(
+          basePrefs.some((p) => sk.iconKey.startsWith(p)),
+          `${ch.id} skill '${sk.name}' (${sk.iconKey}) violates pure base-class isolation (${basePrefs.join("|")})`
+        );
+      }
       for (const [hid, sname, badKey] of FORBIDDEN_MISMATCHES) {
         if (ch.id === hid && sk.name === sname) {
           assert.notEqual(sk.iconKey, badKey, `${hid} ${sname} regressed to wrong icon ${badKey}`);
@@ -138,6 +155,13 @@ test("All 64 hero skills have unique verified KOG icons, authentic non-mismatche
   }
 
   const byId = Object.fromEntries(lobbyManifest.characters.map((c) => [c.id, c]));
+  // Verify Eve base-class audio isolation (zero Code:Exotic IronScraps or Code:Electra ParticleRay bleed!)
+  const eveMebVoices = (byId.eve.audioTimelines.SI_A_ES_KICK ?? []).map((c) => c.ogg.toLowerCase());
+  assert.ok(!eveMebVoices.some((o) => o.includes("ironscraps")), `Eve Mega Electron Ball leaked IronScraps audio: ${eveMebVoices}`);
+  const evePhotonVoices = (byId.eve.audioTimelines.SP2a_RisingSlash ?? []).map((c) => c.ogg.toLowerCase());
+  assert.ok(!evePhotonVoices.some((o) => o.includes("particleray") || o.includes("spectro")), `Eve Photon Flash leaked Electra audio: ${evePhotonVoices}`);
+  assert.equal(byId.eve.skills[7].name, "Photon Flash");
+  assert.equal(byId.eve.skills[7].sourceClip, "SI_A_EVE_PHOTON_BLINK");
   // Verify exact clip fixes (Rena Rising Falcon, Ara Energy Absorption, Chung Aiming Shot & multi-stage clips)
   const renaFalcon = byId.rena.skills.find((s) => s.name === "Rising Falcon");
   assert.equal(renaFalcon.sourceClip, "LESI_SI_A_LE_RISING_FALCON");
@@ -163,7 +187,7 @@ test("All 64 hero skills have unique verified KOG icons, authentic non-mismatche
   }
 });
 
-test("All 70 real KOG 3D skill FX GLBs and 55 compiled hero XMeshPlayer templets preserve authentic KOG blend modes", () => {
+test("All 69 real KOG 3D skill FX GLBs have embedded textures (zero blank meshes) and compiled templets preserve KOG blend modes", () => {
   const fxManifest = JSON.parse(
     fs.readFileSync(path.join(STAGING_ASSETS, "fx_manifest.json"), "utf8")
   );
@@ -185,11 +209,15 @@ test("All 70 real KOG 3D skill FX GLBs and 55 compiled hero XMeshPlayer templets
       (json.meshes?.length ?? 0) > 0,
       `FX GLB '${key}' (${meta.source_mesh}) exported 0 meshes`
     );
+    assert.ok(
+      (json.images?.length ?? 0) > 0,
+      `FX GLB '${key}' (${meta.source_mesh}) has 0 embedded textures (renders blank!)`
+    );
   }
 
   // Verify compiled KOG templets preserve NormalBlending on solid/stone/black-hole/normal-fire meshes (no additive washout!)
   const heroTemplets = heroFxManifest.templets ?? {};
-  assert.ok(Object.keys(heroTemplets).length >= 55, "Expected >= 55 compiled hero KOG templets");
+  assert.ok(Object.keys(heroTemplets).length >= 50, "Expected >= 50 compiled hero KOG templets");
   for (const normalTmpl of [
     "Mesh_Eve_Sp3aA_GBH01",
     "Mesh_Eve_Sp3aA_GBH02",
@@ -299,6 +327,38 @@ test("SkillFactory dispatches real existing KOG 3D FX templets/keys for ALL 8 he
       }
     }
   }
+
+  // Verify Aisha fireball & Rena arrow projectiles launch forward with proper forward orientation!
+  const aishaReg = SkillFactory.createRegistryForHero("aisha");
+  const aishaSpawns = [];
+  aishaReg.resolve("ComboX1")?.onHitTriggered?.(
+    {
+      manifest: mergedManifest,
+      spawnRaw() {},
+      spawnTemplet(name, opts) { aishaSpawns.push({ name, opts }); },
+      scheduleAt() {},
+    },
+    { pose: { anim_clip: "ComboX1", anim_time: 0.25, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 }, wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false }
+  );
+  assert.equal(aishaSpawns.length, 1);
+  assert.equal(aishaSpawns[0].name, "FireBallBig");
+  assert.ok(aishaSpawns[0].opts.vel[0] > 5, "Aisha ComboX1 must launch forward fireball projectile");
+
+  const renaReg = SkillFactory.createRegistryForHero("rena");
+  const renaSpawns = [];
+  renaReg.resolve("ComboX1")?.onHitTriggered?.(
+    {
+      manifest: mergedManifest,
+      spawnRaw() {},
+      spawnTemplet(name, opts) { renaSpawns.push({ name, opts }); },
+      scheduleAt() {},
+    },
+    { pose: { anim_clip: "ComboX1", anim_time: 0.25, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 }, wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false }
+  );
+  assert.equal(renaSpawns.length, 1);
+  assert.equal(renaSpawns[0].name, "Arrow");
+  assert.ok(renaSpawns[0].opts.vel[0] > 5, "Rena ComboX1 must launch forward arrow projectile");
+  assert.ok(Math.abs(renaSpawns[0].opts.rotY) < 1e-4, "Rena Arrow must match character yaw so arrowhead points forward");
 });
 
 test("Compiled elsword_client_core.wasm honors exact per-hero MP costs & KAC durations for all 64 skills", async () => {

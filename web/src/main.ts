@@ -169,6 +169,23 @@ async function bootstrap(): Promise<void> {
     });
   }
 
+  function rebuildClipBar(clips: string[]): void {
+    clipBar.innerHTML = "";
+    clips
+      .filter((n) => Boolean(n && n !== "null"))
+      .slice(0, 7)
+      .forEach((name) => {
+        const btn = document.createElement("button");
+        btn.className = "el-btn sec";
+        btn.textContent = name;
+        btn.onclick = () => {
+          renderer.forceClipPreview(name);
+          hud.appendChat(`[KAC] Previewing clip '${name}'`, "system");
+        };
+        clipBar.appendChild(btn);
+      });
+  }
+
   // Original Elsword Character Select & Create Character Lobby (opens first; 0 dual-GPU cost in world)
   const lobby = new LobbyController($<HTMLDivElement>("el-lobby-root"), {
     onModeChanged(mode) {
@@ -185,12 +202,13 @@ async function bootstrap(): Promise<void> {
       activeCharacterProfile = profile;
 
       // Strictly await world + selected hero's 3D field GLB & root-motion BEFORE closing Lobby!
-      const [, , heroMeta] = await Promise.all([
+      const [, heroClips, heroMeta] = await Promise.all([
         worldReadyPromise,
         renderer.switchPlayableCharacter(profile),
         loadHeroCombatMeta(profile),
       ]);
       activeCombatMeta = heroMeta;
+      rebuildClipBar(heroClips);
 
       if (profile.capabilities.supportsGearManifestSwap) {
         void renderer.syncEquippedVisuals(inventory.state.getAllEquipped());
@@ -342,17 +360,7 @@ async function bootstrap(): Promise<void> {
   );
 
   // Field KAC clip preview buttons inside Key Config & Options window (H)
-  const fieldPreviewClips = clipNames.slice(0, 7);
-  fieldPreviewClips.forEach((name) => {
-    const btn = document.createElement("button");
-    btn.className = "el-btn sec";
-    btn.textContent = name;
-    btn.onclick = () => {
-      renderer.forceClipPreview(name);
-      hud.appendChat(`[KAC] Previewing clip '${name}'`, "system");
-    };
-    clipBar.appendChild(btn);
-  });
+  rebuildClipBar(clipNames);
 
   const net = new ProductionWsTransport(core, {
     onStatus(state, detail) {

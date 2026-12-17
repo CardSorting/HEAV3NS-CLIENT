@@ -1,9 +1,9 @@
 /**
- * Eve (Another Code / Code: Nemesis / Empress / Battle Seraph) 8-Skill Authentic KOG XMeshPlayer Handlers (`eveHandlers.ts`).
- * Uses exact compiled KOG `GameMajorXMeshPlayer.txt` templets (`Mesh_Eve_Sp3aA_GBH01/02/03`,
- * `Mesh_Eve_Sp1aA_IllusionStrike01`, `Mesh_Eve_Sp2a_IllusionStinger01/02`,
- * `Eve_EP_SI_SA_Electronic_Field_Mesh01`, `EveProtoPurityCrystal`) with KOG's authentic
- * `NormalBlending` + `ZWriteEnable=TRUE` + un-tinted native textures!
+ * Eve (Pure Base Another Code — UC_EVE_NASOD) 8-Skill Authentic KOG XMeshPlayer Handlers (`eveHandlers.ts`).
+ * Strictly decoupled from 1st/2nd job classes (ZERO Code:Exotic Metal Dust Aura, ZERO Code:Electra
+ * Electronic Field, ZERO Code:Battle Seraph Spectro Crystal). Uses strictly Base Eve `EN` templets:
+ * `Mesh_Eve_Sp1aA_IllusionStrike01`, `Mesh_Eve_Sp2a_IllusionStinger01/02`, `Mesh_Eve_Sp3aA_GBH01/02/03`,
+ * and pure Nasod energy shockwaves.
  */
 import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types.ts";
 import { fwdPos, HeroAwakeningHandler, HeroComboHandler } from "./heroFxCommon.ts";
@@ -35,16 +35,20 @@ export class EveDimensionLinkCenturyHandler implements SkillEffectHandler {
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     host.scheduleAt(ctx.pose.action_seq, 0.35, (c) => {
-      host.spawnTemplet("Eve_EP_SI_SA_Electronic_Field_Mesh01", {
-        pos: fwdPos(c, 1.35, 0.85),
+      host.spawnRaw("shockwave", {
+        pos: fwdPos(c, 1.35, 0.14),
         rotY: c.yaw,
-        scaleMult: [0.85, 0.85, 0.85],
+        startScale: [0.55, 0.55, 0.55],
+        endScale: [1.65, 0.9, 1.65],
+        tint: 0xec4899,
+        opacity: 0.88,
+        lifetime: 0.75,
       });
-      host.spawnTemplet("EveProtoPurityCrystal", {
-        pos: fwdPos(c, 1.35, 1.15),
+      host.spawnTemplet("Mesh_Eve_Sp1aA_IllusionStrike01", {
+        pos: fwdPos(c, 1.45, 0.95),
         rotY: c.yaw,
-        vel: [c.tx * 7.0, 0, c.tz * 7.0],
-        lifetimeOverride: 0.9,
+        vel: [c.tx * 5.0, 0, c.tz * 5.0],
+        lifetimeOverride: 0.95,
       });
     });
   }
@@ -76,7 +80,7 @@ export class EveGenerateBlackHoleHandler implements SkillEffectHandler {
   readonly clipNames = ["SP3a_UnlimitedBlade"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    // Exact KOG `Mesh_Eve_Sp3aA_GBH01/02/03`: NormalBlending, ZWriteEnable=TRUE, native dark gravitational core!
+    // Exact Base Eve `Mesh_Eve_Sp3aA_GBH01/02/03` + dark-violet gravitational vortex rings
     const seq = ctx.pose.action_seq;
     host.scheduleAt(seq, 0.45, (c) => {
       const center = fwdPos(c, 2.2, 1.35);
@@ -88,11 +92,32 @@ export class EveGenerateBlackHoleHandler implements SkillEffectHandler {
         pos: center,
         rotY: c.yaw,
       });
+      host.spawnRaw("shockwave", {
+        pos: fwdPos(c, 2.2, 1.25),
+        rotY: c.yaw,
+        rotZ: Math.PI / 2,
+        startScale: [1.6, 1.6, 1.6],
+        endScale: [0.45, 0.45, 0.45],
+        spinY: 5.5,
+        tint: 0x9333ea,
+        opacity: 0.85,
+        loop: true,
+        lifetime: 2.1,
+      });
     });
     host.scheduleAt(seq, 2.5, (c) => {
       host.spawnTemplet("Mesh_Eve_Sp3aA_GBH03", {
         pos: fwdPos(c, 2.2, 1.35),
         rotY: c.yaw,
+      });
+      host.spawnRaw("shockwave", {
+        pos: fwdPos(c, 2.2, 0.16),
+        rotY: c.yaw,
+        startScale: [0.65, 0.65, 0.65],
+        endScale: [2.4, 1.1, 2.4],
+        tint: 0xc084fc,
+        opacity: 0.9,
+        lifetime: 0.85,
       });
     });
   }
@@ -103,14 +128,19 @@ export class EveMegaElectronballHandler implements SkillEffectHandler {
   readonly clipNames = ["SI_A_ES_KICK"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    host.scheduleAt(ctx.pose.action_seq, 0.22, (c) => {
-      host.spawnTemplet("EveProtoPurityCrystal", {
+    host.scheduleAt(ctx.pose.action_seq, 0.2, (c) => {
+      host.spawnRaw("shockwave", {
         pos: fwdPos(c, 1.0, 1.08),
         rotY: c.yaw,
-        scaleMult: [1.15, 1.15, 1.15],
-        vel: [c.tx * 9.0, 0, c.tz * 9.0],
-        spinY: 5.0,
-        lifetimeOverride: 0.85,
+        rotZ: Math.PI / 2,
+        startScale: [0.65, 0.65, 0.65],
+        endScale: [1.15, 1.15, 1.15],
+        vel: [c.tx * 9.5, 0, c.tz * 9.5],
+        spinY: 8.0,
+        tint: 0xf472b6,
+        opacity: 0.94,
+        loop: true,
+        lifetime: 0.85,
       });
     });
   }
@@ -122,11 +152,6 @@ export class EveDimensionLinkBladerHandler implements SkillEffectHandler {
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     const seq = ctx.pose.action_seq;
-    host.spawnTemplet("Eve_EP_SI_SA_Electronic_Field_Mesh01", {
-      pos: fwdPos(ctx, 1.3, 0.85),
-      rotY: ctx.yaw,
-      scaleMult: [0.8, 0.8, 0.8],
-    });
     for (const [t, fwd] of [
       [0.35, 1.35],
       [0.85, 1.8],
@@ -148,9 +173,14 @@ export class EveDimensionLinkGuardianHandler implements SkillEffectHandler {
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     host.scheduleAt(ctx.pose.action_seq, 0.45, (c) => {
-      host.spawnTemplet("Eve_EP_SI_SA_Electronic_Field_Mesh01", {
-        pos: fwdPos(c, 0.4, 0.85),
+      host.spawnRaw("shockwave", {
+        pos: fwdPos(c, 0.25, 0.14),
         rotY: c.yaw,
+        startScale: [0.6, 0.6, 0.6],
+        endScale: [2.2, 1.0, 2.2],
+        tint: 0xec4899,
+        opacity: 0.88,
+        lifetime: 0.9,
       });
       host.spawnTemplet("Mesh_Eve_Sp2a_IllusionStinger01", {
         pos: fwdPos(c, 1.75, 1.0),
@@ -168,18 +198,32 @@ export class EveDimensionLinkGuardianHandler implements SkillEffectHandler {
   }
 }
 
-export class EveMetalDustAuraHandler implements SkillEffectHandler {
-  readonly id = "eve_metal_dust_aura";
+export class EvePhotonFlashHandler implements SkillEffectHandler {
+  readonly id = "eve_photon_flash";
   readonly clipNames = ["SP2a_RisingSlash"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    host.spawnTemplet("Eve_EP_SI_SA_Electronic_Field_Mesh01", {
-      pos: fwdPos(ctx, 0, 0.9),
+    // Pure Base Eve `SI_A_EN_PHOTON_BLINK` (`SI_A_EVE_PHOTON_BLINK`, 1.067s)
+    host.spawnRaw("shockwave", {
+      pos: fwdPos(ctx, 0.35, 0.95),
       rotY: ctx.yaw,
-      scaleMult: [0.85, 0.85, 0.85],
-      spinY: 4.5,
-      tracePlayer: true,
-      traceOffsetLocal: [0, 0.9, 0],
+      rotZ: Math.PI / 2,
+      startScale: [0.45, 0.45, 0.45],
+      endScale: [1.65, 1.65, 1.65],
+      tint: 0xf472b6,
+      opacity: 0.92,
+      lifetime: 0.55,
+    });
+    host.scheduleAt(ctx.pose.action_seq, 0.35, (c) => {
+      host.spawnRaw("shockwave", {
+        pos: fwdPos(c, 1.25, 0.14),
+        rotY: c.yaw,
+        startScale: [0.6, 0.6, 0.6],
+        endScale: [1.95, 1.0, 1.95],
+        tint: 0xc084fc,
+        opacity: 0.88,
+        lifetime: 0.6,
+      });
     });
   }
 }
@@ -193,8 +237,8 @@ export function createEveHandlers(): SkillEffectHandler[] {
     new EveMegaElectronballHandler(),
     new EveDimensionLinkBladerHandler(),
     new EveDimensionLinkGuardianHandler(),
-    new EveMetalDustAuraHandler(),
-    new HeroAwakeningHandler("eve", "Eve_EP_SI_SA_Electronic_Field_Mesh01", 0xec4899),
-    new HeroComboHandler("eve", "Mesh_Eve_Sp1aA_IllusionStrike01", "EveProtoPurityCrystal", true),
+    new EvePhotonFlashHandler(),
+    new HeroAwakeningHandler("eve", "Mesh_Eve_Sp1aA_IllusionStrike01", 0xec4899),
+    new HeroComboHandler("eve", "Mesh_Eve_Sp1aA_IllusionStrike01", "Mesh_Eve_Sp2a_IllusionStinger01", false),
   ];
 }
