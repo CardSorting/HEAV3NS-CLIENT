@@ -268,3 +268,107 @@ test("compiled elsword_client_core.wasm enforces dynamic SK_<id> clip_name and S
     assert.equal(fired.anim_loop, false);
   }
 });
+
+test("compiled elsword_client_core.wasm executes real 2nd-job class-specific combo chains (Blazing Heart, Dimension Witch, Infinity Sword, Deadly Chaser)", async () => {
+  const { ex, writeBytes, readOut } = await loadWasm();
+  const linemap = JSON.parse(fs.readFileSync(LINEMAP_PATH, "utf-8"));
+  const lobbyManifest = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../../staging/assets/lobby_manifest.json"), "utf-8")
+  );
+  const segBytes = enc.encode(JSON.stringify(linemap.segments));
+  const pSeg = writeBytes(segBytes);
+  ex.session_load_linemap(
+    linemap.world_id,
+    pSeg,
+    segBytes.length,
+    linemap.spawn[0],
+    linemap.spawn[1],
+    linemap.spawn[2]
+  );
+  ex.wasm_free(pSeg, segBytes.length);
+
+  const callJson = (fn, payload) => {
+    const bytes = enc.encode(JSON.stringify(payload));
+    const ptr = writeBytes(bytes);
+    fn(ptr, bytes.length);
+    ex.wasm_free(ptr, bytes.length);
+    return JSON.parse(dec.decode(readOut()));
+  };
+  const step = (input) =>
+    callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.02, ...input });
+
+  const loadClassCombos = (heroId, scId) => {
+    const ch = lobbyManifest.characters.find((c) => c.id === heroId);
+    const sc = ch.secondClasses.find((s) => s.id === scId);
+    assert.ok(sc && sc.combos.length >= 4);
+    callJson(ex.session_set_hero_skills, {
+      slots: [],
+      combos: sc.combos.map((c) => ({
+        slot: c.slot,
+        clip_name: c.clipName,
+        name: c.name,
+        duration: c.duration,
+        cancel_start: c.cancelStart,
+        cancel_end: c.cancelEnd,
+        next_z: c.nextZ,
+        next_x: c.nextX,
+      })),
+    });
+  };
+
+  const runChain = (keys) => {
+    const seen = [];
+    let p = step({ [keys[0] === "Z" ? "attack_z" : "attack_x"]: true });
+    seen.push(p.anim_clip);
+    for (let k = 1; k < keys.length; k++) {
+      const btn = keys[k] === "Z" ? "attack_z" : "attack_x";
+      const prevClip = p.anim_clip;
+      for (let f = 0; f < 90; f++) {
+        p = step({ [btn]: f === 6 || f === 14 || f === 24 });
+        if (p.anim_clip !== prevClip && !p.anim_loop) {
+          seen.push(p.anim_clip);
+          break;
+        }
+      }
+    }
+    return seen;
+  };
+
+  // 1. Blazing Heart: X -> Z -> Z -> Z plays BH Blazing Waltz (`Combo_XZ -> Combo_XZZ -> Combo_XZZZ`)!
+  loadClassCombos("elesis", "blazing_heart");
+  assert.deepEqual(runChain(["X", "Z", "Z", "Z"]), [
+    "ComboX1",
+    "CLS_blazing_heart_ComboXZ",
+    "CLS_blazing_heart_ComboXZZ",
+    "CLS_blazing_heart_ComboXZZZ",
+  ]);
+
+  // 2. Dimension Witch: Z -> Z -> Z -> Z plays DW Magical Rod (`ABM_ComboZ..ZZZZ`) from hit #1!
+  loadClassCombos("aisha", "dimension_witch");
+  assert.deepEqual(runChain(["Z", "Z", "Z", "Z"]), [
+    "CLS_dimension_witch_ComboZ1",
+    "CLS_dimension_witch_ComboZ2",
+    "CLS_dimension_witch_ComboZ3",
+    "CLS_dimension_witch_ComboZ4",
+  ]);
+
+  // 3. Infinity Sword: 5-hit Conwell Z -> Z -> Z -> Z -> Z!
+  loadClassCombos("elsword", "infinity_sword");
+  assert.deepEqual(runChain(["Z", "Z", "Z", "Z", "Z"]), [
+    "ComboZ1",
+    "ComboZ2",
+    "CLS_infinity_sword_ComboZ3",
+    "CLS_infinity_sword_ComboZ4",
+    "CLS_infinity_sword_ComboZ5",
+  ]);
+
+  // 4. Deadly Chaser: 5-hit Silver Shooter Z -> Z -> X -> X -> X!
+  loadClassCombos("chung", "deadly_chaser");
+  assert.deepEqual(runChain(["Z", "Z", "X", "X", "X"]), [
+    "ComboZ1",
+    "ComboZ2",
+    "CLS_deadly_chaser_ComboZX",
+    "CLS_deadly_chaser_ComboZXX",
+    "CLS_deadly_chaser_ComboZXXX",
+  ]);
+});

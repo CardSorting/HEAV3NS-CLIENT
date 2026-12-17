@@ -82,6 +82,7 @@ export class ClassFactory {
       recoveredSkillIds: recovered,
       unrecoveredSkillIds: unrecovered,
       defaultEquippedIds: [...path.default_equipped],
+      combos: [...(sc?.combos ?? [])],
       pedagogy: sc,
       rawPath: path,
     };

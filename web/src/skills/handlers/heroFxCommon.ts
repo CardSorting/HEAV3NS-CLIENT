@@ -105,10 +105,12 @@ export class HeroComboHandler implements SkillEffectHandler {
   }
 
   onHitTriggered(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    const clip = ctx.pose.anim_clip;
+    const rawClip = ctx.pose.anim_clip;
+    const m = /^CLS_[a-z_]+_(Combo\w+|Dash\w+|Jump\w+)$/.exec(rawClip);
+    const clip = m ? m[1] : rawClip;
     const isRangedX =
       this.projectileOnX && (clip.includes("X") || clip === "ComboZ4a");
-    const isHeavy = clip.includes("X") || clip.includes("4");
+    const isHeavy = clip.includes("X") || clip.includes("4") || clip.includes("5");
     const tmpl = isRangedX || isHeavy ? this.heavyTemplet : this.lightTemplet;
     const sc = isRangedX ? this.projectileScale : isHeavy ? 0.72 : 0.58;
     host.spawnTemplet(tmpl, {

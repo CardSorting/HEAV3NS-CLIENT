@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const SKILL_SLOT_COUNT: usize = 8;
+pub const COMBO_ACTION_COUNT: usize = 27;
 pub const MAX_MP: f32 = 300.0;
 pub const PASSIVE_MP_REGEN_PER_SEC: f32 = 12.0;
 
@@ -13,15 +14,28 @@ pub enum CombatAction {
     ComboZ3,
     ComboZ4,
     ComboZ4a,
+    ComboZ5,
+    ComboZX,
+    ComboZXX,
+    ComboZXXX,
     ComboX1,
     ComboX2,
     ComboX3,
     ComboX3a,
+    ComboX4,
+    ComboXZ,
+    ComboXZZ,
+    ComboXZZZ,
     DashComboZ1,
     DashComboZ2,
+    DashComboZ3,
     DashAttackX,
+    DashAttackX2,
+    DashAttackX3,
     JumpAttackZ,
+    JumpAttackZ2,
     JumpAttackX,
+    JumpAttackX2,
     // Skill Slot A (1..4 -> A, S, D, C)
     SkillMegaSlash,
     SkillAssaultSlash,
@@ -97,6 +111,22 @@ pub struct HeroSkillSlotOverride {
     pub anim_speed: f32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClassComboOverride {
+    pub slot: String,
+    pub clip_name: String,
+    pub name: String,
+    pub duration: f32,
+    #[serde(default)]
+    pub cancel_start: Option<f32>,
+    #[serde(default)]
+    pub cancel_end: Option<f32>,
+    #[serde(default)]
+    pub next_z: Option<String>,
+    #[serde(default)]
+    pub next_x: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HeroSkillProfileInput {
     pub slots: Vec<HeroSkillSlotOverride>,
@@ -104,4 +134,6 @@ pub struct HeroSkillProfileInput {
     pub awake_duration: Option<f32>,
     #[serde(default)]
     pub supports_armageddon_buff: bool,
+    #[serde(default)]
+    pub combos: Vec<ClassComboOverride>,
 }

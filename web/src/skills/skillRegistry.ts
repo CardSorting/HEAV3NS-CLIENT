@@ -93,8 +93,9 @@ export class SkillHandlerRegistry {
 function buildRegistryFromHandlers(handlers: SkillEffectHandler[]): SkillHandlerRegistry {
   const reg = new SkillHandlerRegistry();
   for (const h of handlers) {
-    if (h.id.endsWith("_basic_combo")) {
+    if (h.id.endsWith("_basic_combo") || h.id.endsWith("_base_combo")) {
       reg.setFallback(h);
+      reg.register(h);
     } else {
       reg.register(h);
     }

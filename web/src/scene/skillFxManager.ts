@@ -548,7 +548,8 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       (pose.anim_clip.startsWith("Combo") ||
         pose.anim_clip.startsWith("DashCombo") ||
         pose.anim_clip.startsWith("DashAttack") ||
-        pose.anim_clip.startsWith("JumpAttack")) &&
+        pose.anim_clip.startsWith("JumpAttack") ||
+        pose.anim_clip.startsWith("CLS_")) &&
       pose.anim_time >= 0.06;
     const effectiveTraceColor =
       this.fxMode === "elsword-kog-registry" ? customWeaponTraceColor : this.heroAccentRgb;

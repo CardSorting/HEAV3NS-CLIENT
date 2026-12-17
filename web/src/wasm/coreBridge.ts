@@ -124,10 +124,22 @@ export interface HeroSkillSlotOverride {
   anim_speed?: number;
 }
 
+export interface ClassComboOverride {
+  slot: string;
+  clip_name: string;
+  name: string;
+  duration: number;
+  cancel_start?: number;
+  cancel_end?: number;
+  next_z?: string | null;
+  next_x?: string | null;
+}
+
 export interface HeroSkillProfileInput {
   slots: HeroSkillSlotOverride[];
   awake_duration?: number;
   supports_armageddon_buff?: boolean;
+  combos?: ClassComboOverride[];
 }
 
 interface WasmExports {

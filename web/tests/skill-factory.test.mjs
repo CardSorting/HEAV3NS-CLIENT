@@ -309,4 +309,22 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
   assert.equal(eveReg.resolve("SI_A_FAKE_UNRECOVERED"), null);
   assert.ok(eveReg.resolve("ComboZ1"), "Basic combo Z1 must still resolve cleanly");
   assert.throws(() => SkillFactory.createRegistryForHero("unknown_nonexistent_hero"), /unknown hero/i);
+
+  // Verify ALL 22 2nd-job classes expose real class-specific combos present in binary GLBs with valid floats & motion!
+  let totalClassComboClips = 0;
+  for (const cls of classFactory.createAll()) {
+    assert.ok(cls.combos.length >= 4, `Class '${cls.id}' must expose >= 4 2nd-class combo overrides (got ${cls.combos.length})`);
+    const reg = SkillFactory.createRegistryForHero(cls.characterId);
+    for (const c of cls.combos) {
+      const st = glbStatsByHero[cls.characterId].get(c.clipName);
+      assert.ok(st, `Binary GLB for ${cls.characterId} missing class combo clip '${c.clipName}' (${cls.id}:${c.slot})`);
+      assert.equal(st.finiteOk, true, `Non-finite float in ${cls.id}:${c.clipName}`);
+      assert.ok(st.maxTime >= 0.25, `Stub combo duration (${st.maxTime}s) in ${cls.id}:${c.clipName}`);
+      assert.ok(st.maxKf >= 6, `Too few keyframes (${st.maxKf}) in ${cls.id}:${c.clipName}`);
+      assert.ok(st.rotEnergy >= 5.0, `Frozen rotation energy (${st.rotEnergy}) in ${cls.id}:${c.clipName}`);
+      assert.ok(reg.resolve(c.clipName), `Hero ${cls.characterId} FX registry failed to resolve combo '${c.clipName}'`);
+      if (c.clipName.startsWith("CLS_")) totalClassComboClips++;
+    }
+  }
+  assert.ok(totalClassComboClips >= 165, `Expected >= 165 distinct CLS_ 2nd-class combo clips, got ${totalClassComboClips}`);
 });

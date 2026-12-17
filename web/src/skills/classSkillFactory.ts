@@ -10,7 +10,12 @@
  */
 import type { CharacterRuntimeProfile } from "../characters/types.ts";
 import type { ClassFactory } from "../characters/classes/classFactory.ts";
-import type { HeroSkillProfileInput, HeroSkillSlotOverride } from "../wasm/coreBridge.ts";
+import type { SecondClassRuntimeProfile } from "../characters/classes/types.ts";
+import type {
+  ClassComboOverride,
+  HeroSkillProfileInput,
+  HeroSkillSlotOverride,
+} from "../wasm/coreBridge.ts";
 import { SkillFactory, type SkillHandlerRegistry } from "./skillRegistry.ts";
 import type { EquippedSlotInfo, SkillTreeManifest, SkillTreeSkill } from "./types.ts";
 
@@ -79,7 +84,8 @@ export class ClassSkillFactory {
    */
   public buildWasmSkillProfile(
     profile: CharacterRuntimeProfile,
-    equippedSlots: readonly EquippedSlotInfo[]
+    equippedSlots: readonly EquippedSlotInfo[],
+    classProfile?: SecondClassRuntimeProfile | null
   ): HeroSkillProfileInput {
     const isElsword = profile.id === "elsword";
     const baseByClip = new Map(profile.skills.slots.map((s) => [s.canonClip, s]));
@@ -103,10 +109,22 @@ export class ClassSkillFactory {
       };
     });
 
+    const combos: ClassComboOverride[] = (classProfile?.combos ?? []).map((c) => ({
+      slot: c.slot,
+      clip_name: c.clipName,
+      name: c.name,
+      duration: c.duration,
+      cancel_start: c.cancelStart,
+      cancel_end: c.cancelEnd,
+      next_z: c.nextZ ?? null,
+      next_x: c.nextX ?? null,
+    }));
+
     return {
       slots,
       awake_duration: profile.skills.awakeDuration,
       supports_armageddon_buff: profile.capabilities.supportsArmageddonBuff,
+      combos,
     };
   }
 

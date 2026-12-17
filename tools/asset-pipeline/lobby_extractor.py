@@ -21,6 +21,7 @@ from typing import Any
 
 from PIL import Image
 
+from class_combos_registry import CLASS_COMBO_OVERRIDES
 from directx_x import XAnimSet, parse_directx_scene, parse_directx_x
 from glb_writer import export_skinned_character_glb
 from hero_fx_extractor import extract_hero_skill_fx
@@ -1405,9 +1406,10 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
             if (out_dir / cm_rel).exists():
                 combat_meta_rel = cm_rel
 
-        # Build playable Field + Combat GLB (including verified 1st/2nd-job KAC skill clips!)
+        # Build playable Field + Combat GLB (including verified 1st/2nd-job KAC skill clips + 2nd-class combos!)
         clip_durations: dict[str, float] = {}
         recovered_skill_clips: dict[str, dict[str, Any]] = {}
+        class_combos_by_sc: dict[str, list[dict[str, Any]]] = {}
         if skin_parts and fcfg.get("fieldMotion") and fcfg.get("combatMotion"):
             f_raw = kom.read_bytes(fcfg["fieldMotion"])
             c_raw = kom.read_bytes(fcfg["combatMotion"])
@@ -1552,6 +1554,126 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                     if cues_json_ex:
                         audio_timelines_out[export_name] = cues_json_ex
 
+                # Recover genuine 1st/2nd-job Class-Specific Combo KAC clips for ALL 22 2nd-job classes!
+                def _load_extra_motion(mf_name: str) -> dict[str, KacClip]:
+                    if mf_name in extra_clips_cache:
+                        return extra_clips_cache[mf_name]
+                    mraw_c = kom.read_bytes(mf_name)
+                    loaded_c: dict[str, KacClip] = {}
+                    if mraw_c and mraw_c.startswith(b"KSM"):
+                        k_c = parse_ksm(mraw_c)
+                        if [b.name for b in k_c.bones] == field_bone_names:
+                            for cc in k_c.clips:
+                                loaded_c.setdefault(cc.name, cc)
+                        else:
+                            ex_pm = {
+                                b.name: (k_c.bones[b.parent_index].name if b.parent_index >= 0 else None)
+                                for b in k_c.bones
+                            }
+                            sb = [bn for bn in ex_pm if bn in field_parent_map and "Bip01" in bn]
+                            bm = [bn for bn in sb if ex_pm[bn] != field_parent_map[bn]]
+                            if len(sb) >= 20 and len(bm) == 0:
+                                rm = {b.index: field_idx_by_name[b.name] for b in k_c.bones if b.name in field_idx_by_name}
+                                for cc in k_c.clips:
+                                    if cc.name in loaded_c:
+                                        continue
+                                    loaded_c[cc.name] = dataclasses.replace(
+                                        cc,
+                                        tracks=[
+                                            dataclasses.replace(tr, bone_index=rm[tr.bone_index])
+                                            for tr in cc.tracks
+                                            if tr.bone_index in rm
+                                        ],
+                                    )
+                    elif mraw_c and mraw_c.startswith(b"xof "):
+                        xs = parse_directx_scene(mraw_c)
+                        for aset in xs.anim_sets:
+                            if aset.name not in loaded_c:
+                                loaded_c[aset.name] = _xanimset_to_kac_clip(aset, field_idx_by_name, aset.name)
+                    extra_clips_cache[mf_name] = loaded_c
+                    return loaded_c
+
+                total_class_combo_clips = 0
+                base_clip_dur_map = {c.name: c.duration_seconds for c in mapped_combat}
+                for sc_id, sc_def in CLASS_COMBO_OVERRIDES.items():
+                    if sc_def.get("hero") != cid:
+                        continue
+                    sc_list: list[dict[str, Any]] = []
+                    for cdef in sc_def.get("combos", []):
+                        slot_key = str(cdef["slot"])
+                        mf_c = str(cdef["motion"])
+                        src_clips = list(cdef["clips"])
+                        has_next_branch = bool(cdef.get("next_z") or cdef.get("next_x"))
+
+                        # Reuse base clip directly when this entry only adds a 2nd-class branch off a base opener
+                        if len(src_clips) == 1 and src_clips[0] == slot_key and slot_key in base_clip_dur_map:
+                            dur_c = round(float(base_clip_dur_map[slot_key]), 4)
+                            sc_list.append({
+                                "slot": slot_key,
+                                "clipName": slot_key,
+                                "name": str(cdef["name"]),
+                                "duration": dur_c,
+                                "cancelStart": round(max(0.14, dur_c * 0.25), 3),
+                                "cancelEnd": round(max(0.35, dur_c * 0.82), 3),
+                                "nextZ": cdef.get("next_z"),
+                                "nextX": cdef.get("next_x"),
+                                "sourceMotion": mf_c,
+                                "sourceClips": src_clips,
+                            })
+                            continue
+
+                        ex_c = _load_extra_motion(mf_c)
+                        c_parts = [ex_c[sn] for sn in src_clips if sn in ex_c]
+                        if not c_parts:
+                            continue
+                        cls_clip_name = f"CLS_{sc_id}_{slot_key}"
+                        clip_obj = _concat_kac_clips(cls_clip_name, c_parts)
+                        if clip_obj.duration_seconds < 0.12:
+                            continue
+                        mapped_combat.append(clip_obj)
+                        total_class_combo_clips += 1
+                        dur_c = round(float(clip_obj.duration_seconds), 4)
+                        sc_list.append({
+                            "slot": slot_key,
+                            "clipName": cls_clip_name,
+                            "name": str(cdef["name"]),
+                            "duration": dur_c,
+                            "cancelStart": round(max(0.16, dur_c * 0.28), 3) if has_next_branch else dur_c,
+                            "cancelEnd": round(max(0.42, dur_c * 0.84), 3) if has_next_branch else dur_c,
+                            "nextZ": cdef.get("next_z"),
+                            "nextX": cdef.get("next_x"),
+                            "sourceMotion": mf_c,
+                            "sourceClips": src_clips,
+                        })
+
+                        # Extract authentic Lua SOUND_PLAY cues for this class combo (strictly NO skill voicelines!)
+                        c_raw_cues: list[tuple[float, str, int]] = []
+                        for st_i, sn in enumerate(src_clips):
+                            for t_s, o_s, r_s in lua_timelines.get(sn, []):
+                                if _is_voice_ogg(o_s) and not ("shout" in o_s.lower() or "reload" in o_s.lower()):
+                                    continue
+                                c_raw_cues.append((round(t_s + 0.55 * st_i, 4), o_s, r_s))
+                        c_cues_json: list[dict[str, Any]] = []
+                        seen_cc: set[tuple[float, str]] = set()
+                        for t, ogg, rate in sorted(c_raw_cues, key=lambda x: x[0]):
+                            rel = ensure_sfx_ogg(ogg)
+                            if not rel:
+                                continue
+                            k_cc = (round(t, 3), ogg.lower())
+                            if k_cc in seen_cc:
+                                continue
+                            seen_cc.add(k_cc)
+                            c_cues_json.append({
+                                "time": round(t, 4),
+                                "path": rel,
+                                "ogg": ogg,
+                                "isVoice": _is_voice_ogg(ogg),
+                                "rate": rate,
+                            })
+                        if c_cues_json:
+                            audio_timelines_out[cls_clip_name] = c_cues_json
+                    class_combos_by_sc[sc_id] = sc_list
+
                 # Extract per-hero authentic Bip01.x forward root-motion curves
                 bip01_idx = next((b.index for b in ksm_field_clean.bones if b.name == "Bip01"), 0)
                 hero_root_motion: dict[str, dict] = {}
@@ -1590,7 +1712,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 field_glb_bytes = len(field_glb)
                 print(
                     f"  [HERO ] {cid:8s}: {len(uniq_field)} field + {len(mapped_combat)} combat clips "
-                    f"(+{len(recovered_skill_clips)} 2nd-job KAC) | "
+                    f"(+{len(recovered_skill_clips)} 2nd-job skills, +{total_class_combo_clips} 2nd-class combos) | "
                     f"{sum(1 for s in skills_out if s['icon'])}/8 icons | "
                     f"{sum(1 for cs in audio_timelines_out.values() if cs)} Lua audio timelines"
                 )
@@ -1638,6 +1760,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "gameplanLoop": sc["gameplanLoop"],
                 "signatureCombos": sc["signatureCombos"],
                 "kitPreview": kit_preview,
+                "combos": class_combos_by_sc.get(sc_id, []),
             })
 
         characters_out.append(

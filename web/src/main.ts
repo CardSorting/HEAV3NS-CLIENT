@@ -152,14 +152,27 @@ async function bootstrap(): Promise<void> {
   hud.appendChat("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...", "system");
 
   let coreRef: WasmCoreBridge | null = null;
+  let activeSecondClassId: string | undefined;
+
+  function resolveActiveClassProfile(heroId: string, secondClassId?: string) {
+    if (secondClassId && classFactory.has(secondClassId)) {
+      return classFactory.create(secondClassId);
+    }
+    const forHero = classFactory.getForHero(heroId);
+    return forHero[0] ?? null;
+  }
 
   function syncCoreHeroSkills(
     profile: CharacterRuntimeProfile,
-    equippedOverrides?: EquippedSlotInfo[]
+    equippedOverrides?: EquippedSlotInfo[],
+    secondClassId: string | undefined = activeSecondClassId
   ): void {
     if (!coreRef) return;
+    const classProfile = resolveActiveClassProfile(profile.id, secondClassId);
     if (equippedOverrides && equippedOverrides.length === 8) {
-      coreRef.setHeroSkills(classSkillFactory.buildWasmSkillProfile(profile, equippedOverrides));
+      coreRef.setHeroSkills(
+        classSkillFactory.buildWasmSkillProfile(profile, equippedOverrides, classProfile)
+      );
       return;
     }
     const isElsword = profile.id === "elsword";
@@ -177,6 +190,16 @@ async function bootstrap(): Promise<void> {
       })),
       awake_duration: profile.skills.awakeDuration,
       supports_armageddon_buff: profile.capabilities.supportsArmageddonBuff,
+      combos: (classProfile?.combos ?? []).map((c) => ({
+        slot: c.slot,
+        clip_name: c.clipName,
+        name: c.name,
+        duration: c.duration,
+        cancel_start: c.cancelStart,
+        cancel_end: c.cancelEnd,
+        next_z: c.nextZ ?? null,
+        next_x: c.nextX ?? null,
+      })),
     });
   }
 
@@ -224,6 +247,7 @@ async function bootstrap(): Promise<void> {
       // Single source of truth: build full hero profile via CharacterFactory
       const profile = characterFactory.create(char.characterId);
       activeCharacterProfile = profile;
+      activeSecondClassId = char.secondClassId;
 
       // Strictly await world + selected hero's 3D field GLB & root-motion BEFORE closing Lobby!
       const [, heroClips, heroMeta] = await Promise.all([
@@ -289,6 +313,7 @@ async function bootstrap(): Promise<void> {
 
   // Preload the CURRENTLY SELECTED roster hero via CharacterFactory (zero blind Elsword preload!)
   const initialSelected = lobby.state?.getSelectedCharacter();
+  activeSecondClassId = initialSelected?.secondClassId;
   const initialProfile = characterFactory.create(
     initialSelected?.characterId ?? lobbyManifest.characters[0]?.id ?? "elsword"
   );
@@ -347,6 +372,8 @@ async function bootstrap(): Promise<void> {
     initialSelected?.secondClassId
   );
   classFactory.loadManifests(stManifest, lobbyManifest, "/staging/assets");
+  // Re-sync initial hero's 2nd-class combo overrides & equipped deck now that ClassFactory is hydrated
+  applyLiveEquippedSlots(skillTree.getActiveEquipSnapshot());
 
   // Modular Factory-Pattern Elsword Cash Shop (M) synced live to Item Bag (I)
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {

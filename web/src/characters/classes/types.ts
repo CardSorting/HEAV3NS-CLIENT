@@ -1,7 +1,7 @@
 /**
  * Domain contracts for the dedicated 2nd-Job Class Factory (`web/src/characters/classes/`).
  */
-import type { LobbySecondClassSpec } from "../../lobby/types.ts";
+import type { LobbyClassComboSpec, LobbySecondClassSpec } from "../../lobby/types.ts";
 import type { SkillTreePath } from "../../skills/types.ts";
 
 export interface SecondClassRuntimeProfile {
@@ -18,6 +18,7 @@ export interface SecondClassRuntimeProfile {
   readonly recoveredSkillIds: readonly number[];
   readonly unrecoveredSkillIds: readonly number[];
   readonly defaultEquippedIds: readonly number[];
+  readonly combos: readonly LobbyClassComboSpec[];
   readonly pedagogy: LobbySecondClassSpec | null;
   readonly rawPath: SkillTreePath;
 }

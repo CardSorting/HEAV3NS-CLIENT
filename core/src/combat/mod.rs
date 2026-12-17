@@ -6,8 +6,9 @@ pub mod types;
 
 pub use skills::SKILL_SLOTS;
 pub use types::{
-    ActionSpec, CombatAction, CombatStepOutput, HeroSkillProfileInput, HeroSkillSlotOverride,
-    SkillSlotSpec, MAX_MP, PASSIVE_MP_REGEN_PER_SEC, SKILL_SLOT_COUNT,
+    ActionSpec, ClassComboOverride, CombatAction, CombatStepOutput, HeroSkillProfileInput,
+    HeroSkillSlotOverride, SkillSlotSpec, COMBO_ACTION_COUNT, MAX_MP, PASSIVE_MP_REGEN_PER_SEC,
+    SKILL_SLOT_COUNT,
 };
 
 impl CombatAction {
@@ -36,6 +37,73 @@ impl CombatAction {
             return s;
         }
         unreachable!()
+    }
+
+    /// Maps a combo action to its 0-based `combo_overrides` slot index (0..26), or `None` for skills.
+    pub const fn combo_slot_index(self) -> Option<usize> {
+        match self {
+            Self::ComboZ1 => Some(0),
+            Self::ComboZ2 => Some(1),
+            Self::ComboZ3 => Some(2),
+            Self::ComboZ4 => Some(3),
+            Self::ComboZ4a => Some(4),
+            Self::ComboZ5 => Some(5),
+            Self::ComboZX => Some(6),
+            Self::ComboZXX => Some(7),
+            Self::ComboZXXX => Some(8),
+            Self::ComboX1 => Some(9),
+            Self::ComboX2 => Some(10),
+            Self::ComboX3 => Some(11),
+            Self::ComboX3a => Some(12),
+            Self::ComboX4 => Some(13),
+            Self::ComboXZ => Some(14),
+            Self::ComboXZZ => Some(15),
+            Self::ComboXZZZ => Some(16),
+            Self::DashComboZ1 => Some(17),
+            Self::DashComboZ2 => Some(18),
+            Self::DashComboZ3 => Some(19),
+            Self::DashAttackX => Some(20),
+            Self::DashAttackX2 => Some(21),
+            Self::DashAttackX3 => Some(22),
+            Self::JumpAttackZ => Some(23),
+            Self::JumpAttackZ2 => Some(24),
+            Self::JumpAttackX => Some(25),
+            Self::JumpAttackX2 => Some(26),
+            _ => None,
+        }
+    }
+
+    pub fn from_combo_key(key: &str) -> Option<Self> {
+        match key {
+            "ComboZ1" => Some(Self::ComboZ1),
+            "ComboZ2" => Some(Self::ComboZ2),
+            "ComboZ3" => Some(Self::ComboZ3),
+            "ComboZ4" => Some(Self::ComboZ4),
+            "ComboZ4a" => Some(Self::ComboZ4a),
+            "ComboZ5" => Some(Self::ComboZ5),
+            "ComboZX" => Some(Self::ComboZX),
+            "ComboZXX" => Some(Self::ComboZXX),
+            "ComboZXXX" => Some(Self::ComboZXXX),
+            "ComboX1" => Some(Self::ComboX1),
+            "ComboX2" => Some(Self::ComboX2),
+            "ComboX3" => Some(Self::ComboX3),
+            "ComboX3a" => Some(Self::ComboX3a),
+            "ComboX4" => Some(Self::ComboX4),
+            "ComboXZ" => Some(Self::ComboXZ),
+            "ComboXZZ" => Some(Self::ComboXZZ),
+            "ComboXZZZ" => Some(Self::ComboXZZZ),
+            "DashComboZ1" => Some(Self::DashComboZ1),
+            "DashComboZ2" => Some(Self::DashComboZ2),
+            "DashComboZ3" => Some(Self::DashComboZ3),
+            "DashAttackX" => Some(Self::DashAttackX),
+            "DashAttackX2" => Some(Self::DashAttackX2),
+            "DashAttackX3" => Some(Self::DashAttackX3),
+            "JumpAttackZ" => Some(Self::JumpAttackZ),
+            "JumpAttackZ2" => Some(Self::JumpAttackZ2),
+            "JumpAttackX" => Some(Self::JumpAttackX),
+            "JumpAttackX2" => Some(Self::JumpAttackX2),
+            _ => None,
+        }
     }
 
     /// Maps a skill action back to its 0-based `SKILL_SLOTS` index (0..7), or `None` for combos/awakening.
@@ -72,6 +140,8 @@ pub struct CombatState {
     pub fired_shake_mask: u16,
     /// Active hero's per-slot skill overrides (MP cost, cooldown, authentic KAC duration, display name).
     pub skill_overrides: [Option<HeroSkillSlotOverride>; SKILL_SLOT_COUNT],
+    /// Active 2nd-job class-specific combo animation & branch overrides (27 combo nodes).
+    pub combo_overrides: [Option<ClassComboOverride>; COMBO_ACTION_COUNT],
     pub awake_duration_override: Option<f32>,
     pub supports_armageddon_buff: bool,
 }
@@ -100,14 +170,16 @@ impl CombatState {
             fired_hit_mask: 0,
             fired_shake_mask: 0,
             skill_overrides: std::array::from_fn(|_| None),
+            combo_overrides: std::array::from_fn(|_| None),
             awake_duration_override: None,
             supports_armageddon_buff: true,
         }
     }
 
-    /// Configures per-hero skill costs, cooldowns, and authentic KAC clip durations on hero switch.
+    /// Configures per-hero skill costs, cooldowns, KAC durations, and 2nd-class combo overrides.
     pub fn set_hero_skills(&mut self, profile: HeroSkillProfileInput) {
         self.skill_overrides = std::array::from_fn(|_| None);
+        self.combo_overrides = std::array::from_fn(|_| None);
         for mut ov in profile.slots {
             if (1..=SKILL_SLOT_COUNT as u8).contains(&ov.slot) {
                 let idx = (ov.slot - 1) as usize;
@@ -117,6 +189,14 @@ impl CombatState {
                 ov.anim_speed = ov.anim_speed.clamp(0.25, 3.0);
                 ov.anim_start = ov.anim_start.clamp(0.0, ov.duration * 0.45);
                 self.skill_overrides[idx] = Some(ov);
+            }
+        }
+        for mut cov in profile.combos {
+            if let Some(act) = CombatAction::from_combo_key(cov.slot.trim()) {
+                if let Some(cidx) = act.combo_slot_index() {
+                    cov.duration = cov.duration.clamp(0.20, 6.0);
+                    self.combo_overrides[cidx] = Some(cov);
+                }
             }
         }
         self.awake_duration_override = profile.awake_duration.map(|d| d.clamp(0.5, 4.0));
@@ -176,6 +256,16 @@ impl CombatState {
                 return (ov.duration, ov.anim_start, ov.anim_speed, ov.name.clone(), clip);
             }
         }
+        if let Some(cidx) = action.combo_slot_index() {
+            if let Some(cov) = &self.combo_overrides[cidx] {
+                let clip = if cov.clip_name.trim().is_empty() {
+                    spec.clip_name.to_string()
+                } else {
+                    cov.clip_name.clone()
+                };
+                return (cov.duration, 0.0, 1.0, cov.name.clone(), clip);
+            }
+        }
         (
             spec.duration,
             action.anim_start(),
@@ -183,6 +273,40 @@ impl CombatState {
             spec.display_name.to_string(),
             spec.clip_name.to_string(),
         )
+    }
+
+    pub fn effective_combo_transitions(
+        &self,
+        action: CombatAction,
+    ) -> (f32, f32, Option<CombatAction>, Option<CombatAction>) {
+        let spec = action.spec();
+        if let Some(cidx) = action.combo_slot_index() {
+            if let Some(cov) = &self.combo_overrides[cidx] {
+                let next_z = cov
+                    .next_z
+                    .as_deref()
+                    .and_then(CombatAction::from_combo_key)
+                    .or(spec.next_z);
+                let next_x = cov
+                    .next_x
+                    .as_deref()
+                    .and_then(CombatAction::from_combo_key)
+                    .or(spec.next_x);
+                let has_branch = next_z.is_some() || next_x.is_some();
+                let c_start = cov.cancel_start.unwrap_or(if has_branch {
+                    (cov.duration * 0.26).max(0.14)
+                } else {
+                    cov.duration
+                });
+                let c_end = cov.cancel_end.unwrap_or(if has_branch {
+                    (cov.duration * 0.84).max(c_start + 0.12)
+                } else {
+                    cov.duration
+                });
+                return (c_start, c_end, next_z, next_x);
+            }
+        }
+        (spec.cancel_start, spec.cancel_end, spec.next_z, spec.next_x)
     }
 
     pub fn refill_resources(&mut self) {
@@ -348,15 +472,17 @@ impl CombatState {
                 self.elapsed = 0.0;
             } else {
                 let mut chained = false;
-                if self.elapsed >= spec.cancel_start && self.elapsed <= spec.cancel_end {
+                let (eff_cancel_start, eff_cancel_end, eff_next_z, eff_next_x) =
+                    self.effective_combo_transitions(cur);
+                if self.elapsed >= eff_cancel_start && self.elapsed <= eff_cancel_end {
                     if self.buffered_x {
-                        if let Some(nx) = spec.next_x {
+                        if let Some(nx) = eff_next_x {
                             self.start_action(nx);
                             chained = true;
                         }
                     }
                     if !chained && self.buffered_z {
-                        if let Some(nz) = spec.next_z {
+                        if let Some(nz) = eff_next_z {
                             self.start_action(nz);
                             chained = true;
                         }

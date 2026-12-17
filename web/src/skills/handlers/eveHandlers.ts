@@ -304,7 +304,11 @@ export class EveBaseComboHandler implements SkillEffectHandler {
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     const seq = ctx.pose.action_seq;
-    const clip = ctx.pose.anim_clip;
+    const rawClip = ctx.pose.anim_clip;
+    // Normalize 2nd-class combo clips `CLS_<classId>_<slot>` -> `<slot>` so Code: Nemesis,
+    // Code: Empress, and Battle Seraph combos dispatch authentic Eve Nasod/Electron/Spear FX!
+    const clsMatch = /^CLS_[a-z_]+_(Combo\w+|Dash\w+|Jump\w+)$/.exec(rawClip);
+    const clip = clsMatch ? clsMatch[1] : rawClip;
 
     switch (clip) {
       case "ComboZ1":
@@ -338,6 +342,7 @@ export class EveBaseComboHandler implements SkillEffectHandler {
         });
         break;
       case "ComboZ4":
+      case "ComboZ5":
         host.scheduleAt(seq, 0.32, (c) => {
           host.spawnTemplet("Mesh_Eve_ComboZ5Down_Blade01", {
             pos: fwdPos(c, 1.2, 0.98),
@@ -350,6 +355,20 @@ export class EveBaseComboHandler implements SkillEffectHandler {
             rotY: c.yaw,
             scaleMult: [0.88, 0.88, 0.88],
             lifetimeOverride: 0.5,
+          });
+        });
+        break;
+      case "ComboXZ":
+      case "ComboXZZ":
+      case "ComboXZZZ":
+      case "DashComboZ3":
+        host.scheduleAt(seq, 0.24, (c) => {
+          host.spawnTemplet("Mesh_Eve_Sp1aA_IllusionStrike01", {
+            pos: fwdPos(c, 1.25, 0.98),
+            rotY: c.yaw,
+            scaleMult: [0.95, 0.95, 0.95],
+            vel: [c.tx * 6.5, 0, c.tz * 6.5],
+            lifetimeOverride: 0.55,
           });
         });
         break;

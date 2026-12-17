@@ -31,6 +31,19 @@ export interface LobbySecondClassKitItem {
   icon: string;
 }
 
+export interface LobbyClassComboSpec {
+  slot: string;
+  clipName: string;
+  name: string;
+  duration: number;
+  cancelStart: number;
+  cancelEnd: number;
+  nextZ: string | null;
+  nextX: string | null;
+  sourceMotion: string;
+  sourceClips: string[];
+}
+
 export interface LobbySecondClassSpec {
   id: string;
   unitClass: number;
@@ -50,6 +63,7 @@ export interface LobbySecondClassSpec {
   gameplanLoop: string[];
   signatureCombos: string[];
   kitPreview: LobbySecondClassKitItem[];
+  combos?: LobbyClassComboSpec[];
 }
 
 export interface LobbyCharacterTemplate {
