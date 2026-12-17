@@ -118,6 +118,8 @@ export interface HeroSkillSlotOverride {
   mp_cost: number;
   cooldown: number;
   duration: number;
+  clip_name?: string;
+  recovered?: boolean;
   anim_start?: number;
   anim_speed?: number;
 }

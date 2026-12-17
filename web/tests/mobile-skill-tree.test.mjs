@@ -38,14 +38,29 @@ test("Unified Slot-First PvP Skill Deck filters cleanly by combat purpose and bi
   assert.ok(ranged.length > 0 && finisher.length > 0 && utility.length > 0);
   assert.ok(all.every((s) => s.what_it_does.length >= 12 && s.effect_tag.length >= 3));
 
-  // Slot-First workflow: pick Slot [D] (idx 2), then equip Teleport (2202) directly into targetSlotIndex
+  // Slot-First workflow: pick Slot [D] (idx 2)
   assert.equal(st.selectTargetSlot(2), true);
   assert.equal(st.targetSlotIndex, 2);
-  const teleport = all.find((s) => s.name === "Teleport");
-  assert.ok(teleport);
-  const eq = st.equipSkillToSlot(teleport.id);
+
+  // Unrecovered skills MUST be strictly rejected (zero fallback onto another skill!)
+  const unrec = all.find((s) => s.recovery_status !== "recovered");
+  assert.ok(unrec, "Elemental Master should clearly identify unrecovered skills");
+  const blocked = st.equipSkillToSlot(unrec.id);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason ?? "", /not.*recovered/i);
+  assert.notEqual(st.getEquippedIds()[2], unrec.id);
+
+  // Recovered 2nd-job skill (e.g. Blizzard Shower / Cyclone) equips cleanly into targetSlotIndex
+  const rec2nd = all.find(
+    (s) => s.recovery_status === "recovered" && !st.getEquippedIds().includes(s.id)
+  );
+  assert.ok(rec2nd, "Elemental Master must have recovered 2nd-job skills available to equip");
+  const eq = st.equipSkillToSlot(rec2nd.id);
   assert.equal(eq.ok, true);
-  assert.equal(st.getEquippedIds()[2], teleport.id);
+  assert.equal(st.getEquippedIds()[2], rec2nd.id);
+  const snap = st.buildEquipSnapshot();
+  assert.equal(snap[2].recovered, true);
+  assert.equal(snap[2].recoveredClip, rec2nd.recovered_clip);
 });
 
 test("Show-Don't-Tell SVG 2.5D Action Diagram renders clean geometry and effect_tag for all 7 hitbox shapes", () => {

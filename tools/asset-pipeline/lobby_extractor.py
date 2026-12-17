@@ -27,6 +27,7 @@ from hero_fx_extractor import extract_hero_skill_fx
 from kac import KacClip, KacTrack
 from kom import KomIndex
 from ksm import KsmFile, parse_ksm
+from recovered_skills_registry import EXTRA_RECOVERED_2ND_JOB_CLIPS
 from ui_extractor import parse_tet_rects
 
 
@@ -211,11 +212,24 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
         "commonMotion": "Motion_Elsword_Common.x",
         "fieldMotion": "Motion_Elsword_Field.x",
         "combatMotion": "Motion_Elsword_SwordMan.x",
-        "reuseFieldGlb": "elsword_swordman.glb",
-        "reuseCombatMeta": "elsword_combat_meta.json",
         "cutinTex": "HQ_CutIn_Elsword_1.dds",
         "awakeVoice": "ElswordPVoice_WaitStartRoar.ogg",
         "attackVoices": ["ElswordPVoice_Shout01.ogg", "ElswordPVoice_Shout02.ogg"],
+        "clipMap": {
+            "Wait": "Wait3",
+            "ComboZ1": "ComboZ1", "ComboZ2": "ComboZ2", "ComboZ3": "ComboZ3", "ComboZ4": "ComboZ4", "ComboZ4a": "ComboZ4a",
+            "ComboX1": "ComboX1", "ComboX2": "ComboX2", "ComboX3": "ComboX3", "ComboX3a": "ComboX3a",
+            "DashComboZ1": "DashComboZ1", "DashComboZ2": "DashComboZ2", "DashAttackX": "DashAttackX",
+            "JumpAttackZ": "JumpAttackZ", "JumpAttackX": "JumpAttackX", "BoostPower": "BoostPower",
+            "SP1a_MegaSlash": "SP1a_MegaSlash",
+            "SP1a_AssaultSlash": "SP1a_AssaultSlash",
+            "SP2a_FlameGeyser": "SP2a_FlameGeyser",
+            "SP3a_UnlimitedBlade": "SP3a_UnlimitedBlade",
+            "SI_A_ES_KICK": "SI_A_ES_KICK",
+            "SP2a_FatalFury": "SP2a_FatalFury",
+            "SP3a_ArmageddonBlade": "SP3a_ArmageddonBlade",
+            "SP2a_RisingSlash": "SP2a_RisingSlash",
+        },
         "skills": [
             (1, "SP1a_MegaSlash", "Mega Slash", 100, 5, "DLG_SKILL_ElswordActive_01.tga", "SI_A_ES_MEGASLASH", "ElswordVoice_MegaSlash.ogg"),
             (2, "SP1a_AssaultSlash", "Assault Slash", 100, 5, "DLG_SKILL_ElswordActive_01.tga", "SI_A_ES_ASSAULT_SLASH", "ElswordVoice_AssaultSlash.ogg"),
@@ -1375,20 +1389,10 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
             if (out_dir / cm_rel).exists():
                 combat_meta_rel = cm_rel
 
-        # Build playable Field + Combat GLB (or reuse Elsword's existing 31-clip SwordMan GLB)
+        # Build playable Field + Combat GLB (including verified 1st/2nd-job KAC skill clips!)
         clip_durations: dict[str, float] = {}
-        if fcfg.get("reuseFieldGlb"):
-            reuse_rel = str(fcfg["reuseFieldGlb"])
-            reuse_path = out_dir / reuse_rel
-            if reuse_path.exists():
-                field_glb_rel = reuse_rel
-                field_glb_bytes = reuse_path.stat().st_size
-            if combat_meta_rel and (out_dir / combat_meta_rel).exists():
-                cm_json = json.loads((out_dir / combat_meta_rel).read_text(encoding="utf-8"))
-                for cname, cdata in cm_json.get("clips", {}).items():
-                    if isinstance(cdata, dict) and "duration_seconds" in cdata:
-                        clip_durations[cname] = round(float(cdata["duration_seconds"]), 4)
-        elif skin_parts and fcfg.get("fieldMotion") and fcfg.get("combatMotion"):
+        recovered_skill_clips: dict[str, dict[str, Any]] = {}
+        if skin_parts and fcfg.get("fieldMotion") and fcfg.get("combatMotion"):
             f_raw = kom.read_bytes(fcfg["fieldMotion"])
             c_raw = kom.read_bytes(fcfg["combatMotion"])
             cmn_raw = kom.read_bytes(fcfg.get("commonMotion", "")) if fcfg.get("commonMotion") else None
@@ -1419,6 +1423,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                     bones=ksm_field.bones,
                     clips=uniq_field,
                 )
+                field_bone_names = [b.name for b in ksm_field_clean.bones]
                 combat_by_name = {c.name: c for c in ksm_combat.clips}
                 mapped_combat = []
                 for canon_name, src_spec in fcfg.get("clipMap", {}).items():
@@ -1433,6 +1438,89 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                         src_clip = combat_by_name.get(src_spec)
                         if src_clip is not None:
                             mapped_combat.append(dataclasses.replace(src_clip, name=canon_name))
+
+                # Recover genuine 1st/2nd-job KAC skill clips from skeleton-verified Motion_<hero>_<class>.x files
+                # Supports exact bone order AND bit-for-bit identical bone parent-child topologies via lossless bone-name remap.
+                field_idx_by_name = {b.name: b.index for b in ksm_field_clean.bones}
+                field_parent_map = {
+                    b.name: (ksm_field_clean.bones[b.parent_index].name if b.parent_index >= 0 else None)
+                    for b in ksm_field_clean.bones
+                }
+                extra_ksm_cache: dict[str, tuple[KsmFile, dict[int, int] | None] | None] = {}
+                for rec in EXTRA_RECOVERED_2ND_JOB_CLIPS.get(cid, []):
+                    mf = rec["motion"]
+                    if mf not in extra_ksm_cache:
+                        mraw_extra = kom.read_bytes(mf)
+                        if mraw_extra:
+                            k_extra = parse_ksm(mraw_extra)
+                            ex_names = [b.name for b in k_extra.bones]
+                            if ex_names == field_bone_names:
+                                extra_ksm_cache[mf] = (k_extra, None)
+                            else:
+                                ex_parent_map = {
+                                    b.name: (k_extra.bones[b.parent_index].name if b.parent_index >= 0 else None)
+                                    for b in k_extra.bones
+                                }
+                                if ex_parent_map == field_parent_map:
+                                    remap = {b.index: field_idx_by_name[b.name] for b in k_extra.bones}
+                                    extra_ksm_cache[mf] = (k_extra, remap)
+                                else:
+                                    extra_ksm_cache[mf] = None
+                        else:
+                            extra_ksm_cache[mf] = None
+                    cached_extra = extra_ksm_cache[mf]
+                    if not cached_extra:
+                        continue
+                    k_extra, bone_remap = cached_extra
+                    ex_by_name = {c.name: c for c in k_extra.clips}
+                    parts = [ex_by_name[sn] for sn in rec["clips"] if sn in ex_by_name]
+                    if not parts:
+                        continue
+                    export_name = rec["export_clip"]
+                    clip_obj = _concat_kac_clips(export_name, parts)
+                    if bone_remap is not None:
+                        clip_obj = dataclasses.replace(
+                            clip_obj,
+                            tracks=[
+                                dataclasses.replace(tr, bone_index=bone_remap[tr.bone_index])
+                                for tr in clip_obj.tracks
+                                if tr.bone_index in bone_remap
+                            ],
+                        )
+                    if clip_obj.duration_seconds < 0.15:
+                        continue
+                    mapped_combat.append(clip_obj)
+                    recovered_skill_clips[str(rec["skill_id"])] = {
+                        "skillId": int(rec["skill_id"]),
+                        "clipName": export_name,
+                        "duration": round(float(clip_obj.duration_seconds), 4),
+                        "sourceMotion": mf,
+                        "sourceClips": list(rec["clips"]),
+                    }
+                    # Extract authentic Lua SOUND_PLAY cues for this exact 2nd-job KAC clip!
+                    extra_raw_cues: list[tuple[float, str, int]] = []
+                    for st_idx, sn in enumerate(rec["clips"]):
+                        for t_s, o_s, r_s in lua_timelines.get(sn, []):
+                            extra_raw_cues.append((round(t_s + 0.65 * st_idx, 4), o_s, r_s))
+                    cues_json_ex: list[dict[str, Any]] = []
+                    seen_ex: set[tuple[float, str]] = set()
+                    for t, ogg, rate in sorted(extra_raw_cues, key=lambda x: x[0]):
+                        rel = ensure_sfx_ogg(ogg)
+                        if not rel:
+                            continue
+                        k_ex = (round(t, 3), ogg.lower())
+                        if k_ex in seen_ex:
+                            continue
+                        seen_ex.add(k_ex)
+                        cues_json_ex.append({
+                            "time": round(t, 4),
+                            "path": rel,
+                            "ogg": ogg,
+                            "isVoice": _is_voice_ogg(ogg),
+                            "rate": rate,
+                        })
+                    if cues_json_ex:
+                        audio_timelines_out[export_name] = cues_json_ex
 
                 # Extract per-hero authentic Bip01.x forward root-motion curves
                 bip01_idx = next((b.index for b in ksm_field_clean.bones if b.name == "Bip01"), 0)
@@ -1471,9 +1559,10 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 field_glb_rel = f"lobby/field_{cid}.glb"
                 field_glb_bytes = len(field_glb)
                 print(
-                    f"  [HERO ] {cid:8s}: {len(uniq_field)} field + {len(mapped_combat)} combat clips | "
+                    f"  [HERO ] {cid:8s}: {len(uniq_field)} field + {len(mapped_combat)} combat clips "
+                    f"(+{len(recovered_skill_clips)} 2nd-job KAC) | "
                     f"{sum(1 for s in skills_out if s['icon'])}/8 icons | "
-                    f"{sum(1 for cs in audio_timelines_out.values() if cs)}/{len(CANON_COMBAT_CLIPS)} Lua audio timelines"
+                    f"{sum(1 for cs in audio_timelines_out.values() if cs)} Lua audio timelines"
                 )
 
         # Attach exact KAC clip duration & sourceClip provenance to each skill slot
@@ -1545,6 +1634,7 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "cutinImage": cutin_rel,
                 "awakeDuration": awake_duration,
                 "skills": skills_out,
+                "recoveredSkillClips": recovered_skill_clips,
                 "audioTimelines": audio_timelines_out,
                 "bones": bones_count,
                 "waitClip": wait_clip_name,

@@ -50,6 +50,8 @@ export function buildCharacterRuntimeProfile(
     const voiceUrl = sk.voice ? joinAssetUrl(baseUrl, sk.voice) : "";
     const skillId = tpl.unitClass * 1000 + sk.slot;
 
+    const duration = typeof sk.duration === "number" && sk.duration > 0.2 ? sk.duration : 1.5;
+
     slots.push({
       slot: sk.slot,
       skillId,
@@ -57,7 +59,7 @@ export function buildCharacterRuntimeProfile(
       name: sk.name,
       mpCost: sk.mpCost,
       cooldown: sk.cooldown,
-      duration: typeof sk.duration === "number" && sk.duration > 0.2 ? sk.duration : 1.5,
+      duration,
       iconUrl,
       voiceUrl,
     });
@@ -67,7 +69,11 @@ export function buildCharacterRuntimeProfile(
       playableSlot: sk.slot,
       name: sk.name,
       mpCost: sk.mpCost,
+      cooldown: sk.cooldown,
+      duration,
       iconUrl,
+      recovered: true,
+      recoveredClip: sk.canonClip,
     });
     if (sk.canonClip) {
       clipToDisplayName[sk.canonClip] = sk.name;

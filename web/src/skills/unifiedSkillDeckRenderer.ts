@@ -173,22 +173,25 @@ function renderLargeSkillTile(
 ): string {
   const isSel = sk.id === state.selectedSkillId;
   const eqIdx = state.getEquippedSlotIndex(sk.id);
+  const isRec = state.isSkillRecovered(sk.id);
   const rm = ROLE_META[sk.role] ?? { color: classAccent, glyph: "✦" };
 
   return `<button
     type="button"
-    class="usd-skill-card${isSel ? " selected" : ""}${eqIdx !== -1 ? " equipped" : ""}"
+    class="usd-skill-card${isSel ? " selected" : ""}${eqIdx !== -1 ? " equipped" : ""}${!isRec ? " unrecovered" : ""}"
     data-skill-id="${sk.id}"
+    data-recovered="${isRec ? "true" : "false"}"
     style="--role-color:${rm.color};--cls-accent:${classAccent};"
     aria-pressed="${isSel}"
   >
     <div class="usd-card-ico">
       <img src="${state.baseUrl}/${sk.icon}" alt="${escapeHtml(sk.name)}" />
       ${eqIdx !== -1 ? `<span class="usd-eq-badge">${HUD_SLOT_KEYS[eqIdx]}</span>` : ""}
+      ${!isRec ? `<span class="usd-unrec-badge" title="Not yet recovered from original KOM assets">🔒</span>` : ""}
     </div>
     <div class="usd-card-body">
       <div class="usd-card-name">${escapeHtml(sk.name)}</div>
-      <div class="usd-card-tag">${rm.glyph} ${escapeHtml(sk.effect_tag)}</div>
+      <div class="usd-card-tag">${isRec ? `${rm.glyph} ${escapeHtml(sk.effect_tag)}` : `🔒 NOT RECOVERED`}</div>
       <div class="usd-card-foot">
         <span class="usd-mp-chip">${sk.mp_cost} MP</span>
         ${renderMpBars(sk.mp_bars, rm.color)}
@@ -257,13 +260,16 @@ export function renderUnifiedSkillDeckDom(
     </div>`;
   };
 
-  // Large Visual Skill Catalog grouped by plain combat purpose
+  // Large Visual Skill Catalog: Recovered skills first, unrecovered skills clearly separated (zero confusion!)
+  const sortRecoveredFirst = (list: SkillTreeSkill[]) =>
+    [...list].sort((a, b) => Number(state.isSkillRecovered(b.id)) - Number(state.isSkillRecovered(a.id)));
+
   let catalogHtml = "";
   if (state.filter === "all") {
     const order: SkillCombatGroup[] = ["close", "ranged", "finisher", "utility"];
     catalogHtml = order
       .map((g) => {
-        const group = visibleSkills.filter((s) => s.combat_group === g);
+        const group = sortRecoveredFirst(visibleSkills.filter((s) => s.combat_group === g));
         if (group.length === 0) return "";
         const meta = GROUP_HEADERS[g];
         return `<section class="usd-group-sec">
@@ -278,8 +284,9 @@ export function renderUnifiedSkillDeckDom(
       })
       .join("");
   } else {
-    catalogHtml = visibleSkills.length
-      ? `<div class="usd-skill-grid">${visibleSkills
+    const sorted = sortRecoveredFirst(visibleSkills);
+    catalogHtml = sorted.length
+      ? `<div class="usd-skill-grid">${sorted
           .map((s) => renderLargeSkillTile(state, s, accent))
           .join("")}</div>`
       : `<div class="usd-empty">No skills in this category for ${escapeHtml(path.title)}.</div>`;
@@ -288,13 +295,16 @@ export function renderUnifiedSkillDeckDom(
   // Unified Show-Don't-Tell Skill Preview Card (Right pane on Desktop; clean Focus Sheet on Mobile)
   const selRole = selSkill ? ROLE_META[selSkill.role] ?? { color: accent, glyph: "✦" } : { color: accent, glyph: "✦" };
   const selEqIdx = selSkill ? state.getEquippedSlotIndex(selSkill.id) : -1;
+  const selRecovered = Boolean(selSkill && state.isSkillRecovered(selSkill.id));
   const alreadyInTarget = Boolean(selSkill && selEqIdx === targetSlot);
 
-  const primaryCtaLabel = alreadyInTarget
-    ? `✓ Equipped on Slot [${targetKey}]`
-    : selEqIdx !== -1
-      ? `⇄ Move from [${HUD_SLOT_KEYS[selEqIdx]}] to Slot [${targetKey}]`
-      : `⚔ Equip to Slot [${targetKey}]${targetCurSkill ? ` (Replaces ${targetCurSkill.name})` : ""}`;
+  const primaryCtaLabel = !selRecovered
+    ? `🔒 Not Yet Recovered from Original Client (Zero Fallback)`
+    : alreadyInTarget
+      ? `✓ Equipped on Slot [${targetKey}]`
+      : selEqIdx !== -1
+        ? `⇄ Move from [${HUD_SLOT_KEYS[selEqIdx]}] to Slot [${targetKey}]`
+        : `⚔ Equip to Slot [${targetKey}]${targetCurSkill ? ` (Replaces ${targetCurSkill.name})` : ""}`;
 
   const previewHtml = selSkill
     ? `
@@ -335,20 +345,20 @@ export function renderUnifiedSkillDeckDom(
         </div>
       </div>
 
-      <!-- ONE Giant Clear Primary Equip Action + Direct A..R Key Pills -->
+      <!-- ONE Giant Clear Primary Equip Action + Direct A..R Key Pills (Strictly Blocked if Unrecovered!) -->
       <div class="usd-equip-footer">
         <button
           type="button"
-          class="usd-equip-cta${alreadyInTarget ? " done" : ""}"
+          class="usd-equip-cta${alreadyInTarget ? " done" : ""}${!selRecovered ? " blocked" : ""}"
           data-equip-skill="${selSkill.id}"
           data-equip-slot="${targetSlot}"
-          ${alreadyInTarget ? "disabled" : ""}
+          ${alreadyInTarget || !selRecovered ? "disabled" : ""}
         >
           ${escapeHtml(primaryCtaLabel)}
         </button>
 
         <div class="usd-quick-keys" aria-label="Equip directly to another key">
-          <span class="usd-qk-lbl">Or pick key:</span>
+          <span class="usd-qk-lbl">${selRecovered ? "Or pick key:" : "Pending KOM animation/FX recovery"}</span>
           <div class="usd-qk-row">
             ${HUD_SLOT_KEYS.map((k, idx) => {
               const isCur = selEqIdx === idx;
@@ -358,7 +368,8 @@ export function renderUnifiedSkillDeckDom(
                 class="usd-qk-pill${isCur ? " active" : ""}${isTgt ? " target" : ""}"
                 data-equip-skill="${selSkill.id}"
                 data-equip-slot="${idx}"
-                title="Put ${escapeHtml(selSkill.name)} on [${k}]"
+                ${!selRecovered ? "disabled" : ""}
+                title="${selRecovered ? `Put ${escapeHtml(selSkill.name)} on [${k}]` : `Cannot equip unrecovered skill`}"
               >${k}</button>`;
             }).join("")}
           </div>
@@ -377,7 +388,7 @@ export function renderUnifiedSkillDeckDom(
             <div class="usd-class-title">${escapeHtml(path.title)}</div>
             <div class="usd-class-sub">
               <span class="usd-pill-lv">Lv.${state.pvpLevel} PvP</span>
-              <span class="usd-pill-ready">All ${classSkills.length} Skills Ready</span>
+              <span class="usd-pill-ready">${classSkills.filter((s) => state.isSkillRecovered(s.id)).length} Recovered · Playable</span>
             </div>
           </div>
         </div>

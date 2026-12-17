@@ -8,6 +8,7 @@
 import "./ui/elswordHud.css";
 import { SkillAudioPlayer } from "./audio/skillAudio";
 import { createDefaultCharacterFactory } from "./characters/characterFactory";
+import { createDefaultClassFactory } from "./characters/classes/classFactory";
 import type { CharacterRuntimeProfile } from "./characters/types";
 import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
@@ -20,6 +21,7 @@ import {
   type LineMapData,
 } from "./scene/assetLoader";
 import { ElswordRenderer } from "./scene/renderer";
+import { createDefaultClassSkillFactory } from "./skills/classSkillFactory";
 import { CashShopController } from "./ui/cashShopUi";
 import { ElswordHud } from "./ui/elswordHud";
 import { InventoryController } from "./ui/inventoryUi";
@@ -103,6 +105,8 @@ async function bootstrap(): Promise<void> {
 
   let skillTreeRef: SkillTreeController | null = null;
   const characterFactory = createDefaultCharacterFactory();
+  const classFactory = createDefaultClassFactory();
+  const classSkillFactory = createDefaultClassSkillFactory();
   const skillAudio = new SkillAudioPlayer();
   const combatMetaCache = new Map<string, CombatMetaData | null>();
   let activeCombatMeta: CombatMetaData | null = null;
@@ -154,28 +158,23 @@ async function bootstrap(): Promise<void> {
     equippedOverrides?: EquippedSlotInfo[]
   ): void {
     if (!coreRef) return;
-    const isElsword = profile.id === "elsword";
-    const overrideByPlayable = new Map<number, EquippedSlotInfo>();
-    if (equippedOverrides) {
-      for (const eq of equippedOverrides) {
-        if (eq.playableSlot >= 1 && eq.playableSlot <= 8 && !overrideByPlayable.has(eq.playableSlot)) {
-          overrideByPlayable.set(eq.playableSlot, eq);
-        }
-      }
+    if (equippedOverrides && equippedOverrides.length === 8) {
+      coreRef.setHeroSkills(classSkillFactory.buildWasmSkillProfile(profile, equippedOverrides));
+      return;
     }
+    const isElsword = profile.id === "elsword";
     coreRef.setHeroSkills({
-      slots: profile.skills.slots.map((s) => {
-        const ov = overrideByPlayable.get(s.slot);
-        return {
-          slot: s.slot,
-          name: ov?.name ?? s.name,
-          mp_cost: ov ? ov.mpCost : s.mpCost,
-          cooldown: ov?.cooldown ?? s.cooldown,
-          duration: s.duration,
-          anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
-          anim_speed: isElsword && s.canonClip === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
-        };
-      }),
+      slots: profile.skills.slots.map((s) => ({
+        slot: s.slot,
+        name: s.name,
+        mp_cost: s.mpCost,
+        cooldown: s.cooldown,
+        duration: s.duration,
+        clip_name: s.canonClip,
+        recovered: true,
+        anim_start: isElsword && s.canonClip === "SP1a_AssaultSlash" ? 0.2 : 0.0,
+        anim_speed: isElsword && s.canonClip === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
+      })),
       awake_duration: profile.skills.awakeDuration,
       supports_armageddon_buff: profile.capabilities.supportsArmageddonBuff,
     });
@@ -185,7 +184,10 @@ async function bootstrap(): Promise<void> {
     if (slots.length !== 8) return;
     hud.applyEquippedSlots(slots);
     touchControls.applyEquippedSlots(slots);
-    input.setSlotBindings(slots.map((s) => s.playableSlot));
+    // Strict zero-fallback binding: only recovered skills receive a live WASM slot (1..8); unrecovered bind 0!
+    input.setSlotBindings(
+      slots.map((s, idx) => (s.recovered && s.recoveredClip ? idx + 1 : 0))
+    );
     if (activeCharacterProfile) {
       syncCoreHeroSkills(activeCharacterProfile, slots);
     }
@@ -344,6 +346,7 @@ async function bootstrap(): Promise<void> {
     initialSelected?.characterId ?? initialProfile.id,
     initialSelected?.secondClassId
   );
+  classFactory.loadManifests(stManifest, lobbyManifest, "/staging/assets");
 
   // Modular Factory-Pattern Elsword Cash Shop (M) synced live to Item Bag (I)
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {
@@ -364,7 +367,7 @@ async function bootstrap(): Promise<void> {
   input.onUnboundSkillKey = (idx) => {
     const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];
     hud.appendChat(
-      `[SKILL] Slot [${keys[idx]}] holds a preview-only skill — equip a 3D LIVE skill in Skill Tree (K) to cast.`,
+      `[SKILL] Slot [${keys[idx]}] has no recovered original-client skill — activation blocked (zero fallback).`,
       "system"
     );
   };
@@ -473,6 +476,8 @@ async function bootstrap(): Promise<void> {
     inventory,
     lobby,
     characterFactory,
+    classFactory,
+    classSkillFactory,
   };
 
   let lastT = performance.now();

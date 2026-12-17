@@ -155,3 +155,92 @@ test("compiled elsword_client_core.wasm runs SwordMan Z/X combos and skill activ
   assert.equal(p.anim_clip, "ComboZ1");
   assert.ok(p.armageddon_secs > 12.0, "Armageddon buff must persist into subsequent Z combos");
 });
+
+test("compiled elsword_client_core.wasm enforces dynamic SK_<id> clip_name and STRICT zero-fallback recovery guard", async () => {
+  const { ex, writeBytes, readOut } = await loadWasm();
+  const linemap = JSON.parse(fs.readFileSync(LINEMAP_PATH, "utf-8"));
+  const segBytes = enc.encode(JSON.stringify(linemap.segments));
+  const pSeg = writeBytes(segBytes);
+  ex.session_load_linemap(
+    linemap.world_id,
+    pSeg,
+    segBytes.length,
+    linemap.spawn[0],
+    linemap.spawn[1],
+    linemap.spawn[2]
+  );
+  ex.wasm_free(pSeg, segBytes.length);
+
+  const callJson = (fn, payload) => {
+    const bytes = enc.encode(JSON.stringify(payload));
+    const ptr = writeBytes(bytes);
+    fn(ptr, bytes.length);
+    ex.wasm_free(ptr, bytes.length);
+    return JSON.parse(dec.decode(readOut()));
+  };
+
+  // Bind Slot 1 -> Recovered 2nd-job clip SK_5012 (Heaven's Fist - Pressure)
+  // Bind Slot 2 -> Unrecovered skill (recovered: false) — MUST NOT FALL BACK!
+  // Bind Slot 3 -> Recovered Elsword Armageddon Blade SK_1015 in a non-slot-7 position
+  const ok = callJson(ex.session_set_hero_skills, {
+    slots: [
+      {
+        slot: 1,
+        name: "Heaven's Fist - Pressure",
+        mp_cost: 200,
+        cooldown: 11,
+        duration: 1.6,
+        clip_name: "SK_5012",
+        recovered: true,
+      },
+      {
+        slot: 2,
+        name: "Unrecovered Test Skill",
+        mp_cost: 100,
+        cooldown: 6,
+        duration: 1.2,
+        recovered: false,
+      },
+      {
+        slot: 3,
+        name: "Armageddon Blade",
+        mp_cost: 250,
+        cooldown: 15,
+        duration: 2.1,
+        clip_name: "SP3a_ArmageddonBlade",
+        recovered: true,
+      },
+    ],
+    awake_duration: 1.2,
+    supports_armageddon_buff: true,
+  });
+  assert.equal(ok, true);
+
+  // 1. Activating unrecovered Slot 2 MUST be blocked: stays in Wait, 0 MP spent, 0 cooldown!
+  callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016, refill_mp: true });
+  const blocked = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016, skill_slot: 2 });
+  assert.equal(blocked.anim_clip, "Wait", `Unrecovered slot fell back to '${blocked.anim_clip}'!`);
+  assert.equal(blocked.anim_loop, true);
+  assert.equal(blocked.mp, 300);
+  assert.equal(blocked.cooldowns[1], 0);
+  assert.match(blocked.activation_notice, /not been recovered.*blocked/i);
+
+  // 2. Activating recovered 2nd-job Slot 1 emits exact dynamic clip "SK_5012" (NEVER "SP1a_MegaSlash"!)
+  const cast = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016, skill_slot: 1 });
+  assert.equal(cast.anim_clip, "SK_5012");
+  assert.equal(cast.active_action_name, "Heaven's Fist - Pressure");
+  assert.equal(cast.anim_loop, false);
+  assert.ok(Math.abs(cast.mp - 100) <= 0.5, `Expected 100 MP remaining, got ${cast.mp}`);
+  assert.ok(cast.cooldowns[0] > 10.9, `Expected ~11s CD, got ${cast.cooldowns[0]}`);
+
+  // 3. Finish cast, refill, activate SP3a_ArmageddonBlade in Slot 3 (custom slot!) -> triggers real 15s Armageddon buff!
+  let cur = cast;
+  for (let i = 0; i < 120 && !cur.anim_loop; i++) {
+    cur = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016 });
+  }
+  assert.equal(cur.anim_loop, true);
+  callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016, refill_mp: true });
+  const arma = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016, skill_slot: 3 });
+  assert.equal(arma.anim_clip, "SP3a_ArmageddonBlade");
+  assert.ok(arma.armageddon_secs >= 14.9, `Armageddon Blade in custom slot 3 must trigger 15s buff, got ${arma.armageddon_secs}`);
+});

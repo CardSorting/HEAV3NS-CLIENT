@@ -24,6 +24,7 @@ from typing import Any, Callable
 from PIL import Image
 
 from kom import KomIndex
+from recovered_skills_registry import BASE_RECOVERED_BY_HERO
 from ui_extractor import parse_tet_rects
 
 # All 22 verified 2nd-job classes from Enum.lua (UNIT_CLASS 100..121)
@@ -308,15 +309,26 @@ def _classify_pvp_pedagogy(
     }
 
 
-def _fallback_playable_slot(mp: float, role: str) -> int:
-    """Maps non-base 2nd-job active skills cleanly to the hero's closest tactical live 3D combat slot (1..8)."""
-    if mp >= 250:
-        return 7 if role in ("SUMMON", "ZONE", "ARMOR") else 4
-    if mp >= 150:
-        return 6 if role in ("SUMMON", "PRESSURE") else 3
-    if mp >= 70:
-        return 2 if role in ("CATCH", "MOBILITY", "SUMMON") else 1
-    return 8 if role in ("MOBILITY", "ZONE") else 5
+def _load_exported_recovered_clips(out_dir: pathlib.Path) -> tuple[dict[str, dict[int, dict[str, Any]]], dict[str, dict[str, float]]]:
+    """Reads empirically exported 2nd-job KAC clips & base clip durations from `lobby_manifest.json`."""
+    lm_path = out_dir / "lobby_manifest.json"
+    if not lm_path.is_file():
+        return {}, {}
+    lm = json.loads(lm_path.read_text(encoding="utf-8"))
+    by_hero: dict[str, dict[int, dict[str, Any]]] = {}
+    base_durs: dict[str, dict[str, float]] = {}
+    for ch in lm.get("characters", []):
+        cid = ch["id"]
+        recs: dict[int, dict[str, Any]] = {}
+        for sid_s, meta in (ch.get("recoveredSkillClips") or {}).items():
+            recs[int(sid_s)] = meta
+        by_hero[cid] = recs
+        bd: dict[str, float] = {}
+        for sk in ch.get("skills", []):
+            if sk.get("canonClip") and sk.get("duration"):
+                bd[str(sk["canonClip"])] = float(sk["duration"])
+        base_durs[cid] = bd
+    return by_hero, base_durs
 
 
 def extract_skill_tree_data_and_sprites(
@@ -409,6 +421,8 @@ def extract_skill_tree_data_and_sprites(
         needed_skill_ids.add(sid)
         skill_owner_heroes.setdefault(sid, set()).add(class_to_hero[cls])
 
+    exported_2nd_by_hero, base_durs_by_hero = _load_exported_recovered_clips(out_dir)
+
     skills_by_id: dict[str, dict[str, Any]] = {}
     icon_count = 0
 
@@ -423,7 +437,6 @@ def extract_skill_tree_data_and_sprites(
         etype = int((re.search(r"m_eType\s*=\s*(\d+)", blk) or [None, "0"])[1])
         is_passive = etype in (1, 2, 8)
         if is_passive:
-            # PvP Loadout Deck shows ONLY selectable active/special-active/aura skills (passives are always on at Lv.65)
             continue
 
         name = (re.search(r'm_wstrName\s*=\s*"([^"]*)"', blk) or [None, f"Skill {sid}"])[1]
@@ -438,16 +451,37 @@ def extract_skill_tree_data_and_sprites(
 
         owners = sorted(skill_owner_heroes.get(sid, {"elsword"}))
         hero_id = owners[0] if len(owners) == 1 else "shared"
-        native_map = HERO_NATIVE_SLOTS.get(owners[0], {})
-        ped = _classify_pvp_pedagogy(name, main_desc, mp_cost, cooldown, etype, owners[0])
-        playable_slot = native_map.get(sid, _fallback_playable_slot(mp_cost, ped["role"]))
+        primary_hero = owners[0]
+        ped = _classify_pvp_pedagogy(name, main_desc, mp_cost, cooldown, etype, primary_hero)
+
+        # STRICT RECOVERY CHECK — ZERO SILENT FALLBACK TO ANOTHER SKILL!
+        base_entry = BASE_RECOVERED_BY_HERO.get(primary_hero, {}).get(sid)
+        extra_entry = exported_2nd_by_hero.get(primary_hero, {}).get(sid)
+        if base_entry is not None:
+            native_slot, rec_clip = base_entry
+            recovery_status = "recovered"
+            recovered_clip: str | None = rec_clip
+            anim_duration = base_durs_by_hero.get(primary_hero, {}).get(rec_clip, 1.5)
+            playable_slot = native_slot
+            is_native_3d = True
+        elif extra_entry is not None:
+            recovery_status = "recovered"
+            recovered_clip = str(extra_entry["clipName"])
+            anim_duration = float(extra_entry["duration"])
+            playable_slot = 0  # Dynamically bound to whichever HUD slot (1..8) it is equipped in!
+            is_native_3d = True
+        else:
+            recovery_status = "unrecovered"
+            recovered_clip = None
+            anim_duration = 0.0
+            playable_slot = 0
+            is_native_3d = False
 
         icon_rel = f"ui/skill_icons/{sid}.png"
         if crop_to_png(itex, ipiece, out_dir / icon_rel):
             icon_count += 1
         else:
-            # Fallback to the hero's native extracted lobby skill icon for that slot
-            icon_rel = f"lobby/skills/{owners[0]}_slot{playable_slot}.png"
+            icon_rel = f"lobby/skills/{primary_hero}_slot1.png"
 
         skills_by_id[str(sid)] = {
             "id": sid,
@@ -458,12 +492,17 @@ def extract_skill_tree_data_and_sprites(
             "mp_cost": round(mp_cost),
             "cooldown": round(cooldown, 1),
             "icon": icon_rel,
+            "recovery_status": recovery_status,
+            "recovered_clip": recovered_clip,
+            "anim_duration": round(anim_duration, 4),
             "playable_slot": playable_slot,
-            "is_native_3d": sid in native_map,
+            "is_native_3d": is_native_3d,
             **ped,
         }
 
-    # Add authentic Elesis Grand Master & Blazing Heart skills with real KOM icons
+    # Add authentic Elesis Grand Master & Blazing Heart skills with strict recovery verification
+    elesis_extra = exported_2nd_by_hero.get("elesis", {})
+    elesis_base = BASE_RECOVERED_BY_HERO.get("elesis", {})
     for e_sk in ELESIS_BASE_SKILLS + ELESIS_CLASS_SKILLS["grand_master"] + ELESIS_CLASS_SKILLS["blazing_heart"]:
         sid = int(e_sk["id"])
         icon_rel = f"ui/skill_icons/{sid}.png"
@@ -474,6 +513,27 @@ def extract_skill_tree_data_and_sprites(
         mp = float(e_sk["mp"])
         tier_bucket = "quick" if mp <= 100 else ("core" if mp <= 200 else "finisher")
         mp_bars = 0 if mp < 25 else (1 if mp <= 110 else (2 if mp <= 210 else 3))
+
+        if sid in elesis_base:
+            native_slot, rec_clip = elesis_base[sid]
+            recovery_status = "recovered"
+            recovered_clip = rec_clip
+            anim_duration = base_durs_by_hero.get("elesis", {}).get(rec_clip, 1.5)
+            playable_slot = native_slot
+            is_native_3d = True
+        elif sid in elesis_extra:
+            recovery_status = "recovered"
+            recovered_clip = str(elesis_extra[sid]["clipName"])
+            anim_duration = float(elesis_extra[sid]["duration"])
+            playable_slot = 0
+            is_native_3d = True
+        else:
+            recovery_status = "unrecovered"
+            recovered_clip = None
+            anim_duration = 0.0
+            playable_slot = 0
+            is_native_3d = False
+
         skills_by_id[str(sid)] = {
             "id": sid,
             "character_id": "elesis",
@@ -483,8 +543,11 @@ def extract_skill_tree_data_and_sprites(
             "mp_cost": round(mp),
             "cooldown": round(float(e_sk["cd"]), 1),
             "icon": icon_rel,
-            "playable_slot": int(e_sk["slot"]),
-            "is_native_3d": sid in HERO_NATIVE_SLOTS["elesis"],
+            "recovery_status": recovery_status,
+            "recovered_clip": recovered_clip,
+            "anim_duration": round(anim_duration, 4),
+            "playable_slot": playable_slot,
+            "is_native_3d": is_native_3d,
             "role": e_sk["role"],
             "combat_group": e_sk["group"],
             "effect_tag": e_sk["tag"],
@@ -498,7 +561,7 @@ def extract_skill_tree_data_and_sprites(
             "trade_off": e_sk["tradeoff"],
         }
 
-    # Build strict per-2nd-class skill decks (ZERO cross-hero skills, ZERO passives, ZERO SP)
+    # Build strict per-2nd-class skill decks — default_equipped ONLY contains 100%-recovered skills!
     paths_out: list[dict[str, Any]] = []
     for pdef in ALL_SECOND_CLASS_PATHS:
         cid = pdef["character_id"]
@@ -519,24 +582,23 @@ def extract_skill_tree_data_and_sprites(
                     seen_ids.add(sid)
                     class_skill_ids.append(sid)
 
-        # Build default 8-slot PvP loadout prioritizing this hero's 8 native 3D skills (slots 1..8)
-        native_by_slot: dict[int, int] = {}
-        for sid, slot_num in HERO_NATIVE_SLOTS.get(cid, {}).items():
-            if sid in class_skill_ids:
-                native_by_slot[slot_num] = sid
-        # Fill any missing slot (e.g. a path without one base skill) from class_skill_ids
+        recovered_ids = [
+            sid for sid in class_skill_ids if skills_by_id[str(sid)]["recovery_status"] == "recovered"
+        ]
+        # Build default 8-slot PvP loadout strictly from RECOVERED skills (base 1..8 first, then recovered 2nd-job)
+        base_by_slot: dict[int, int] = {}
+        for sid, (slot_num, _) in BASE_RECOVERED_BY_HERO.get(cid, {}).items():
+            if sid in recovered_ids:
+                base_by_slot[slot_num] = sid
         default_equipped: list[int] = []
         used: set[int] = set()
         for slot_num in range(1, 9):
-            cand = native_by_slot.get(slot_num)
+            cand = base_by_slot.get(slot_num)
             if cand and cand not in used:
                 default_equipped.append(cand)
                 used.add(cand)
             else:
-                pick = next(
-                    (sid for sid in class_skill_ids if sid not in used and skills_by_id[str(sid)]["playable_slot"] == slot_num),
-                    None,
-                ) or next((sid for sid in class_skill_ids if sid not in used), None)
+                pick = next((sid for sid in recovered_ids if sid not in used), None)
                 if pick is not None:
                     default_equipped.append(pick)
                     used.add(pick)
@@ -550,16 +612,20 @@ def extract_skill_tree_data_and_sprites(
             "accent": pdef["accent"],
             "cutin": pdef["cutin"],
             "skill_ids": class_skill_ids,
+            "recovered_skill_ids": recovered_ids,
             "default_equipped": default_equipped,
         })
 
+    recovered_total = sum(1 for sk in skills_by_id.values() if sk["recovery_status"] == "recovered")
     manifest = {
-        "schema_version": 2,
+        "schema_version": 3,
         "pvp_level": 65,
         "sp_removed": True,
-        "source_scripts": ["Major/NewSkillTempletVer2.lua", "DLG_SKILL_ELESIS_Active_01..03.tga"],
+        "strict_recovery": True,
+        "source_scripts": ["Major/NewSkillTempletVer2.lua", "DLG_SKILL_ELESIS_Active_01..02.tga"],
         "class_count": len(paths_out),
         "skill_count": len(skills_by_id),
+        "recovered_skill_count": recovered_total,
         "icon_count": icon_count,
         "paths": paths_out,
         "skills": skills_by_id,
@@ -568,7 +634,7 @@ def extract_skill_tree_data_and_sprites(
     (out_dir / "skill_tree_manifest.json").write_bytes(raw_bytes)
     print(
         f"Wrote {out_dir / 'skill_tree_manifest.json'} "
-        f"({len(paths_out)} 2nd-job classes across 8 heroes | {len(skills_by_id)} active PvP skills | {icon_count} real KOM icons)"
+        f"({len(paths_out)} 2nd-job classes | {recovered_total}/{len(skills_by_id)} verified recovered skills | {icon_count} real KOM icons)"
     )
     return manifest, raw_bytes
 

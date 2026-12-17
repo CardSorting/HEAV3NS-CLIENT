@@ -536,10 +536,12 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     const inSkillTrace =
       !pose.anim_loop &&
       (this.fxMode === "elsword-kog-registry"
-        ? Boolean(timeline?.slash_trace) && pose.anim_time >= (timeline!.slash_trace![0] ?? 0.1)
+        ? (Boolean(timeline?.slash_trace) && pose.anim_time >= (timeline!.slash_trace![0] ?? 0.1)) ||
+          (pose.anim_clip.startsWith("SK_") && pose.anim_time >= 0.08)
         : (pose.is_special_active ||
             pose.anim_clip.startsWith("SP") ||
-            pose.anim_clip.startsWith("SI_")) &&
+            pose.anim_clip.startsWith("SI_") ||
+            pose.anim_clip.startsWith("SK_")) &&
           pose.anim_time >= 0.08);
     const inComboTrace =
       !pose.anim_loop &&

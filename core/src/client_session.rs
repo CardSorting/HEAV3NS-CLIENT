@@ -932,9 +932,9 @@ impl ClientSession {
         let (anim_clip, anim_time, anim_speed, anim_loop, udp_state, active_action_name, is_special_active) =
             if let Some(action) = self.combat.active {
                 let sp = action.spec();
-                let (_, _, eff_speed, eff_name) = self.combat.effective_action_timing(action);
+                let (_, _, eff_speed, eff_name, eff_clip) = self.combat.effective_action_timing(action);
                 (
-                    sp.clip_name,
+                    eff_clip,
                     self.combat.elapsed,
                     eff_speed,
                     false,
@@ -952,17 +952,17 @@ impl ClientSession {
                 } else {
                     "JumpDown"
                 };
-                (clip, 0.0, 1.0, true, 4, String::new(), false)
+                (clip.to_string(), 0.0, 1.0, true, 4, String::new(), false)
             } else if moving {
                 if sprint {
-                    ("Dash", 0.0, 1.0, true, 3, String::new(), false)
+                    ("Dash".to_string(), 0.0, 1.0, true, 3, String::new(), false)
                 } else {
-                    ("Walk", 0.0, 1.0, true, 2, String::new(), false)
+                    ("Walk".to_string(), 0.0, 1.0, true, 2, String::new(), false)
                 }
             } else {
                 // Use full 1.000s animated SwordMan `Wait` (31 keyframes, 67 bones) rather than
                 // the 0.033s single-frame `Wait2` bind stub from Motion_Elsword_Field.x.
-                ("Wait", 0.0, 1.0, true, 1, String::new(), false)
+                ("Wait".to_string(), 0.0, 1.0, true, 1, String::new(), false)
             };
 
         PlayerPose {
@@ -971,7 +971,7 @@ impl ClientSession {
             line_index: kin.line_index,
             on_ground: kin.on_ground,
             is_right: kin.is_right,
-            anim_clip: anim_clip.to_string(),
+            anim_clip,
             anim_time,
             anim_speed,
             anim_loop,

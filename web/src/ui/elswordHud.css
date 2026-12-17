@@ -6534,6 +6534,36 @@ body.lobby-mode #el-rotate-hint {
 .usd-skill-card.equipped {
   border-color: rgba(253, 224, 71, 0.45);
 }
+.usd-skill-card.unrecovered {
+  opacity: 0.62;
+  border-style: dashed;
+  border-color: rgba(148, 163, 184, 0.28);
+}
+.usd-unrec-badge {
+  position: absolute;
+  bottom: -4px;
+  right: -4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.usd-equip-cta.blocked {
+  border-color: rgba(148, 163, 184, 0.45);
+  background: rgba(30, 41, 59, 0.85);
+  color: #94a3b8;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.usd-qk-pill:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
 .usd-skill-card.selected {
   border-color: var(--role-color, #fde047);
   background: linear-gradient(125deg, rgba(255, 255, 255, 0.09), rgba(20, 30, 54, 0.98));

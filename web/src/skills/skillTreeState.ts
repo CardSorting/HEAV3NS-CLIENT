@@ -27,7 +27,10 @@ export interface SkillTreeStateSummary {
   pvpLevel: number;
   spRemoved: true;
   allSkillsUnlocked: true;
+  strictRecovery: true;
   classSkillCount: number;
+  recoveredSkillCount: number;
+  unrecoveredSkillCount: number;
   targetSlotIndex: number;
   selectedSkillId: number;
   selectedSkillName: string;
@@ -169,7 +172,12 @@ export class SkillTreeState {
     this.filter = filter;
   }
 
-  /** Equips a skill belonging strictly to the active class into Bar A/B slot `0..7` (swapping cleanly if already equipped). */
+  public isSkillRecovered(skillId: number): boolean {
+    const sk = this.getSkill(skillId);
+    return Boolean(sk && sk.recovery_status === "recovered" && sk.recovered_clip);
+  }
+
+  /** Equips ONLY a verified recovered skill belonging strictly to the active class into Bar A/B slot `0..7` (zero silent fallback). */
   public equipSkillToSlot(
     skillId: number,
     hudSlotIdx: number = this.targetSlotIndex
@@ -183,6 +191,13 @@ export class SkillTreeState {
     }
     const sk = this.getSkill(skillId);
     if (!sk) return { ok: false, reason: "Unknown skill." };
+    if (!this.isSkillRecovered(skillId)) {
+      return {
+        ok: false,
+        reason: `${sk.name} has not been recovered from original KOM assets yet — cannot equip (zero fallback).`,
+        skill: sk,
+      };
+    }
 
     const eq = this.getEquippedIds();
     const prevInSlot = eq[hudSlotIdx];
@@ -211,14 +226,20 @@ export class SkillTreeState {
     const eq = this.getEquippedIds();
     return eq.map((sid, idx) => {
       const sk = this.getSkill(sid);
+      const isRec = Boolean(sk && sk.recovery_status === "recovered" && sk.recovered_clip);
       return {
         hudSlotIndex: idx,
         skillId: sid,
-        playableSlot: sk?.playable_slot ?? idx + 1,
+        // Direct 1:1 HUD slot -> WASM slot when recovered (WASM plays sk.recovered_clip directly, zero aliasing!);
+        // strictly 0 if unrecovered so activation is blocked.
+        playableSlot: isRec ? idx + 1 : 0,
         name: sk?.name ?? `Slot ${HUD_SLOT_KEYS[idx]}`,
         iconUrl: sk?.icon ? `${this.baseUrl}/${sk.icon}` : "/staging/assets/ui/icon_mega_slash.png",
         mpCost: sk?.mp_cost ?? 0,
         cooldown: sk?.cooldown ?? 6,
+        recovered: isRec,
+        recoveredClip: isRec ? sk!.recovered_clip : null,
+        duration: isRec ? sk!.anim_duration : 0,
       };
     });
   }
@@ -226,6 +247,8 @@ export class SkillTreeState {
   public getSummary(): SkillTreeStateSummary {
     const path = this.getActivePath();
     const sk = this.getSkill(this.selectedSkillId);
+    const allClassSkills = this.getActiveClassSkills();
+    const recoveredSkillCount = allClassSkills.filter((s) => this.isSkillRecovered(s.id)).length;
     return {
       characterId: this.activeCharacterId,
       pathId: this.activePathId,
@@ -233,7 +256,10 @@ export class SkillTreeState {
       pvpLevel: this.pvpLevel,
       spRemoved: true,
       allSkillsUnlocked: true,
-      classSkillCount: path?.skill_ids.length ?? 0,
+      strictRecovery: true,
+      classSkillCount: allClassSkills.length,
+      recoveredSkillCount,
+      unrecoveredSkillCount: allClassSkills.length - recoveredSkillCount,
       targetSlotIndex: this.targetSlotIndex,
       selectedSkillId: this.selectedSkillId,
       selectedSkillName: sk?.name ?? "",

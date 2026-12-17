@@ -1,0 +1,137 @@
+/**
+ * Class-Scoped Skill Factory (`ClassSkillFactory`).
+ *
+ * Coordinates `ClassFactory` + `SkillFactory` + `SkillTreeManifest` to enforce the
+ * Zero-Silent-Fallback contract across the entire client:
+ *   - Verifies that every skill marked `"recovered"` has BOTH an exported KAC clip
+ *     AND a registered `SkillEffectHandler` in that hero's `SkillHandlerRegistry`.
+ *   - Builds exact Rust WASM `HeroSkillProfileInput` payloads binding each HUD slot (1..8)
+ *     to its equipped skill's OWN `clip_name` and `recovered: boolean` flag (never aliasing!).
+ */
+import type { CharacterRuntimeProfile } from "../characters/types.ts";
+import type { ClassFactory } from "../characters/classes/classFactory.ts";
+import type { HeroSkillProfileInput, HeroSkillSlotOverride } from "../wasm/coreBridge.ts";
+import { SkillFactory, type SkillHandlerRegistry } from "./skillRegistry.ts";
+import type { EquippedSlotInfo, SkillTreeManifest, SkillTreeSkill } from "./types.ts";
+
+export interface SkillRecoveryVerification {
+  skillId: number;
+  name: string;
+  recovered: boolean;
+  clipName: string | null;
+  hasFxHandler: boolean;
+  reason?: string;
+}
+
+export class ClassSkillFactory {
+  private readonly registryCache = new Map<string, SkillHandlerRegistry>();
+
+  public getRegistryForHero(characterId: string): SkillHandlerRegistry {
+    const key = characterId.trim().toLowerCase();
+    let reg = this.registryCache.get(key);
+    if (!reg) {
+      reg = SkillFactory.createRegistryForHero(key);
+      this.registryCache.set(key, reg);
+    }
+    return reg;
+  }
+
+  /**
+   * Verifies end-to-end recovery of a skill: manifest `recovery_status === "recovered"`,
+   * non-empty `recovered_clip`, AND an explicit registered FX handler on that hero's registry.
+   */
+  public verifySkillRecovery(characterId: string, skill: SkillTreeSkill): SkillRecoveryVerification {
+    if (skill.recovery_status !== "recovered" || !skill.recovered_clip) {
+      return {
+        skillId: skill.id,
+        name: skill.name,
+        recovered: false,
+        clipName: null,
+        hasFxHandler: false,
+        reason: `${skill.name} has not been recovered from original KOM assets yet.`,
+      };
+    }
+    const reg = this.getRegistryForHero(characterId);
+    const hasFxHandler = reg.hasClip(skill.recovered_clip);
+    if (!hasFxHandler) {
+      return {
+        skillId: skill.id,
+        name: skill.name,
+        recovered: false,
+        clipName: skill.recovered_clip,
+        hasFxHandler: false,
+        reason: `${skill.name} (${skill.recovered_clip}) lacks a verified FX handler.`,
+      };
+    }
+    return {
+      skillId: skill.id,
+      name: skill.name,
+      recovered: true,
+      clipName: skill.recovered_clip,
+      hasFxHandler: true,
+    };
+  }
+
+  /**
+   * Builds the exact Rust WASM `HeroSkillProfileInput` for a hero's current 8-slot PvP loadout.
+   * Each slot (1..8) receives its equipped skill's OWN `clip_name` and `recovered` boolean —
+   * unrecovered slots are explicitly marked `recovered: false` so WASM refuses to play any fallback!
+   */
+  public buildWasmSkillProfile(
+    profile: CharacterRuntimeProfile,
+    equippedSlots: readonly EquippedSlotInfo[]
+  ): HeroSkillProfileInput {
+    const isElsword = profile.id === "elsword";
+    const baseByClip = new Map(profile.skills.slots.map((s) => [s.canonClip, s]));
+
+    const slots: HeroSkillSlotOverride[] = equippedSlots.map((eq, idx) => {
+      const slotNum = idx + 1;
+      const clipName = eq.recoveredClip ?? undefined;
+      const recovered = Boolean(eq.recovered && clipName);
+      const baseMatch = clipName ? baseByClip.get(clipName) : undefined;
+      const duration = eq.duration && eq.duration > 0.15 ? eq.duration : (baseMatch?.duration ?? 1.5);
+      return {
+        slot: slotNum,
+        name: eq.name,
+        mp_cost: eq.mpCost,
+        cooldown: eq.cooldown ?? baseMatch?.cooldown ?? 6,
+        duration,
+        clip_name: clipName,
+        recovered,
+        anim_start: isElsword && clipName === "SP1a_AssaultSlash" ? 0.2 : 0.0,
+        anim_speed: isElsword && clipName === "SP3a_ArmageddonBlade" ? 1.3 : 1.0,
+      };
+    });
+
+    return {
+      slots,
+      awake_duration: profile.skills.awakeDuration,
+      supports_armageddon_buff: profile.capabilities.supportsArmageddonBuff,
+    };
+  }
+
+  /** Audits every recovered skill across all 22 classes in `ClassFactory` against real FX handlers. */
+  public auditAllClasses(
+    classFactory: ClassFactory,
+    manifest: SkillTreeManifest
+  ): { totalRecovered: number; invalidRecovered: SkillRecoveryVerification[] } {
+    let totalRecovered = 0;
+    const invalidRecovered: SkillRecoveryVerification[] = [];
+    for (const cls of classFactory.createAll()) {
+      for (const sid of cls.recoveredSkillIds) {
+        const sk = manifest.skills[String(sid)];
+        if (!sk) continue;
+        totalRecovered += 1;
+        const v = this.verifySkillRecovery(cls.characterId, sk);
+        if (!v.recovered) {
+          invalidRecovered.push(v);
+        }
+      }
+    }
+    return { totalRecovered, invalidRecovered };
+  }
+}
+
+export function createDefaultClassSkillFactory(): ClassSkillFactory {
+  return new ClassSkillFactory();
+}

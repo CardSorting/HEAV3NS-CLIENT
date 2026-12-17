@@ -1,9 +1,11 @@
 /**
- * Skill Factory & Multi-Hero Handler Registry (`skillRegistry.ts`).
+ * Skill Factory & Strict Multi-Hero Handler Registry (`skillRegistry.ts`).
  *
- * Eliminates monolithic `if (clip === ...)` dispatch chains by registering cohesive,
- * self-contained `SkillEffectHandler` modules keyed by KOG KAC animation clip name for
- * ALL 8 El Search Party heroes (`elsword`, `aisha`, `rena`, `raven`, `eve`, `chung`, `ara`, `elesis`).
+ * ZERO-FALLBACK INVARIANT:
+ *   - Basic combo clips (`Combo*`, `Dash*`, `Jump*`) resolve to `BasicComboSkillHandler`.
+ *   - Skill clips (`SP*`, `SI_*`, `SK_*`, `BoostPower`) MUST have an explicit registered
+ *     handler; an unrecovered or unregistered skill clip returns `null` rather than silently
+ *     falling back onto another skill or basic combo FX!
  */
 import type { SkillEffectHandler } from "./types.ts";
 import { createAishaHandlers } from "./handlers/aishaHandlers.ts";
@@ -19,6 +21,7 @@ import { createElesisHandlers } from "./handlers/elesisHandlers.ts";
 import { createEveHandlers } from "./handlers/eveHandlers.ts";
 import { ArmageddonBladeSkillHandler, RisingSlashSkillHandler } from "./handlers/knightHandlers.ts";
 import { createRavenHandlers } from "./handlers/ravenHandlers.ts";
+import { createRecoveredSecondJobHandlers } from "./handlers/recoveredSecondJobHandlers.ts";
 import { createRenaHandlers } from "./handlers/renaHandlers.ts";
 import {
   FatalFurySkillHandler,
@@ -28,6 +31,15 @@ import {
 } from "./handlers/swordmanHandlers.ts";
 
 export type SkillHandlerFactoryFn = () => SkillEffectHandler;
+
+export function isSkillClipName(clipName: string): boolean {
+  return (
+    clipName.startsWith("SP") ||
+    clipName.startsWith("SI_") ||
+    clipName.startsWith("SK_") ||
+    clipName === "BoostPower"
+  );
+}
 
 export class SkillHandlerRegistry {
   private readonly byClip = new Map<string, SkillEffectHandler>();
@@ -48,8 +60,21 @@ export class SkillHandlerRegistry {
     return this;
   }
 
+  /**
+   * Resolves a clip to its exact registered handler.
+   * Strictly refuses to fall back to basic-combo FX for any unregistered skill clip (`SP*`/`SI_*`/`SK_*`).
+   */
   resolve(clipName: string): SkillEffectHandler | null {
-    return this.byClip.get(clipName) ?? this.fallback;
+    const exact = this.byClip.get(clipName);
+    if (exact) return exact;
+    if (isSkillClipName(clipName)) {
+      return null;
+    }
+    return this.fallback;
+  }
+
+  hasClip(clipName: string): boolean {
+    return this.byClip.has(clipName);
   }
 
   getById(id: string): SkillEffectHandler | null {
@@ -78,13 +103,41 @@ function buildRegistryFromHandlers(handlers: SkillEffectHandler[]): SkillHandler
 }
 
 const HERO_REGISTRY_BUILDERS: Record<string, () => SkillHandlerRegistry> = {
-  aisha: () => buildRegistryFromHandlers(createAishaHandlers()),
-  rena: () => buildRegistryFromHandlers(createRenaHandlers()),
-  raven: () => buildRegistryFromHandlers(createRavenHandlers()),
-  eve: () => buildRegistryFromHandlers(createEveHandlers()),
-  chung: () => buildRegistryFromHandlers(createChungHandlers()),
-  ara: () => buildRegistryFromHandlers(createAraHandlers()),
-  elesis: () => buildRegistryFromHandlers(createElesisHandlers()),
+  aisha: () =>
+    buildRegistryFromHandlers([
+      ...createAishaHandlers(),
+      ...createRecoveredSecondJobHandlers("aisha"),
+    ]),
+  rena: () =>
+    buildRegistryFromHandlers([
+      ...createRenaHandlers(),
+      ...createRecoveredSecondJobHandlers("rena"),
+    ]),
+  raven: () =>
+    buildRegistryFromHandlers([
+      ...createRavenHandlers(),
+      ...createRecoveredSecondJobHandlers("raven"),
+    ]),
+  eve: () =>
+    buildRegistryFromHandlers([
+      ...createEveHandlers(),
+      ...createRecoveredSecondJobHandlers("eve"),
+    ]),
+  chung: () =>
+    buildRegistryFromHandlers([
+      ...createChungHandlers(),
+      ...createRecoveredSecondJobHandlers("chung"),
+    ]),
+  ara: () =>
+    buildRegistryFromHandlers([
+      ...createAraHandlers(),
+      ...createRecoveredSecondJobHandlers("ara"),
+    ]),
+  elesis: () =>
+    buildRegistryFromHandlers([
+      ...createElesisHandlers(),
+      ...createRecoveredSecondJobHandlers("elesis"),
+    ]),
 };
 
 export class SkillFactory {
@@ -116,9 +169,9 @@ export class SkillFactory {
     return reg;
   }
 
-  /** Creates the canonical Elsword Swordman / Sword Knight / Magic Knight skill registry. */
+  /** Creates the canonical Elsword registry (base 8 + Awakening + recovered 1st/2nd-job skills). */
   static createElswordRegistry(): SkillHandlerRegistry {
-    return new SkillFactory()
+    const reg = new SkillFactory()
       .registerConstructor("mega_slash", () => new MegaSlashSkillHandler())
       .registerConstructor("assault_slash", () => new AssaultSlashSkillHandler())
       .registerConstructor("flame_geyser", () => new FlameGeyserSkillHandler())
@@ -130,13 +183,19 @@ export class SkillFactory {
       .registerConstructor("awakening", () => new AwakeningSkillHandler())
       .registerConstructor("basic_combo", () => new BasicComboSkillHandler())
       .buildRegistry("basic_combo");
+    for (const extra of createRecoveredSecondJobHandlers("elsword")) {
+      reg.register(extra);
+    }
+    return reg;
   }
 
   /** Creates the dedicated real-KOG 3D FX `SkillHandlerRegistry` for any of the 8 playable heroes. */
   static createRegistryForHero(characterId: string): SkillHandlerRegistry {
     const normalized = characterId.trim().toLowerCase();
     const builder = HERO_REGISTRY_BUILDERS[normalized];
-    return builder ? builder() : SkillFactory.createElswordRegistry();
+    if (builder) return builder();
+    if (normalized === "elsword") return SkillFactory.createElswordRegistry();
+    throw new Error(`SkillFactory: unknown hero '${characterId}' (zero Elsword fallback)`);
   }
 
   static listSupportedHeroIds(): string[] {

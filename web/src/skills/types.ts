@@ -178,6 +178,8 @@ export type SkillRangeZone = "close" | "mid" | "long" | "self";
 
 export type SkillCombatGroup = "close" | "ranged" | "finisher" | "utility";
 
+export type SkillRecoveryStatus = "recovered" | "unrecovered";
+
 export interface SkillTreeSkill {
   id: number;
   character_id: string;
@@ -187,6 +189,9 @@ export interface SkillTreeSkill {
   mp_cost: number;
   cooldown: number;
   icon: string;
+  recovery_status: SkillRecoveryStatus;
+  recovered_clip: string | null;
+  anim_duration: number;
   playable_slot: number;
   is_native_3d: boolean;
   role: SkillPvpRole;
@@ -211,6 +216,7 @@ export interface SkillTreePath {
   accent: string;
   cutin: string;
   skill_ids: number[];
+  recovered_skill_ids?: number[];
   default_equipped: number[];
 }
 
@@ -218,9 +224,11 @@ export interface SkillTreeManifest {
   schema_version: number;
   pvp_level: number;
   sp_removed: boolean;
+  strict_recovery?: boolean;
   source_scripts: string[];
   class_count: number;
   skill_count: number;
+  recovered_skill_count?: number;
   icon_count: number;
   paths: SkillTreePath[];
   skills: Record<string, SkillTreeSkill>;
@@ -234,4 +242,7 @@ export interface EquippedSlotInfo {
   iconUrl: string;
   mpCost: number;
   cooldown?: number;
+  recovered?: boolean;
+  recoveredClip?: string | null;
+  duration?: number;
 }

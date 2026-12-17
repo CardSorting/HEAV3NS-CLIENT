@@ -12,6 +12,22 @@ export function fwdPos(ctx: SkillFrameContext, forward: number, height: number):
   return new THREE.Vector3(ctx.wx + ctx.tx * forward, ctx.wy + height, ctx.wz + ctx.tz * forward);
 }
 
+export const forwardPos = fwdPos;
+
+export function makeHeroHandler(
+  id: string,
+  clipNames: readonly string[],
+  onActionStart: (host: SkillFxRuntimeHost, ctx: SkillFrameContext) => void,
+  onHitTriggered?: (host: SkillFxRuntimeHost, ctx: SkillFrameContext) => void
+): SkillEffectHandler {
+  return {
+    id,
+    clipNames,
+    onActionStart,
+    onHitTriggered,
+  };
+}
+
 export class HeroAwakeningHandler implements SkillEffectHandler {
   readonly id: string;
   readonly clipNames = ["BoostPower"] as const;

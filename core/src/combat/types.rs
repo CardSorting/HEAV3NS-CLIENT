@@ -76,6 +76,10 @@ fn default_anim_speed() -> f32 {
     1.0
 }
 
+fn default_recovered() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeroSkillSlotOverride {
     pub slot: u8, // 1..=8
@@ -83,6 +87,10 @@ pub struct HeroSkillSlotOverride {
     pub mp_cost: f32,
     pub cooldown: f32,
     pub duration: f32,
+    #[serde(default)]
+    pub clip_name: Option<String>,
+    #[serde(default = "default_recovered")]
+    pub recovered: bool,
     #[serde(default)]
     pub anim_start: f32,
     #[serde(default = "default_anim_speed")]

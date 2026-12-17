@@ -139,15 +139,41 @@ impl CombatState {
         }
     }
 
-    pub fn effective_action_timing(&self, action: CombatAction) -> (f32, f32, f32, String) {
+    pub fn is_slot_recovered(&self, slot_idx: usize) -> bool {
+        if let Some(ov) = &self.skill_overrides[slot_idx] {
+            if !ov.recovered {
+                return false;
+            }
+            if let Some(cn) = &ov.clip_name {
+                return !cn.trim().is_empty();
+            }
+            true
+        } else {
+            true
+        }
+    }
+
+    pub fn effective_action_timing(&self, action: CombatAction) -> (f32, f32, f32, String, String) {
         let spec = action.spec();
         if action == CombatAction::SkillAwakening {
             let dur = self.awake_duration_override.unwrap_or(spec.duration);
-            return (dur, 0.0, 1.0, spec.display_name.to_string());
+            return (
+                dur,
+                0.0,
+                1.0,
+                spec.display_name.to_string(),
+                spec.clip_name.to_string(),
+            );
         }
         if let Some(slot_idx) = action.skill_slot_index() {
             if let Some(ov) = &self.skill_overrides[slot_idx] {
-                return (ov.duration, ov.anim_start, ov.anim_speed, ov.name.clone());
+                let clip = ov
+                    .clip_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(spec.clip_name)
+                    .to_string();
+                return (ov.duration, ov.anim_start, ov.anim_speed, ov.name.clone(), clip);
             }
         }
         (
@@ -155,6 +181,7 @@ impl CombatState {
             action.anim_start(),
             action.anim_speed(),
             spec.display_name.to_string(),
+            spec.clip_name.to_string(),
         )
     }
 
@@ -166,7 +193,7 @@ impl CombatState {
 
     fn start_action(&mut self, action: CombatAction) {
         let spec = action.spec();
-        let (_, eff_start, _, _) = self.effective_action_timing(action);
+        let (_, eff_start, _, _, eff_clip) = self.effective_action_timing(action);
         self.active = Some(action);
         self.elapsed = eff_start;
         self.action_seq = self.action_seq.wrapping_add(1);
@@ -180,7 +207,7 @@ impl CombatState {
         if action == CombatAction::SkillAwakening {
             self.awakened_secs = 30.0;
         }
-        if action == CombatAction::SkillArmageddonBlade && self.supports_armageddon_buff {
+        if eff_clip == "SP3a_ArmageddonBlade" && self.supports_armageddon_buff {
             let dur = if self.awakened_secs > 0.0 { 20.0 } else { 15.0 };
             self.armageddon_max_secs = dur;
             self.armageddon_secs = dur;
@@ -222,7 +249,11 @@ impl CombatState {
         if self.awakened_secs > 0.0 {
             self.awakened_secs = (self.awakened_secs - dt).max(0.0);
         }
-        if self.armageddon_secs > 0.0 && self.active != Some(CombatAction::SkillArmageddonBlade) {
+        let in_arma_cast = self
+            .active
+            .map(|a| self.effective_action_timing(a).4 == "SP3a_ArmageddonBlade")
+            .unwrap_or(false);
+        if self.armageddon_secs > 0.0 && !in_arma_cast {
             self.armageddon_secs = (self.armageddon_secs - dt).max(0.0);
         }
         if self.active.is_none() {
@@ -247,7 +278,12 @@ impl CombatState {
             let slot_idx = (skill_slot - 1) as usize;
             let s = SKILL_SLOTS[slot_idx];
             let (slot_name, slot_mp, slot_cd) = self.effective_slot_meta(slot_idx);
-            if busy_with_skill {
+            if !self.is_slot_recovered(slot_idx) {
+                notice = format!(
+                    "{} has not been recovered from original KOM assets yet — activation blocked",
+                    slot_name
+                );
+            } else if busy_with_skill {
                 notice = format!("Skill in progress — wait before activating {}", slot_name);
             } else if !on_ground {
                 notice = format!("{} requires grounded stance", slot_name);
@@ -299,7 +335,7 @@ impl CombatState {
         let mut attack_active = false;
         if let Some(cur) = self.active {
             let spec = cur.spec();
-            let (eff_duration, _, eff_speed, _) = self.effective_action_timing(cur);
+            let (eff_duration, _, eff_speed, _, _) = self.effective_action_timing(cur);
             let time_ratio = if spec.duration > 1e-3 {
                 eff_duration / spec.duration
             } else {

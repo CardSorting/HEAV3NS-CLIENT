@@ -79,6 +79,7 @@ export class ElswordHud {
 
   public applyEquippedSlots(slots: EquippedSlotInfo[]): void {
     this.getWidget<SkillHotbarWidget>("skillHotbar")?.applyEquippedSlots(slots);
+    this.getWidget<CutinWidget>("cutinBanner")?.applyEquippedSlots(slots);
   }
 
   /** Delivers claimed Cash Shop items directly into the player's live Item Bag. */

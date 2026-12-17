@@ -64,11 +64,19 @@ export class SkillHotbarWidget implements HudWidget {
   public applyEquippedSlots(slots: EquippedSlotInfo[]): void {
     const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];
     for (const s of slots) {
+      if (s.recoveredClip) {
+        this.clipToSkillName.set(s.recoveredClip, s.name);
+      }
       const btn = this.skillBtns[s.hudSlotIndex];
       if (!btn) continue;
-      this.slotToPlayable[s.hudSlotIndex] = s.playableSlot;
+      const isRec = s.recovered !== false && s.playableSlot > 0;
+      this.slotToPlayable[s.hudSlotIndex] = isRec ? s.playableSlot : 0;
       btn.dataset.cost = String(Math.round(s.mpCost));
-      btn.title = `[${keys[s.hudSlotIndex]}] ${s.name}${s.mpCost > 0 ? ` (${Math.round(s.mpCost)} MP)` : ""}`;
+      btn.disabled = !isRec;
+      btn.classList.toggle("unrecovered", !isRec);
+      btn.title = isRec
+        ? `[${keys[s.hudSlotIndex]}] ${s.name}${s.mpCost > 0 ? ` (${Math.round(s.mpCost)} MP)` : ""}`
+        : `[${keys[s.hudSlotIndex]}] ${s.name} — Not Yet Recovered from Original Client`;
       const img = btn.querySelector("img");
       if (img) {
         img.src = s.iconUrl;

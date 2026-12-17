@@ -5,6 +5,7 @@
  *   - `MinimapWidget`: Top-right Ruben Village minimap live player marker
  */
 import type { CharacterRuntimeProfile } from "../../characters/types.ts";
+import type { EquippedSlotInfo } from "../../ui/skillTreeUi.ts";
 import type { PlayerPose } from "../../wasm/coreBridge.ts";
 import type { HudContext, HudWidget } from "../types.ts";
 
@@ -104,6 +105,14 @@ export class CutinWidget implements HudWidget {
     this.hasCustomCutinByClip = profile.capabilities.hasCustomCutinByClip;
     this.customCutinUrl = profile.meshes.cutinUrl;
     this.clipToSkillName = new Map(Object.entries(profile.skills.clipToDisplayName));
+  }
+
+  public applyEquippedSlots(slots: EquippedSlotInfo[]): void {
+    for (const s of slots) {
+      if (s.recoveredClip) {
+        this.clipToSkillName.set(s.recoveredClip, s.name);
+      }
+    }
   }
 
   public update(pose: PlayerPose, dt: number): void {
