@@ -1,9 +1,9 @@
 /**
- * Unified PvP Skill Deck Controller (`SkillTreeController`).
+ * Unified Slot-First PvP Skill Deck Controller (`SkillTreeController`).
  *
- * Renders the EXACT same clean, SP-free, Show-Don't-Tell Skill Loadout Deck across
- * both Desktop and Mobile — strictly scoped to the player's currently active character
- * and 2nd-job class (zero Elsword fallback, zero unrelated skills, zero SP bureaucracy).
+ * Uses ONE renderer (`renderUnifiedSkillDeckDom`) identically across Desktop & Mobile —
+ * strictly scoped to the player's currently active character & 2nd-job class, with
+ * large clear icons, plain-English action summaries, and zero SP bureaucracy.
  */
 import {
   HUD_SLOT_KEYS,
@@ -26,6 +26,7 @@ export class SkillTreeController {
   private readonly mountEl: HTMLElement;
   private readonly cb: SkillTreeCallbacks;
   private state: SkillTreeState | null = null;
+  private mobilePreviewOpen = false;
 
   constructor(mountEl: HTMLElement, cb: SkillTreeCallbacks) {
     this.mountEl = mountEl;
@@ -33,7 +34,7 @@ export class SkillTreeController {
   }
 
   public syncLayoutMode(): void {
-    // Unified responsive layout automatically adapts via CSS without swapping renderers.
+    // Unified responsive layout adapts via CSS without swapping renderers.
   }
 
   public async load(
@@ -52,6 +53,7 @@ export class SkillTreeController {
       initialCharacterId,
       initialSecondClassId
     );
+    this.mobilePreviewOpen = false;
     this.render();
     this.cb.onEquipChanged(this.state.buildEquipSnapshot());
     return manifest;
@@ -69,6 +71,7 @@ export class SkillTreeController {
   public setActiveClass(characterId: string, secondClassId?: string): EquippedSlotInfo[] {
     if (!this.state) return [];
     this.state.setActiveClass(characterId, secondClassId);
+    this.mobilePreviewOpen = false;
     this.render();
     const snapshot = this.state.buildEquipSnapshot();
     this.cb.onEquipChanged(snapshot);
@@ -83,9 +86,17 @@ export class SkillTreeController {
     const st = this.state;
     if (!st) return;
 
-    renderUnifiedSkillDeckDom(this.mountEl, st, {
+    renderUnifiedSkillDeckDom(this.mountEl, st, this.mobilePreviewOpen, {
+      onSelectTargetSlot: (slotIdx) => {
+        if (st.selectTargetSlot(slotIdx)) {
+          this.render();
+        }
+      },
       onSelectSkill: (skillId) => {
-        if (st.selectSkill(skillId)) this.render();
+        if (st.selectSkill(skillId)) {
+          this.mobilePreviewOpen = true;
+          this.render();
+        }
       },
       onSetFilter: (filter: SkillDeckFilter) => {
         st.setFilter(filter);
@@ -98,6 +109,7 @@ export class SkillTreeController {
             `[SKILL] Equipped ${res.skill.name} to Slot [${HUD_SLOT_KEYS[hudSlotIdx]}]` +
               (res.replacedSkill ? ` (swapped ${res.replacedSkill.name})` : "")
           );
+          this.mobilePreviewOpen = false;
           this.render();
           this.cb.onEquipChanged(st.buildEquipSnapshot());
         } else if (res.reason) {
@@ -107,10 +119,19 @@ export class SkillTreeController {
       onResetDefault: () => {
         if (st.resetLoadoutToDefault()) {
           const path = st.getActivePath();
+          this.mobilePreviewOpen = false;
           this.cb.onLog(`[SKILL] Restored default ${path?.title ?? "PvP"} 8-skill loadout.`);
           this.render();
           this.cb.onEquipChanged(st.buildEquipSnapshot());
         }
+      },
+      onCloseSheet: () => {
+        this.mobilePreviewOpen = false;
+        this.render();
+      },
+      onCloseModal: () => {
+        this.mobilePreviewOpen = false;
+        this.cb.onClose?.();
       },
     });
   }

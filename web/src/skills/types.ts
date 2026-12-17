@@ -176,6 +176,8 @@ export type SkillHitboxShape =
 
 export type SkillRangeZone = "close" | "mid" | "long" | "self";
 
+export type SkillCombatGroup = "close" | "ranged" | "finisher" | "utility";
+
 export interface SkillTreeSkill {
   id: number;
   character_id: string;
@@ -188,10 +190,13 @@ export interface SkillTreeSkill {
   playable_slot: number;
   is_native_3d: boolean;
   role: SkillPvpRole;
+  combat_group: SkillCombatGroup;
+  effect_tag: string;
   tier_bucket: SkillTierBucket;
   mp_bars: 0 | 1 | 2 | 3;
   hitbox_shape: SkillHitboxShape;
   range_zone: SkillRangeZone;
+  what_it_does: string;
   when_to_use: string;
   key_effect: string;
   trade_off: string;

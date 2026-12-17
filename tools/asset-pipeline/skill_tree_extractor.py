@@ -74,40 +74,40 @@ HERO_NATIVE_SLOTS: dict[str, dict[int, int]] = {
 
 # Authentic Elesis Grand Master & Blazing Heart skills backed by real DLG_SKILL_ELESIS_Active_01..03.tga/.tet icons
 ELESIS_BASE_SKILLS: list[dict[str, Any]] = [
-    {"id": 8801, "name": "Mega Slash", "mp": 100, "cd": 6, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_MEGA_SLASH", "slot": 1, "role": "CATCH", "shape": "melee", "zone": "close", "when": "Punish close whiffs", "effect": "Heavy claymore cleave", "tradeoff": "Short melee reach"},
-    {"id": 8802, "name": "Sonic Assault", "mp": 100, "cd": 7, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_SONIC_ASSAULT_SLASH", "slot": 2, "role": "CATCH", "shape": "dash", "zone": "mid", "when": "Close mid-screen gap", "effect": "Forward piercing dash", "tradeoff": "Linear path if baited"},
-    {"id": 8803, "name": "Wild Shock", "mp": 150, "cd": 9, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_SA_EL_WILD_SHOCK", "slot": 3, "role": "ZONE", "shape": "beam", "zone": "long", "when": "Zone horizontal lanes", "effect": "Blazing wave projectile", "tradeoff": "150 MP · linear ground"},
-    {"id": 8804, "name": "Unlimited Blade", "mp": 250, "cd": 18, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_SA_EL_UNLIMITED_BLADE", "slot": 4, "role": "BURST", "shape": "melee", "zone": "close", "when": "Finish stunned target", "effect": "Multi-slash flurry finisher", "tradeoff": "250 MP · close commit"},
-    {"id": 8805, "name": "Kick", "mp": 30, "cd": 5, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_KICK", "slot": 5, "role": "CATCH", "shape": "melee", "zone": "close", "when": "Reset knockdown combo", "effect": "Fast low-MP combo reset", "tradeoff": "Point-blank range"},
-    {"id": 8806, "name": "Power Burster", "mp": 150, "cd": 9, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_SA_EL_POWER_BURSTER", "slot": 6, "role": "PRESSURE", "shape": "aoe", "zone": "close", "when": "Break close guard", "effect": "Flame eruption shockwave", "tradeoff": "150 MP · close radius"},
-    {"id": 8807, "name": "Mega Burster", "mp": 250, "cd": 16, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_SA_EL_MEGA_BURSTER", "slot": 7, "role": "BURST", "shape": "aoe", "zone": "mid", "when": "Nuke stacked foes", "effect": "Massive fire pillar burst", "tradeoff": "250 MP · 16s cooldown"},
-    {"id": 8808, "name": "Rushing Sword", "mp": 40, "cd": 6, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_RUSHING_SWORD", "slot": 8, "role": "MOBILITY", "shape": "dash", "zone": "mid", "when": "Cross-up or escape", "effect": "Multi-step sword dash", "tradeoff": "Low burst per hit"},
-    {"id": 8809, "name": "Dodge & Slash", "mp": 30, "cd": 5, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_DODGE_AND_SLASH", "slot": 8, "role": "MOBILITY", "shape": "dash", "zone": "close", "when": "Evade & counter-catch", "effect": "Invulnerable step-slash", "tradeoff": "Requires timing read"},
-    {"id": 8810, "name": "Iron Body - Strong", "mp": 50, "cd": 10, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_ENDURANCE_POWER", "slot": 5, "role": "ARMOR", "shape": "self", "zone": "self", "when": "Trade through pokes", "effect": "Super Armor + damage cut", "tradeoff": "50 MP · no direct hit"},
+    {"id": 8801, "name": "Mega Slash", "mp": 100, "cd": 6, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_MEGA_SLASH", "slot": 1, "role": "CATCH", "group": "close", "tag": "HEAVY HIT", "shape": "melee", "zone": "close", "what": "Swings your claymore in a heavy downward strike directly in front of you.", "when": "Punishing close whiffs", "tradeoff": "Short melee reach"},
+    {"id": 8802, "name": "Sonic Assault", "mp": 100, "cd": 7, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_SONIC_ASSAULT_SLASH", "slot": 2, "role": "CATCH", "group": "close", "tag": "DASH CATCH", "shape": "dash", "zone": "mid", "what": "Dashes forward with rapid sword stabs that launch enemies at the end.", "when": "Closing mid-screen distance", "tradeoff": "Straight-line commitment"},
+    {"id": 8803, "name": "Wild Shock", "mp": 150, "cd": 9, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_SA_EL_WILD_SHOCK", "slot": 3, "role": "ZONE", "group": "ranged", "tag": "WAVE", "shape": "beam", "zone": "long", "what": "Slams the ground to send a blazing wave of fire surging down the lane.", "when": "Controlling horizontal space", "tradeoff": "Only hits ground level"},
+    {"id": 8804, "name": "Unlimited Blade", "mp": 250, "cd": 18, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_SA_EL_UNLIMITED_BLADE", "slot": 4, "role": "BURST", "group": "finisher", "tag": "MULTI-HIT", "shape": "melee", "zone": "close", "what": "Unleashes a relentless flurry of fire-infused slashes ending in an explosion.", "when": "Finishing a caught enemy", "tradeoff": "250 MP · close range"},
+    {"id": 8805, "name": "Kick", "mp": 30, "cd": 5, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_KICK", "slot": 5, "role": "CATCH", "group": "close", "tag": "COMBO RESET", "shape": "melee", "zone": "close", "what": "Delivers a quick low kick that reduces knockdown so you can keep comboing.", "when": "Extending melee combos", "tradeoff": "Point-blank range"},
+    {"id": 8806, "name": "Power Burster", "mp": 150, "cd": 9, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_SA_EL_POWER_BURSTER", "slot": 6, "role": "PRESSURE", "group": "close", "tag": "AOE BLAST", "shape": "aoe", "zone": "close", "what": "Drives your claymore into the ground to erupt flames around you.", "when": "Breaking close pressure", "tradeoff": "Close blast radius"},
+    {"id": 8807, "name": "Mega Burster", "mp": 250, "cd": 16, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_SA_EL_MEGA_BURSTER", "slot": 7, "role": "BURST", "group": "finisher", "tag": "NUKE", "shape": "aoe", "zone": "mid", "what": "Ignites a towering pillar of flame that blasts enemies upward.", "when": "Deleting cornered enemies", "tradeoff": "250 MP · 16s cooldown"},
+    {"id": 8808, "name": "Rushing Sword", "mp": 40, "cd": 6, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_RUSHING_SWORD", "slot": 8, "role": "MOBILITY", "group": "utility", "tag": "MULTI-DASH", "shape": "dash", "zone": "mid", "what": "Dashes through enemies with chained slashes up to three times.", "when": "Crossing up or escaping", "tradeoff": "Low damage per hit"},
+    {"id": 8809, "name": "Dodge & Slash", "mp": 30, "cd": 5, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_DODGE_AND_SLASH", "slot": 8, "role": "MOBILITY", "group": "utility", "tag": "INVINCIBLE", "shape": "dash", "zone": "close", "what": "Tumbles invincibly through attacks and follows up with a quick counter-slash.", "when": "Dodging & counter-catching", "tradeoff": "Requires timing"},
+    {"id": 8810, "name": "Iron Body - Strong", "mp": 50, "cd": 10, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_EL_ENDURANCE_POWER", "slot": 5, "role": "ARMOR", "group": "utility", "tag": "SUPER ARMOR", "shape": "self", "zone": "self", "what": "Surrounds yourself with Super Armor so enemy attacks cannot interrupt you.", "when": "Powering through pokes", "tradeoff": "50 MP · no direct hit"},
 ]
 
 ELESIS_CLASS_SKILLS: dict[str, list[dict[str, Any]]] = {
     "grand_master": [
-        {"id": 8821, "name": "Cross Slash", "mp": 40, "cd": 5, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_SSK_CROSS_SLASH", "slot": 2, "role": "CATCH", "shape": "melee", "zone": "close", "when": "Extend melee strings", "effect": "Fast X-slash bleed", "tradeoff": "Close range only"},
-        {"id": 8822, "name": "Power Break", "mp": 40, "cd": 7, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_SSK_POWER_BREAK", "slot": 5, "role": "PRESSURE", "shape": "melee", "zone": "close", "when": "Shred tanky fighters", "effect": "Cuts enemy defense", "tradeoff": "Point-blank hit"},
-        {"id": 8823, "name": "Spiral Blast", "mp": 200, "cd": 12, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_SA_SSK_SPIRAL_BLAST", "slot": 6, "role": "PRESSURE", "shape": "beam", "zone": "mid", "when": "Control mid-screen", "effect": "Whirling sword wave", "tradeoff": "200 MP · 12s CD"},
-        {"id": 8824, "name": "Saber - Extinction", "mp": 250, "cd": 18, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_SA_SSK_EXTINCTION", "slot": 7, "role": "BURST", "shape": "beam", "zone": "long", "when": "Snipe across arena", "effect": "Full-lane crimson slash", "tradeoff": "250 MP · long windup"},
-        {"id": 8825, "name": "Sword of Victory", "mp": 250, "cd": 22, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_SA_SSK_VICTORIOUS_SWORD", "slot": 7, "role": "ARMOR", "shape": "self", "zone": "mid", "when": "Dominate neutral reach", "effect": "Giant aura claymore buff", "tradeoff": "250 MP · setup cost"},
-        {"id": 8826, "name": "Provoke", "mp": 35, "cd": 8, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_A_SGM_PROVOKE", "slot": 5, "role": "CATCH", "shape": "aoe", "zone": "close", "when": "Interrupt close pressure", "effect": "AoE stagger + armor shred", "tradeoff": "Short radius"},
-        {"id": 8827, "name": "Drastic Charge", "mp": 50, "cd": 7, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_A_SGM_DRASTIC_CHARGE", "slot": 8, "role": "MOBILITY", "shape": "dash", "zone": "mid", "when": "Charge through zoning", "effect": "Super-armored rush", "tradeoff": "High forward commit"},
-        {"id": 8828, "name": "Juggernaut Buster", "mp": 300, "cd": 20, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_SA_SGM_JUGGERNAUT_BUSTER", "slot": 4, "role": "BURST", "shape": "aoe", "zone": "mid", "when": "Delete cornered opponent", "effect": "Spinning vortex finisher", "tradeoff": "300 MP · 20s cooldown"},
-        {"id": 8829, "name": "War Prelude", "mp": 200, "cd": 14, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_SA_SGM_WAR_PRELUDE", "slot": 3, "role": "PRESSURE", "shape": "aoe", "zone": "mid", "when": "Buff & catch around you", "effect": "War cry burst + speed", "tradeoff": "200 MP · mid radius"},
+        {"id": 8821, "name": "Cross Slash", "mp": 40, "cd": 5, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_SSK_CROSS_SLASH", "slot": 2, "role": "CATCH", "group": "close", "tag": "BLEED", "shape": "melee", "zone": "close", "what": "Carves a swift X-shaped slash that inflicts bleeding damage over time.", "when": "Chaining fast sword combos", "tradeoff": "Close melee range"},
+        {"id": 8822, "name": "Power Break", "mp": 40, "cd": 7, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_A_SSK_POWER_BREAK", "slot": 5, "role": "PRESSURE", "group": "close", "tag": "ARMOR SHRED", "shape": "melee", "zone": "close", "what": "Strikes cleanly to shatter the opponent's armor and defense.", "when": "Melting tanky fighters", "tradeoff": "Point-blank hit"},
+        {"id": 8823, "name": "Spiral Blast", "mp": 200, "cd": 12, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_SA_SSK_SPIRAL_BLAST", "slot": 6, "role": "PRESSURE", "group": "ranged", "tag": "VORTEX WAVE", "shape": "beam", "zone": "mid", "what": "Fires a whirling vortex of sword energy that shreds enemies ahead.", "when": "Winning mid-screen trades", "tradeoff": "200 MP · 12s cooldown"},
+        {"id": 8824, "name": "Saber - Extinction", "mp": 250, "cd": 18, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_01.tga", "piece": "SI_SA_SSK_EXTINCTION", "slot": 7, "role": "BURST", "group": "finisher", "tag": "FULL-LANE", "shape": "beam", "zone": "long", "what": "Channels crimson energy into a massive full-screen horizontal sword beam.", "when": "Sniping across the arena", "tradeoff": "250 MP · brief charge"},
+        {"id": 8825, "name": "Sword of Victory", "mp": 250, "cd": 22, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_SA_SSK_VICTORIOUS_SWORD", "slot": 7, "role": "ARMOR", "group": "utility", "tag": "GIANT BLADE", "shape": "self", "zone": "mid", "what": "Summons a giant energy claymore that dramatically increases your melee reach.", "when": "Dominating neutral spacing", "tradeoff": "250 MP setup cost"},
+        {"id": 8826, "name": "Provoke", "mp": 35, "cd": 8, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_A_SGM_PROVOKE", "slot": 5, "role": "CATCH", "group": "close", "tag": "STAGGER", "shape": "aoe", "zone": "close", "what": "Releases a battle shout that staggers nearby foes and lowers their defense.", "when": "Interrupting close attacks", "tradeoff": "Short radius around you"},
+        {"id": 8827, "name": "Drastic Charge", "mp": 50, "cd": 7, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_A_SGM_DRASTIC_CHARGE", "slot": 8, "role": "MOBILITY", "group": "close", "tag": "ARMOR RUSH", "shape": "dash", "zone": "mid", "what": "Charges forward with Super Armor to smash straight through enemy pokes.", "when": "Breaking through zoners", "tradeoff": "Commits forward position"},
+        {"id": 8828, "name": "Juggernaut Buster", "mp": 300, "cd": 20, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_SA_SGM_JUGGERNAUT_BUSTER", "slot": 4, "role": "BURST", "group": "finisher", "tag": "VORTEX NUKE", "shape": "aoe", "zone": "mid", "what": "Spins violently forward, pulling enemies into a devastating finisher.", "when": "Ending the round on a catch", "tradeoff": "300 MP · 20s cooldown"},
+        {"id": 8829, "name": "War Prelude", "mp": 200, "cd": 14, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_SA_SGM_WAR_PRELUDE", "slot": 3, "role": "PRESSURE", "group": "close", "tag": "AOE + BUFF", "shape": "aoe", "zone": "mid", "what": "Unleashes a shockwave roar that damages nearby enemies and boosts your speed.", "when": "Catching & rushing down", "tradeoff": "200 MP · mid radius"},
     ],
     "blazing_heart": [
-        {"id": 8841, "name": "Sword Eruption", "mp": 40, "cd": 6, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_A_SPK_SWORD_ERUPTION", "slot": 1, "role": "CATCH", "shape": "aoe", "zone": "mid", "when": "Catch mid-range landings", "effect": "Ground fire geyser", "tradeoff": "Telegraphed spot"},
-        {"id": 8842, "name": "Scaldic Sword", "mp": 100, "cd": 8, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_A_SPK_SCALDIC_SWORD", "slot": 2, "role": "PRESSURE", "shape": "melee", "zone": "close", "when": "Apply burn pressure", "effect": "Ignites foes on slash", "tradeoff": "Close range"},
-        {"id": 8843, "name": "Burst Wave", "mp": 180, "cd": 11, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_SA_SPK_BURST_WAVE", "slot": 3, "role": "ZONE", "shape": "beam", "zone": "long", "when": "Push enemy across lane", "effect": "Advancing wall of fire", "tradeoff": "180 MP · ground-bound"},
-        {"id": 8844, "name": "Sword Fire", "mp": 200, "cd": 13, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_SA_SPK_SWORDFIRE", "slot": 6, "role": "PRESSURE", "shape": "aoe", "zone": "mid", "when": "Control platforms & air", "effect": "Wide burning shockwave", "tradeoff": "200 MP · 13s CD"},
-        {"id": 8845, "name": "Eternal Fire", "mp": 300, "cd": 21, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_SA_SPK_ETERNAL_FIRE", "slot": 7, "role": "BURST", "shape": "aoe", "zone": "mid", "when": "End the round in flames", "effect": "Massive fire dome nuke", "tradeoff": "300 MP · 21s cooldown"},
-        {"id": 8846, "name": "Scarlet Rose", "mp": 40, "cd": 6, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_A_SBH_SCALET_ROSE", "slot": 5, "role": "CATCH", "shape": "projectile", "zone": "mid", "when": "Pull fleeing opponents", "effect": "Fiery whip pull-in", "tradeoff": "Narrow horizontal pull"},
-        {"id": 8847, "name": "Blaze Wing", "mp": 150, "cd": 10, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_SA_SBH_BLAZE_WING", "slot": 3, "role": "ZONE", "shape": "projectile", "zone": "long", "when": "Chase evasive enemies", "effect": "Homing firebird projectile", "tradeoff": "150 MP · delayed hit"},
-        {"id": 8848, "name": "Blazing Dance", "mp": 200, "cd": 14, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_SA_SBH_BLAZING_DANCE", "slot": 4, "role": "MOBILITY", "shape": "dash", "zone": "long", "when": "Warp-chain aerial foes", "effect": "Auto-tracking blink slashes", "tradeoff": "200 MP · can overshoot"},
-        {"id": 8849, "name": "Wall of Prominence", "mp": 100, "cd": 9, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_SA_SBH_WALL_OF_PROMINENCE", "slot": 6, "role": "ZONE", "shape": "aoe", "zone": "mid", "when": "Lock down arena center", "effect": "Lingering flame pillars", "tradeoff": "Stationary zone"},
+        {"id": 8841, "name": "Sword Eruption", "mp": 40, "cd": 6, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_A_SPK_SWORD_ERUPTION", "slot": 1, "role": "CATCH", "group": "close", "tag": "STUN GEYSER", "shape": "aoe", "zone": "mid", "what": "Erupts a pillar of fire ahead of you to catch and stun enemies.", "when": "Catching mid-range landings", "tradeoff": "Fixed strike distance"},
+        {"id": 8842, "name": "Scaldic Sword", "mp": 100, "cd": 8, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_A_SPK_SCALDIC_SWORD", "slot": 2, "role": "PRESSURE", "group": "close", "tag": "BURN", "shape": "melee", "zone": "close", "what": "Slashes with intense flames that ignite enemies for heavy burn damage.", "when": "Applying relentless burn", "tradeoff": "Close range only"},
+        {"id": 8843, "name": "Burst Wave", "mp": 180, "cd": 11, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_SA_SPK_BURST_WAVE", "slot": 3, "role": "ZONE", "group": "ranged", "tag": "FIRE WALL", "shape": "beam", "zone": "long", "what": "Sends an advancing wall of flame sweeping forward across the ground.", "when": "Pushing enemies to corners", "tradeoff": "180 MP · ground-bound"},
+        {"id": 8844, "name": "Sword Fire", "mp": 200, "cd": 13, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_SA_SPK_SWORDFIRE", "slot": 6, "role": "PRESSURE", "group": "ranged", "tag": "WIDE BLAST", "shape": "aoe", "zone": "mid", "what": "Plunges your blade down to detonate a wide, burning ring of fire.", "when": "Controlling platforms & air", "tradeoff": "200 MP · 13s cooldown"},
+        {"id": 8845, "name": "Eternal Fire", "mp": 300, "cd": 21, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_02.tga", "piece": "SI_SA_SPK_ETERNAL_FIRE", "slot": 7, "role": "BURST", "group": "finisher", "tag": "FIRE DOME", "shape": "aoe", "zone": "mid", "what": "Engulfs the surrounding arena in a gigantic dome of blazing fire.", "when": "Wiping out cornered foes", "tradeoff": "300 MP · 21s cooldown"},
+        {"id": 8846, "name": "Scarlet Rose", "mp": 40, "cd": 6, "type_id": 6, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_A_SBH_SCALET_ROSE", "slot": 5, "role": "CATCH", "group": "ranged", "tag": "PULL-IN", "shape": "projectile", "zone": "mid", "what": "Whips out a stream of fire that hooks and pulls enemies straight to you.", "when": "Catching fleeing opponents", "tradeoff": "Narrow horizontal pull"},
+        {"id": 8847, "name": "Blaze Wing", "mp": 150, "cd": 10, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_SA_SBH_BLAZE_WING", "slot": 3, "role": "ZONE", "group": "ranged", "tag": "HOMING", "shape": "projectile", "zone": "long", "what": "Launches a homing firebird that chases down and explodes on enemies.", "when": "Hunting evasive targets", "tradeoff": "150 MP · travel time"},
+        {"id": 8848, "name": "Blazing Dance", "mp": 200, "cd": 14, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_SA_SBH_BLAZING_DANCE", "slot": 4, "role": "MOBILITY", "group": "ranged", "tag": "AUTO-WARP", "shape": "dash", "zone": "long", "what": "Teleports rapidly between targets to slice them with blazing chains.", "when": "Chasing airborne enemies", "tradeoff": "200 MP · can overshoot"},
+        {"id": 8849, "name": "Wall of Prominence", "mp": 100, "cd": 9, "type_id": 7, "tex": "DLG_SKILL_ELESIS_Active_03.tga", "piece": "SI_SA_SBH_WALL_OF_PROMINENCE", "slot": 6, "role": "ZONE", "group": "ranged", "tag": "TRAP ZONE", "shape": "aoe", "zone": "mid", "what": "Raises lingering pillars of fire that burn anyone who steps through.", "when": "Blocking arena paths", "tradeoff": "Stationary zone"},
     ],
 }
 
@@ -149,6 +149,31 @@ def _clean_kog_text(raw: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def _extract_plain_summary(main_desc: str, fallback: str) -> str:
+    """Extracts the single clearest plain-English action sentence from KOG's m_wstrMainDesc (zero jargon/tags)."""
+    cleaned = re.sub(r"#C[0-9A-Fa-f]{6}", "", main_desc).replace("#CX", "")
+    lines = [
+        re.sub(r"\s+", " ", ln).strip()
+        for ln in cleaned.splitlines()
+        if ln.strip()
+        and not ln.strip().startswith("[")
+        and not ln.strip().startswith("-")
+        and not ln.strip().startswith("*")
+        and not ln.strip().lower().startswith(("vitality skill", "destruction skill", "aura skill", "cannonball", "spirit energy", "core activation"))
+    ]
+    if not lines:
+        return fallback
+    sent = lines[0]
+    # Keep at most 1-2 crisp sentences (<= 118 chars) so it's immediately scannable
+    if len(sent) > 118:
+        dot = sent.find(".", 32)
+        if 32 <= dot <= 115:
+            sent = sent[: dot + 1]
+        else:
+            sent = sent[:114].rsplit(" ", 1)[0] + "."
+    return sent
+
+
 def _classify_pvp_pedagogy(
     name: str,
     main_desc: str,
@@ -157,7 +182,7 @@ def _classify_pvp_pedagogy(
     etype: int,
     character_id: str,
 ) -> dict[str, Any]:
-    """Derives crisp, zero-prose Show-Don't-Tell PvP metadata from real KOG skill name, MP, CD & description."""
+    """Derives plain-English Show-Don't-Tell PvP metadata from real KOG skill name, MP, CD & description."""
     low = f"{name} {_clean_kog_text(main_desc)}".lower()
 
     # 1. MP Tier Bucket & Visual Bar Count (0..3)
@@ -169,81 +194,99 @@ def _classify_pvp_pedagogy(
         tier_bucket = "finisher"
     mp_bars = 0 if mp < 25 else (1 if mp <= 110 else (2 if mp <= 210 else 3))
 
-    # 2. Geometric Hitbox Shape & Arena Range Zone
+    # 2. Geometric Hitbox Shape, Arena Range Zone & Intuitive Combat Group (`close` | `ranged` | `finisher` | `utility`)
     if any(k in low for k in ("dimension link", "summon", "oberon", "ophelia", "ferdinand", "century", "blader", "guardian", "statue", "trap", "seed", "mine", "turret", "spit fire")):
         shape, zone = "summon", "mid"
         role = "SUMMON"
-        when = "Pressure neutral with backup"
-        effect = "Deploys autonomous hazard"
+        group = "finisher" if mp >= 250 else "ranged"
+        effect_tag = "SUMMON"
+        when = "Letting a summon pressure for you"
+        effect = "Summons an ally or trap"
     elif etype in (5, 9) or any(k in low for k in ("aura", "shield", "iron body", "endurance", "guard", "cloaking", "meditation", "spectrum", "reload", "mana conversion", "enchant", "bloody accel", "energetic", "critical sword", "shining body", "block", "counter")):
         shape, zone = "self", "self"
         role = "ARMOR"
-        when = "Win neutral trades & setups"
-        effect = "Self buff or defense stance"
+        group = "utility"
+        effect_tag = "SUPER ARMOR" if ("armor" in low or "iron body" in low or "guard" in low) else "SELF BUFF"
+        when = "Powering up or tanking hits"
+        effect = "Buffs you or blocks stagger"
     elif any(k in low for k in ("teleport", "blink", "flash", "shadow step", "roll", "rush", "dash", "dodge", "assault", "charge", "pierc", "glide", "dive", "falcon", "backflip", "wolf fang", "quick thrust")):
         shape, zone = "dash", "mid"
         role = "MOBILITY" if mp <= 60 else "CATCH"
-        when = "Close gap or evade pressure"
-        effect = "High-speed movement catch"
+        group = "utility" if mp <= 60 else ("finisher" if mp >= 250 else "close")
+        effect_tag = "INVINCIBLE" if "invincib" in low else "DASH CATCH"
+        when = "Closing distance or dodging"
+        effect = "Fast dash strike or evade"
     elif any(k in low for k in ("laser", "beam", "ray", "wave", "cannon", "geyser", "stinger", "phoenix", "buster", "shockwave", "sword wave", "blade", "spear", "linear", "extinction", "sweep", "gust")):
         shape, zone = "beam", ("long" if mp >= 150 or character_id in ("aisha", "rena", "eve", "chung") else "mid")
         role = "BURST" if mp >= 250 else ("ZONE" if zone == "long" else "PRESSURE")
-        when = "Punish across horizontal lane" if zone == "long" else "Control mid-screen spacing"
-        effect = "Piercing horizontal wave"
+        group = "finisher" if mp >= 250 else "ranged"
+        effect_tag = "PIERCE BEAM" if zone == "long" else "WAVE STRIKE"
+        when = "Hitting enemies across the lane" if zone == "long" else "Controlling mid-screen space"
+        effect = "Long piercing wave attack"
     elif any(k in low for k in ("arrow", "shot", "fireball", "electron", "missile", "bolt", "orb", "grenade", "bomb", "shell", "rune", "bullet", "mortar", "aceldama", "meteor", "blizzard", "icicle", "flame")):
         shape, zone = "projectile", "long"
         role = "BURST" if mp >= 250 else "ZONE"
-        when = "Poke & force approaches" if mp < 250 else "Bombard arena from range"
-        effect = "Ranged projectile pressure"
+        group = "finisher" if mp >= 250 else "ranged"
+        effect_tag = "BARRAGE" if mp >= 250 else "PROJECTILE"
+        when = "Poking safely from range" if mp < 250 else "Bombarding the whole lane"
+        effect = "Ranged projectile attack"
     elif any(k in low for k in ("black hole", "storm", "tornado", "vortex", "eruption", "impact", "circle", "field", "binding", "burst", "explosion", "quake", "tremor", "geyser", "heaven's fist", "shadoweave", "falling dragon", "windmill", "sandstorm", "detonation", "lunatic")):
         shape, zone = "aoe", ("mid" if mp >= 150 else "close")
         role = "BURST" if mp >= 250 else "PRESSURE"
-        when = "Lock down area around you" if mp < 250 else "Finish cornered opponent"
-        effect = "Wide AoE disruption"
+        group = "finisher" if mp >= 250 else "close"
+        effect_tag = "PULL VORTEX" if ("suck" in low or "pull" in low or "black hole" in low) else "WIDE AOE"
+        when = "Hitting everyone nearby" if mp < 250 else "Ending the round on a catch"
+        effect = "Large area explosion"
     else:
         shape, zone = "melee", "close"
         role = "BURST" if mp >= 250 else ("CATCH" if mp <= 100 else "PRESSURE")
-        when = "Punish close whiffs" if mp <= 100 else ("Extend melee combos" if mp <= 200 else "Execute stunned foe")
-        effect = "High-priority close strike"
+        group = "finisher" if mp >= 250 else "close"
+        effect_tag = "MULTI-HIT" if mp >= 200 else "CLOSE STRIKE"
+        when = "Punishing close mistakes" if mp <= 100 else ("Extending close combos" if mp <= 200 else "Finishing a stunned foe")
+        effect = "Direct close-range attack"
 
-    # Refine concise key_effect with specific verified keywords
-    if "stun" in low or "bind" in low or "freeze" in low or "stop" in low:
-        effect = "Lockdown stun / bind hit"
+    # Refine visual effect tag from real KOG keywords
+    if "stun" in low or "bind" in low or "freeze" in low or "disables enemy movement" in low:
+        effect_tag = "STUN / BIND"
         if mp <= 120:
             role = "CATCH"
-    elif "armor" in low and shape != "self":
-        effect = "Armor-breaking heavy hit"
-    elif "black hole" in low:
-        effect = "Pulls foes into vortex"
+    elif "invincib" in low:
+        effect_tag = "INVINCIBLE"
+    elif "suck" in low or "black hole" in low:
+        effect_tag = "VORTEX PULL"
     elif "armageddon" in low:
-        effect = "Extends massive sword aura"
+        effect_tag = "GIANT BLADE"
         zone = "mid"
     elif "kick" in low and mp <= 40:
-        effect = "Fast knockdown reset"
+        effect_tag = "COMBO RESET"
         role = "CATCH"
-    elif "dragon" in low:
-        effect = "Armor-piercing spirit burst"
 
-    # 3. Clear, Honest Trade-Off (3-5 words)
+    # Plain-English 1-sentence visual action summary straight from real KOG Lua!
+    what_it_does = _extract_plain_summary(main_desc, f"{name}: {effect}.")
+
+    # 3. Honest, Concrete Trade-Off
     if mp >= 250:
-        tradeoff = f"{int(mp)} MP · {int(round(cd))}s cooldown" if cd > 0 else f"High {int(mp)} MP commit"
+        tradeoff = f"Costs {int(mp)} MP · {int(round(cd))}s cooldown" if cd > 0 else f"Costs {int(mp)} MP"
     elif shape == "self":
-        tradeoff = f"{int(mp)} MP · no direct hit" if mp > 0 else f"{int(round(cd))}s cooldown window"
+        tradeoff = f"Costs {int(mp)} MP · deals no direct hit" if mp > 0 else f"{int(round(cd))}s cooldown"
     elif shape == "melee":
-        tradeoff = "Short close-range reach"
+        tradeoff = "Only reaches right in front of you"
     elif shape == "beam" or shape == "projectile":
-        tradeoff = "Linear horizontal aim" if mp < 200 else f"{int(mp)} MP · stationary cast"
+        tradeoff = "Fires straight ahead only" if mp < 200 else f"{int(mp)} MP · holds you in place"
     elif shape == "dash":
-        tradeoff = "Commits forward position"
+        tradeoff = "Commits you forward"
     else:
-        tradeoff = f"{int(mp)} MP · {int(round(cd))}s CD" if cd > 0 else "Needs spacing read"
+        tradeoff = f"{int(mp)} MP · {int(round(cd))}s cooldown" if cd > 0 else "Needs right spacing"
 
     return {
         "role": role,
+        "combat_group": group,
+        "effect_tag": effect_tag,
         "tier_bucket": tier_bucket,
         "mp_bars": mp_bars,
         "hitbox_shape": shape,
         "range_zone": zone,
+        "what_it_does": what_it_does,
         "when_to_use": when,
         "key_effect": effect,
         "trade_off": tradeoff,
@@ -428,12 +471,15 @@ def extract_skill_tree_data_and_sprites(
             "playable_slot": int(e_sk["slot"]),
             "is_native_3d": sid in HERO_NATIVE_SLOTS["elesis"],
             "role": e_sk["role"],
+            "combat_group": e_sk["group"],
+            "effect_tag": e_sk["tag"],
             "tier_bucket": tier_bucket,
             "mp_bars": mp_bars,
             "hitbox_shape": e_sk["shape"],
             "range_zone": e_sk["zone"],
+            "what_it_does": e_sk["what"],
             "when_to_use": e_sk["when"],
-            "key_effect": e_sk["effect"],
+            "key_effect": e_sk["tag"],
             "trade_off": e_sk["tradeoff"],
         }
 

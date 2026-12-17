@@ -1,15 +1,15 @@
 /**
- * Pure, SP-Free PvP Skill Loadout State Store (`SkillTreeState`).
+ * Pure, SP-Free Slot-First PvP Skill Loadout State Store (`SkillTreeState`).
  *
  * Strictly scoped to the player's currently active character & 2nd-job class:
  *   - Zero Skill Points (SP), zero seal locks, zero unrelated characters or classes.
- *   - Every skill belonging to the active 2nd class is mastered at Lv.65 PvP and ready to equip.
- *   - Persists independent 8-slot (Bar A: A·S·D·C | Bar B: Q·W·E·R) PvP loadouts per 2nd class.
- *   - Directly unit-testable in Node with zero DOM dependencies.
+ *   - Slot-First mental model: `targetSlotIndex` (0..7 -> A/S/D/C/Q/W/E/R) marks which
+ *     hotbar key the player is customizing, with 1-tap equip or swap.
+ *   - Persists independent 8-slot PvP loadouts per 2nd class.
  */
 import type {
   EquippedSlotInfo,
-  SkillTierBucket,
+  SkillCombatGroup,
   SkillTreeManifest,
   SkillTreePath,
   SkillTreeSkill,
@@ -18,7 +18,7 @@ import type {
 export const PVP_START_LEVEL = 65;
 export const HUD_SLOT_KEYS = ["A", "S", "D", "C", "Q", "W", "E", "R"] as const;
 
-export type SkillDeckFilter = "all" | "equipped" | SkillTierBucket;
+export type SkillDeckFilter = "all" | SkillCombatGroup;
 
 export interface SkillTreeStateSummary {
   characterId: string;
@@ -28,6 +28,7 @@ export interface SkillTreeStateSummary {
   spRemoved: true;
   allSkillsUnlocked: true;
   classSkillCount: number;
+  targetSlotIndex: number;
   selectedSkillId: number;
   selectedSkillName: string;
   equippedIds: number[];
@@ -41,6 +42,7 @@ export class SkillTreeState {
   public activePathId = "";
   public activeCharacterId = "";
   public filter: SkillDeckFilter = "all";
+  public targetSlotIndex = 0;
   public selectedSkillId = 0;
 
   private readonly equippedByClassId = new Map<string, number[]>();
@@ -76,6 +78,7 @@ export class SkillTreeState {
     this.activePathId = path.id;
     this.activeCharacterId = path.character_id;
     this.filter = "all";
+    this.targetSlotIndex = 0;
     const eq = this.equippedByClassId.get(path.id) ?? [...path.default_equipped];
     this.equippedByClassId.set(path.id, eq);
     this.selectedSkillId = eq[0] ?? path.skill_ids[0] ?? 0;
@@ -140,15 +143,19 @@ export class SkillTreeState {
   public getFilteredClassSkills(filter: SkillDeckFilter = this.filter): SkillTreeSkill[] {
     const all = this.getActiveClassSkills();
     if (filter === "all") return all;
-    if (filter === "equipped") {
-      const eq = new Set(this.getEquippedIds());
-      return all.filter((s) => eq.has(s.id));
-    }
-    return all.filter((s) => s.tier_bucket === filter);
+    return all.filter((s) => s.combat_group === filter);
   }
 
   public getEquippedSlotIndex(skillId: number): number {
     return this.getEquippedIds().indexOf(skillId);
+  }
+
+  public selectTargetSlot(slotIdx: number): boolean {
+    if (slotIdx < 0 || slotIdx >= 8) return false;
+    this.targetSlotIndex = slotIdx;
+    const sid = this.getEquippedIds()[slotIdx];
+    if (sid) this.selectedSkillId = sid;
+    return true;
   }
 
   public selectSkill(skillId: number): boolean {
@@ -165,7 +172,7 @@ export class SkillTreeState {
   /** Equips a skill belonging strictly to the active class into Bar A/B slot `0..7` (swapping cleanly if already equipped). */
   public equipSkillToSlot(
     skillId: number,
-    hudSlotIdx: number
+    hudSlotIdx: number = this.targetSlotIndex
   ): { ok: boolean; reason?: string; skill?: SkillTreeSkill; replacedSkill?: SkillTreeSkill | null } {
     if (hudSlotIdx < 0 || hudSlotIdx >= 8) {
       return { ok: false, reason: "Invalid hotbar slot." };
@@ -186,6 +193,7 @@ export class SkillTreeState {
       eq[existingIdx] = prevInSlot;
     }
     eq[hudSlotIdx] = skillId;
+    this.targetSlotIndex = hudSlotIdx;
     this.selectedSkillId = skillId;
     return { ok: true, skill: sk, replacedSkill };
   }
@@ -194,6 +202,7 @@ export class SkillTreeState {
     const path = this.getActivePath();
     if (!path) return false;
     this.equippedByClassId.set(path.id, [...path.default_equipped]);
+    this.targetSlotIndex = 0;
     this.selectedSkillId = path.default_equipped[0] ?? path.skill_ids[0] ?? 0;
     return true;
   }
@@ -225,6 +234,7 @@ export class SkillTreeState {
       spRemoved: true,
       allSkillsUnlocked: true,
       classSkillCount: path?.skill_ids.length ?? 0,
+      targetSlotIndex: this.targetSlotIndex,
       selectedSkillId: this.selectedSkillId,
       selectedSkillName: sk?.name ?? "",
       equippedIds: [...this.getEquippedIds()],
