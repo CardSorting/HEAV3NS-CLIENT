@@ -1,27 +1,32 @@
 /**
- * Pure, DOM-free Cash Shop State Store (`CashShopState`).
+ * Pure, DOM-free Modern Gacha & 3D Dress-Up Boutique Cash Shop State Store (`CashShopState`).
  *
  * Uses `CashShopItemFactory` to instantiate every product archetype across all 8 heroes and manages:
  *   - K-Ching wallet balance (matching `elsword-rust` default sandbox wallet)
- *   - Hero Filter (`active` hero default, `all`, or any of the 8 heroes)
- *   - Category tabs, sub-category filters, search, sorting, and fast pagination (36 items/page)
- *   - Live 3D Try-On preview item resolution (single pieces & full Costume Packages)
- *   - Shopping Cart, Wishlist, Direct Buy, 1-Click Buy & Equip, Gifting, and Cash Locker
+ *   - Hero Filter (`active` hero default, `all`, or any of the 8 heroes with portrait avatars)
+ *   - Iconic Dress-Up Boutique Shelves (`featured`, `sets`, `weapon`, `hair`, `top`, `bottom`, `gloves`, `shoes`, `suit`, `acc`, `more`)
+ *   - Gacha Rarity Tiers (`ssr`, `sr`, `r`, `n`) + Featured Spotlight Banner selection
+ *   - Multi-Slot Mix-and-Match 3D Fitting Room (`tryOnInFittingRoom`, `removeFittingSlot`, `buyAndClaimFittingRoom`)
+ *   - Fast pagination (24 large visual gacha cards/page), Shopping Cart, Wishlist, Direct Buy, Gifting, and Cash Locker
  */
 import { resolveEquipSlot } from "../inventory/slotResolver.ts";
-import { getSlotLayer, type EquipSlotId, type InventoryItem } from "../inventory/types.ts";
+import { EQUIP_SLOT_DEFS, getSlotLayer, type EquipSlotId, type InventoryItem } from "../inventory/types.ts";
 import type { CashShopItemFactory } from "./cashShopFactory.ts";
 import { resolveSpecHeroId } from "./itemHandlers.ts";
 import type {
   CashShopArchetype,
+  CashShopBoutiqueShelf,
   CashShopCartEntry,
   CashShopCatalogItem,
   CashShopClaimResult,
+  CashShopDeliveredBagItem,
+  CashShopFittingSlotEntry,
   CashShopHeroFilter,
   CashShopLockerEntry,
   CashShopMainTab,
   CashShopManifest,
   CashShopPurchaseResult,
+  CashShopRarityTier,
   CashShopSortMode,
   CashShopViewMode,
 } from "./types.ts";
@@ -34,6 +39,24 @@ export const CASHSHOP_TABS: readonly { id: CashShopMainTab; label: string }[] = 
   { id: "usable", label: "Usable" },
   { id: "setup", label: "Setup" },
   { id: "summon", label: "Pets & Mounts" },
+];
+
+export const BOUTIQUE_SHELVES: readonly {
+  id: CashShopBoutiqueShelf;
+  icon: string;
+  label: string;
+}[] = [
+  { id: "featured", icon: "✨", label: "Featured" },
+  { id: "sets", icon: "👗", label: "Sets" },
+  { id: "weapon", icon: "⚔", label: "Weapon" },
+  { id: "hair", icon: "💇", label: "Hair" },
+  { id: "top", icon: "🧥", label: "Top" },
+  { id: "bottom", icon: "👖", label: "Bottom" },
+  { id: "gloves", icon: "🧤", label: "Gloves" },
+  { id: "shoes", icon: "👢", label: "Shoes" },
+  { id: "suit", icon: "🎭", label: "Suit" },
+  { id: "acc", icon: "🪽", label: "Acc" },
+  { id: "more", icon: "🎁", label: "More" },
 ];
 
 export const CASHSHOP_HERO_LABELS: Record<string, string> = {
@@ -59,11 +82,37 @@ export const CASHSHOP_HERO_ORDER: readonly Exclude<CashShopHeroFilter, "active" 
   "elesis",
 ];
 
+const SLOT_LABELS = new Map<EquipSlotId, string>(EQUIP_SLOT_DEFS.map((d) => [d.id, d.label]));
+
+const BODY_PIECE_SLOTS: readonly EquipSlotId[] = [
+  "costume_top",
+  "costume_bottom",
+  "costume_gloves",
+  "costume_shoes",
+];
+
 export interface CashShopPageResult {
   items: CashShopCatalogItem[];
   total: number;
   page: number;
   totalPages: number;
+}
+
+interface InternalFittingEntry {
+  slot: EquipSlotId;
+  productNo: number;
+  sourcePackageNo?: number;
+  item: InventoryItem;
+  name: string;
+  iconUrl: string;
+  price: number;
+}
+
+export interface FittingRoomSummary {
+  slots: CashShopFittingSlotEntry[];
+  uniqueProductNos: number[];
+  totalCost: number;
+  overlay: Partial<Record<EquipSlotId, InventoryItem>> | null;
 }
 
 export class CashShopState {
@@ -78,16 +127,18 @@ export class CashShopState {
   public heroFilter: CashShopHeroFilter = "active";
   public activeTab: CashShopMainTab = "hot";
   public activeSubCategory = 0; // 0 = All subcategories in active tab
+  public activeShelf: CashShopBoutiqueShelf = "featured";
   public searchQuery = "";
   public sortMode: CashShopSortMode = "featured";
   public viewMode: CashShopViewMode = "browse";
   public selectedProductNo: number;
   public page = 1;
-  public readonly pageSize = 36;
+  public readonly pageSize = 24;
 
   private cart: CashShopCartEntry[] = [];
   private wishlist = new Set<number>();
   private locker: CashShopLockerEntry[] = [];
+  private fittingSlots = new Map<EquipSlotId, InternalFittingEntry>();
   private nextTransNo = 1001;
 
   constructor(
@@ -119,8 +170,46 @@ export class CashShopState {
     return h === "all" || h === this.activeHeroId;
   }
 
+  /** Classifies items into modern Gacha visual rarity tiers (SSR Gold, SR Violet, R Azure, N Slate). */
+  getItemRarityTier(item: CashShopCatalogItem): CashShopRarityTier {
+    const s = item.spec;
+    if (s.hasSpecialFx || item.handler.archetype === "package" || s.grade === "IG_UNIQUE") {
+      return "ssr";
+    }
+    if (s.grade === "IG_ELITE" || s.categoryNo === 17 || item.handler.archetype === "summon") {
+      return "sr";
+    }
+    if (item.handler.archetype === "costume" || item.handler.archetype === "accessory") {
+      return "r";
+    }
+    return "n";
+  }
+
+  /** Picks the active/filtered hero's signature Gacha Spotlight Banner item (Set or FX Glow weapon). */
+  getFeaturedBannerItem(): CashShopCatalogItem | null {
+    const effHero = this.getEffectiveHeroFilter();
+    const pool = this.items.filter((it) => {
+      const h = this.getItemHeroId(it);
+      if (effHero !== "all" && h !== effHero) return false;
+      return it.spec.has3dMesh && (it.handler.archetype === "package" || Boolean(it.spec.hasSpecialFx));
+    });
+    if (pool.length === 0) return this.queryVisibleItems()[0] ?? null;
+    pool.sort((a, b) => {
+      const pkgDiff =
+        Number(b.handler.archetype === "package") - Number(a.handler.archetype === "package");
+      if (pkgDiff !== 0) return pkgDiff;
+      const fxDiff = Number(Boolean(b.spec.hasSpecialFx)) - Number(Boolean(a.spec.hasSpecialFx));
+      if (fxDiff !== 0) return fxDiff;
+      return b.spec.packageItems.length - a.spec.packageItems.length || a.spec.productNo - b.spec.productNo;
+    });
+    return pool[0] ?? null;
+  }
+
   setActiveHero(heroId: string): void {
     const normalized = heroId.trim().toLowerCase() || "elsword";
+    if (normalized !== this.activeHeroId) {
+      this.fittingSlots.clear();
+    }
     this.activeHeroId = normalized;
     this.page = 1;
     const visible = this.queryVisibleItems();
@@ -131,9 +220,65 @@ export class CashShopState {
 
   setHeroFilter(filter: CashShopHeroFilter): void {
     this.heroFilter = filter;
-    this.activeSubCategory = 0;
     this.page = 1;
     this.viewMode = "browse";
+    const visible = this.queryVisibleItems();
+    if (visible.length > 0 && !visible.some((i) => i.spec.productNo === this.selectedProductNo)) {
+      this.selectedProductNo = visible[0].spec.productNo;
+    }
+  }
+
+  /** Switches the iconic 1-tap Dress-Up Boutique shelf (maps cleanly onto canonical KOG tabs/subcats). */
+  setBoutiqueShelf(shelf: CashShopBoutiqueShelf): void {
+    this.activeShelf = shelf;
+    this.viewMode = "browse";
+    this.page = 1;
+    switch (shelf) {
+      case "featured":
+        this.activeTab = "hot";
+        this.activeSubCategory = 0;
+        break;
+      case "sets":
+        this.activeTab = "package";
+        this.activeSubCategory = 0;
+        break;
+      case "weapon":
+        this.activeTab = "fashion";
+        this.activeSubCategory = 11;
+        break;
+      case "top":
+        this.activeTab = "fashion";
+        this.activeSubCategory = 12;
+        break;
+      case "bottom":
+        this.activeTab = "fashion";
+        this.activeSubCategory = 13;
+        break;
+      case "hair":
+        this.activeTab = "fashion";
+        this.activeSubCategory = 14;
+        break;
+      case "gloves":
+        this.activeTab = "fashion";
+        this.activeSubCategory = 15;
+        break;
+      case "shoes":
+        this.activeTab = "fashion";
+        this.activeSubCategory = 16;
+        break;
+      case "suit":
+        this.activeTab = "fashion";
+        this.activeSubCategory = 17;
+        break;
+      case "acc":
+        this.activeTab = "accessory";
+        this.activeSubCategory = 0;
+        break;
+      case "more":
+        this.activeTab = "summon";
+        this.activeSubCategory = 0;
+        break;
+    }
     const visible = this.queryVisibleItems();
     if (visible.length > 0 && !visible.some((i) => i.spec.productNo === this.selectedProductNo)) {
       this.selectedProductNo = visible[0].spec.productNo;
@@ -168,7 +313,6 @@ export class CashShopState {
     if (eff === "all") return true;
     const itemHero = this.getItemHeroId(item);
     if (itemHero === eff) return true;
-    // Universal ("all") items belong on every hero's Accessory, Usable, Setup, Summon & Hot tabs
     if (itemHero === "all") {
       return item.spec.mainTab !== "fashion";
     }
@@ -205,6 +349,9 @@ export class CashShopState {
           heroLbl.includes(q)
         );
       }
+      if (this.activeShelf === "more") {
+        return s.mainTab === "summon" || s.mainTab === "usable" || s.mainTab === "setup";
+      }
       const matchesTab = this.activeTab === "hot" ? s.isHot : s.mainTab === this.activeTab;
       if (!matchesTab) return false;
       if (this.activeSubCategory > 0 && s.categoryNo !== this.activeSubCategory) return false;
@@ -220,12 +367,14 @@ export class CashShopState {
       list.sort((a, b) => a.spec.name.localeCompare(b.spec.name));
     } else {
       list.sort((a, b) => {
-        // Prioritize active-hero exact items over universal items on Hot/Accessory tabs, then FX/Hot/3D!
         const aExact = effHero !== "all" && this.getItemHeroId(a) === effHero ? 1 : 0;
         const bExact = effHero !== "all" && this.getItemHeroId(b) === effHero ? 1 : 0;
         if (bExact !== aExact) return bExact - aExact;
         const fxDiff = Number(Boolean(b.spec.hasSpecialFx)) - Number(Boolean(a.spec.hasSpecialFx));
         if (fxDiff !== 0) return fxDiff;
+        const pkgDiff =
+          Number(b.handler.archetype === "package") - Number(a.handler.archetype === "package");
+        if (this.activeTab === "hot" && pkgDiff !== 0) return pkgDiff;
         const hotDiff = Number(b.spec.isHot) - Number(a.spec.isHot);
         if (hotDiff !== 0) return hotDiff;
         const meshDiff = Number(Boolean(b.spec.has3dMesh)) - Number(Boolean(a.spec.has3dMesh));
@@ -236,7 +385,7 @@ export class CashShopState {
     return list;
   }
 
-  /** Returns a paginated slice of `queryVisibleItems()` so multi-thousand-item catalogs render at 60 FPS. */
+  /** Returns a paginated slice of `queryVisibleItems()` so 5,800+ items stay 60 FPS on mobile & desktop. */
   queryPage(): CashShopPageResult {
     const all = this.queryVisibleItems();
     const total = all.length;
@@ -252,7 +401,7 @@ export class CashShopState {
     };
   }
 
-  /** Builds a non-destructive 3D Try-On preview map for single wearables or complete Costume Packages. */
+  /** Builds a single-product 3D Try-On preview map (backwards-compatible helper). */
   buildPreviewOverlay(productNo: number): Partial<Record<EquipSlotId, InventoryItem>> | null {
     const item = this.getItem(productNo);
     if (!item) return null;
@@ -285,9 +434,181 @@ export class CashShopState {
     return count > 0 ? preview : null;
   }
 
+  // --- Multi-Slot Mix-and-Match 3D Fitting Room (Shining Nikki / Infinity Nikki Dress-Up Flow) ---
+
+  isProductInFittingRoom(productNo: number): boolean {
+    for (const e of this.fittingSlots.values()) {
+      if (e.productNo === productNo || e.sourcePackageNo === productNo) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Toggles a compatible wearable product or complete Costume Package in the live multi-slot Fitting Room.
+   * Preserves all non-conflicting slots so players can mix-and-match Hair + Top + Bottom + Weapon + Wings!
+   */
+  toggleFittingRoomProduct(productNo: number): {
+    ok: boolean;
+    action: "added" | "removed" | "blocked";
+    reason?: string;
+    summary: FittingRoomSummary;
+  } {
+    const item = this.getItem(productNo);
+    if (!item) {
+      return { ok: false, action: "blocked", reason: "Item not found.", summary: this.getFittingRoomSummary() };
+    }
+    if (!this.isItemCompatibleWithActiveHero(item)) {
+      const targetName = CASHSHOP_HERO_LABELS[this.getItemHeroId(item)] ?? this.getItemHeroId(item);
+      return {
+        ok: false,
+        action: "blocked",
+        reason: `Switch to ${targetName} in Lobby to try on ${item.spec.name}.`,
+        summary: this.getFittingRoomSummary(),
+      };
+    }
+
+    // If this exact product/package is already worn in the Fitting Room, toggle it off!
+    if (this.isProductInFittingRoom(productNo)) {
+      for (const [slot, ent] of Array.from(this.fittingSlots.entries())) {
+        if (ent.productNo === productNo || ent.sourcePackageNo === productNo) {
+          this.fittingSlots.delete(slot);
+        }
+      }
+      return { ok: true, action: "removed", summary: this.getFittingRoomSummary() };
+    }
+
+    const overlay = this.buildPreviewOverlay(productNo);
+    if (!overlay) {
+      return {
+        ok: false,
+        action: "blocked",
+        reason: `${item.spec.name} is not a 3D wearable item.`,
+        summary: this.getFittingRoomSummary(),
+      };
+    }
+
+    const isPackage = item.handler.archetype === "package";
+    const entries = Object.entries(overlay) as [EquipSlotId, InventoryItem][];
+    const hasSuit = entries.some(([s]) => s === "costume_suit");
+    const hasBodyPart = entries.some(([s]) => BODY_PIECE_SLOTS.includes(s));
+
+    if (hasSuit) {
+      for (const bs of BODY_PIECE_SLOTS) this.fittingSlots.delete(bs);
+    } else if (hasBodyPart) {
+      this.fittingSlots.delete("costume_suit");
+    }
+
+    for (const [slot, invItem] of entries) {
+      this.fittingSlots.set(slot, {
+        slot,
+        productNo,
+        sourcePackageNo: isPackage ? productNo : undefined,
+        item: invItem,
+        name: invItem.name,
+        iconUrl: invItem.icon || item.iconUrl,
+        price: item.spec.salePrice,
+      });
+    }
+    return { ok: true, action: "added", summary: this.getFittingRoomSummary() };
+  }
+
+  removeFittingSlot(slot: EquipSlotId): FittingRoomSummary {
+    this.fittingSlots.delete(slot);
+    return this.getFittingRoomSummary();
+  }
+
+  clearFittingRoom(): FittingRoomSummary {
+    this.fittingSlots.clear();
+    return this.getFittingRoomSummary();
+  }
+
+  getFittingRoomSummary(): FittingRoomSummary {
+    const slots: CashShopFittingSlotEntry[] = [];
+    const seenProducts = new Set<number>();
+    const overlay: Partial<Record<EquipSlotId, InventoryItem>> = {};
+    let totalCost = 0;
+
+    for (const ent of this.fittingSlots.values()) {
+      slots.push({
+        slot: ent.slot,
+        slotLabel: SLOT_LABELS.get(ent.slot) ?? ent.slot,
+        productNo: ent.productNo,
+        sourcePackageNo: ent.sourcePackageNo,
+        name: ent.name,
+        iconUrl: ent.iconUrl,
+        price: ent.price,
+      });
+      overlay[ent.slot] = ent.item;
+      const chargePno = ent.sourcePackageNo ?? ent.productNo;
+      if (!seenProducts.has(chargePno)) {
+        seenProducts.add(chargePno);
+        const prod = this.getItem(chargePno);
+        if (prod) totalCost += prod.spec.salePrice;
+      }
+    }
+
+    return {
+      slots,
+      uniqueProductNos: Array.from(seenProducts),
+      totalCost,
+      overlay: slots.length > 0 ? overlay : null,
+    };
+  }
+
+  /** Atomically buys & claims every unique item/package currently styled in the live Fitting Room. */
+  buyAndClaimFittingRoom(): {
+    ok: boolean;
+    reason?: string;
+    totalCost?: number;
+    productCount?: number;
+    deliveredItems?: CashShopDeliveredBagItem[];
+  } {
+    const summary = this.getFittingRoomSummary();
+    if (summary.uniqueProductNos.length === 0) {
+      return { ok: false, reason: "Try on at least one item in the Fitting Room first." };
+    }
+    if (this.balance < summary.totalCost) {
+      return {
+        ok: false,
+        reason: `Insufficient K-Ching for full look (need ${summary.totalCost.toLocaleString()} KC, have ${this.balance.toLocaleString()} KC).`,
+      };
+    }
+
+    const delivered: CashShopDeliveredBagItem[] = [];
+    let spent = 0;
+    for (const pno of summary.uniqueProductNos) {
+      const res = this.buyAndClaimNow(pno, 1);
+      if (res.ok && res.deliveredItems) {
+        delivered.push(...res.deliveredItems);
+        spent += res.totalCost ?? 0;
+      }
+    }
+    this.fittingSlots.clear();
+    return {
+      ok: true,
+      totalCost: spent,
+      productCount: summary.uniqueProductNos.length,
+      deliveredItems: delivered,
+    };
+  }
+
   setTab(tab: CashShopMainTab): void {
     this.activeTab = tab;
     this.activeSubCategory = 0;
+    this.activeShelf =
+      tab === "hot"
+        ? "featured"
+        : tab === "package"
+          ? "sets"
+          : tab === "accessory"
+            ? "acc"
+            : tab === "fashion"
+              ? "weapon"
+              : "more";
+    if (tab === "fashion") {
+      this.activeSubCategory = 0;
+      this.activeShelf = "featured"; // preserve full fashion tab when called directly
+    }
     this.page = 1;
     this.viewMode = "browse";
     const visible = this.queryVisibleItems();

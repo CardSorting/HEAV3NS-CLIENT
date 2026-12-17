@@ -113,6 +113,9 @@ export class ElswordRenderer {
   private camInit = false;
   private shakeAmp = 0;
   private shakeTimer = 0;
+  private boutiqueActive = false;
+  private boutiqueZoom: "full" | "closeup" = "full";
+  private boutiqueYawOffset = 0.28;
 
   private auraObj: THREE.Object3D | null = null;
   private auraLight: THREE.PointLight | null = null;
@@ -250,6 +253,37 @@ export class ElswordRenderer {
 
   async clearEquipmentPreviewOverlay(): Promise<void> {
     await this.equipmentVisuals.clearPreviewOverlay();
+  }
+
+  /** Enables or exits Live 3D Dress-Up Boutique camera framing & 360° turntable rotation. */
+  public setBoutiqueMode(active: boolean): void {
+    this.boutiqueActive = active;
+    if (active) {
+      this.boutiqueZoom = "full";
+      this.boutiqueYawOffset = 0.28;
+    }
+  }
+
+  public setBoutiqueZoom(zoom: "full" | "closeup"): void {
+    this.boutiqueZoom = zoom;
+  }
+
+  public spinBoutiqueCharacter(deltaRad: number): void {
+    if (!this.boutiqueActive) return;
+    this.boutiqueYawOffset += deltaRad;
+  }
+
+  public resetBoutiqueCamera(): void {
+    this.boutiqueZoom = "full";
+    this.boutiqueYawOffset = 0.28;
+  }
+
+  public getBoutiqueCameraState(): { active: boolean; zoom: "full" | "closeup"; yawOffset: number } {
+    return {
+      active: this.boutiqueActive,
+      zoom: this.boutiqueZoom,
+      yawOffset: this.boutiqueYawOffset,
+    };
   }
 
   private attachRealAwakeningAura(): void {
@@ -755,17 +789,40 @@ export class ElswordRenderer {
       }
     }
 
+    // 2.5D side-scroller camera perpendicular to the LineMap rail tangent with smooth normal continuity
+    const rx = pose.tangent[0];
+    const rz = -pose.tangent[2];
+    const rlen = Math.hypot(rx, rz) || 1;
+    let nx = -rz / rlen;
+    let nz = rx / rlen;
+    if (!this.camInit) {
+      if (nz < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+    } else if (nx * this.prevCamNormal.x + nz * this.prevCamNormal.z < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+    this.prevCamNormal.x = nx;
+    this.prevCamNormal.z = nz;
+
     if (this.playerRoot) {
       this.playerRoot.position.set(wx, wy, wz);
-      // Orient Elsword's local +X forward axis strictly along the 2.5D LineMap rail tangent
-      this.playerRoot.rotation.y = yaw;
+      if (this.boutiqueActive) {
+        // Face the hero toward the Fitting Room camera + user 360° turntable spin!
+        this.playerRoot.rotation.y = Math.atan2(-nz, nx) + this.boutiqueYawOffset;
+      } else {
+        // Orient hero's local +X forward axis strictly along the 2.5D LineMap rail tangent
+        this.playerRoot.rotation.y = yaw;
+      }
       this.playerRoot.updateMatrixWorld(true);
     }
 
     // Update centralized texel-snapped shadow camera & graphic-novel shader globals (0 allocations)
     this.lightingRig.update(wx, wy, wz, dt, pose.awakened_secs, pose.armageddon_secs);
 
-    // Update soft grounded contact shadow disc beneath Elsword's feet
+    // Update soft grounded contact shadow disc beneath character's feet
     if (pose.on_ground) {
       this.lastGroundY = wy;
     }
@@ -821,30 +878,37 @@ export class ElswordRenderer {
       this.equipmentVisuals.getActiveSlashTraceColor()
     );
 
-    // 2.5D side-scroller camera perpendicular to the LineMap rail tangent with smooth normal continuity
-    const rx = pose.tangent[0];
-    const rz = -pose.tangent[2];
-    const rlen = Math.hypot(rx, rz) || 1;
-    let nx = -rz / rlen;
-    let nz = rx / rlen;
-    if (!this.camInit) {
-      if (nz < 0) {
-        nx = -nx;
-        nz = -nz;
-      }
-    } else if (nx * this.prevCamNormal.x + nz * this.prevCamNormal.z < 0) {
-      nx = -nx;
-      nz = -nz;
+    if (this.boutiqueActive) {
+      // Live 3D Dress-Up Boutique Framing: centers the hero cleanly inside the unobstructed Runway half!
+      const isPortrait = window.innerHeight > window.innerWidth && window.innerWidth < 760;
+      const close = this.boutiqueZoom === "closeup";
+      const dist = close ? (isPortrait ? 2.65 : 2.5) : isPortrait ? 4.55 : 4.25;
+      const camY = close ? 1.48 : 1.44;
+      const lookY = close ? 1.24 : 0.9;
+      // Camera right vector = cross(up, normal) = (nz, 0, -nx)
+      const rightX = nz;
+      const rightZ = -nx;
+      const lateralShift = isPortrait ? 0 : dist * 0.28;
+      const verticalLookShift = isPortrait ? -(dist * 0.22) : 0;
+      this.tmpTargetCam.set(
+        wx + nx * dist + rightX * lateralShift,
+        wy + camY,
+        wz + nz * dist + rightZ * lateralShift
+      );
+      this.tmpTargetLook.set(
+        wx + rightX * lateralShift,
+        wy + lookY + verticalLookShift,
+        wz + rightZ * lateralShift
+      );
+    } else {
+      const isArena = this.activeWorldKey !== "ruben_village";
+      const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
+      const camDist = isArena ? (compact ? 12.2 : 11.4) : compact ? 10.6 : 9.5;
+      const camY = isArena ? (compact ? 2.85 : 2.95) : compact ? 2.55 : 2.6;
+      const lookY = compact ? 0.95 : 1.25;
+      this.tmpTargetCam.set(wx + nx * camDist, wy + camY, wz + nz * camDist);
+      this.tmpTargetLook.set(wx, wy + lookY, wz);
     }
-    this.prevCamNormal.x = nx;
-    this.prevCamNormal.z = nz;
-    const isArena = this.activeWorldKey !== "ruben_village";
-    const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
-    const camDist = isArena ? (compact ? 12.2 : 11.4) : compact ? 10.6 : 9.5;
-    const camY = isArena ? (compact ? 2.85 : 2.95) : compact ? 2.55 : 2.6;
-    const lookY = compact ? 0.95 : 1.25;
-    this.tmpTargetCam.set(wx + nx * camDist, wy + camY, wz + nz * camDist);
-    this.tmpTargetLook.set(wx, wy + lookY, wz);
 
     if (!this.camInit) {
       this.camPos.copy(this.tmpTargetCam);

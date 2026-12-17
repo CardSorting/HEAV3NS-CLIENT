@@ -12,6 +12,31 @@ export type CashShopMainTab =
   | "package"
   | "summon";
 
+export type CashShopBoutiqueShelf =
+  | "featured"
+  | "sets"
+  | "weapon"
+  | "hair"
+  | "top"
+  | "bottom"
+  | "gloves"
+  | "shoes"
+  | "suit"
+  | "acc"
+  | "more";
+
+export type CashShopRarityTier = "ssr" | "sr" | "r" | "n";
+
+export interface CashShopFittingSlotEntry {
+  slot: string;
+  slotLabel: string;
+  productNo: number;
+  sourcePackageNo?: number;
+  name: string;
+  iconUrl: string;
+  price: number;
+}
+
 export type CashShopArchetype =
   | "costume"
   | "accessory"

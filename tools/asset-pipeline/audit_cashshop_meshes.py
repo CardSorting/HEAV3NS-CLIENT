@@ -39,6 +39,15 @@ HERO_PREFIX_TOKENS: dict[str, tuple[str, ...]] = {
 ALL_HEROES: tuple[str, ...] = ("elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis")
 SKIN_CATS: set[int] = {12, 13, 14, 15, 16, 17}
 
+SLOT_MESH_CONFLICT_TOKENS: dict[str, tuple[str, ...]] = {
+    "EP_WEAPON_HAND": ("upbody", "lowbody", "_foot", "_hair", "_hand"),
+    "EP_DEFENCE_HAIR": ("upbody", "lowbody", "_foot", "_hand", "_weapon"),
+    "EP_DEFENCE_BODY": ("lowbody", "_foot", "_hair", "_hand", "_weapon"),
+    "EP_DEFENCE_LEG": ("upbody", "_foot", "_hair", "_hand", "_weapon"),
+    "EP_DEFENCE_HAND": ("upbody", "lowbody", "_foot", "_hair", "_weapon"),
+    "EP_DEFENCE_FOOT": ("upbody", "lowbody", "_hair", "_hand", "_weapon"),
+}
+
 
 def _infer_mesh_hero(src_mesh: str) -> str | None:
     lm = src_mesh.lower()
@@ -119,9 +128,18 @@ def run_audit(assets: pathlib.Path) -> int:
             if cat in SKIN_CATS and ent["mode"] != "skinned":
                 rec("skin_costume_fell_back_to_attached", (pid, hid, cat, ent["sourceMesh"], p["name"]))
 
-    # 2. Check all attachBone targets against live `field_<hero>.glb` rigs
+    # 2. Check attachBone targets, slot-vs-mesh semantic conflicts, and Eve dual-drone completeness
     for k, ent in gm["items"].items():
         hid = ent.get("heroId", "all")
+        ep = ent.get("equipPos", "")
+        sm_low = ent.get("sourceMesh", "").lower()
+        if ep in SLOT_MESH_CONFLICT_TOKENS:
+            for bad_tok in SLOT_MESH_CONFLICT_TOKENS[ep]:
+                if bad_tok in sm_low:
+                    rec("slot_vs_mesh_conflict", (k, hid, ep, ent["sourceMesh"], bad_tok))
+                    break
+        if hid == "eve" and ep == "EP_WEAPON_HAND" and not ent.get("secondaryPath"):
+            rec("eve_weapon_missing_secondary_drone", (k, ent.get("sourceMesh")))
         target_heroes = ALL_HEROES if hid == "all" else (hid,)
         if ent["mode"] == "attached" and ent.get("path"):
             bn = (ent.get("attachBone") or "").lower()
@@ -193,6 +211,16 @@ def run_audit(assets: pathlib.Path) -> int:
 
         skin_joints = g["skins"][0]["joints"] if g.get("skins") else []
         joint_count = len(skin_joints)
+        # Verify inverseBindMatrices contain zero NaN/Inf floats
+        for sk in g.get("skins", []):
+            ibm_ai = sk.get("inverseBindMatrices")
+            if ibm_ai is not None:
+                iacc = accs[ibm_ai]
+                ibv = bvs[iacc["bufferView"]]
+                ioff = ibv.get("byteOffset", 0) + iacc.get("byteOffset", 0)
+                ifloats = struct.unpack_from(f"<{iacc['count'] * 16}f", bin_data, ioff)
+                if any(not math.isfinite(f) for f in ifloats):
+                    rec("nan_inf_ibm", rel_path)
         if expect_skinned and hero_id in hero_bones:
             live_bones, _, expected_jc = hero_bones[hero_id]
             if joint_count != expected_jc:
@@ -232,6 +260,24 @@ def run_audit(assets: pathlib.Path) -> int:
                     total_tris += icnt // 3
                     if icnt < 3:
                         rec("zero_triangle_prim", rel_path)
+                uv_ai = attrs.get("TEXCOORD_0")
+                if uv_ai is None:
+                    rec("missing_uv_attr", rel_path)
+                else:
+                    uacc = accs[uv_ai]
+                    ubv = bvs[uacc["bufferView"]]
+                    uoff = ubv.get("byteOffset", 0) + uacc.get("byteOffset", 0)
+                    ufloats = struct.unpack_from(f"<{uacc['count'] * 2}f", bin_data, uoff)
+                    if any(not math.isfinite(f) for f in ufloats):
+                        rec("nan_inf_uv", rel_path)
+                n_ai = attrs.get("NORMAL")
+                if n_ai is not None:
+                    nacc = accs[n_ai]
+                    nbv = bvs[nacc["bufferView"]]
+                    noff = nbv.get("byteOffset", 0) + nacc.get("byteOffset", 0)
+                    nfloats = struct.unpack_from(f"<{nacc['count'] * 3}f", bin_data, noff)
+                    if any(not math.isfinite(f) for f in nfloats):
+                        rec("nan_inf_normal", rel_path)
                 if expect_skinned:
                     j_ai = attrs.get("JOINTS_0")
                     w_ai = attrs.get("WEIGHTS_0")

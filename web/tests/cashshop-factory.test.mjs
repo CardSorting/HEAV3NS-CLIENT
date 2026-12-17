@@ -155,3 +155,69 @@ test("CashShopState supports all 8 heroes, hero filtering, pagination, package u
   if (ravenAlps) assert.equal(ravenAlps.heroId, "raven");
   if (eveAlps) assert.equal(eveAlps.heroId, "eve");
 });
+
+test("Gacha Dress-Up Boutique shelves, rarity tiers, spotlight banner, and multi-slot Fitting Room work end-to-end", () => {
+  const manifest = loadManifest();
+  const st = new CashShopState(manifest, createDefaultCashShopFactory(), "/staging/assets");
+  st.setActiveHero("aisha");
+  st.setHeroFilter("active");
+
+  // 1. Spotlight banner returns an SSR Featured Set or FX item for Aisha
+  const banner = st.getFeaturedBannerItem();
+  assert.ok(banner, "Active hero must have a Featured Spotlight Banner item");
+  assert.equal(st.getItemRarityTier(banner), "ssr");
+
+  // 2. Iconic Dress-Up shelves filter directly to Weapon, Hair, Top, Sets without hunting tabs
+  st.setBoutiqueShelf("hair");
+  const hairItem = st.queryPage().items[0];
+  assert.ok(hairItem && hairItem.spec.categoryNo === 14);
+
+  st.setBoutiqueShelf("top");
+  const topItem = st.queryPage().items[0];
+  assert.ok(topItem && topItem.spec.categoryNo === 12);
+
+  st.setBoutiqueShelf("weapon");
+  const wepItem = st.queryPage().items[0];
+  assert.ok(wepItem && wepItem.spec.categoryNo === 11);
+
+  // 3. Multi-slot mix-and-match Fitting Room combines Hair + Top + Weapon simultaneously!
+  const r1 = st.toggleFittingRoomProduct(hairItem.spec.productNo);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.action, "added");
+  const r2 = st.toggleFittingRoomProduct(topItem.spec.productNo);
+  assert.equal(r2.ok, true);
+  const r3 = st.toggleFittingRoomProduct(wepItem.spec.productNo);
+  assert.equal(r3.ok, true);
+
+  const summary = st.getFittingRoomSummary();
+  assert.equal(summary.slots.length, 3);
+  assert.ok(summary.overlay?.costume_hair && summary.overlay?.costume_top && summary.overlay?.costume_weapon);
+  assert.equal(
+    summary.totalCost,
+    hairItem.spec.salePrice + topItem.spec.salePrice + wepItem.spec.salePrice
+  );
+
+  // 4. Tapping an already-worn piece toggles it off cleanly
+  const rOff = st.toggleFittingRoomProduct(hairItem.spec.productNo);
+  assert.equal(rOff.action, "removed");
+  assert.equal(st.getFittingRoomSummary().slots.length, 2);
+
+  // 5. Trying on a Full Costume Package charges only the single package price (not N× price!)
+  st.setBoutiqueShelf("sets");
+  const setItem = st.queryPage().items[0];
+  assert.ok(setItem && setItem.handler.archetype === "package");
+  st.clearFittingRoom();
+  const rSet = st.toggleFittingRoomProduct(setItem.spec.productNo);
+  assert.equal(rSet.ok, true);
+  assert.ok(rSet.summary.slots.length >= 4);
+  assert.equal(rSet.summary.uniqueProductNos.length, 1);
+  assert.equal(rSet.summary.totalCost, setItem.spec.salePrice);
+
+  // 6. Atomic 1-tap Buy & Equip Look purchases & clears Fitting Room
+  const balBefore = st.balance;
+  const buyLook = st.buyAndClaimFittingRoom();
+  assert.equal(buyLook.ok, true);
+  assert.equal(st.balance, balBefore - setItem.spec.salePrice);
+  assert.ok((buyLook.deliveredItems?.length ?? 0) >= 4);
+  assert.equal(st.getFittingRoomSummary().slots.length, 0);
+});

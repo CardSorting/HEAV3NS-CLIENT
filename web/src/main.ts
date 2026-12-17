@@ -78,12 +78,15 @@ async function bootstrap(): Promise<void> {
       hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
     },
     onWindowChange: (openWinId) => {
+      const shopOpen = openWinId === "win-shop";
       modalBlocked =
         openWinId === "win-pvp" ||
         openWinId === "win-skill" ||
-        openWinId === "win-shop" ||
+        shopOpen ||
         openWinId === "win-bag";
-      if (openWinId !== "win-shop") {
+      renderer.setBoutiqueMode(shopOpen);
+      document.body.classList.toggle("boutique-open", shopOpen);
+      if (!shopOpen) {
         cashShopRef?.clearPreview3d();
       }
       syncCombatBlock();
@@ -462,7 +465,7 @@ async function bootstrap(): Promise<void> {
   // Re-sync initial hero's 2nd-class combo overrides & equipped deck now that ClassFactory is hydrated
   applyLiveEquippedSlots(skillTree.getActiveEquipSnapshot());
 
-  // Modular Factory-Pattern Elsword Cash Shop (M) synced live to Item Bag (I) & 8-Hero 3D Rig
+  // Modular Modern Gacha & 3D Dress-Up Boutique Cash Shop (M) synced live to Bag (I) & 8-Hero 3D Rig
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {
     onDeliverToBag(items) {
       hud.addPurchasedBagItems(items);
@@ -472,6 +475,15 @@ async function bootstrap(): Promise<void> {
     },
     onPreview3d(preview) {
       void renderer.setEquipmentPreviewOverlay(preview);
+    },
+    onSpinRunway(deltaRad) {
+      renderer.spinBoutiqueCharacter(deltaRad);
+    },
+    onCameraZoom(zoom) {
+      renderer.setBoutiqueZoom(zoom);
+    },
+    onResetCamera() {
+      renderer.resetBoutiqueCamera();
     },
     onLog(msg) {
       hud.appendChat(msg, "system");

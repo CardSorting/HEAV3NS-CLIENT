@@ -1,9 +1,9 @@
 /**
- * Slim Cash Shop UI Controller (`CashShopController`).
+ * Slim Modern Gacha & 3D Dress-Up Boutique UI Controller (`CashShopController`).
  *
  * Composes `CashShopItemFactory`, `CashShopState`, and `renderCashShopDom`,
- * supports Hero Filtering, Live 3D Try-On preview, 1-click Buy & Equip,
- * and delivers claimed Cash Locker items straight into `ElswordHud`'s live Item Bag.
+ * driving the Live 3D Fitting Room (multi-slot mix-and-match, 360° turntable spin,
+ * Full-Body <-> Close-Up zoom) and delivering purchased outfits straight into the live Bag & 3D rig.
  */
 import { createDefaultCashShopFactory } from "../cashshop/cashShopFactory";
 import { renderCashShopDom, type CashShopUiState } from "../cashshop/cashShopRenderer";
@@ -19,6 +19,9 @@ export interface CashShopCallbacks {
     skippedReasons: string[];
   };
   onPreview3d?: (preview: Partial<Record<EquipSlotId, InventoryItem>> | null) => void;
+  onSpinRunway?: (deltaRad: number) => void;
+  onCameraZoom?: (zoom: "full" | "closeup") => void;
+  onResetCamera?: () => void;
   onLog: (msg: string) => void;
   onOpenBag: () => void;
   onClose: () => void;
@@ -30,13 +33,12 @@ export class CashShopController {
   private state: CashShopState | null = null;
   private pendingHeroId = "elsword";
   private ui: CashShopUiState = {
-    inspectorSheetOpen: false,
+    detailSheetOpen: false,
     buyQty: 1,
     giftRecipient: "",
     toastMessage: "",
     toastKind: "info",
-    previewProductNo: null,
-    peek3d: false,
+    cameraZoom: "full",
   };
 
   constructor(mountEl: HTMLElement, cb: CashShopCallbacks) {
@@ -67,11 +69,16 @@ export class CashShopController {
   }
 
   public clearPreview3d(rerender = true): void {
-    if (this.ui.previewProductNo !== null || this.ui.peek3d) {
-      this.ui.previewProductNo = null;
-      this.ui.peek3d = false;
-      this.cb.onPreview3d?.(null);
+    this.ui.cameraZoom = "full";
+    if (this.state) {
+      const had = this.state.getFittingRoomSummary().slots.length > 0;
+      this.state.clearFittingRoom();
+      if (had) {
+        this.cb.onPreview3d?.(null);
+      }
       if (rerender) this.render();
+    } else {
+      this.cb.onPreview3d?.(null);
     }
   }
 
@@ -92,13 +99,19 @@ export class CashShopController {
       onSelectHeroFilter: (filter) => {
         st.setHeroFilter(filter);
         this.ui.buyQty = 1;
-        this.ui.inspectorSheetOpen = false;
+        this.ui.detailSheetOpen = false;
+        this.render();
+      },
+      onSelectShelf: (shelf) => {
+        st.setBoutiqueShelf(shelf);
+        this.ui.buyQty = 1;
+        this.ui.detailSheetOpen = false;
         this.render();
       },
       onSelectTab: (tab) => {
         st.setTab(tab);
         this.ui.buyQty = 1;
-        this.ui.inspectorSheetOpen = false;
+        this.ui.detailSheetOpen = false;
         this.render();
       },
       onSelectSubCategory: (catNo) => {
@@ -120,46 +133,85 @@ export class CashShopController {
       },
       onSetView: (view) => {
         st.viewMode = view;
-        this.ui.inspectorSheetOpen = false;
+        this.ui.detailSheetOpen = false;
         this.render();
       },
-      onSelectProduct: (productNo) => {
+      onTapProductCard: (productNo) => {
         st.selectedProductNo = productNo;
         this.ui.buyQty = 1;
-        this.ui.inspectorSheetOpen = true;
-        this.render();
-      },
-      onTogglePreview3d: (productNo) => {
-        if (this.ui.previewProductNo === productNo) {
-          this.ui.previewProductNo = null;
-          this.ui.peek3d = false;
-          this.cb.onPreview3d?.(null);
-          this.flashToast("Restored equipped 3D character look.", "info");
-          this.render();
-          return;
-        }
-        const preview = st.buildPreviewOverlay(productNo);
         const item = st.getItem(productNo);
-        if (!preview || !item) {
-          this.flashToast("This item cannot be previewed on the active hero.", "err");
-          this.render();
-          return;
+        if (item && st.isItemCompatibleWithActiveHero(item) && item.spec.has3dMesh) {
+          const res = st.toggleFittingRoomProduct(productNo);
+          if (res.ok) {
+            this.cb.onPreview3d?.(res.summary.overlay);
+            this.flashToast(
+              res.action === "added"
+                ? `Trying on ${item.spec.name} live in 3D!`
+                : `Removed ${item.spec.name} from Fitting Room.`,
+              res.action === "added" ? "ok" : "info"
+            );
+          }
+        } else if (item && !st.isItemCompatibleWithActiveHero(item)) {
+          this.flashToast(`Viewing ${item.spec.name} (switch hero in Lobby to try on in 3D).`, "info");
         }
-        this.ui.previewProductNo = productNo;
-        this.ui.peek3d = true;
-        this.cb.onPreview3d?.(preview);
-        this.flashToast(`Previewing ${item.spec.name} live in 3D!`, "ok");
         this.render();
       },
-      onTogglePeek3d: () => {
-        this.ui.peek3d = !this.ui.peek3d;
+      onTryOnBanner: (productNo) => {
+        st.selectedProductNo = productNo;
+        const res = st.toggleFittingRoomProduct(productNo);
+        const item = st.getItem(productNo);
+        if (res.ok) {
+          this.cb.onPreview3d?.(res.summary.overlay);
+          this.flashToast(
+            res.action === "added"
+              ? `Trying on ${item?.spec.name ?? "Set"} live in 3D!`
+              : `Removed ${item?.spec.name ?? "Set"} from Fitting Room.`,
+            res.action === "added" ? "ok" : "info"
+          );
+        } else if (res.reason) {
+          this.flashToast(res.reason, "err");
+        }
         this.render();
       },
-      onClearPreview3d: () => {
-        this.ui.previewProductNo = null;
-        this.ui.peek3d = false;
+      onRemoveFittingSlot: (slot) => {
+        const summary = st.removeFittingSlot(slot as EquipSlotId);
+        this.cb.onPreview3d?.(summary.overlay);
+        this.render();
+      },
+      onClearFittingRoom: () => {
+        st.clearFittingRoom();
         this.cb.onPreview3d?.(null);
         this.flashToast("Restored equipped 3D character look.", "info");
+        this.render();
+      },
+      onBuyAndEquipLook: () => {
+        const res = st.buyAndClaimFittingRoom();
+        if (res.ok && res.deliveredItems) {
+          this.cb.onPreview3d?.(null);
+          if (this.cb.onBuyAndEquip) {
+            const eq = this.cb.onBuyAndEquip(res.deliveredItems);
+            const msg = `Purchased & Equipped full look (${eq.equippedCount} piece${eq.equippedCount === 1 ? "" : "s"} · ${res.totalCost?.toLocaleString()} KC)!`;
+            this.flashToast(msg, "ok");
+            this.cb.onLog(`[CASHSHOP] ${msg}`);
+          } else {
+            this.cb.onDeliverToBag(res.deliveredItems);
+          }
+        } else if (res.reason) {
+          this.flashToast(res.reason, "err");
+        }
+        this.render();
+      },
+      onSpinRunway: (deltaRad) => {
+        this.cb.onSpinRunway?.(deltaRad);
+      },
+      onToggleCameraZoom: () => {
+        this.ui.cameraZoom = this.ui.cameraZoom === "full" ? "closeup" : "full";
+        this.cb.onCameraZoom?.(this.ui.cameraZoom);
+        this.render();
+      },
+      onResetCamera: () => {
+        this.ui.cameraZoom = "full";
+        this.cb.onResetCamera?.();
         this.render();
       },
       onToggleWishlist: (productNo) => {
@@ -185,6 +237,7 @@ export class CashShopController {
           this.flashToast(msg, "ok");
           this.cb.onLog(`[CASHSHOP] ${msg}`);
           this.ui.buyQty = 1;
+          this.ui.detailSheetOpen = false;
         } else if (res.reason) {
           this.flashToast(res.reason, "err");
         }
@@ -193,9 +246,7 @@ export class CashShopController {
       onBuyAndEquip: (productNo) => {
         const res = st.buyAndClaimNow(productNo, 1);
         if (res.ok && res.deliveredItems && res.entry) {
-          // Clear any temporary preview since we are permanently equipping the real purchased item(s)
-          this.ui.previewProductNo = null;
-          this.ui.peek3d = false;
+          st.clearFittingRoom();
           this.cb.onPreview3d?.(null);
           if (this.cb.onBuyAndEquip) {
             const eq = this.cb.onBuyAndEquip(res.deliveredItems);
@@ -207,11 +258,9 @@ export class CashShopController {
             this.cb.onLog(`[CASHSHOP] ${msg}`);
           } else {
             this.cb.onDeliverToBag(res.deliveredItems);
-            const msg = `Purchased ${res.entry.name} → Added to Item Bag!`;
-            this.flashToast(msg, "ok");
-            this.cb.onLog(`[CASHSHOP] ${msg}`);
           }
           this.ui.buyQty = 1;
+          this.ui.detailSheetOpen = false;
         } else if (res.reason) {
           this.flashToast(res.reason, "err");
         }
@@ -291,16 +340,16 @@ export class CashShopController {
       },
       onOpenBag: () => {
         this.clearPreview3d(false);
-        this.ui.inspectorSheetOpen = false;
+        this.ui.detailSheetOpen = false;
         this.cb.onOpenBag();
       },
-      onSetInspectorSheetOpen: (open) => {
-        this.ui.inspectorSheetOpen = open;
+      onSetDetailSheetOpen: (open) => {
+        this.ui.detailSheetOpen = open;
         this.render();
       },
       onCloseModal: () => {
         this.clearPreview3d(false);
-        this.ui.inspectorSheetOpen = false;
+        this.ui.detailSheetOpen = false;
         this.cb.onClose();
       },
     });
