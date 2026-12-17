@@ -216,10 +216,9 @@ export function renderLobbyChrome(
       .map((c) => {
         const active = c.id === activeTpl.id;
         const jobCount = (c.secondClasses ?? []).length;
-        const eligible = c.pvpEligible !== false && isCharacterPvpEligible(c.id);
         return `<button
           type="button"
-          class="lob-char-pick${active ? " active" : ""}${eligible ? "" : " is-town-only"}"
+          class="lob-char-pick${active ? " active" : ""}"
           data-pick-char="${c.id}"
           style="--char-accent:${c.accent};"
           aria-pressed="${active}"
@@ -228,23 +227,20 @@ export function renderLobbyChrome(
             <img src="${baseUrl}/${active && c.buttonOverImage ? c.buttonOverImage : c.buttonImage}" alt="${escapeHtml(c.name)}" />
           </div>
           <div class="lob-pick-meta">
-            <span class="lob-pick-name">${escapeHtml(c.name)}${eligible ? "" : ` <span class="lob-town-only-pill">VISUALS ONLY</span>`}</span>
-            <span class="lob-pick-sub">${eligible ? `${jobCount} PvP Class · ${escapeHtml(c.weaponLabel)}` : `No Combat/PvP · ${escapeHtml(c.weaponLabel)}`}</span>
+            <span class="lob-pick-name">${escapeHtml(c.name)}</span>
+            <span class="lob-pick-sub">${jobCount} 2nd Class · ${escapeHtml(c.weaponLabel)}</span>
           </div>
         </button>`;
       })
       .join("");
 
     // Interactive 2nd-Class Array (replaces base-class view completely)
-    const activeCreateEligible =
-      activeTpl.pvpEligible !== false && isCharacterPvpEligible(activeTpl.id, activeSc?.id);
     const secondClassArrayHtml = secondClasses
       .map((sc) => {
         const isSel = activeSc?.id === sc.id;
-        const scEligible = sc.pvpEligible !== false && isCharacterPvpEligible(activeTpl.id, sc.id);
         return `<button
           type="button"
-          class="lob-sc-card${isSel ? " active" : ""}${scEligible ? "" : " is-town-only"}"
+          class="lob-sc-card${isSel ? " active" : ""}"
           data-pick-second-class="${sc.id}"
           style="--sc-accent:${sc.accent};"
           aria-pressed="${isSel}"
@@ -255,7 +251,7 @@ export function renderLobbyChrome(
           </div>
           <div class="lob-sc-body">
             <span class="lob-sc-name">${escapeHtml(sc.name)}</span>
-            <span class="lob-sc-arch">${scEligible ? escapeHtml(sc.archetype) : "🔒 VISUALS ONLY · NO COMBAT / PVP"}</span>
+            <span class="lob-sc-arch">${escapeHtml(sc.archetype)}</span>
           </div>
           ${renderMiniRangeFingerprint(sc.rangeZones, sc.accent)}
         </button>`;
@@ -269,12 +265,7 @@ export function renderLobbyChrome(
             <div class="lob-sc-banner-scrim"></div>
             <div class="lob-sc-banner-meta">
               <div class="lob-sc-banner-badges">
-                ${
-                  activeCreateEligible
-                    ? `<span class="lob-pill pvp-lv">Lv.${PVP_START_LEVEL} PvP</span>`
-                    : `<span class="lob-pill town-only">🔒 VISUALS ONLY · NO COMBAT / PVP</span>`
-                }
-                <span class="lob-pill unlocked">ALL SKILLS</span>
+                <span class="lob-pill pvp-lv">Lv.${PVP_START_LEVEL}</span>
                 <span class="lob-pill arch">${escapeHtml(activeSc.archetype)}</span>
               </div>
               <div class="lob-info-name">${escapeHtml(activeSc.name)}</div>
@@ -397,13 +388,8 @@ export function renderLobbyChrome(
               placeholder="Enter PvP tag (2–12 chars)..."
             />
             <button type="button" class="lob-cta-primary" data-action="confirm-create">
-              ${activeCreateEligible ? "⚔" : "🏘"} Create Lv.${PVP_START_LEVEL} ${escapeHtml(activeSc?.name ?? activeTpl.name)}
+              ⚔ Create Lv.${PVP_START_LEVEL} ${escapeHtml(activeSc?.name ?? activeTpl.name)}
             </button>
-            ${
-              activeCreateEligible
-                ? ""
-                : `<div class="lob-town-only-note">🔒 Visual Showcase Only (Town &amp; Fashion) — Z/X, Skills &amp; PvP Disabled</div>`
-            }
           </div>
         </aside>
       </div>
@@ -425,7 +411,7 @@ export function renderLobbyChrome(
         const isSel = sel?.uid === ch.uid;
         const portraitPath = ch.cutinImage ?? chSc?.cutinImage ?? (isSel && tpl.buttonOverImage ? tpl.buttonOverImage : tpl.buttonImage);
         slotCards.push(`<div
-          class="lob-slot-card filled${isSel ? " selected" : ""}${chEligible ? "" : " is-town-only"}"
+          class="lob-slot-card filled${isSel ? " selected" : ""}"
           data-select-uid="${ch.uid}"
           role="button"
           tabindex="0"
@@ -441,7 +427,7 @@ export function renderLobbyChrome(
               <span class="lob-slot-lv">Lv.${ch.level}</span>
             </div>
             <div class="lob-slot-sub">${escapeHtml(ch.classTitle)} · ${escapeHtml(tpl.name)}</div>
-            <div class="lob-slot-loc">${chEligible ? `⚔ ${escapeHtml(ch.location)} · All Skills` : `🔒 Visuals Only · No Combat / PvP`}</div>
+            <div class="lob-slot-loc">${chEligible ? `⚔ ${escapeHtml(ch.location)} · All Skills` : `Ruben Village`}</div>
           </div>
           <button type="button" class="lob-slot-del" data-delete-uid="${ch.uid}" title="Delete ${escapeHtml(ch.nickname)}" aria-label="Delete ${escapeHtml(ch.nickname)}">🗑</button>
         </div>`);
@@ -459,7 +445,7 @@ export function renderLobbyChrome(
           <span class="lob-logo-pill">HEAV3NS PvP</span>
           <div>
             <div class="lob-title">CHARACTER SELECT</div>
-            <div class="lob-sub">Lv.${PVP_START_LEVEL} Instant · 5 PvP Fighters · 3 Town Showcase Heroes (EM / IP / CN)</div>
+            <div class="lob-sub">Lv.${PVP_START_LEVEL} Instant · 8 Iconic 2nd-Class Heroes</div>
           </div>
         </div>
         <div class="lob-top-actions">
@@ -482,7 +468,7 @@ export function renderLobbyChrome(
                   <span class="lob-badge-lv">Lv.${sel.level}</span>
                   <div>
                     <div class="lob-badge-name">${escapeHtml(sel.nickname)}</div>
-                    <div class="lob-badge-class">${escapeHtml(sel.classTitle)} · ${escapeHtml(activeTpl.name)} · ${selEligible ? "PvP Arena Ready" : "🔒 Visuals Only (Z/X, Skills & PvP Disabled)"}</div>
+                    <div class="lob-badge-class">${escapeHtml(sel.classTitle)} · ${escapeHtml(activeTpl.name)}</div>
                   </div>
                 </div>`
               : ""
@@ -505,7 +491,7 @@ export function renderLobbyChrome(
                   ? `Entering Ruben Village as ${escapeHtml(sel?.nickname ?? "Hero")}...`
                   : selEligible
                     ? `⚔ Enter World &amp; PvP${sel ? ` — ${escapeHtml(sel.nickname)}` : ""}`
-                    : `🏘 Enter Ruben Village (Visuals Only)${sel ? ` — ${escapeHtml(sel.nickname)}` : ""}`
+                    : `🏘 Enter Ruben Village${sel ? ` — ${escapeHtml(sel.nickname)}` : ""}`
               }
             </button>
             <button type="button" class="lob-cta-sec" data-action="go-create" ${enteringWorld || state.roster.length >= MAX_CHARACTER_SLOTS ? "disabled" : ""}>

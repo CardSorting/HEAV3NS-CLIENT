@@ -8158,6 +8158,9 @@ body.char-visual-only [data-mob-win="win-skill"],
 body.char-visual-only #win-skill,
 body.char-visual-only #el-mobile-controls .mob-right-cluster,
 #el-mobile-controls .mob-right-cluster.is-visual-only,
+body.char-no-pvp #menu-pvp,
+body.char-no-pvp #mob-btn-pvp,
+body.char-no-pvp #win-pvp,
 .is-visual-only-hidden {
   display: none !important;
 }

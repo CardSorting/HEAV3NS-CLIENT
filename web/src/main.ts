@@ -314,9 +314,11 @@ async function bootstrap(): Promise<void> {
         profile.capabilities.pvpRestrictionReason ??
         getCharacterPvpRestrictionReason(char.characterId, char.secondClassId);
 
-      // Visual-only showcase lock: disable Z/X attacks, skills & awakening while preserving walk/dash/jump
+      // Visual-only showcase lock: disable Z/X attacks, skills & awakening while preserving walk/dash/jump,
+      // and completely hide the skill bar, skill menu, and PvP button on restricted characters!
       input.setAttacksAndSkillsDisabled(!combatEnabled);
       hud.setCombatActionsEnabled(combatEnabled, char.classTitle);
+      hud.setPvpAccessEnabled(pvpEligible);
       touchControls.setCombatActionsEnabled(combatEnabled);
 
       // Anti-smuggling guard: if player was in a PvP Arena and switched to a Town-Only hero in Lobby,
@@ -345,24 +347,6 @@ async function bootstrap(): Promise<void> {
         pvpEligible,
         restrictionReason: pvpRestrictionReason,
       });
-
-      // Surface PvP restriction clearly on both Desktop & Mobile PvP buttons
-      const desktopPvpBtn = document.getElementById("menu-pvp");
-      if (desktopPvpBtn) {
-        desktopPvpBtn.classList.toggle("is-pvp-locked", !pvpEligible);
-        desktopPvpBtn.title = pvpEligible
-          ? "Official PvP Queue & Arena Stages (P)"
-          : `PvP Arena Disabled for ${char.classTitle} — Town & Free-Roam Only`;
-        const lbl = desktopPvpBtn.querySelector(".k");
-        if (lbl) lbl.textContent = pvpEligible ? "P Arena" : "🔒 No PvP";
-      }
-      const mobPvpBtn = document.getElementById("mob-btn-pvp");
-      if (mobPvpBtn) {
-        mobPvpBtn.classList.toggle("is-pvp-locked", !pvpEligible);
-        mobPvpBtn.title = pvpEligible
-          ? "Official PvP Queue & Arena Stages"
-          : `PvP Arena Disabled for ${char.classTitle}`;
-      }
 
       const deckSlots = skillTreeRef
         ? skillTreeRef.setActiveClass(char.characterId, char.secondClassId)
@@ -689,7 +673,9 @@ async function bootstrap(): Promise<void> {
     });
   }
   document.getElementById("mob-btn-pvp")?.addEventListener("click", () => {
-    if (!inLobby) hud.toggleWindow("win-pvp");
+    if (inLobby) return;
+    if (activeCharacterProfile && !activeCharacterProfile.capabilities.pvpEligible) return;
+    hud.toggleWindow("win-pvp");
   });
 
   input.onToggleLineMap = () => {
@@ -702,6 +688,9 @@ async function bootstrap(): Promise<void> {
   input.onToggleWindow = (winId) => {
     if (inLobby && winId !== "win-server") return;
     if (winId === "win-skill" && activeCharacterProfile && !activeCharacterProfile.capabilities.combatEnabled) {
+      return;
+    }
+    if (winId === "win-pvp" && activeCharacterProfile && !activeCharacterProfile.capabilities.pvpEligible) {
       return;
     }
     hud.toggleWindow(winId);

@@ -94,6 +94,17 @@ export class ElswordHud {
     }
   }
 
+  public setPvpAccessEnabled(enabled: boolean): void {
+    this.getWidget<WindowManagerWidget>("windowManager")?.setWindowDisabled("win-pvp", !enabled);
+    if (typeof document !== "undefined") {
+      document.body.classList.toggle("char-no-pvp", !enabled);
+      const deskBtn = document.getElementById("menu-pvp");
+      if (deskBtn) deskBtn.hidden = !enabled;
+      const mobBtn = document.getElementById("mob-btn-pvp");
+      if (mobBtn) mobBtn.hidden = !enabled;
+    }
+  }
+
   public applyEquippedSlots(slots: EquippedSlotInfo[]): void {
     this.getWidget<SkillHotbarWidget>("skillHotbar")?.applyEquippedSlots(slots);
     this.getWidget<CutinWidget>("cutinBanner")?.applyEquippedSlots(slots);
