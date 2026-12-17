@@ -120,7 +120,7 @@ test("CharacterFactory registers all 8 hero modules (5 PvP + 3 Town-Only) and en
   const elesis = factory.create("elesis");
   assert.equal(elesis.archetype, "claymore-knight");
   assert.equal(elesis.fx.mode, "kog-skill-registry");
-  assert.equal(elesis.capabilities.supportsGearManifestSwap, false);
+  assert.equal(elesis.capabilities.supportsGearManifestSwap, true);
   assert.equal(elesis.capabilities.supportsArmageddonBuff, false);
   assert.equal(elesis.meshes.fieldGlbUrl, "/staging/assets/lobby/field_elesis.glb");
   assert.equal(elesis.meshes.cutinUrl, "/staging/assets/lobby/cutin_elesis.png");
@@ -129,8 +129,15 @@ test("CharacterFactory registers all 8 hero modules (5 PvP + 3 Town-Only) and en
   assert.equal(elesis.skills.clipToDisplayName["SP2a_FlameGeyser"], "Wild Shock");
   assert.equal(elesis.skills.equippedSlots[2].iconUrl, "/staging/assets/lobby/skills/elesis_slot3.png");
 
+  // ALL 8 heroes now support 3D Cash Shop costume & weapon mesh swaps!
+  for (const prof of profiles) {
+    assert.equal(prof.capabilities.supportsGearManifestSwap, true, `${prof.id} must support 3D gear manifest swaps`);
+  }
+
   const rena = factory.create("rena");
-  assert.equal(rena.fx.weaponAttachBone, "Dummy1_Lhand");
+  assert.equal(rena.fx.weaponAttachBone, "Dummy2_Lhand");
+  const ara = factory.create("ara");
+  assert.equal(ara.fx.weaponAttachBone, "Dummy3_Weapon");
 
   assert.strictEqual(factory.create("elesis"), elesis);
   assert.throws(() => factory.create("unknown_hero"), /no manifest template/i);

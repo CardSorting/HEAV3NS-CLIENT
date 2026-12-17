@@ -83,6 +83,9 @@ async function bootstrap(): Promise<void> {
         openWinId === "win-skill" ||
         openWinId === "win-shop" ||
         openWinId === "win-bag";
+      if (openWinId !== "win-shop") {
+        cashShopRef?.clearPreview3d();
+      }
       syncCombatBlock();
     },
   });
@@ -131,6 +134,7 @@ async function bootstrap(): Promise<void> {
 
   let skillTreeRef: SkillTreeController | null = null;
   let pvpArenaRef: PvpArenaController | null = null;
+  let cashShopRef: CashShopController | null = null;
   const characterFactory = createDefaultCharacterFactory();
   const classFactory = createDefaultClassFactory();
   const classSkillFactory = createDefaultClassSkillFactory();
@@ -327,6 +331,10 @@ async function bootstrap(): Promise<void> {
         await pvpArenaRef.returnToVillage();
       }
 
+      // Switch per-hero wardrobe & Cash Shop active hero filter before mounting the 3D rig
+      const heroEquipped = inventory.setActiveHero(profile.id);
+      cashShopRef?.setActiveHero(profile.id);
+
       // Strictly await world + selected hero's 3D field GLB & root-motion BEFORE closing Lobby!
       const [, heroClips, heroMeta] = await Promise.all([
         worldReadyPromise,
@@ -337,7 +345,7 @@ async function bootstrap(): Promise<void> {
       rebuildClipBar(heroClips);
 
       if (profile.capabilities.supportsGearManifestSwap) {
-        void renderer.syncEquippedVisuals(inventory.state.getAllEquipped());
+        void renderer.syncEquippedVisuals(heroEquipped);
       }
 
       skillAudio.setActiveCharacterProfile(profile);
@@ -412,6 +420,7 @@ async function bootstrap(): Promise<void> {
   const linemap = JSON.parse(new TextDecoder().decode(linemapBuf)) as LineMapData;
   activeCombatMeta = await loadHeroCombatMeta(initialProfile);
 
+  const initialEquipped = inventory.setActiveHero(initialProfile.id);
   const [worldMeshes, clipNames, fxManifest] = await Promise.all([
     renderer.loadWorldGlb(worldBuf),
     renderer.switchPlayableCharacter(initialProfile, initialSelected?.secondClassId),
@@ -419,7 +428,7 @@ async function bootstrap(): Promise<void> {
     renderer.loadGearManifest("/staging/assets"),
   ]);
   if (initialProfile.capabilities.supportsGearManifestSwap) {
-    void renderer.syncEquippedVisuals(inventory.state.getAllEquipped());
+    void renderer.syncEquippedVisuals(initialEquipped);
   }
   skillAudio.setActiveCharacterProfile(initialProfile);
   syncCoreHeroSkills(initialProfile);
@@ -453,10 +462,16 @@ async function bootstrap(): Promise<void> {
   // Re-sync initial hero's 2nd-class combo overrides & equipped deck now that ClassFactory is hydrated
   applyLiveEquippedSlots(skillTree.getActiveEquipSnapshot());
 
-  // Modular Factory-Pattern Elsword Cash Shop (M) synced live to Item Bag (I)
+  // Modular Factory-Pattern Elsword Cash Shop (M) synced live to Item Bag (I) & 8-Hero 3D Rig
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {
     onDeliverToBag(items) {
       hud.addPurchasedBagItems(items);
+    },
+    onBuyAndEquip(items) {
+      return inventory.addAndEquipDeliveredItems(items);
+    },
+    onPreview3d(preview) {
+      void renderer.setEquipmentPreviewOverlay(preview);
     },
     onLog(msg) {
       hud.appendChat(msg, "system");
@@ -468,6 +483,8 @@ async function bootstrap(): Promise<void> {
       hud.closeWindows();
     },
   });
+  cashShopRef = cashShop;
+  cashShop.setActiveHero(initialProfile.id);
   const csManifest = await cashShop.load("/staging/assets");
   input.onUnboundSkillKey = (idx) => {
     const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];

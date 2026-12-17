@@ -108,6 +108,44 @@ def mul_mat4_row(a: tuple[float, ...], b: tuple[float, ...]) -> tuple[float, ...
     return tuple(out)
 
 
+def _decompress_mszip_block_lenient(body: bytes, u_len: int, prev_dict: bytes) -> bytes:
+    """Decompresses one MSZIP CK block, patching Microsoft D3DX's omitted-NLEN stored-block quirk if hit."""
+    try:
+        d = zlib.decompressobj(-15, zdict=prev_dict) if prev_dict else zlib.decompressobj(-15)
+        return d.decompress(body, u_len)
+    except zlib.error as exc:
+        if "invalid stored block lengths" not in str(exc).lower():
+            raise
+        # Binary-search the exact byte where zlib stops cleanly before the malformed stored sub-block
+        lo, hi = 0, len(body)
+        best_out = b""
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            try:
+                d_probe = zlib.decompressobj(-15, zdict=prev_dict) if prev_dict else zlib.decompressobj(-15)
+                out_probe = d_probe.decompress(body[:mid])
+                lo = mid
+                best_out = out_probe
+            except zlib.error:
+                hi = mid - 1
+        rem_out = u_len - len(best_out)
+        if rem_out <= 0:
+            raise
+        for ins_at in range(max(0, lo - 4), min(len(body) - 1, lo + 4)):
+            cand_len = struct.unpack_from("<H", body, ins_at)[0]
+            if cand_len == rem_out:
+                nlen = (~cand_len) & 0xFFFF
+                patched = body[: ins_at + 2] + struct.pack("<H", nlen) + body[ins_at + 2 :]
+                try:
+                    d_fix = zlib.decompressobj(-15, zdict=prev_dict) if prev_dict else zlib.decompressobj(-15)
+                    dec_fix = d_fix.decompress(patched, u_len)
+                    if len(dec_fix) == u_len:
+                        return dec_fix
+                except zlib.error:
+                    continue
+        raise
+
+
 def decompress_mszip_xof(raw: bytes) -> bytes:
     """Decompresses Microsoft DirectX xof 0303bzip0032 MSZIP CK blocks."""
     pos = 20
@@ -121,8 +159,7 @@ def decompress_mszip_xof(raw: bytes) -> bytes:
         if raw[pos : pos + 2] != b"CK":
             raise ValueError(f"Expected MSZIP CK marker at offset {pos}")
         body = raw[pos + 2 : pos + c_len]
-        d = zlib.decompressobj(-15, zdict=prev_dict)
-        dec = d.decompress(body, u_len)
+        dec = _decompress_mszip_block_lenient(body, u_len, prev_dict)
         out.extend(dec)
         prev_dict = (prev_dict + dec)[-32768:]
         pos += c_len

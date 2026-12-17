@@ -196,12 +196,17 @@ class _GlbBuilder:
             return self._tex_cache[lk]
         try:
             img = Image.open(io.BytesIO(raw_tex_bytes))
+            if img.mode not in ("RGB", "RGBA"):
+                img = img.convert("RGBA")
+            # Fix legacy 32-bit TGAs with uninitialized all-zero alpha channel (e.g. Military Knife)
+            if img.mode == "RGBA":
+                ext = img.getextrema()
+                if ext[3][1] == 0 and (ext[0][1] > 0 or ext[1][1] > 0 or ext[2][1] > 0):
+                    img.putalpha(255)
             if premultiply_alpha:
                 img = img.convert("RGBA")
                 px = list(img.getdata())
                 img.putdata([((r * a) // 255, (g * a) // 255, (b * a) // 255, a) for r, g, b, a in px])
-            elif img.mode not in ("RGB", "RGBA"):
-                img = img.convert("RGBA")
             buf = io.BytesIO()
             img.save(buf, format="PNG", optimize=True)
             png_bytes = buf.getvalue()
@@ -388,6 +393,9 @@ def _mesh_to_primitives(
 
         if vcount == 0 or not idx_data:
             continue
+        # Skip degenerate zero-span primitives (e.g. hidden rest-scale-0 particle submeshes)
+        if max(max_p[0] - min_p[0], max_p[1] - min_p[1], max_p[2] - min_p[2]) < 1e-4:
+            continue
 
         pos_acc = gb.add_accessor(bytes(pos_data), 5126, vcount, "VEC3", target=34962, min_vals=min_p, max_vals=max_p)
         nrm_acc = gb.add_accessor(bytes(nrm_data), 5126, vcount, "VEC3", target=34962)
@@ -402,11 +410,17 @@ def _mesh_to_primitives(
         tex_idx = None
         diffuse = (1.0, 1.0, 1.0, 1.0)
         mname = f"{xmesh.name}_m{mi}"
+        tex_name = xmat.texture if (xmat is not None and xmat.texture) else None
+        if tex_name is None:
+            # Inherit primary mesh texture if an auxiliary face slot omitted its texture filename
+            fallback_mat = next((m for m in xmesh.materials if m.texture), None)
+            if fallback_mat is not None:
+                tex_name = fallback_mat.texture
         if xmat is not None:
             diffuse = xmat.diffuse
-            if xmat.texture:
-                tex_idx = gb.add_png_texture(xmat.texture, tex_loader(xmat.texture), premultiply_alpha=premultiply_alpha)
-                mname = xmat.texture
+        if tex_name:
+            tex_idx = gb.add_png_texture(tex_name, tex_loader(tex_name), premultiply_alpha=premultiply_alpha)
+            mname = tex_name
         mat_idx = gb.add_material(mname, diffuse, tex_idx, alpha_blend=alpha_blend)
         primitives.append({"attributes": attrs, "indices": idx_acc, "material": mat_idx})
     return primitives

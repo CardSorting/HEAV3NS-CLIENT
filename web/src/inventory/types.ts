@@ -57,6 +57,8 @@ export interface InventoryItem {
   desc: string;
   equipSlot?: EquipSlotId;
   isCashAvatar?: boolean;
+  heroId?: string;
+  unitType?: string;
   stats?: ItemStats;
   quickSlot?: number; // 1..6
   hpRestore?: number;

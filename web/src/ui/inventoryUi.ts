@@ -93,6 +93,14 @@ export class InventoryController {
     this.mobileUi.toastKind = kind;
   }
 
+  public setActiveHero(heroId: string): Partial<Record<EquipSlotId, InventoryItem>> {
+    const equipped = this.state.setActiveHero(heroId);
+    this.cb.onStatsChanged(this.state.computeStats());
+    this.cb.onEquipmentChanged?.(equipped);
+    this.render();
+    return equipped;
+  }
+
   public addDeliveredItems(delivered: CashShopDeliveredBagItem[]): void {
     const added = this.state.addDeliveredItems(delivered);
     if (added.length > 0) {
@@ -109,6 +117,38 @@ export class InventoryController {
       );
     }
     this.render();
+  }
+
+  /** Delivers Cash Shop items to Bag and immediately equips every compatible wearable item onto the active hero. */
+  public addAndEquipDeliveredItems(delivered: CashShopDeliveredBagItem[]): {
+    addedCount: number;
+    equippedCount: number;
+    skippedReasons: string[];
+  } {
+    const added = this.state.addDeliveredItems(delivered);
+    let equippedCount = 0;
+    const skippedReasons: string[] = [];
+    for (const item of added) {
+      if (!item.equipSlot) continue;
+      const res = this.state.equipItem(item.id);
+      if (res.ok) {
+        equippedCount += 1;
+      } else if (res.reason) {
+        skippedReasons.push(res.reason);
+      }
+    }
+    if (equippedCount > 0) {
+      this.cb.onStatsChanged(this.state.computeStats());
+      this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
+      this.setToast(
+        equippedCount === 1
+          ? `Equipped ${added[0]?.name ?? "item"}!`
+          : `Equipped ${equippedCount} costume piece(s)!`,
+        "ok"
+      );
+    }
+    this.render();
+    return { addedCount: added.length, equippedCount, skippedReasons };
   }
 
   public useQuickSlotItem(slot: number): ConsumeMutationResult {

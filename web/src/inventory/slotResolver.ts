@@ -78,7 +78,7 @@ export function resolveEquipSlot(
   if (hint.includes("ep_ac_face") || hint.includes("ep_ac_hair")) return "head_acc";
   if (hint.includes("ep_ac_body") || hint.includes("ep_ac_weapon") || hint.includes("ep_ac_leg")) return "back_acc";
   if (hint.includes("ep_ac_arm")) return "arm_acc";
-  if (hint.includes("ep_ac_ring") || hint.includes("ep_ac_necklace")) return "ring";
+  if (hint.includes("ep_ac_ring") || hint.includes("ep_ac_neck")) return "ring";
 
   // Companions (Pets & Mounts)
   if (
@@ -105,7 +105,19 @@ export function resolveEquipSlot(
 
   // Fashion / Equipment sub-categories & names
   if (cat.includes("one-piece") || name.includes("one-piece") || name.includes("costume suit")) return "costume_suit";
-  if (cat.includes("weapon") || combined.includes("sword") || combined.includes("blade") || combined.includes("lightsaber") || combined.includes("claymore")) {
+  if (
+    cat.includes("weapon") ||
+    combined.includes("sword") ||
+    combined.includes("blade") ||
+    combined.includes("lightsaber") ||
+    combined.includes("claymore") ||
+    combined.includes("staff") ||
+    combined.includes("wand") ||
+    combined.includes("longbow") ||
+    combined.includes("drone") ||
+    combined.includes("cannon") ||
+    combined.includes("spear")
+  ) {
     return toGearOrCostume("weapon");
   }
   if (cat.includes("hair") || name.includes("hair")) return "costume_hair";

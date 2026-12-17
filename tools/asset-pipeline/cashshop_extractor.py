@@ -1,16 +1,17 @@
-"""Deterministic offline extractor for the authentic Elsword Cash Shop catalog & KOM icons.
+"""Deterministic offline extractor for the complete 8-hero Elsword Cash Shop catalog & KOM icons.
 
 Reads strictly read-only from:
   - JoySwordCloud production 23-category Cash Shop TSV manifests (7,395 products + 545 packages)
   - Authoritative CashItemPrice.lua TSV (11,814 prices)
   - Original Elsword ClientScript Item.lua & CashShopItemList.lua
-  - Original local KOM archives (`HQ_Shop_*.dds` / `.tga` item icon textures)
+  - Original local KOM archives (`HQ_Shop_*.dds` / `.tga` icons + `Mesh_EL_*` Elesis KOM sets)
 
-Writes web-ready PNG icons and SHA-256 content-hashed `cashshop_manifest.json` into gitignored
-`staging/assets/cashshop/` (Decision 04: compiled assets stay outside Git).
+Writes web-ready PNG icons and SHA-256 content-hashed `cashshop_manifest.json` (schema v2) into
+gitignored `staging/assets/` (Decision 04: compiled assets stay outside Git).
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -50,15 +51,125 @@ CATEGORY_META: dict[int, tuple[str, str]] = {
     63: ("summon", "Mounts"),
 }
 
-# Target per-subcategory cap so every single tab & subcategory is richly populated while staying fast
-SUBCAT_CAPS: dict[int, int] = {
-    11: 10, 12: 8, 13: 8, 14: 8, 15: 6, 16: 6, 17: 8,
-    21: 6, 22: 6, 23: 6, 24: 8, 25: 6, 26: 8, 27: 8,
-    31: 10, 32: 14, 33: 10, 34: 10,
-    41: 10,
-    51: 14,
-    61: 12, 62: 8, 63: 12,
+UNIT_TYPE_TO_HERO: dict[str, str] = {
+    "UT_ELSWORD": "elsword",
+    "UT_ARME": "aisha",
+    "UT_LIRE": "rena",
+    "UT_RAVEN": "raven",
+    "UT_EVE": "eve",
+    "UT_CHUNG": "chung",
+    "UT_ARA": "ara",
+    "UT_ELESIS": "elesis",
+    "UT_NONE": "all",
 }
+
+ALL_HERO_IDS: tuple[str, ...] = (
+    "elsword",
+    "aisha",
+    "rena",
+    "raven",
+    "eve",
+    "chung",
+    "ara",
+    "elesis",
+)
+
+# Non-mesh utility subcategories stay generously capped while fashion/accessory/packages recover ALL verified items
+NON_MESH_SUBCAT_CAPS: dict[int, int] = {
+    31: 24,
+    32: 28,
+    33: 20,
+    34: 20,
+    41: 18,
+    61: 28,
+    62: 14,
+    63: 24,
+}
+
+# Authentic KOM Elesis Cash Shop sets present in local KOM archives (matching Elsword/Ara set numbers)
+ELESIS_KOM_CASH_SETS: list[dict[str, Any]] = [
+    {
+        "set_code": "",
+        "set_name": "Free Knight Boutique",
+        "price_mult": 1.0,
+        "parts": [
+            (11, "EP_WEAPON_HAND", "UT_ATTACH_ANIM", "Dummy1_Rhand", "Mesh_EL_Cash_Weapon_Sorted.X", "", "HQ_Shop_EL_Cash_Weapon.dds", "Claymore", 950),
+            (14, "EP_DEFENCE_HAIR", "UT_SKIN", "", "Mesh_EL_Cash_Hair_Sorted.X", "", "HQ_Shop_EL_Cash_Hair10.dds", "Hair", 750),
+            (12, "EP_DEFENCE_BODY", "UT_SKIN", "", "Mesh_EL_Cash_Upbody_Sorted.X", "", "HQ_Shop_EL_Cash_Upbody.dds", "Top Piece", 700),
+            (13, "EP_DEFENCE_LEG", "UT_SKIN", "", "Mesh_EL_Cash_Lowbody_Sorted.X", "", "HQ_Shop_EL_Cash_Lowbody.dds", "Bottom Piece", 700),
+            (15, "EP_DEFENCE_HAND", "UT_SKIN", "", "Mesh_EL_Cash_Hand_Sorted.X", "", "HQ_Shop_EL_Cash_Hand.dds", "Gloves", 450),
+            (16, "EP_DEFENCE_FOOT", "UT_SKIN", "", "Mesh_EL_Cash_Foot_Sorted.X", "", "HQ_Shop_EL_Cash_Foot.dds", "Shoes", 450),
+        ],
+    },
+    {
+        "set_code": "10",
+        "set_name": "Tactical Casual",
+        "price_mult": 1.0,
+        "parts": [
+            (11, "EP_WEAPON_HAND", "UT_ATTACH_ANIM", "Dummy1_Rhand", "Mesh_EL_Cash_Weapon10_Sorted.X", "", "HQ_Shop_EL_Cash_Weapon10.dds", "Claymore (Crimson)", 1000),
+            (11, "EP_WEAPON_HAND", "UT_ATTACH_ANIM", "Dummy1_Rhand", "Mesh_EL_Cash_Weapon10_Sorted.X", "Mesh_EL_Cash_Weapon10A.xet", "HQ_Shop_EL_Cash_Weapon10A.dds", "Claymore (Noir)", 1000),
+            (14, "EP_DEFENCE_HAIR", "UT_SKIN", "", "Mesh_EL_Cash_Hair10_Sorted.X", "", "HQ_Shop_EL_Cash_Hair10.dds", "Hair", 800),
+            (14, "EP_DEFENCE_HAIR", "UT_SKIN", "", "Mesh_EL_Cash_Hair10_Sorted_A.X", "", "HQ_Shop_EL_Cash_Hair10_A.dds", "Hair (Alt)", 800),
+            (12, "EP_DEFENCE_BODY", "UT_SKIN", "", "Mesh_EL_Cash_Upbody10_Sorted.X", "", "HQ_Shop_EL_Cash_Upbody10.dds", "Top Piece", 750),
+            (13, "EP_DEFENCE_LEG", "UT_SKIN", "", "Mesh_EL_Cash_Lowbody10_Sorted.X", "", "HQ_Shop_EL_Cash_Lowbody10.dds", "Bottom Piece", 750),
+            (15, "EP_DEFENCE_HAND", "UT_SKIN", "", "Mesh_EL_Cash_Hand10_Sorted.X", "", "HQ_Shop_EL_Cash_Hand10.dds", "Gloves", 480),
+            (16, "EP_DEFENCE_FOOT", "UT_SKIN", "", "Mesh_EL_Cash_Foot10_Sorted.X", "", "HQ_Shop_EL_Cash_Foot10.dds", "Shoes", 480),
+        ],
+    },
+    {
+        "set_code": "20",
+        "set_name": "Hunter's Checkered",
+        "price_mult": 1.0,
+        "parts": [
+            (11, "EP_WEAPON_HAND", "UT_ATTACH_ANIM", "Dummy1_Rhand", "Mesh_EL_Cash_Weapon20_Sorted.X", "", "HQ_Shop_EL_Cash_Weapon20.dds", "Claymore (Red)", 1050),
+            (11, "EP_WEAPON_HAND", "UT_ATTACH_ANIM", "Dummy1_Rhand", "Mesh_EL_Cash_Weapon20_Sorted.X", "Mesh_EL_Cash_Weapon20A.xet", "HQ_Shop_EL_Cash_Weapon20A.dds", "Claymore (Ivory)", 1050),
+            (14, "EP_DEFENCE_HAIR", "UT_SKIN", "", "Mesh_EL_Cash_Hair20_Sorted.X", "", "HQ_Shop_EL_Cash_Hair20.dds", "Hair", 800),
+            (12, "EP_DEFENCE_BODY", "UT_SKIN", "", "Mesh_EL_Cash_Upbody20_Sorted.X", "", "HQ_Shop_EL_Cash_Upbody20.dds", "Top Piece", 750),
+            (13, "EP_DEFENCE_LEG", "UT_SKIN", "", "Mesh_EL_Cash_Lowbody20_Sorted.X", "", "HQ_Shop_EL_Cash_Lowbody20.dds", "Bottom Piece", 750),
+            (15, "EP_DEFENCE_HAND", "UT_SKIN", "", "Mesh_EL_Cash_Hand20_Sorted.X", "", "HQ_Shop_EL_Cash_Hand20.dds", "Gloves", 480),
+            (16, "EP_DEFENCE_FOOT", "UT_SKIN", "", "Mesh_EL_Cash_Foot20_Sorted.X", "", "HQ_Shop_EL_Cash_Foot20.dds", "Shoes", 480),
+        ],
+    },
+    {
+        "set_code": "180",
+        "set_name": "Idol Band",
+        "price_mult": 1.1,
+        "parts": [
+            (11, "EP_WEAPON_HAND", "UT_ATTACH_ANIM", "Dummy1_Rhand", "Mesh_EL_Cash_Weapon180_Sorted.X", "", "HQ_Shop_EL_Cash_Weapon180.dds", "Guitar Claymore (Pink)", 1200),
+            (11, "EP_WEAPON_HAND", "UT_ATTACH_ANIM", "Dummy1_Rhand", "Mesh_EL_Cash_Weapon180_Sorted.X", "Mesh_EL_Cash_Weapon180A.xet", "HQ_Shop_EL_Cash_Weapon180A.dds", "Guitar Claymore (Gold)", 1200),
+            (14, "EP_DEFENCE_HAIR", "UT_SKIN", "", "Mesh_EL_Cash_Hair180_Sorted.X", "", "HQ_Shop_EL_Cash_Hair180.dds", "Hair", 850),
+            (12, "EP_DEFENCE_BODY", "UT_SKIN", "", "Mesh_EL_Cash_Upbody180_Sorted.X", "", "HQ_Shop_EL_Cash_Upbody180.dds", "Top Piece", 800),
+            (13, "EP_DEFENCE_LEG", "UT_SKIN", "", "Mesh_EL_Cash_Lowbody180_Sorted.X", "", "HQ_Shop_EL_Cash_Lowbody180.dds", "Bottom Piece", 800),
+            (15, "EP_DEFENCE_HAND", "UT_SKIN", "", "Mesh_EL_Cash_Hand180_Sorted.X", "", "HQ_Shop_EL_Cash_Hand180.dds", "Gloves", 500),
+            (16, "EP_DEFENCE_FOOT", "UT_SKIN", "", "Mesh_EL_Cash_Foot180_Sorted.X", "", "HQ_Shop_EL_Cash_Foot180.dds", "Shoes", 500),
+        ],
+    },
+    {
+        "set_code": "580",
+        "set_name": "Captain Rudolph",
+        "price_mult": 1.15,
+        "parts": [
+            (11, "EP_WEAPON_HAND", "UT_ATTACH_ANIM", "Dummy1_Rhand", "Mesh_EL_Cash_Weapon580_Sorted.X", "", "HQ_Shop_EL_Cash_Upbody580.dds", "Candy Claymore", 1150),
+            (11, "EP_WEAPON_HAND", "UT_ATTACH_ANIM", "Dummy1_Rhand", "Mesh_EL_Cash_Weapon580_Sorted.X", "Mesh_EL_Cash_Weapon580A.xet", "HQ_Shop_EL_Cash_Upbody580A.dds", "Candy Claymore (Snow)", 1150),
+        ],
+    },
+    {
+        "set_code": "860",
+        "set_name": "Velder Royal Dress",
+        "price_mult": 1.2,
+        "parts": [
+            (17, "EP_ONEPIECE_FASHION", "UT_SKIN", "", "Mesh_EL_Cash_Upbody860_Sorted.X", "", "HQ_Shop_EL_Cash_Upbody860.dds", "One-Piece Suit", 1600),
+        ],
+    },
+]
+
+# Additional authentic KOM Elesis accessories
+ELESIS_KOM_ACCESSORIES: list[tuple[int, str, str, str, str, str, str, str, int]] = [
+    (23, "EP_AC_FACE2", "UT_ATTACH_NORMAL", "Bip01_Head", "MESH_EL_CASH_AC_FACE2_259120_Sorted.X", "", "HQ_Shop_EL_AC_FACE2_131870.dds", "Elesis's Scarlet Visor", 650),
+    (23, "EP_AC_FACE2", "UT_ATTACH_NORMAL", "Bip01_Head", "MESH_EL_CASH_AC_FACE2_259130_Sorted.X", "", "HQ_Shop_EL_AC_FACE2_131870A.dds", "Elesis's Royal Monocle", 650),
+    (23, "EP_AC_FACE3", "UT_ATTACH_NORMAL", "Bip01_Head", "MESH_EL_CASH_AC_FACE3_215670_Sorted.X", "", "HQ_Shop_EL_AC_FACE2_111680.dds", "Elesis's Rose Cheek Emblem", 600),
+    (24, "EP_AC_BODY", "UT_ATTACH_NORMAL", "Bip01_Spine1", "Mesh_EL_AC_Upbody_81947_Sorted.X", "", "HQ_Shop_EL_AC_Upbody_81947.dds", "Elesis's Red Knight Cape", 900),
+]
 
 _ASCII_NAME_RE = re.compile(r"^[\x20-\x7E]+$")
 
@@ -122,9 +233,9 @@ def _parse_cashshop_featured(lua_path: pathlib.Path) -> tuple[set[int], set[int]
     return hot_ids, new_ids
 
 
-def _parse_item_lua(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int, dict[str, str]]:
-    """Single-pass streaming parser over Item.lua capturing only metadata for needed item IDs."""
-    out: dict[int, dict[str, str]] = {}
+def _parse_item_lua_full(lua_path: pathlib.Path) -> dict[int, dict[str, Any]]:
+    """Single-pass streaming parser over Item.lua capturing catalog + 3D mesh provenance for all items."""
+    out: dict[int, dict[str, Any]] = {}
     if not lua_path.exists():
         return out
     txt = lua_path.read_text(encoding="utf-8-sig", errors="replace")
@@ -136,14 +247,17 @@ def _parse_item_lua(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int, d
     unit_re = re.compile(r'm_UnitType\s*=\s*UNIT_TYPE\["([^"]+)"\]')
     eq_re = re.compile(r'm_EqipPosition\s*=\s*EQIP_POSITION\["([^"]+)"\]')
     grade_re = re.compile(r'm_ItemGrade\s*=\s*ITEM_GRADE\["([^"]+)"\]')
+    mod_re = re.compile(r'm_ModelName\s*=\s*"([^"]+)"')
+    mod1_re = re.compile(r'm_ModelName1\s*=\s*"([^"]+)"')
+    use_re = re.compile(r'm_UseType\s*=\s*USE_TYPE\["([^"]+)"\]')
+    att_re = re.compile(r'm_AttachFrameName\s*=\s*"([^"]+)"')
+    xet_re = re.compile(r'm_TextureChangeXETName\s*=\s*"([^"]+)"')
 
     for blk in txt.split("g_pItemManager:AddItemTemplet")[1:]:
         m_id = id_re.search(blk)
         if not m_id:
             continue
         iid = int(m_id.group(1))
-        if iid not in needed_ids:
-            continue
         nm = name_re.search(blk)
         dm = desc_re.search(blk)
         sdm = sdesc_re.search(blk)
@@ -151,13 +265,38 @@ def _parse_item_lua(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int, d
         um = unit_re.search(blk)
         em = eq_re.search(blk)
         gm = grade_re.search(blk)
+        mm = mod_re.search(blk)
+        mm1 = mod1_re.search(blk)
+        usm = use_re.search(blk)
+        am = att_re.search(blk)
+        xm = xet_re.search(blk)
+
+        sdesc = sdm.group(1).strip() if sdm else ""
+        desc = sdesc if (sdesc and sdesc != "Test Test Test") else (dm.group(1).strip() if dm else "")
+        m0 = mm.group(1).strip() if mm else ""
+        if m0 == "0":
+            m0 = ""
+        m1 = mm1.group(1).strip() if mm1 else ""
+        if m1 == "0":
+            m1 = ""
+        xet = xm.group(1).strip() if xm else ""
+        if xet == "0":
+            xet = ""
+
         out[iid] = {
             "name": nm.group(1).strip() if nm else "",
-            "desc": (sdm.group(1).strip() if sdm and sdm.group(1).strip() and sdm.group(1).strip() != "Test Test Test" else (dm.group(1).strip() if dm else "")),
+            "desc": desc,
             "shop_image": im.group(1).strip() if im else "",
             "unit_type": um.group(1).strip() if um else "UT_NONE",
             "equip_pos": em.group(1).strip() if em else "",
             "grade": gm.group(1).strip() if gm else "IG_NORMAL",
+            "model_name": m0,
+            "model_name1": m1,
+            "use_type": usm.group(1).strip() if usm else "",
+            "attach_bone": am.group(1).strip() if am else "",
+            "xet_name": xet,
+            "has_attached_fx": ("ATTACHED_MESH" in blk) or ("ATTACHED_PARTICLE" in blk),
+            "can_hyper": ("m_bCanHyperMode" in blk and "true" in blk.lower()),
         }
     return out
 
@@ -169,9 +308,22 @@ def _clean_text(s: str) -> str:
 def _is_readable_english(s: str) -> bool:
     if not s or len(s) < 3:
         return False
-    if s.startswith("Package ") or s.startswith("Item ") or s.startswith("Cash Item "):
+    low = s.lower()
+    if (
+        s.startswith("Package ")
+        or s.startswith("Item ")
+        or s.startswith("Cash Item ")
+        or low.startswith("recovered ")
+    ):
         return False
-    return bool(_ASCII_NAME_RE.match(s))
+    # Allow printable ASCII plus common typographic punctuation (em-dash, smart apostrophe, accented latin)
+    cleaned = s.replace("\u2019", "'").replace("\u2018", "'").replace("\u2013", "-").replace("\u2014", "-")
+    return bool(_ASCII_NAME_RE.match(cleaned))
+
+
+def _icon_rel_for_name(filename: str) -> str:
+    safe_stem = re.sub(r"[^a-zA-Z0-9_]+", "_", pathlib.Path(filename).stem).lower()
+    return f"cashshop/{safe_stem}.png"
 
 
 def _decode_kom_icon_to_png(kom: KomIndex, filename: str) -> bytes | None:
@@ -179,9 +331,10 @@ def _decode_kom_icon_to_png(kom: KomIndex, filename: str) -> bytes | None:
     if entry is None:
         return None
     raw = kom.read_bytes(filename)
+    if raw is None:
+        return None
     try:
         im = Image.open(io.BytesIO(raw)).convert("RGBA")
-        # Normalize large icons to crisp 96x96 max for fast mobile loading
         if max(im.size) > 96:
             im.thumbnail((96, 96), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
@@ -189,6 +342,15 @@ def _decode_kom_icon_to_png(kom: KomIndex, filename: str) -> bytes | None:
         return buf.getvalue()
     except Exception:
         return None
+
+
+def _item_has_kom_visual(kom: KomIndex, meta: dict[str, Any] | None) -> bool:
+    if not meta:
+        return False
+    m0 = meta.get("model_name", "")
+    if m0 and kom.get_entry(m0) is not None:
+        return True
+    return bool(meta.get("has_attached_fx"))
 
 
 def extract_cashshop_catalog_and_icons(
@@ -246,168 +408,502 @@ def extract_cashshop_catalog_and_icons(
             except ValueError:
                 continue
 
-    needed_ids: set[int] = {p["product_id"] for p in raw_products}
-    for comp_list in packages_map.values():
-        needed_ids.update(comp_list)
+    item_meta = _parse_item_lua_full(item_lua)
 
-    item_meta = _parse_item_lua(item_lua, needed_ids)
+    # Deduplicate by (category_no, product_id) for wearables — ALWAYS prefer Permanent (period == 0)
+    # over 15d/30d rental duplicates so the Cash Shop is crisp and every costume is permanent!
+    best_by_cat_pid: dict[tuple[int, int], dict[str, Any]] = {}
+    non_mesh_by_cat: dict[int, list[dict[str, Any]]] = {}
 
-    # Score & select best authentic English items with real KOM icons across every subcategory!
-    by_cat: dict[int, list[dict[str, Any]]] = {}
     for p in raw_products:
         cat_no = p["category_no"]
         if cat_no not in CATEGORY_META or not p["is_show"]:
             continue
         meta = item_meta.get(p["product_id"], {})
-        img_name = meta.get("shop_image", "")
-        if not img_name or kom.get_entry(img_name) is None:
-            continue
-
-        best_name = _clean_text(meta.get("name") or p["name"])
-        if not _is_readable_english(best_name):
-            best_name = _clean_text(p["name"])
-        if not _is_readable_english(best_name):
-            continue
-
         unit_type = meta.get("unit_type", "UT_NONE")
-        # For Fashion (11..17), strongly prefer Elsword-wearable or universal items!
-        if 11 <= cat_no <= 17 and unit_type not in ("UT_ELSWORD", "UT_NONE"):
+        if unit_type not in UNIT_TYPE_TO_HERO:
+            continue
+        hero_id = UNIT_TYPE_TO_HERO[unit_type]
+
+        display_name = _clean_text(p["name"])
+        if not _is_readable_english(display_name):
+            display_name = _clean_text(meta.get("name", ""))
+        if not _is_readable_english(display_name):
             continue
 
-        is_hot = p["product_id"] in hot_ids or p["product_no"] in hot_ids
-        is_new = p["product_id"] in new_ids or p["product_no"] in new_ids or p["is_event"]
-        pkg_comps = packages_map.get(p["product_no"]) or packages_map.get(p["product_id"]) or []
-        desc = _clean_text(meta.get("desc", ""))
-        if not _ASCII_NAME_RE.match(desc):
-            desc = ""
+        shop_img = meta.get("shop_image", "")
+        if not shop_img or kom.get_entry(shop_img) is None:
+            continue
 
+        pkg_items = packages_map.get(p["product_no"], [])
+        has_3d = _item_has_kom_visual(kom, meta)
+        has_fx = bool(meta.get("has_attached_fx") or meta.get("can_hyper"))
+
+        if cat_no == 51:
+            # Infer package heroId from its constituent items if package item itself is UT_NONE
+            comp_heroes: set[str] = set()
+            comp_mesh_hits = 0
+            for cid in pkg_items:
+                cm = item_meta.get(cid)
+                if cm:
+                    ch = UNIT_TYPE_TO_HERO.get(cm.get("unit_type", "UT_NONE"), "all")
+                    if ch != "all":
+                        comp_heroes.add(ch)
+                    if _item_has_kom_visual(kom, cm):
+                        comp_mesh_hits += 1
+                    if cm.get("has_attached_fx") or cm.get("can_hyper"):
+                        has_fx = True
+            # Authoritatively align package heroId with unanimous non-universal component heroId
+            # (fixes KOG Item.lua swapped container tags like Raven/Eve/Rena Alps Packages!)
+            if len(comp_heroes) == 1:
+                hero_id = next(iter(comp_heroes))
+                for ut_k, h_v in UNIT_TYPE_TO_HERO.items():
+                    if h_v == hero_id:
+                        unit_type = ut_k
+                        break
+            if comp_mesh_hits == 0:
+                continue
+            has_3d = True
+
+        # Fashion (11..17) & Accessories (21..27): keep EVERY item with verified KOM 3D mesh or KOM FX!
+        is_wearable_cat = (11 <= cat_no <= 17) or (21 <= cat_no <= 27) or (cat_no == 51)
+        if (11 <= cat_no <= 17) and not has_3d:
+            continue
+        if (21 <= cat_no <= 27) and not has_3d:
+            # Keep rings/necklaces (26/27) if they are stat-only jewelry, drop missing-mesh visual accs
+            if cat_no not in (26, 27):
+                continue
+
+        is_hot = (p["product_id"] in hot_ids) or (p["product_no"] in hot_ids)
+        is_new = (p["product_id"] in new_ids) or (p["product_no"] in new_ids)
         score = 0
+        if p["period"] == 0:
+            score += 200
+        elif p["period"] >= 30:
+            score += 40
+        if has_3d:
+            score += 80
+        if has_fx:
+            score += 45
         if is_hot:
-            score += 50
+            score += 35
         if is_new:
-            score += 30
-        if unit_type == "UT_ELSWORD":
             score += 25
-        if desc:
-            score += 15
-        if pkg_comps:
-            score += 20
+        if meta.get("desc"):
+            score += 10
+        if pkg_items:
+            score += 30
+        if p["sale_price"] >= 100:
+            score += 5
 
-        by_cat.setdefault(cat_no, []).append({
+        cand = {
             **p,
-            "name": best_name,
-            "description": desc,
-            "shop_image": img_name,
+            "name": display_name,
+            "desc": _clean_text(meta.get("desc", "")),
+            "shop_image": shop_img,
             "unit_type": unit_type,
+            "hero_id": hero_id,
             "equip_pos": meta.get("equip_pos", ""),
             "grade": meta.get("grade", "IG_NORMAL"),
             "is_hot": is_hot,
             "is_new": is_new,
-            "package_items": pkg_comps,
-            "_score": score,
-        })
+            "has_3d_mesh": has_3d,
+            "has_special_fx": has_fx,
+            "package_items": pkg_items,
+            "score": score,
+        }
 
-    icons_dir = out_dir / "cashshop" / "icons"
-    icons_dir.mkdir(parents=True, exist_ok=True)
+        if is_wearable_cat:
+            dedup_key = (cat_no, p["product_id"] if cat_no != 51 else p["product_no"])
+            prev = best_by_cat_pid.get(dedup_key)
+            if prev is None or cand["score"] > prev["score"] or (
+                cand["score"] == prev["score"] and cand["sale_price"] < prev["sale_price"]
+            ):
+                best_by_cat_pid[dedup_key] = cand
+        else:
+            non_mesh_by_cat.setdefault(cat_no, []).append(cand)
 
-    selected_products: list[dict[str, Any]] = []
-    extracted_icons: dict[str, str] = {}
-    used_names_per_cat: set[tuple[int, str]] = set()
+    # Assemble candidate list across all categories
+    chosen_cands: list[dict[str, Any]] = sorted(
+        best_by_cat_pid.values(),
+        key=lambda x: (x["category_no"], -x["score"], x["hero_id"], x["name"]),
+    )
 
-    for cat_no in sorted(CATEGORY_META.keys()):
-        cap = SUBCAT_CAPS.get(cat_no, 8)
-        candidates = sorted(
-            by_cat.get(cat_no, []),
-            key=lambda x: (-x["_score"], x["sale_price"], x["product_no"]),
-        )
+    for cat_no, cap in sorted(NON_MESH_SUBCAT_CAPS.items()):
+        cands = non_mesh_by_cat.get(cat_no, [])
+        cands.sort(key=lambda x: (-x["score"], x["sale_price"], x["name"]))
+        seen_names: set[str] = set()
         taken = 0
-        main_tab, sub_label = CATEGORY_META[cat_no]
-        for cand in candidates:
+        for cand in cands:
             if taken >= cap:
                 break
-            dedup_key = (cat_no, cand["name"].lower())
-            if dedup_key in used_names_per_cat:
+            nk = cand["name"].lower()
+            if nk in seen_names:
                 continue
-
-            img_key = cand["shop_image"].lower()
-            icon_rel = extracted_icons.get(img_key)
-            if icon_rel is None:
-                png_bytes = _decode_kom_icon_to_png(kom, cand["shop_image"])
-                if not png_bytes:
-                    continue
-                icon_file = f"item_{cand['product_id']}.png"
-                (icons_dir / icon_file).write_bytes(png_bytes)
-                icon_rel = f"cashshop/icons/{icon_file}"
-                extracted_icons[img_key] = icon_rel
-
-            used_names_per_cat.add(dedup_key)
-            pkg_details: list[dict[str, Any]] = []
-            for comp_id in cand["package_items"][:8]:
-                cm = item_meta.get(comp_id, {})
-                cname = _clean_text(cm.get("name", ""))
-                if not _is_readable_english(cname):
-                    cname = f"Package Item #{comp_id}"
-                pkg_details.append({"item_id": comp_id, "name": cname})
-
-            default_desc = (
-                f"Authentic Elsword {sub_label} item from Cash Shop category {cat_no}."
-                if not cand["description"]
-                else cand["description"]
-            )
-
-            selected_products.append({
-                "productNo": cand["product_no"],
-                "productId": cand["product_id"],
-                "name": cand["name"],
-                "description": default_desc,
-                "categoryNo": cat_no,
-                "categoryLabel": sub_label,
-                "mainTab": main_tab,
-                "salePrice": cand["sale_price"],
-                "realPrice": cand["real_price"],
-                "period": cand["period"],
-                "quantity": cand["quantity"],
-                "isSale": cand["is_sale"],
-                "isHot": cand["is_hot"],
-                "isNew": cand["is_new"],
-                "enableGift": cand["enable_gift"],
-                "limitLevel": cand["limit_level"],
-                "unitType": cand["unit_type"],
-                "equipPos": cand["equip_pos"],
-                "grade": cand["grade"],
-                "icon": icon_rel,
-                "sourceImage": cand["shop_image"],
-                "packageItems": pkg_details,
-            })
+            seen_names.add(nk)
+            chosen_cands.append(cand)
             taken += 1
 
-    # Ensure at least 12 iconic items are flagged Hot so the default Hot tab is vibrant
-    hot_count = sum(1 for p in selected_products if p["isHot"])
-    if hot_count < 12:
-        for p in selected_products:
-            if not p["isHot"] and p["mainTab"] in ("fashion", "usable", "summon", "package", "setup"):
-                p["isHot"] = True
-                hot_count += 1
-                if hot_count >= 16:
-                    break
+    # --- Recover Authentic Elesis Costumes, Packages, Accessories & Claymores from KOM + Item.lua ---
+    synthetic_gear_sources: dict[str, dict[str, Any]] = {}
+    next_synth_id = 990_100
+    elesis_existing_pids = {c["product_id"] for c in chosen_cands if c["hero_id"] == "elesis"}
+
+    # 1. Authentic KOM Elesis Cash Shop Costume Sets + Matching Costume Bundles!
+    for cset in ELESIS_KOM_CASH_SETS:
+        bundle_comps: list[dict[str, Any]] = []
+        bundle_icon = ""
+        for cat_no, eq_pos, use_type, attach_bone, mesh_name, xet_name, icon_name, part_label, price in cset["parts"]:
+            if kom.get_entry(mesh_name) is None or kom.get_entry(icon_name) is None:
+                continue
+            if xet_name and kom.get_entry(xet_name) is None:
+                xet_name = ""
+            sid = next_synth_id
+            next_synth_id += 1
+            full_name = f"Elesis's {cset['set_name']} {part_label}"
+            synthetic_gear_sources[str(sid)] = {
+                "model_name": mesh_name,
+                "model_name1": "",
+                "use_type": use_type,
+                "attach_bone": attach_bone,
+                "attach_bone1": "",
+                "xet_name": xet_name,
+                "unit_type": "UT_ELESIS",
+                "hero_id": "elesis",
+                "equip_pos": eq_pos,
+                "can_hyper": False,
+                "attached_meshes": [],
+                "attached_particles": [],
+            }
+            chosen_cands.append({
+                "product_no": sid,
+                "product_id": sid,
+                "is_sale": True,
+                "is_event": False,
+                "is_show": True,
+                "cash_inven_skip": False,
+                "category_no": cat_no,
+                "sale_price": price,
+                "real_price": price,
+                "period": 0,
+                "quantity": 1,
+                "enable_gift": True,
+                "limit_level": 1,
+                "name": full_name,
+                "desc": f"Authentic Elesis {cset['set_name']} costume recovered directly from Elsword KOM archives.",
+                "shop_image": icon_name,
+                "unit_type": "UT_ELESIS",
+                "hero_id": "elesis",
+                "equip_pos": eq_pos,
+                "grade": "IG_ELITE",
+                "is_hot": cset["set_code"] in ("10", "180", "860"),
+                "is_new": cset["set_code"] in ("180", "860"),
+                "has_3d_mesh": True,
+                "has_special_fx": False,
+                "package_items": [],
+                "score": 320,
+            })
+            # Include primary (non-alt) pieces in full Costume Bundle
+            if not xet_name and "(Alt)" not in part_label:
+                bundle_comps.append({
+                    "item_id": sid,
+                    "name": full_name,
+                    "equipPos": eq_pos,
+                    "unitType": "UT_ELESIS",
+                    "heroId": "elesis",
+                    "shop_image": icon_name,
+                    "has3dMesh": True,
+                })
+                if eq_pos == "EP_DEFENCE_BODY" or not bundle_icon:
+                    bundle_icon = icon_name
+
+        if len(bundle_comps) >= 4 and bundle_icon:
+            bid = next_synth_id
+            next_synth_id += 1
+            chosen_cands.append({
+                "product_no": bid,
+                "product_id": bid,
+                "is_sale": True,
+                "is_event": False,
+                "is_show": True,
+                "cash_inven_skip": False,
+                "category_no": 51,
+                "sale_price": 2390,
+                "real_price": 2990,
+                "period": 0,
+                "quantity": 1,
+                "enable_gift": True,
+                "limit_level": 1,
+                "name": f"Elesis {cset['set_name']} Costume Package",
+                "desc": f"Complete {len(bundle_comps)}-piece {cset['set_name']} costume bundle for Elesis.",
+                "shop_image": bundle_icon,
+                "unit_type": "UT_ELESIS",
+                "hero_id": "elesis",
+                "equip_pos": "",
+                "grade": "IG_UNIQUE",
+                "is_hot": True,
+                "is_new": True,
+                "has_3d_mesh": True,
+                "has_special_fx": False,
+                "package_items": [],
+                "prebuilt_pkg_components": bundle_comps,
+                "score": 360,
+            })
+
+    # 2. Authentic KOM Elesis Accessories
+    for cat_no, eq_pos, use_type, attach_bone, mesh_name, xet_name, icon_name, full_name, price in ELESIS_KOM_ACCESSORIES:
+        if kom.get_entry(mesh_name) is None or kom.get_entry(icon_name) is None:
+            continue
+        sid = next_synth_id
+        next_synth_id += 1
+        synthetic_gear_sources[str(sid)] = {
+            "model_name": mesh_name,
+            "model_name1": "",
+            "use_type": use_type,
+            "attach_bone": attach_bone,
+            "attach_bone1": "",
+            "xet_name": xet_name,
+            "unit_type": "UT_ELESIS",
+            "hero_id": "elesis",
+            "equip_pos": eq_pos,
+            "can_hyper": False,
+            "attached_meshes": [],
+            "attached_particles": [],
+        }
+        chosen_cands.append({
+            "product_no": sid,
+            "product_id": sid,
+            "is_sale": True,
+            "is_event": False,
+            "is_show": True,
+            "cash_inven_skip": False,
+            "category_no": cat_no,
+            "sale_price": price,
+            "real_price": price,
+            "period": 0,
+            "quantity": 1,
+            "enable_gift": True,
+            "limit_level": 1,
+            "name": full_name,
+            "desc": "Authentic Elesis accessory recovered directly from Elsword KOM archives.",
+            "shop_image": icon_name,
+            "unit_type": "UT_ELESIS",
+            "hero_id": "elesis",
+            "equip_pos": eq_pos,
+            "grade": "IG_ELITE",
+            "is_hot": False,
+            "is_new": True,
+            "has_3d_mesh": True,
+            "has_special_fx": False,
+            "package_items": [],
+            "score": 280,
+        })
+
+    # 3. Authentic Elesis Claymores from Item.lua with verified KOM meshes & icons (deduped by model+xet)
+    seen_el_weapon_keys: set[tuple[str, str]] = set()
+    for iid, meta in sorted(item_meta.items()):
+        if iid in elesis_existing_pids:
+            continue
+        if meta.get("unit_type") != "UT_ELESIS":
+            continue
+        if meta.get("equip_pos") != "EP_WEAPON_HAND":
+            continue
+        m0 = meta.get("model_name", "")
+        ic = meta.get("shop_image", "")
+        nm = _clean_text(meta.get("name", ""))
+        if not m0 or not ic or not _is_readable_english(nm):
+            continue
+        if kom.get_entry(m0) is None or kom.get_entry(ic) is None:
+            continue
+        wk = (m0.lower(), meta.get("xet_name", "").lower())
+        if wk in seen_el_weapon_keys:
+            continue
+        seen_el_weapon_keys.add(wk)
+        grade = meta.get("grade", "IG_NORMAL")
+        price = 1250 if grade == "IG_UNIQUE" else (950 if grade == "IG_ELITE" else 700)
+        chosen_cands.append({
+            "product_no": 980_000 + iid,
+            "product_id": iid,
+            "is_sale": True,
+            "is_event": False,
+            "is_show": True,
+            "cash_inven_skip": False,
+            "category_no": 11,
+            "sale_price": price,
+            "real_price": price,
+            "period": 0,
+            "quantity": 1,
+            "enable_gift": True,
+            "limit_level": 1,
+            "name": nm,
+            "desc": _clean_text(meta.get("desc", "")) or f"Authentic Elesis Claymore ({nm}) recovered from Item.lua & KOM.",
+            "shop_image": ic,
+            "unit_type": "UT_ELESIS",
+            "hero_id": "elesis",
+            "equip_pos": "EP_WEAPON_HAND",
+            "grade": grade,
+            "is_hot": grade == "IG_UNIQUE",
+            "is_new": False,
+            "has_3d_mesh": True,
+            "has_special_fx": bool(meta.get("has_attached_fx") or meta.get("can_hyper")),
+            "package_items": [],
+            "score": 260 if grade == "IG_UNIQUE" else 220,
+        })
+
+    # Collect EVERY unique icon filename needed (products + package components) and decode in parallel!
+    icons_dir = out_dir / "cashshop"
+    icons_dir.mkdir(parents=True, exist_ok=True)
+    needed_icon_names: dict[str, str] = {}
+
+    def register_icon(shop_img: str) -> str:
+        if not shop_img:
+            return ""
+        lk = shop_img.lower()
+        if lk not in needed_icon_names:
+            needed_icon_names[lk] = shop_img
+        return _icon_rel_for_name(shop_img)
+
+    for cand in chosen_cands:
+        register_icon(cand["shop_image"])
+        for comp in cand.get("prebuilt_pkg_components", []):
+            register_icon(comp.get("shop_image", ""))
+        for cid in cand.get("package_items", []):
+            cm = item_meta.get(cid)
+            if cm and cm.get("shop_image") and kom.get_entry(cm["shop_image"]) is not None:
+                register_icon(cm["shop_image"])
+
+    extracted_icons: dict[str, str] = {}
+
+    def decode_and_write(item_pair: tuple[str, str]) -> tuple[str, str | None]:
+        lk, orig_name = item_pair
+        rel = _icon_rel_for_name(orig_name)
+        out_path = out_dir / rel
+        if out_path.exists() and out_path.stat().st_size > 64:
+            return lk, rel
+        png_bytes = _decode_kom_icon_to_png(kom, orig_name)
+        if not png_bytes:
+            return lk, None
+        out_path.write_bytes(png_bytes)
+        return lk, rel
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for lk, rel in pool.map(decode_and_write, needed_icon_names.items()):
+            if rel:
+                extracted_icons[lk] = rel
+
+    # Materialize final product list
+    selected_products: list[dict[str, Any]] = []
+    by_hero_counts: dict[str, int] = {}
+    by_hero_3d_counts: dict[str, int] = {}
+
+    for cand in chosen_cands:
+        icon_rel = extracted_icons.get(cand["shop_image"].lower())
+        if not icon_rel:
+            continue
+        cat_no = cand["category_no"]
+        main_tab, sub_label = CATEGORY_META[cat_no]
+
+        pkg_details: list[dict[str, Any]] = []
+        if cand.get("prebuilt_pkg_components"):
+            for comp in cand["prebuilt_pkg_components"]:
+                c_icon = extracted_icons.get(comp.get("shop_image", "").lower(), icon_rel)
+                pkg_details.append({
+                    "item_id": comp["item_id"],
+                    "name": comp["name"],
+                    "equipPos": comp["equipPos"],
+                    "unitType": comp["unitType"],
+                    "heroId": comp["heroId"],
+                    "icon": c_icon,
+                    "has3dMesh": True,
+                })
+        elif cand["package_items"]:
+            for cid in cand["package_items"]:
+                cm = item_meta.get(cid, {})
+                cname = _clean_text(cm.get("name", "")) or f"Item #{cid}"
+                c_ut = cm.get("unit_type", cand["unit_type"])
+                c_hero = UNIT_TYPE_TO_HERO.get(c_ut, cand["hero_id"])
+                c_img = cm.get("shop_image", "")
+                c_icon = extracted_icons.get(c_img.lower(), icon_rel) if c_img else icon_rel
+                pkg_details.append({
+                    "item_id": cid,
+                    "name": cname,
+                    "equipPos": cm.get("equip_pos", ""),
+                    "unitType": c_ut,
+                    "heroId": c_hero,
+                    "icon": c_icon,
+                    "has3dMesh": _item_has_kom_visual(kom, cm),
+                })
+
+        default_desc = cand["desc"] or (
+            f"Authentic Elsword {sub_label} item from the Elrios Cash Shop."
+            if not pkg_details
+            else f"Complete bundle containing {len(pkg_details)} authentic Elsword items."
+        )
+
+        hero_id = cand["hero_id"]
+        by_hero_counts[hero_id] = by_hero_counts.get(hero_id, 0) + 1
+        if cand["has_3d_mesh"]:
+            by_hero_3d_counts[hero_id] = by_hero_3d_counts.get(hero_id, 0) + 1
+
+        selected_products.append({
+            "productNo": cand["product_no"],
+            "productId": cand["product_id"],
+            "name": cand["name"],
+            "description": default_desc,
+            "categoryNo": cat_no,
+            "categoryLabel": sub_label,
+            "mainTab": main_tab,
+            "salePrice": cand["sale_price"],
+            "realPrice": cand["real_price"],
+            "period": cand["period"],
+            "quantity": cand["quantity"],
+            "isSale": cand["is_sale"],
+            "isHot": cand["is_hot"],
+            "isNew": cand["is_new"],
+            "enableGift": cand["enable_gift"],
+            "limitLevel": cand["limit_level"],
+            "unitType": cand["unit_type"],
+            "heroId": hero_id,
+            "equipPos": cand["equip_pos"],
+            "grade": cand["grade"],
+            "has3dMesh": cand["has_3d_mesh"],
+            "hasSpecialFx": cand["has_special_fx"],
+            "icon": icon_rel,
+            "sourceImage": cand["shop_image"],
+            "packageItems": pkg_details,
+        })
+
+    # Ensure every single hero has featured Hot picks so every hero's Hot tab is rich on first open
+    for hero_id in (*ALL_HERO_IDS, "all"):
+        hero_hot = sum(1 for p in selected_products if p["heroId"] == hero_id and p["isHot"])
+        if hero_hot < 10:
+            for p in selected_products:
+                if p["heroId"] == hero_id and not p["isHot"] and p["has3dMesh"]:
+                    p["isHot"] = True
+                    hero_hot += 1
+                    if hero_hot >= 12:
+                        break
 
     manifest = {
-        "schema_version": 1,
-        "default_kching_balance": 50000,
+        "schema_version": 2,
+        "default_kching_balance": 100_000,
         "total_production_products": len(raw_products),
         "total_production_packages": len(packages_map),
         "total_lua_prices": len(lua_prices),
         "product_count": len(selected_products),
         "icon_count": len(extracted_icons),
+        "by_hero_counts": dict(sorted(by_hero_counts.items())),
+        "by_hero_3d_counts": dict(sorted(by_hero_3d_counts.items())),
+        "synthetic_gear_sources": synthetic_gear_sources,
         "products": selected_products,
     }
-    manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    manifest_bytes = (json.dumps(manifest, separators=(",", ":")) + "\n").encode("utf-8")
     manifest_path = out_dir / "cashshop_manifest.json"
     manifest_path.write_bytes(manifest_bytes)
     print(
-        f"Wrote {manifest_path} ({len(selected_products)} curated authentic items across "
-        f"{len(set(p['categoryNo'] for p in selected_products))} categories, "
-        f"{len(extracted_icons)} real KOM icons, backing {len(raw_products)} production products)"
+        f"Wrote {manifest_path} ({len(selected_products)} authentic items across ALL 8 heroes + universal, "
+        f"{len(extracted_icons)} real KOM icons, {len(manifest_bytes)/1024:.0f} KB) | "
+        f"by_hero={dict(sorted(by_hero_counts.items()))}"
     )
     return {
         "manifest": manifest,

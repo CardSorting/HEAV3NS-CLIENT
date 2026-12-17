@@ -37,10 +37,17 @@ export interface GearManifestEntry {
   mode: "skinned" | "attached";
   attachBone: string;
   sourceMesh: string;
+  heroId?: string;
+  unitType?: string;
+  equipPos?: string;
   bytes: number;
   sha256: string;
+  secondaryPath?: string;
+  secondaryAttachBone?: string;
+  secondarySourceMesh?: string;
   xet?: string;
   hyperPath?: string;
+  secondaryHyperPath?: string;
   attachedMeshes?: AttachedMeshSpec[];
   attachedParticles?: AttachedParticleSpec[];
   slashTraceColor?: [number, number, number];
@@ -50,12 +57,15 @@ export interface GearManifestEntry {
 export interface GearManifest {
   schema_version: number;
   gear_count: number;
+  unique_glb_files?: number;
   skinned_count: number;
   attached_count: number;
+  dual_model_count?: number;
   xet_swapped_count?: number;
   hyper_mesh_count?: number;
   attached_mesh_fx_count?: number;
   attached_particle_fx_count?: number;
+  by_hero_counts?: Record<string, number>;
   items: Record<string, GearManifestEntry>;
 }
 
@@ -70,10 +80,13 @@ interface MountedVisual {
   objects: THREE.Object3D[];
   normalGroup: THREE.Object3D | null;
   hyperGroup: THREE.Object3D | null;
+  secondaryNormalGroup: THREE.Object3D | null;
+  secondaryHyperGroup: THREE.Object3D | null;
   glowHandles: GlowingMeshHandle[];
   particleEmitters: GearParticleEmitter[];
   xetApplied: string | null;
   slashTraceColor: [number, number, number] | null;
+  isDualModel: boolean;
 }
 
 export class EquipmentVisualManager {
@@ -86,12 +99,15 @@ export class EquipmentVisualManager {
   private readonly glbCache = new Map<string, ArrayBuffer>();
 
   private elswordRoot: THREE.Object3D | null = null;
+  private activeCharacterId = "elsword";
+  private defaultWeaponBone = "Dummy1_Rhand";
   private supportsGearManifestSwap = true;
   private readonly bonesByName = new Map<string, THREE.Bone>();
-  private readonly defaultParts = new Map<string, THREE.Object3D>();
+  private readonly defaultParts = new Map<string, THREE.Object3D[]>();
   private readonly mounted = new Map<string, MountedVisual>();
 
   private lastEquipped: Partial<Record<EquipSlotId, InventoryItem>> = {};
+  private previewOverlay: Partial<Record<EquipSlotId, InventoryItem>> | null = null;
   private syncSeq = 0;
   private isAwakened = false;
   private fxElapsed = 0;
@@ -117,13 +133,19 @@ export class EquipmentVisualManager {
   }
 
   public applyCharacterProfile(profile: CharacterRuntimeProfile): void {
+    this.activeCharacterId = profile.id;
+    this.defaultWeaponBone = profile.fx.weaponAttachBone || "Dummy1_Rhand";
     this.supportsGearManifestSwap = profile.capabilities.supportsGearManifestSwap;
+    this.previewOverlay = null;
   }
 
-  /** Attaches to the loaded character GLB scene graph (bones + default body/weapon parts). */
+  /** Attaches to the loaded character GLB scene graph (bones + default body/weapon parts) for ANY of the 8 heroes. */
   attachCharacterRig(gltfScene: THREE.Object3D, profile?: CharacterRuntimeProfile): void {
     if (profile) {
+      this.activeCharacterId = profile.id;
+      this.defaultWeaponBone = profile.fx.weaponAttachBone || "Dummy1_Rhand";
       this.supportsGearManifestSwap = profile.capabilities.supportsGearManifestSwap;
+      this.previewOverlay = null;
     }
     this.clearAllMounted();
     this.bonesByName.clear();
@@ -137,8 +159,10 @@ export class EquipmentVisualManager {
       if ((obj as THREE.Bone).isBone) {
         this.bonesByName.set(obj.name.toLowerCase(), obj as THREE.Bone);
       }
-      if (defaultNames.has(obj.name) && !this.defaultParts.has(obj.name)) {
-        this.defaultParts.set(obj.name, obj);
+      if (defaultNames.has(obj.name)) {
+        const list = this.defaultParts.get(obj.name);
+        if (list) list.push(obj);
+        else this.defaultParts.set(obj.name, [obj]);
       }
     });
 
@@ -147,15 +171,36 @@ export class EquipmentVisualManager {
     }
   }
 
+  /** Temporarily overlays Cash Shop Try-On items onto the active hero without mutating Bag/Equipped state. */
+  async setPreviewOverlay(preview: Partial<Record<EquipSlotId, InventoryItem>> | null): Promise<void> {
+    this.previewOverlay = preview ? { ...preview } : null;
+    await this.syncEquipped(this.lastEquipped);
+  }
+
+  async clearPreviewOverlay(): Promise<void> {
+    if (!this.previewOverlay) return;
+    this.previewOverlay = null;
+    await this.syncEquipped(this.lastEquipped);
+  }
+
+  public isEntryCompatibleWithActiveHero(entry: GearManifestEntry): boolean {
+    if (!entry.heroId || entry.heroId === "all") return true;
+    return entry.heroId === this.activeCharacterId;
+  }
+
   private resolveGearKey(item: InventoryItem | undefined): { key: string; entry: GearManifestEntry } | null {
     if (!item || !this.manifest) return null;
     if (item.productId !== undefined) {
       const pidKey = String(item.productId);
       const hit = this.manifest.items[pidKey];
-      if (hit) return { key: pidKey, entry: hit };
+      if (hit && this.isEntryCompatibleWithActiveHero(hit)) {
+        return { key: pidKey, entry: hit };
+      }
     }
     const idHit = this.manifest.items[item.id];
-    if (idHit) return { key: item.id, entry: idHit };
+    if (idHit && this.isEntryCompatibleWithActiveHero(idHit)) {
+      return { key: item.id, entry: idHit };
+    }
     return null;
   }
 
@@ -213,8 +258,9 @@ export class EquipmentVisualManager {
   }
 
   private setDefaultPartVisible(name: string, visible: boolean): void {
-    const part = this.defaultParts.get(name);
-    if (part) {
+    const parts = this.defaultParts.get(name);
+    if (!parts) return;
+    for (const part of parts) {
       part.visible = visible;
       syncLinkedOutlineVisibility(part);
     }
@@ -248,6 +294,21 @@ export class EquipmentVisualManager {
     }
     const seq = ++this.syncSeq;
 
+    // Merge live Cash Shop Try-On Preview overlay on top of equipped wardrobe
+    const effective: Partial<Record<EquipSlotId, InventoryItem>> = { ...equipped };
+    if (this.previewOverlay) {
+      const previewHasBodyPart = Boolean(
+        this.previewOverlay.costume_top ||
+          this.previewOverlay.costume_bottom ||
+          this.previewOverlay.costume_gloves ||
+          this.previewOverlay.costume_shoes
+      );
+      if (previewHasBodyPart && !this.previewOverlay.costume_suit) {
+        delete effective.costume_suit;
+      }
+      Object.assign(effective, this.previewOverlay);
+    }
+
     interface DesiredMount {
       slotKey: string;
       item: InventoryItem;
@@ -258,8 +319,8 @@ export class EquipmentVisualManager {
     const hiddenDefaults = new Set<string>();
 
     // Weapon priority: Costume Weapon > Combat Weapon > Bare-handed
-    const costumeWeapon = equipped.costume_weapon;
-    const combatWeapon = equipped.weapon;
+    const costumeWeapon = effective.costume_weapon;
+    const combatWeapon = effective.weapon;
     const costumeWeaponGear = this.resolveGearKey(costumeWeapon);
     const combatWeaponGear = this.resolveGearKey(combatWeapon);
 
@@ -271,6 +332,7 @@ export class EquipmentVisualManager {
         entry: costumeWeaponGear.entry,
       });
       hiddenDefaults.add("Weapon");
+      hiddenDefaults.add("Weapon2");
     } else if (combatWeapon && combatWeaponGear) {
       desired.set("weapon_visual", {
         slotKey: "weapon_visual",
@@ -279,12 +341,14 @@ export class EquipmentVisualManager {
         entry: combatWeaponGear.entry,
       });
       hiddenDefaults.add("Weapon");
+      hiddenDefaults.add("Weapon2");
     } else if (!costumeWeapon && !combatWeapon) {
       hiddenDefaults.add("Weapon");
+      hiddenDefaults.add("Weapon2");
     }
 
     // One-Piece Costume Suit overrides UpBody + LowBody + Hand + Foot
-    const suitItem = equipped.costume_suit;
+    const suitItem = effective.costume_suit;
     const suitGear = this.resolveGearKey(suitItem);
     if (suitItem && suitGear) {
       desired.set("suit_visual", {
@@ -305,8 +369,8 @@ export class EquipmentVisualManager {
         ["costume_shoes", "shoes", "Foot"],
       ];
       for (const [cosSlot, eqSlot, defName] of bodySlots) {
-        const cosItem = equipped[cosSlot];
-        const eqItem = eqSlot ? equipped[eqSlot] : undefined;
+        const cosItem = effective[cosSlot];
+        const eqItem = eqSlot ? effective[eqSlot] : undefined;
         const cosGear = this.resolveGearKey(cosItem);
         const eqGear = this.resolveGearKey(eqItem);
         if (cosItem && cosGear) {
@@ -330,7 +394,7 @@ export class EquipmentVisualManager {
     }
 
     // Hair (Costume Hair slot)
-    const hairItem = equipped.costume_hair;
+    const hairItem = effective.costume_hair;
     const hairGear = this.resolveGearKey(hairItem);
     if (hairItem && hairGear) {
       desired.set("Hair", {
@@ -345,7 +409,7 @@ export class EquipmentVisualManager {
     // Accessories (all equipped 3D accessories & particle-only accessories render simultaneously!)
     const accSlots: readonly EquipSlotId[] = ["head_acc", "back_acc", "arm_acc", "ring"];
     for (const accSlot of accSlots) {
-      const accItem = equipped[accSlot];
+      const accItem = effective[accSlot];
       const accGear = this.resolveGearKey(accItem);
       if (accItem && accGear) {
         desired.set(accSlot, {
@@ -365,13 +429,15 @@ export class EquipmentVisualManager {
       }
     }
 
-    // Load new gear GLBs + hyper GLBs + attached FX mesh GLBs in parallel
+    // Load new gear GLBs + dual-model secondary GLBs + hyper GLBs + attached FX mesh GLBs in parallel
     const toLoad = Array.from(desired.values()).filter((d) => !this.mounted.has(d.slotKey));
     const loadedItems = await Promise.all(
       toLoad.map(async (d) => {
-        const [mainBuf, hyperBuf, fxBufs, pMeshBufs] = await Promise.all([
+        const [mainBuf, secBuf, hyperBuf, secHyperBuf, fxBufs, pMeshBufs] = await Promise.all([
           this.fetchGlb(d.entry.path),
+          d.entry.secondaryPath ? this.fetchGlb(d.entry.secondaryPath) : Promise.resolve(null),
           d.entry.hyperPath ? this.fetchGlb(d.entry.hyperPath) : Promise.resolve(null),
+          d.entry.secondaryHyperPath ? this.fetchGlb(d.entry.secondaryHyperPath) : Promise.resolve(null),
           Promise.all((d.entry.attachedMeshes ?? []).map((am) => this.fetchGlb(am.path))),
           Promise.all(
             (d.entry.attachedParticles ?? []).map((ap) =>
@@ -379,19 +445,25 @@ export class EquipmentVisualManager {
             )
           ),
         ]);
-        return { d, mainBuf, hyperBuf, fxBufs, pMeshBufs };
+        return { d, mainBuf, secBuf, hyperBuf, secHyperBuf, fxBufs, pMeshBufs };
       })
     );
 
     if (seq !== this.syncSeq || !this.elswordRoot) return;
 
-    for (const { d, mainBuf, hyperBuf, fxBufs, pMeshBufs } of loadedItems) {
+    for (const { d, mainBuf, secBuf, hyperBuf, secHyperBuf, fxBufs, pMeshBufs } of loadedItems) {
       const hasAnyPayload =
         Boolean(mainBuf) ||
+        Boolean(secBuf) ||
         fxBufs.some(Boolean) ||
         (d.entry.attachedParticles && d.entry.attachedParticles.length > 0);
       if (!hasAnyPayload) {
-        hiddenDefaults.delete(d.slotKey === "weapon_visual" ? "Weapon" : d.slotKey);
+        if (d.slotKey === "weapon_visual") {
+          hiddenDefaults.delete("Weapon");
+          hiddenDefaults.delete("Weapon2");
+        } else {
+          hiddenDefaults.delete(d.slotKey);
+        }
         continue;
       }
 
@@ -401,10 +473,12 @@ export class EquipmentVisualManager {
         const particleEmitters: GearParticleEmitter[] = [];
         let normalGroup: THREE.Object3D | null = null;
         let hyperGroup: THREE.Object3D | null = null;
+        let secondaryNormalGroup: THREE.Object3D | null = null;
+        let secondaryHyperGroup: THREE.Object3D | null = null;
         let totalVerts = 0;
         let targetBoneName = d.entry.attachBone || "Elsword_Root";
 
-        // 1. Mount primary mesh (skinned costume or bone-attached weapon/accessory)
+        // 1. Mount primary mesh (skinned costume bound to THIS hero's skeleton, or bone-attached weapon/accessory)
         if (mainBuf) {
           const gltf = await this.loader.parseAsync(mainBuf.slice(0), "");
           if (seq !== this.syncSeq || !this.elswordRoot) return;
@@ -441,7 +515,7 @@ export class EquipmentVisualManager {
               if (outline) mountedObjects.push(outline);
             }
           } else {
-            const targetBone = this.resolveTargetBone(d.entry.attachBone || "Dummy1_Rhand");
+            const targetBone = this.resolveTargetBone(d.entry.attachBone || this.defaultWeaponBone);
             targetBoneName = targetBone.name;
             const group = new THREE.Group();
             group.name = `Equipped_${d.slotKey}_${d.gearKey}`;
@@ -469,11 +543,41 @@ export class EquipmentVisualManager {
           }
         }
 
+        // 1b. Mount dual-model secondary mesh (e.g. Eve Remy drone on Dummy2_Lhand, dual arm bracelets!)
+        if (secBuf) {
+          const sGltf = await this.loader.parseAsync(secBuf.slice(0), "");
+          if (seq !== this.syncSeq || !this.elswordRoot) return;
+          const secBone = this.resolveTargetBone(d.entry.secondaryAttachBone || "Dummy2_Lhand");
+          const sGroup = new THREE.Group();
+          sGroup.name = `EquippedSec_${d.slotKey}_${d.gearKey}`;
+          const secMeshes: THREE.Mesh[] = [];
+          sGltf.scene.traverse((obj) => {
+            const m = obj as THREE.Mesh;
+            if (m.isMesh) {
+              m.frustumCulled = false;
+              totalVerts += m.geometry.attributes.position?.count ?? 0;
+              secMeshes.push(m);
+            }
+          });
+          for (const m of secMeshes) {
+            applyElswordCharacterShader(
+              m,
+              this.shaderGlobals,
+              `${d.slotKey} ${d.item.name} Secondary`,
+              this.maxAnisotropy
+            );
+          }
+          sGroup.add(sGltf.scene);
+          secBone.add(sGroup);
+          mountedObjects.push(sGroup);
+          secondaryNormalGroup = sGroup;
+        }
+
         // 2. Mount real KOG `m_bCanHyperMode` Awakening mesh (`Hyper_Mesh_*`)
         if (hyperBuf) {
           const hGltf = await this.loader.parseAsync(hyperBuf.slice(0), "");
           if (seq !== this.syncSeq || !this.elswordRoot) return;
-          const targetBone = this.resolveTargetBone(d.entry.attachBone || "Bip01_Spine1");
+          const targetBone = this.resolveTargetBone(d.entry.attachBone || this.defaultWeaponBone);
           const hGroup = new THREE.Group();
           hGroup.name = `HyperEquipped_${d.slotKey}_${d.gearKey}`;
           const hMeshes: THREE.Mesh[] = [];
@@ -500,6 +604,38 @@ export class EquipmentVisualManager {
           targetBone.add(hGroup);
           mountedObjects.push(hGroup);
           hyperGroup = hGroup;
+        }
+
+        if (secHyperBuf) {
+          const shGltf = await this.loader.parseAsync(secHyperBuf.slice(0), "");
+          if (seq !== this.syncSeq || !this.elswordRoot) return;
+          const secBone = this.resolveTargetBone(d.entry.secondaryAttachBone || "Dummy2_Lhand");
+          const shGroup = new THREE.Group();
+          shGroup.name = `HyperEquippedSec_${d.slotKey}_${d.gearKey}`;
+          const shMeshes: THREE.Mesh[] = [];
+          shGltf.scene.traverse((obj) => {
+            const m = obj as THREE.Mesh;
+            if (m.isMesh) {
+              m.frustumCulled = false;
+              shMeshes.push(m);
+            }
+          });
+          for (const m of shMeshes) {
+            applyElswordCharacterShader(
+              m,
+              this.shaderGlobals,
+              `${d.slotKey} ${d.item.name} Secondary`,
+              this.maxAnisotropy
+            );
+          }
+          shGroup.add(shGltf.scene);
+          shGroup.visible = this.isAwakened;
+          if (secondaryNormalGroup) {
+            secondaryNormalGroup.visible = !this.isAwakened;
+          }
+          secBone.add(shGroup);
+          mountedObjects.push(shGroup);
+          secondaryHyperGroup = shGroup;
         }
 
         // 3. Mount real KOG `ATTACHED_MESH` additive glowing layers (e.g. Nasod Lightsaber plasma blade!)
@@ -545,10 +681,13 @@ export class EquipmentVisualManager {
             objects: mountedObjects,
             normalGroup,
             hyperGroup,
+            secondaryNormalGroup,
+            secondaryHyperGroup,
             glowHandles,
             particleEmitters,
             xetApplied: d.entry.xet ?? null,
             slashTraceColor: d.entry.slashTraceColor ?? null,
+            isDualModel: Boolean(secondaryNormalGroup),
           });
         }
       } catch (err) {
@@ -556,7 +695,7 @@ export class EquipmentVisualManager {
       }
     }
 
-    for (const partName of ["Hair", "UpBody", "LowBody", "Hand", "Foot", "Weapon"]) {
+    for (const partName of ["Hair", "UpBody", "LowBody", "Hand", "Foot", "Weapon", "Weapon2"]) {
       this.setDefaultPartVisible(partName, !hiddenDefaults.has(partName));
     }
     this.elswordRoot.updateMatrixWorld(true);
@@ -572,9 +711,15 @@ export class EquipmentVisualManager {
     this.isAwakened = awakened;
 
     for (const mv of this.mounted.values()) {
-      if (hyperChanged && mv.hyperGroup && mv.normalGroup) {
-        mv.hyperGroup.visible = awakened;
-        mv.normalGroup.visible = !awakened;
+      if (hyperChanged) {
+        if (mv.hyperGroup && mv.normalGroup) {
+          mv.hyperGroup.visible = awakened;
+          mv.normalGroup.visible = !awakened;
+        }
+        if (mv.secondaryHyperGroup && mv.secondaryNormalGroup) {
+          mv.secondaryHyperGroup.visible = awakened;
+          mv.secondaryNormalGroup.visible = !awakened;
+        }
       }
       for (let i = 0; i < mv.glowHandles.length; i++) {
         updateGlowingAttachedMesh(mv.glowHandles[i], this.fxElapsed);
@@ -593,6 +738,8 @@ export class EquipmentVisualManager {
 
   /** Diagnostic snapshot for automated verification & telemetry inspection. */
   getActiveVisualSummary(): {
+    activeCharacterId: string;
+    previewActive: boolean;
     manifestGearCount: number;
     awakenedHyperMode: boolean;
     activeSlashTraceColor: [number, number, number] | null;
@@ -609,6 +756,7 @@ export class EquipmentVisualManager {
         particleEmitters: number;
         hasHyperMesh: boolean;
         hyperVisible: boolean;
+        isDualModel: boolean;
       }
     >;
     hiddenDefaultParts: string[];
@@ -626,6 +774,7 @@ export class EquipmentVisualManager {
         particleEmitters: number;
         hasHyperMesh: boolean;
         hyperVisible: boolean;
+        isDualModel: boolean;
       }
     > = {};
     for (const [k, v] of this.mounted.entries()) {
@@ -640,13 +789,16 @@ export class EquipmentVisualManager {
         particleEmitters: v.particleEmitters.length,
         hasHyperMesh: Boolean(v.hyperGroup),
         hyperVisible: Boolean(v.hyperGroup?.visible),
+        isDualModel: v.isDualModel,
       };
     }
     const hiddenDefaultParts: string[] = [];
-    for (const [name, obj] of this.defaultParts.entries()) {
-      if (!obj.visible) hiddenDefaultParts.push(name);
+    for (const [name, objs] of this.defaultParts.entries()) {
+      if (objs.length > 0 && objs.every((o) => !o.visible)) hiddenDefaultParts.push(name);
     }
     return {
+      activeCharacterId: this.activeCharacterId,
+      previewActive: Boolean(this.previewOverlay),
       manifestGearCount: this.manifest?.gear_count ?? 0,
       awakenedHyperMode: this.isAwakened,
       activeSlashTraceColor: this.getActiveSlashTraceColor(),

@@ -23,9 +23,26 @@ export type CashShopArchetype =
 export type CashShopSortMode = "featured" | "price_asc" | "price_desc" | "name";
 export type CashShopViewMode = "browse" | "cart" | "locker";
 
+export type CashShopHeroFilter =
+  | "active"
+  | "all"
+  | "elsword"
+  | "aisha"
+  | "rena"
+  | "raven"
+  | "eve"
+  | "chung"
+  | "ara"
+  | "elesis";
+
 export interface CashShopPackageComponent {
   item_id: number;
   name: string;
+  equipPos?: string;
+  unitType?: string;
+  heroId?: string;
+  icon?: string;
+  has3dMesh?: boolean;
 }
 
 export interface CashShopProductSpec {
@@ -46,8 +63,11 @@ export interface CashShopProductSpec {
   enableGift: boolean;
   limitLevel: number;
   unitType: string;
+  heroId?: string;
   equipPos: string;
   grade: string;
+  has3dMesh?: boolean;
+  hasSpecialFx?: boolean;
   icon: string;
   sourceImage: string;
   packageItems: CashShopPackageComponent[];
@@ -61,6 +81,8 @@ export interface CashShopManifest {
   total_lua_prices: number;
   product_count: number;
   icon_count: number;
+  by_hero_counts?: Record<string, number>;
+  by_hero_3d_counts?: Record<string, number>;
   products: CashShopProductSpec[];
 }
 
@@ -81,6 +103,8 @@ export interface CashShopDeliveredBagItem {
   equipSlot?: string;
   isCashAvatar?: boolean;
   categoryLabel?: string;
+  heroId?: string;
+  unitType?: string;
 }
 
 /** Factory-constructed product behavior handler contract. */

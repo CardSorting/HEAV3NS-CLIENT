@@ -30,79 +30,98 @@ const BASE_STATS = {
   speedPct: 95,
 };
 
-function createStarterEquipped(): Partial<Record<EquipSlotId, InventoryItem>> {
+const HERO_DISPLAY_LABELS: Record<string, { name: string; weapon: string }> = {
+  elsword: { name: "Elsword", weapon: "Wooden Practice Broadsword (+5)" },
+  aisha: { name: "Aisha", weapon: "Apprentice Mage Staff (+5)" },
+  rena: { name: "Rena", weapon: "Elven Wooden Longbow (+5)" },
+  raven: { name: "Raven", weapon: "Crow Mercenary Blade (+5)" },
+  eve: { name: "Eve", weapon: "Nasod Core Drones — Moby & Remy (+5)" },
+  chung: { name: "Chung", weapon: "Hamel Guardian Destroyer (+5)" },
+  ara: { name: "Ara", weapon: "Martial Training Spear (+5)" },
+  elesis: { name: "Elesis", weapon: "Free Knight Claymore (+5)" },
+};
+
+function createStarterEquipped(heroId = "elsword"): Partial<Record<EquipSlotId, InventoryItem>> {
+  const meta = HERO_DISPLAY_LABELS[heroId] ?? HERO_DISPLAY_LABELS.elsword;
   return {
     // Costume Layer starter
     costume_hair: {
-      id: "starter_hair",
+      id: `starter_hair_${heroId}`,
       tab: "costume",
-      name: "Elsword Starter Hair",
+      name: `${meta.name} Starter Hair`,
       icon: "/staging/assets/ui/icon_eq_hair.png",
       qty: 1,
-      desc: "Spiky Crimson Swordman avatar hair.",
+      desc: `Default ${meta.name} avatar hair.`,
       equipSlot: "costume_hair",
       isCashAvatar: true,
+      heroId,
       stats: { physDef: 40, magDef: 30, critPct: 1 },
     },
     // Equipment Layer starters (Combat Armor, Weapon, Accessories)
     top: {
-      id: "starter_top",
+      id: `starter_top_${heroId}`,
       tab: "equip",
       name: "Ruben Squire Top Piece",
       icon: "/staging/assets/ui/icon_eq_top.png",
       qty: 1,
       desc: "Standard Ruben village squire tunic.",
       equipSlot: "top",
+      heroId,
       stats: { physDef: 140, magDef: 110, maxHp: 800 },
     },
     bottom: {
-      id: "starter_bottom",
+      id: `starter_bottom_${heroId}`,
       tab: "equip",
       name: "Ruben Squire Bottom Piece",
       icon: "/staging/assets/ui/icon_eq_bottom.png",
       qty: 1,
       desc: "Durable Ruben village training pants.",
       equipSlot: "bottom",
+      heroId,
       stats: { physDef: 125, magDef: 90, maxHp: 650 },
     },
     gloves: {
-      id: "starter_gloves",
+      id: `starter_gloves_${heroId}`,
       tab: "equip",
       name: "Ruben Squire Gloves",
       icon: "/staging/assets/ui/icon_eq_gloves.png",
       qty: 1,
-      desc: "Light leather swordman gauntlets.",
+      desc: "Light leather training gauntlets.",
       equipSlot: "gloves",
+      heroId,
       stats: { speedPct: 2, critPct: 1 },
     },
     shoes: {
-      id: "starter_shoes",
+      id: `starter_shoes_${heroId}`,
       tab: "equip",
       name: "Ruben Squire Shoes",
       icon: "/staging/assets/ui/icon_eq_shoes.png",
       qty: 1,
       desc: "Agile village boots built for dashing.",
       equipSlot: "shoes",
+      heroId,
       stats: { physDef: 60, speedPct: 3 },
     },
     weapon: {
-      id: "starter_weapon",
+      id: `starter_weapon_${heroId}`,
       tab: "equip",
-      name: "Wooden Practice Broadsword (+5)",
+      name: meta.weapon,
       icon: "/staging/assets/ui/icon_eq_weapon.png",
       qty: 1,
-      desc: "Well-balanced starter broadsword forged in Ruben Village.",
+      desc: `Well-balanced starter weapon for ${meta.name}.`,
       equipSlot: "weapon",
+      heroId,
       stats: { physAtk: 840, magAtk: 510 },
     },
     ring: {
-      id: "starter_ring",
+      id: `starter_ring_${heroId}`,
       tab: "equip",
       name: "Ring of Bravery",
       icon: "/staging/assets/ui/icon_eq_ring.png",
       qty: 1,
       desc: "Increases Special Active skill power by +10%.",
       equipSlot: "ring",
+      heroId: "all",
       stats: { physAtk: 100, magAtk: 100, critPct: 2 },
     },
   };
@@ -186,6 +205,7 @@ function createStarterBagItems(): InventoryItem[] {
       qty: 1,
       desc: "Spare Elsword Swordman training blade forged by Luichel.",
       equipSlot: "weapon",
+      heroId: "elsword",
       stats: { physAtk: 920, magAtk: 560, critPct: 1 },
     },
     {
@@ -196,6 +216,7 @@ function createStarterBagItems(): InventoryItem[] {
       qty: 1,
       desc: "Channels awakening energy faster and boosts physical strike.",
       equipSlot: "ring",
+      heroId: "all",
       stats: { physAtk: 180, critPct: 3 },
     },
     {
@@ -210,7 +231,8 @@ function createStarterBagItems(): InventoryItem[] {
 }
 
 export class InventoryState {
-  public readonly maxBagSlots = 36;
+  public readonly maxBagSlots = 72;
+  public activeHeroId = "elsword";
   public activeTab: InventoryTab = "all";
   public selectedSource: "bag" | "equipped" = "bag";
   public selectedBagItemId: string | null = "backup_sword";
@@ -218,7 +240,32 @@ export class InventoryState {
   public ed = 10_000;
 
   private bagItems: InventoryItem[] = createStarterBagItems();
-  private equipped: Partial<Record<EquipSlotId, InventoryItem>> = createStarterEquipped();
+  private readonly equippedByHero = new Map<string, Partial<Record<EquipSlotId, InventoryItem>>>([
+    ["elsword", createStarterEquipped("elsword")],
+  ]);
+  private equipped: Partial<Record<EquipSlotId, InventoryItem>> = this.equippedByHero.get("elsword")!;
+
+  /** Switches active hero wardrobe (preserving each of the 8 heroes' equipped outfits independently). */
+  setActiveHero(heroId: string): Partial<Record<EquipSlotId, InventoryItem>> {
+    const normalized = heroId.trim().toLowerCase() || "elsword";
+    this.activeHeroId = normalized;
+    let wardrobe = this.equippedByHero.get(normalized);
+    if (!wardrobe) {
+      wardrobe = createStarterEquipped(normalized);
+      this.equippedByHero.set(normalized, wardrobe);
+    }
+    this.equipped = wardrobe;
+    if (this.selectedSource === "equipped" && this.selectedEquipSlot && !this.equipped[this.selectedEquipSlot]) {
+      this.selectedSource = "bag";
+      this.selectedEquipSlot = null;
+    }
+    return this.getAllEquipped();
+  }
+
+  isItemCompatibleWithActiveHero(item: Pick<InventoryItem, "heroId">): boolean {
+    if (!item.heroId || item.heroId === "all") return true;
+    return item.heroId === this.activeHeroId;
+  }
 
   getBagItems(tab: InventoryTab = this.activeTab): InventoryItem[] {
     if (tab === "all") return [...this.bagItems];
@@ -328,6 +375,14 @@ export class InventoryState {
     const bagItem = this.bagItems[idx];
     if (bagItem.qty <= 0) return { ok: false, reason: "Item quantity is 0." };
 
+    if (!this.isItemCompatibleWithActiveHero(bagItem)) {
+      const targetName = HERO_DISPLAY_LABELS[bagItem.heroId ?? ""]?.name ?? (bagItem.heroId ?? "another hero");
+      return {
+        ok: false,
+        reason: `${bagItem.name} is for ${targetName} — switch to ${targetName} in Lobby to equip.`,
+      };
+    }
+
     const slot = bagItem.equipSlot ?? resolveEquipSlot(undefined, bagItem.name, "", Boolean(bagItem.isCashAvatar));
     if (!slot) {
       return { ok: false, reason: `${bagItem.name} cannot be equipped.` };
@@ -431,6 +486,8 @@ export class InventoryState {
         desc: d.desc,
         equipSlot: slot,
         isCashAvatar: isCostumeSlot,
+        heroId: d.heroId,
+        unitType: d.unitType,
         stats,
         hpRestore: d.hpRestore,
         mpRestore: d.mpRestore,

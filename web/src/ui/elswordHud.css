@@ -3047,7 +3047,156 @@ body.mobile-ui #win-shop {
 }
 .cs-tag.hot { background: #dc2626; }
 .cs-tag.new { background: #2563eb; }
+.cs-tag.fx { background: linear-gradient(135deg, #d946ef, #f59e0b); color: #fff; }
 .cs-tag.pkg { top: auto; bottom: 2px; left: 2px; background: #7c3aed; }
+.cs-tag.mesh3d { top: auto; bottom: 2px; left: 2px; background: #0f766e; color: #ccfbf1; }
+.cs-tag.hero {
+  position: static;
+  display: inline-block;
+  margin-right: 4px;
+  background: rgba(56, 189, 248, 0.22);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.cs-card.previewing {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55), 0 0 14px rgba(56, 189, 248, 0.25);
+}
+
+/* 8-Hero Filter Bar, Live 3D Try-On Banner & Paginator */
+.cs-hero-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  background: rgba(9, 14, 26, 0.78);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+.cs-hero-bar::-webkit-scrollbar { display: none; }
+.cs-hero-pill {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.cs-hero-pill em {
+  font-style: normal;
+  font-size: 9.5px;
+  opacity: 0.72;
+  margin-left: 3px;
+}
+.cs-hero-pill:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.cs-hero-pill.active {
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.28), rgba(217, 119, 6, 0.42));
+  border-color: rgba(253, 224, 71, 0.85);
+  color: #fef08a;
+}
+
+.cs-preview-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 12px;
+  background: linear-gradient(90deg, rgba(14, 116, 144, 0.82), rgba(30, 58, 138, 0.85));
+  border-bottom: 1px solid rgba(56, 189, 248, 0.65);
+  color: #e0f2fe;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+.cs-preview-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#win-shop.cs-peek-mode {
+  top: 10px !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translateX(-50%) !important;
+  width: min(680px, 94vw) !important;
+  height: auto !important;
+  max-height: 92px !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
+}
+.cs-shell.peek-3d > .cs-header,
+.cs-shell.peek-3d > .cs-toolbar,
+.cs-shell.peek-3d > .cs-hero-bar,
+.cs-shell.peek-3d > .cs-toast,
+.cs-shell.peek-3d > .cs-body {
+  display: none !important;
+}
+
+.cs-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 8px 6px;
+}
+.cs-pager-info {
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.cs-pager-info b { color: #fde047; }
+
+.cs-tryon-row {
+  margin-bottom: 8px;
+}
+.cs-btn-tryon {
+  width: 100%;
+  border: 1px solid rgba(56, 189, 248, 0.7);
+  background: linear-gradient(135deg, rgba(14, 116, 144, 0.75), rgba(37, 99, 235, 0.72));
+  color: #f0f9ff;
+  font-size: 12px;
+  font-weight: 900;
+  padding: 8px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  letter-spacing: 0.02em;
+}
+.cs-btn-tryon.active {
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.85), rgba(220, 38, 38, 0.75));
+  border-color: rgba(253, 186, 116, 0.85);
+}
+.cs-buy-secondary {
+  margin-top: 6px;
+  display: flex;
+  justify-content: stretch;
+}
+.cs-buy-secondary > button {
+  width: 100%;
+}
+.cs-compat-note {
+  margin-bottom: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.cs-badge.mesh3d { background: rgba(15, 118, 110, 0.55); color: #ccfbf1; border: 1px solid rgba(45, 212, 191, 0.45); }
+.cs-badge.fx { background: rgba(192, 38, 211, 0.45); color: #fae8ff; border: 1px solid rgba(232, 121, 249, 0.5); }
 
 .cs-wish-btn {
   width: 24px;

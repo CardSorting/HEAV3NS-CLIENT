@@ -18,11 +18,43 @@ import {
 const ASSETS_DIR = path.resolve(import.meta.dirname, "../../staging/assets");
 const GEAR_MANIFEST_PATH = path.join(ASSETS_DIR, "gear_manifest.json");
 
-test("gear_manifest v2 extracts Nasod Lightsaber effect1/effect2, XET swaps, Hyper meshes, and particles", () => {
+test("gear_manifest v3 covers ALL 8 heroes + universal accessories with dual-model drones, XET swaps, Hyper meshes, and FX", () => {
   const manifest = JSON.parse(fs.readFileSync(GEAR_MANIFEST_PATH, "utf8"));
-  assert.equal(manifest.schema_version, 2);
-  assert.ok(manifest.xet_swapped_count >= 50, `Expected >= 50 XET texture swaps, got ${manifest.xet_swapped_count}`);
-  assert.ok(manifest.hyper_mesh_count >= 4, `Expected >= 4 Hyper Awakening meshes, got ${manifest.hyper_mesh_count}`);
+  assert.equal(manifest.schema_version, 3);
+  assert.ok(manifest.gear_count >= 4500, `Expected >= 4500 recovered 3D gear items, got ${manifest.gear_count}`);
+  assert.ok(manifest.xet_swapped_count >= 1500, `Expected >= 1500 XET texture swaps, got ${manifest.xet_swapped_count}`);
+  assert.ok(manifest.hyper_mesh_count >= 40, `Expected >= 40 Hyper Awakening meshes, got ${manifest.hyper_mesh_count}`);
+  assert.ok(manifest.dual_model_count >= 100, `Expected >= 100 dual-model weapons/bracelets, got ${manifest.dual_model_count}`);
+
+  // All 8 heroes + universal ("all") must have rich 3D mesh coverage!
+  const expectedHeroes = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis", "all"];
+  for (const hid of expectedHeroes) {
+    const cnt = manifest.by_hero_counts?.[hid] ?? 0;
+    assert.ok(cnt >= 80, `Expected >= 80 recovered 3D gear meshes for '${hid}', got ${cnt}`);
+  }
+
+  // Verify at least one dual-model Eve weapon (Moby on Dummy1_Rhand + Remy on Dummy2_Lhand) exists on disk
+  const eveDual = Object.values(manifest.items).find(
+    (e) => e.heroId === "eve" && e.secondaryPath && e.secondaryAttachBone
+  );
+  assert.ok(eveDual, "Eve must have dual-model Moby+Remy weapons in gear_manifest v3");
+  assert.ok(fs.existsSync(path.join(ASSETS_DIR, eveDual.path)));
+  assert.ok(fs.existsSync(path.join(ASSETS_DIR, eveDual.secondaryPath)));
+
+  // Verify Elesis recovered KOM Cash Set skinned piece exists on disk
+  const elesisSkin = Object.values(manifest.items).find(
+    (e) => e.heroId === "elesis" && e.mode === "skinned" && e.path
+  );
+  assert.ok(elesisSkin, "Elesis must have recovered skinned costumes in gear_manifest v3");
+  assert.ok(fs.existsSync(path.join(ASSETS_DIR, elesisSkin.path)));
+
+  // Regression pins for MSZIP omitted-NLEN, alpha-0 TGA, and dual-model untextured fallback fixes:
+  for (const regId of ["88632", "133442", "225870", "225880", "207090", "210580", "217890"]) {
+    const reg = manifest.items[regId];
+    assert.ok(reg?.path, `Regression item ${regId} must be present in gear_manifest v3`);
+    assert.ok(fs.existsSync(path.join(ASSETS_DIR, reg.path)), `Regression GLB missing for ${regId}`);
+  }
+  assert.ok(manifest.items["207090"].secondaryPath, "Lunar Drone (Red) must include secondary Remy drone GLB");
 
   // 1. Nasod Lightsaber (130892): base hilt + effect1 core + effect2 aura + crimson slash trace!
   const saber = manifest.items["130892"];

@@ -41,8 +41,9 @@ test("resolveEquipSlot strictly separates Combat Equipment slots from Avatar Cos
   assert.equal(resolveEquipSlot("EP_DEFENCE_FOOT", "Costume Shoes", "Shoes", true), "costume_shoes");
   assert.equal(resolveEquipSlot("EP_ONEPIECE_FASHION", "One-Piece Suit", "One-Piece Suit", true), "costume_suit");
 
-  // Accessories & Companions stay in their dedicated slots
+  // Accessories & Companions stay in their dedicated slots (including KOG typo EP_AC_NECKLESS)
   assert.equal(resolveEquipSlot("EP_AC_RING", "Ring of Bravery", "Ring", false), "ring");
+  assert.equal(resolveEquipSlot("EP_AC_NECKLESS", "Magic Necklace", "Necklace", false), "ring");
   assert.equal(resolveEquipSlot(undefined, "Life Crystal (Pocket Phoru)", "Pets", false), "companion");
   assert.equal(resolveEquipSlot(undefined, "Summon Stone: Moby Chariot RT", "Mounts", false), "companion");
 });
@@ -53,12 +54,12 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   const inv = new InventoryState();
 
   const baseStats = inv.computeStats();
-  assert.equal(inv.getEquipped("weapon")?.id, "starter_weapon");
+  assert.equal(inv.getEquipped("weapon")?.id, "starter_weapon_elsword");
   assert.equal(inv.getEquipped("costume_weapon"), null);
-  assert.equal(inv.getEquipped("costume_hair")?.id, "starter_hair");
+  assert.equal(inv.getEquipped("costume_hair")?.id, "starter_hair_elsword");
 
-  // 1. Buy a real Cash Shop Fashion Weapon (cat 11) and claim to Bag
-  const cashWeapon = shop.items.find((i) => i.spec.categoryNo === 11);
+  // 1. Buy a real Cash Shop Fashion Weapon (cat 11) for Elsword and claim to Bag
+  const cashWeapon = shop.items.find((i) => i.spec.categoryNo === 11 && shop.getItemHeroId(i) === "elsword");
   assert.ok(cashWeapon);
   const buyRes = shop.buyNow(cashWeapon.spec.productNo, 1);
   assert.equal(buyRes.ok, true);
@@ -69,6 +70,7 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   assert.equal(added.length, 1);
   assert.equal(added[0].equipSlot, "costume_weapon");
   assert.equal(added[0].tab, "costume");
+  assert.equal(added[0].heroId, "elsword");
 
   // 2. Equip Cash Shop Costume Weapon -> goes into costume_weapon; starter combat weapon stays untouched!
   const eqCostume = inv.equipItem(added[0].id);
@@ -77,8 +79,8 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   assert.equal(eqCostume.layer, "costume");
   assert.equal(eqCostume.swappedOutItem, null, "Must NOT swap out combat equipment weapon!");
   assert.equal(inv.getEquipped("costume_weapon")?.id, added[0].id);
-  assert.equal(inv.getEquipped("weapon")?.id, "starter_weapon", "Combat weapon must remain equipped!");
-  assert.equal(inv.getBagItem("starter_weapon"), null);
+  assert.equal(inv.getEquipped("weapon")?.id, "starter_weapon_elsword", "Combat weapon must remain equipped!");
+  assert.equal(inv.getBagItem("starter_weapon_elsword"), null);
   assert.ok(eqCostume.stats.physAtk > baseStats.physAtk, "Costume weapon stacks bonus Phys Atk on top of combat weapon");
 
   // 3. Equip Combat Equipment Weapon ("backup_sword") -> swaps ONLY combat weapon, leaving costume_weapon intact!
@@ -86,11 +88,24 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   assert.equal(eqCombat.ok, true);
   assert.equal(eqCombat.slot, "weapon");
   assert.equal(eqCombat.layer, "equip");
-  assert.equal(eqCombat.swappedOutItem?.id, "starter_weapon");
+  assert.equal(eqCombat.swappedOutItem?.id, "starter_weapon_elsword");
   assert.equal(inv.getEquipped("weapon")?.id, "backup_sword");
   assert.equal(inv.getEquipped("costume_weapon")?.id, added[0].id, "Costume weapon must remain equipped!");
 
-  // 4. Unequip Costume Weapon -> returns to Bag, combat weapon remains equipped!
+  // 4. Per-hero wardrobe isolation & cross-hero equip guard!
+  inv.setActiveHero("aisha");
+  assert.equal(inv.getEquipped("weapon")?.id, "starter_weapon_aisha");
+  assert.equal(inv.getEquipped("costume_weapon"), null);
+  const blockedCrossHero = inv.equipItem("starter_weapon_elsword");
+  assert.equal(blockedCrossHero.ok, false, "Must block equipping Elsword weapon onto Aisha");
+  assert.match(blockedCrossHero.reason ?? "", /Elsword/i);
+
+  // Switch back to Elsword -> Elsword's equipped costume_weapon & backup_sword are preserved!
+  inv.setActiveHero("elsword");
+  assert.equal(inv.getEquipped("weapon")?.id, "backup_sword");
+  assert.equal(inv.getEquipped("costume_weapon")?.id, added[0].id);
+
+  // 5. Unequip Costume Weapon -> returns to Bag, combat weapon remains equipped!
   const unCostume = inv.unequipSlot("costume_weapon");
   assert.equal(unCostume.ok, true);
   assert.equal(unCostume.layer, "costume");

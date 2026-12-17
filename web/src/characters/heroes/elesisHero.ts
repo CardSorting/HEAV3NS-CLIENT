@@ -8,7 +8,7 @@ export const ELESIS_MODULE: CharacterModuleSpec = {
   defaultClassTitle: "Blazing Heart",
   weaponAttachBone: "Dummy1_Rhand",
   fxMode: "kog-skill-registry",
-  supportsGearManifestSwap: false,
+  supportsGearManifestSwap: true,
   supportsSkillTreeCustomEquip: true,
   supportsArmageddonBuff: false,
   supportsSlashTrace: true,

@@ -10,6 +10,24 @@ import type {
   CashShopProductSpec,
 } from "./types";
 
+const UNIT_TYPE_HERO_MAP: Record<string, string> = {
+  UT_ELSWORD: "elsword",
+  UT_ARME: "aisha",
+  UT_LIRE: "rena",
+  UT_RAVEN: "raven",
+  UT_EVE: "eve",
+  UT_CHUNG: "chung",
+  UT_ARA: "ara",
+  UT_ELESIS: "elesis",
+  UT_NONE: "all",
+};
+
+export function resolveSpecHeroId(heroId?: string, unitType?: string): string {
+  if (heroId) return heroId;
+  if (unitType && UNIT_TYPE_HERO_MAP[unitType]) return UNIT_TYPE_HERO_MAP[unitType];
+  return "all";
+}
+
 function iconPath(spec: CashShopProductSpec, baseUrl: string): string {
   return `${baseUrl}/${spec.icon}`;
 }
@@ -36,6 +54,8 @@ export class CostumeItemHandler implements CashShopItemHandler {
         equipSlot: spec.equipPos || spec.categoryLabel,
         isCashAvatar: true,
         categoryLabel: spec.categoryLabel,
+        heroId: resolveSpecHeroId(spec.heroId, spec.unitType),
+        unitType: spec.unitType,
       },
     ];
   }
@@ -51,6 +71,9 @@ export class AccessoryItemHandler implements CashShopItemHandler {
     quantity: number,
     baseUrl: string
   ): CashShopDeliveredBagItem[] {
+    const ep = (spec.equipPos ?? "").toUpperCase();
+    const isAvatarGear =
+      ep.startsWith("EP_DEFENCE_") || ep === "EP_WEAPON_HAND" || ep === "EP_ONEPIECE_FASHION";
     return [
       {
         id: `cs_acc_${spec.productId}`,
@@ -61,8 +84,10 @@ export class AccessoryItemHandler implements CashShopItemHandler {
         qty: Math.max(1, quantity * spec.quantity),
         desc: `[Cash Accessory · ${spec.categoryLabel}] ${spec.description}`,
         equipSlot: spec.equipPos || spec.categoryLabel,
-        isCashAvatar: false,
+        isCashAvatar: isAvatarGear,
         categoryLabel: spec.categoryLabel,
+        heroId: resolveSpecHeroId(spec.heroId, spec.unitType),
+        unitType: spec.unitType,
       },
     ];
   }
@@ -137,18 +162,26 @@ export class PackageBundleHandler implements CashShopItemHandler {
   ): CashShopDeliveredBagItem[] {
     const qty = Math.max(1, quantity);
     if (spec.packageItems.length > 0) {
-      return spec.packageItems.map((comp) => ({
-        id: `cs_pkg_${spec.productId}_${comp.item_id}`,
-        productId: comp.item_id,
-        tab: "equip",
-        name: comp.name,
-        icon: iconPath(spec, baseUrl),
-        qty,
-        desc: `[Unpacked from ${spec.name}] Authentic Cash Shop package piece.`,
-        equipSlot: comp.name,
-        isCashAvatar: true,
-        categoryLabel: spec.categoryLabel,
-      }));
+      return spec.packageItems.map((comp) => {
+        const compHero = resolveSpecHeroId(comp.heroId ?? spec.heroId, comp.unitType ?? spec.unitType);
+        const compIcon = comp.icon ? `${baseUrl}/${comp.icon}` : iconPath(spec, baseUrl);
+        const compEp = (comp.equipPos ?? "").toUpperCase();
+        const isAccComp = compEp.startsWith("EP_AC_");
+        return {
+          id: `cs_pkg_${spec.productId}_${comp.item_id}`,
+          productId: comp.item_id,
+          tab: "equip" as const,
+          name: comp.name,
+          icon: compIcon,
+          qty,
+          desc: `[Unpacked from ${spec.name}] Authentic Cash Shop package piece.`,
+          equipSlot: comp.equipPos || comp.name,
+          isCashAvatar: !isAccComp,
+          categoryLabel: spec.categoryLabel,
+          heroId: compHero,
+          unitType: comp.unitType ?? spec.unitType,
+        };
+      });
     }
     return [
       {

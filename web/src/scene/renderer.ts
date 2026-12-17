@@ -242,6 +242,16 @@ export class ElswordRenderer {
     await this.equipmentVisuals.syncEquipped(equipped);
   }
 
+  async setEquipmentPreviewOverlay(
+    preview: Partial<Record<EquipSlotId, InventoryItem>> | null
+  ): Promise<void> {
+    await this.equipmentVisuals.setPreviewOverlay(preview);
+  }
+
+  async clearEquipmentPreviewOverlay(): Promise<void> {
+    await this.equipmentVisuals.clearPreviewOverlay();
+  }
+
   private attachRealAwakeningAura(): void {
     if (!this.playerRoot) return;
     const built = this.skillFx.createMeshClone("shockwave", 0xff2a3c, 0.72);

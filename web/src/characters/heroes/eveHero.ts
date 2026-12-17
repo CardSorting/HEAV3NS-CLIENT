@@ -11,7 +11,7 @@ export const EVE_MODULE: CharacterModuleSpec = {
   defaultClassTitle: "Code: Nemesis",
   weaponAttachBone: "Dummy1_Rhand",
   fxMode: "kog-skill-registry",
-  supportsGearManifestSwap: false,
+  supportsGearManifestSwap: true,
   supportsSkillTreeCustomEquip: true,
   supportsArmageddonBuff: false,
   supportsSlashTrace: false,

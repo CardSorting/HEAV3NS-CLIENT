@@ -8,7 +8,7 @@ export const RAVEN_MODULE: CharacterModuleSpec = {
   defaultClassTitle: "Blade Master",
   weaponAttachBone: "Dummy1_Rhand",
   fxMode: "kog-skill-registry",
-  supportsGearManifestSwap: false,
+  supportsGearManifestSwap: true,
   supportsSkillTreeCustomEquip: true,
   supportsArmageddonBuff: false,
   supportsSlashTrace: true,
