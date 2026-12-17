@@ -35,7 +35,7 @@ const HERO_VOICE_PREFIXES = {
   rena: ["lenavoice_"],
   raven: ["ravenvoice_"],
   eve: ["evevoice_"],
-  chung: ["chungvoice_"],
+  chung: ["chungvoice_", "chungpartvoice_"],
   ara: ["aravoice_"],
   elesis: ["elesisvoice_"],
 };

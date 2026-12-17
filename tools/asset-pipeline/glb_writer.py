@@ -667,6 +667,24 @@ def export_skinned_character_glb(
     strip_set = strip_root_xz_clips or set()
     loop_close_set = loop_close_clips or set()
 
+    time_acc_cache: dict[bytes, int] = {}
+
+    def _get_time_accessor(times: list[float]) -> int:
+        raw_t = struct.pack(f"<{len(times)}f", *times)
+        cached = time_acc_cache.get(raw_t)
+        if cached is not None:
+            return cached
+        acc_idx = gb.add_accessor(
+            raw_t,
+            5126,
+            len(times),
+            "SCALAR",
+            min_vals=[min(times)],
+            max_vals=[max(times)],
+        )
+        time_acc_cache[raw_t] = acc_idx
+        return acc_idx
+
     for clip in all_clips:
         tps = clip.ticks_per_second if clip.ticks_per_second > 0 else 4800.0
         channels: list[dict] = []
@@ -680,14 +698,9 @@ def export_skinned_character_glb(
             bone_name = ksm.bones[trk.bone_index].name
             is_nub = bone_name.endswith("Nub")
 
-            # Translation track
+            # Translation track (lossless constant-endpoint collapse + shared time accessor)
             if trk.trans_keys:
                 times = [t / tps for t, _ in trk.trans_keys]
-                t_acc = gb.add_accessor(
-                    struct.pack(f"<{len(times)}f", *times),
-                    5126, len(times), "SCALAR",
-                    min_vals=[min(times)], max_vals=[max(times)],
-                )
                 strip_xz = strip_this_clip and trk.bone_index == bip01_bone_idx
                 t_vals: list[tuple[float, float, float]] = []
                 for _, (tx, ty, tz) in trk.trans_keys:
@@ -699,6 +712,12 @@ def export_skinned_character_glb(
                         t_vals.append((tx, ty, -tz))
                 if close_loop_this_clip:
                     t_vals = _close_loop_translations(t_vals)
+                if len(t_vals) > 2:
+                    v0 = t_vals[0]
+                    if all(abs(v[0] - v0[0]) < 1e-5 and abs(v[1] - v0[1]) < 1e-5 and abs(v[2] - v0[2]) < 1e-5 for v in t_vals):
+                        times = [times[0], times[-1]]
+                        t_vals = [v0, v0]
+                t_acc = _get_time_accessor(times)
                 v_bytes = bytearray()
                 for vx, vy, vz in t_vals:
                     v_bytes.extend(struct.pack("<3f", vx, vy, vz))
@@ -710,11 +729,6 @@ def export_skinned_character_glb(
             # Rotation track (verified D3DX -> glTF quaternion conversion: (+x, +y, -z, +w))
             if trk.rot_keys:
                 times = [t / tps for t, _ in trk.rot_keys]
-                t_acc = gb.add_accessor(
-                    struct.pack(f"<{len(times)}f", *times),
-                    5126, len(times), "SCALAR",
-                    min_vals=[min(times)], max_vals=[max(times)],
-                )
                 g_quats = [d3dx_quat_to_gltf(q) for _, q in trk.rot_keys]
                 if close_loop_this_clip:
                     g_quats = _close_loop_quaternions(g_quats, is_nub=is_nub)
@@ -726,6 +740,18 @@ def export_skinned_character_glb(
                         dot = prev_q[0]*gq[0] + prev_q[1]*gq[1] + prev_q[2]*gq[2] + prev_q[3]*gq[3]
                         if dot < 0.0:
                             g_quats[i] = (-gq[0], -gq[1], -gq[2], -gq[3])
+                if len(g_quats) > 2:
+                    q0 = g_quats[0]
+                    if all(
+                        abs(q[0] - q0[0]) < 1e-5
+                        and abs(q[1] - q0[1]) < 1e-5
+                        and abs(q[2] - q0[2]) < 1e-5
+                        and abs(q[3] - q0[3]) < 1e-5
+                        for q in g_quats
+                    ):
+                        times = [times[0], times[-1]]
+                        g_quats = [q0, q0]
+                t_acc = _get_time_accessor(times)
                 v_bytes = bytearray()
                 for gq in g_quats:
                     v_bytes.extend(struct.pack("<4f", *gq))
@@ -734,21 +760,28 @@ def export_skinned_character_glb(
                 samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
                 channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "rotation"}})
 
-            # Scale track
+            # Scale track (skip constant identity [1,1,1] per glTF 2.0 spec; collapse constant non-identity)
             if trk.scale_keys:
-                times = [t / tps for t, _ in trk.scale_keys]
-                t_acc = gb.add_accessor(
-                    struct.pack(f"<{len(times)}f", *times),
-                    5126, len(times), "SCALAR",
-                    min_vals=[min(times)], max_vals=[max(times)],
+                s_vals = [v for _, v in trk.scale_keys]
+                is_identity = all(
+                    abs(v[0] - 1.0) < 1e-5 and abs(v[1] - 1.0) < 1e-5 and abs(v[2] - 1.0) < 1e-5
+                    for v in s_vals
                 )
-                v_bytes = bytearray()
-                for _, (sx, sy, sz) in trk.scale_keys:
-                    v_bytes.extend(struct.pack("<3f", sx, sy, sz))
-                v_acc = gb.add_accessor(bytes(v_bytes), 5126, len(times), "VEC3")
-                s_idx = len(samplers)
-                samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
-                channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "scale"}})
+                if not is_identity:
+                    times = [t / tps for t, _ in trk.scale_keys]
+                    if len(s_vals) > 2:
+                        s0 = s_vals[0]
+                        if all(abs(v[0] - s0[0]) < 1e-5 and abs(v[1] - s0[1]) < 1e-5 and abs(v[2] - s0[2]) < 1e-5 for v in s_vals):
+                            times = [times[0], times[-1]]
+                            s_vals = [s0, s0]
+                    t_acc = _get_time_accessor(times)
+                    v_bytes = bytearray()
+                    for sx, sy, sz in s_vals:
+                        v_bytes.extend(struct.pack("<3f", sx, sy, sz))
+                    v_acc = gb.add_accessor(bytes(v_bytes), 5126, len(times), "VEC3")
+                    s_idx = len(samplers)
+                    samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                    channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "scale"}})
 
         if channels:
             gb.animations.append({"name": clip.name, "channels": channels, "samplers": samplers})

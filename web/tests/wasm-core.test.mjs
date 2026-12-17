@@ -243,4 +243,28 @@ test("compiled elsword_client_core.wasm enforces dynamic SK_<id> clip_name and S
   const arma = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016, skill_slot: 3 });
   assert.equal(arma.anim_clip, "SP3a_ArmageddonBlade");
   assert.ok(arma.armageddon_secs >= 14.9, `Armageddon Blade in custom slot 3 must trigger 15s buff, got ${arma.armageddon_secs}`);
+
+  // 4. Multi-Hero 2nd-Job Showcase: bind 8 recovered 2nd-job SK_<id> clips (1 per hero) across slots 1..8 and activate ALL 8!
+  const allEight = [
+    { slot: 1, name: "Final Strike", mp_cost: 300, cooldown: 20, duration: 2.0, clip_name: "SK_1015", recovered: true },
+    { slot: 2, name: "Super Nova", mp_cost: 300, cooldown: 21, duration: 2.2, clip_name: "SK_2017", recovered: true },
+    { slot: 3, name: "Gungnir", mp_cost: 300, cooldown: 20, duration: 2.1, clip_name: "SK_3013", recovered: true },
+    { slot: 4, name: "Nuclear", mp_cost: 300, cooldown: 22, duration: 2.3, clip_name: "SK_4013", recovered: true },
+    { slot: 5, name: "Heaven's Fist - Pressure", mp_cost: 300, cooldown: 23, duration: 2.0, clip_name: "SK_5012", recovered: true },
+    { slot: 6, name: "Lunatic Fury", mp_cost: 300, cooldown: 21, duration: 2.2, clip_name: "SK_6004", recovered: true },
+    { slot: 7, name: "Dragon Stance 4: Moonlight Slash", mp_cost: 200, cooldown: 14, duration: 1.9, clip_name: "SK_7004", recovered: true },
+    { slot: 8, name: "Infernal Blade", mp_cost: 300, cooldown: 21, duration: 2.0, clip_name: "SK_8848", recovered: true },
+  ];
+  assert.equal(callJson(ex.session_set_hero_skills, { slots: allEight, awake_duration: 1.2, supports_armageddon_buff: false }), true);
+  for (const s of allEight) {
+    let settle = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016, refill_mp: true });
+    for (let i = 0; i < 180 && !settle.anim_loop; i++) {
+      settle = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016 });
+    }
+    callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016, refill_mp: true });
+    const fired = callJson(ex.session_step_player, { move_x: 0, sprint: false, jump: false, dt: 0.016, skill_slot: s.slot });
+    assert.equal(fired.anim_clip, s.clip_name, `Slot ${s.slot} (${s.name}) emitted wrong clip '${fired.anim_clip}'`);
+    assert.equal(fired.active_action_name, s.name);
+    assert.equal(fired.anim_loop, false);
+  }
 });

@@ -24,12 +24,48 @@ const LOBBY_MANIFEST_PATH = path.join(STAGING_ASSETS, "lobby_manifest.json");
 const FX_MANIFEST_PATH = path.join(STAGING_ASSETS, "fx_manifest.json");
 const HERO_FX_MANIFEST_PATH = path.join(STAGING_ASSETS, "hero_fx_manifest.json");
 
-function readGlbAnimationNames(filePath) {
+function readGlbAnimationStats(filePath) {
   const buf = fs.readFileSync(filePath);
   assert.equal(buf.toString("ascii", 0, 4), "glTF", `Invalid GLB magic: ${filePath}`);
   const jLen = buf.readUInt32LE(12);
   const json = JSON.parse(buf.toString("utf8", 20, 20 + jLen));
-  return new Set((json.animations ?? []).map((a) => a.name));
+  const bin = buf.subarray(20 + jLen + 8);
+  const readFloats = (accIdx) => {
+    const acc = json.accessors[accIdx];
+    const bv = json.bufferViews[acc.bufferView];
+    const off = (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+    const comp = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
+    const out = new Float32Array(acc.count * comp);
+    for (let i = 0; i < out.length; i++) out[i] = bin.readFloatLE(off + i * 4);
+    return { count: acc.count, comp, out };
+  };
+  const stats = new Map();
+  for (const a of json.animations ?? []) {
+    let maxTime = 0;
+    let maxKf = 0;
+    let rotEnergy = 0;
+    let finiteOk = true;
+    for (const s of a.samplers) {
+      const { count, out } = readFloats(s.input);
+      if (count > maxKf) maxKf = count;
+      if (count > 0 && out[count - 1] > maxTime) maxTime = out[count - 1];
+      for (let i = 0; i < out.length; i++) if (!Number.isFinite(out[i])) finiteOk = false;
+    }
+    for (const ch of a.channels) {
+      assert.ok(ch.target.node >= 0 && ch.target.node < json.nodes.length, `Invalid node index in ${a.name}`);
+      if (ch.target.path !== "rotation") continue;
+      const { count, comp, out } = readFloats(a.samplers[ch.sampler].output);
+      for (let i = 0; i < out.length; i++) if (!Number.isFinite(out[i])) finiteOk = false;
+      for (let k = 1; k < count; k++) {
+        for (let c = 0; c < comp; c++) {
+          const d = out[k * comp + c] - out[c];
+          rotEnergy += d * d;
+        }
+      }
+    }
+    stats.set(a.name, { maxTime, maxKf, rotEnergy, finiteOk });
+  }
+  return stats;
 }
 
 test("KOG XMeshPlayer color & size timeline evaluators interpolate exact keyframe segments", () => {
@@ -56,7 +92,8 @@ test("SkillTreeState enforces SP-free Lv.65 PvP decks across ALL 22 2nd classes 
   assert.equal(manifest.sp_removed, true);
   assert.equal(manifest.pvp_level, 65);
   assert.equal(manifest.class_count, 22);
-  assert.ok(manifest.recovered_skill_count >= 120, `Expected >= 120 recovered skills, got ${manifest.recovered_skill_count}`);
+  assert.equal(manifest.skill_count, 365);
+  assert.equal(manifest.recovered_skill_count, 365, "ALL 365/365 active PvP skills must be verified recovered");
 
   // Verify every single one of the 22 classes has valid icons, 8 recovered defaults, and zero fallback slots on unrecovered skills
   for (const p of manifest.paths) {
@@ -116,10 +153,21 @@ test("SkillTreeState enforces SP-free Lv.65 PvP decks across ALL 22 2nd classes 
   const badEquip = state.equipSkillToSlot(1005, 0);
   assert.equal(badEquip.ok, false);
 
-  // Attempting to equip an UNRECOVERED Code: Empress skill must be strictly rejected (zero fallback!)
-  const unrecEve = eveSkills.find((s) => s.recovery_status === "unrecovered");
-  assert.ok(unrecEve, "Code: Empress should have clearly flagged unrecovered skills");
-  const blockedEquip = state.equipSkillToSlot(unrecEve.id, 0);
+  // Attempting to equip an UNRECOVERED synthetic skill onto Eve must be strictly rejected (zero fallback!)
+  const syntheticManifest = JSON.parse(fs.readFileSync(SKILL_TREE_MANIFEST_PATH, "utf-8"));
+  const cePath = syntheticManifest.paths.find((p) => p.id === "code_empress");
+  const fakeUnrecId = 999992;
+  syntheticManifest.skills[String(fakeUnrecId)] = {
+    ...eveSkills[0],
+    id: fakeUnrecId,
+    name: "Synthetic Unrecovered Eve Skill",
+    recovery_status: "unrecovered",
+    recovered_clip: null,
+    playable_slot: 0,
+  };
+  cePath.skill_ids.push(fakeUnrecId);
+  const strictState = new SkillTreeState(syntheticManifest, "/staging/assets", "eve", "code_empress");
+  const blockedEquip = strictState.equipSkillToSlot(fakeUnrecId, 0);
   assert.equal(blockedEquip.ok, false);
   assert.match(blockedEquip.reason ?? "", /not.*recovered/i);
 
@@ -151,7 +199,7 @@ test("SkillTreeState enforces SP-free Lv.65 PvP decks across ALL 22 2nd classes 
   assert.notEqual(state.getEquippedIds()[0], oberon.id);
 });
 
-test("Decomposed Hero, Class & ClassSkill Factories verify 100% of 125 recovered clips in GLBs + FX handlers (ZERO fallback)", () => {
+test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 recovered skills in binary GLBs + FX handlers (ZERO fallback)", () => {
   // Tier 1: All 8 isolated per-hero modules
   assert.equal(DEFAULT_CHARACTER_MODULES.length, 8);
   assert.deepEqual(
@@ -183,16 +231,16 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of 125 recovered
   assert.equal(classFactory.getForHero("eve").length, 3);
   assert.equal(classFactory.getForHero("elesis").length, 2);
 
-  // Collect real animation clip names directly from every hero's binary field_<hero>.glb on disk
-  const glbClipsByHero = {};
+  // Collect binary animation float/duration/keyframe/rotation-energy stats directly from every hero's field_<hero>.glb
+  const glbStatsByHero = {};
   for (const ch of lobbyManifest.characters) {
-    glbClipsByHero[ch.id] = readGlbAnimationNames(path.join(STAGING_ASSETS, ch.fieldGlb));
+    glbStatsByHero[ch.id] = readGlbAnimationStats(path.join(STAGING_ASSETS, ch.fieldGlb));
   }
 
   // Tier 3: ClassSkillFactory audit across ALL 22 classes must yield ZERO invalid recovered skills!
   const classSkillFactory = new ClassSkillFactory();
   const audit = classSkillFactory.auditAllClasses(classFactory, skillTreeManifest);
-  assert.ok(audit.totalRecovered >= 200, `Expected >= 200 class-skill recovered slots across 22 classes, got ${audit.totalRecovered}`);
+  assert.ok(audit.totalRecovered >= 500, `Expected >= 500 class-skill recovered slots across 22 classes, got ${audit.totalRecovered}`);
   assert.deepEqual(audit.invalidRecovered, [], `Found invalid recovered skills: ${JSON.stringify(audit.invalidRecovered)}`);
 
   // Verify buildWasmSkillProfile produces exact dynamic SK_5215 clip_name & recovered: true
@@ -203,48 +251,54 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of 125 recovered
   assert.equal(wasmProfile.slots[0].clip_name, "SK_5215");
   assert.equal(wasmProfile.slots[0].recovered, true);
 
-  // Execute EVERY SINGLE ONE of the 61 recovered 2nd-job SK_<id> handlers and verify >= 1 real FX templet (zero null!)
+  // Execute EVERY SINGLE recovered 1st/2nd-job SK_<id> handler and verify binary KAC integrity + >= 1 real FX templet (zero null!)
   const secondJobClips = Object.values(skillTreeManifest.skills).filter(
     (s) => s.recovery_status === "recovered" && typeof s.recovered_clip === "string" && s.recovered_clip.startsWith("SK_")
   );
-  assert.equal(secondJobClips.length, 61, `Expected 61 recovered 1st/2nd-job SK_ clips, got ${secondJobClips.length}`);
+  assert.equal(secondJobClips.length, 301, `Expected all 301 unique non-base SK_ skills recovered (365 total with 64 base), got ${secondJobClips.length}`);
 
   for (const sk of secondJobClips) {
-    const heroId = sk.character_ids[0];
     const clip = sk.recovered_clip;
-    assert.ok(glbClipsByHero[heroId].has(clip), `Binary GLB for ${heroId} missing recovered clip ${clip} (${sk.name})`);
+    for (const heroId of sk.character_ids) {
+      const st = glbStatsByHero[heroId].get(clip);
+      assert.ok(st, `Binary GLB for ${heroId} missing recovered clip ${clip} (${sk.name})`);
+      assert.equal(st.finiteOk, true, `Non-finite float (NaN/Inf) in ${heroId}:${clip}`);
+      assert.ok(st.maxTime >= 0.4, `Stub duration (${st.maxTime.toFixed(3)}s) in ${heroId}:${clip} (${sk.name})`);
+      assert.ok(st.maxKf >= 8, `Too few keyframes (${st.maxKf}) in ${heroId}:${clip} (${sk.name})`);
+      assert.ok(st.rotEnergy >= 5.0, `Frozen/static rotation energy (${st.rotEnergy.toFixed(2)}) in ${heroId}:${clip} (${sk.name})`);
 
-    const reg = SkillFactory.createRegistryForHero(heroId);
-    const handler = reg.resolve(clip);
-    assert.ok(handler, `SkillHandlerRegistry for ${heroId} missing dedicated handler for ${clip} (${sk.name})`);
-    assert.notEqual(handler.id, `${heroId}_basic_combo`, `${heroId}:${clip} fell back to basic combo handler!`);
+      const reg = SkillFactory.createRegistryForHero(heroId);
+      const handler = reg.resolve(clip);
+      assert.ok(handler, `SkillHandlerRegistry for ${heroId} missing dedicated handler for ${clip} (${sk.name})`);
+      assert.notEqual(handler.id, `${heroId}_basic_combo`, `${heroId}:${clip} fell back to basic combo handler!`);
 
-    const spawnedTemplets = [];
-    const spawnedRaw = [];
-    const scheduled = [];
-    const host = {
-      manifest: mergedManifest,
-      spawnRaw(k) { spawnedRaw.push(k); },
-      spawnTemplet(n) { spawnedTemplets.push(n); },
-      scheduleAt(_s, _t, f) { scheduled.push(f); },
-    };
-    const ctx = {
-      pose: { anim_clip: clip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
-      wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
-    };
-    handler.onActionStart?.(host, ctx);
-    for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 0.6 } });
-    handler.onHitTriggered?.(host, ctx);
+      const spawnedTemplets = [];
+      const spawnedRaw = [];
+      const scheduled = [];
+      const host = {
+        manifest: mergedManifest,
+        spawnRaw(k) { spawnedRaw.push(k); },
+        spawnTemplet(n) { spawnedTemplets.push(n); },
+        scheduleAt(_s, _t, f) { scheduled.push(f); },
+      };
+      const ctx = {
+        pose: { anim_clip: clip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
+        wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
+      };
+      handler.onActionStart?.(host, ctx);
+      for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 0.6 } });
+      handler.onHitTriggered?.(host, ctx);
 
-    assert.ok(
-      spawnedTemplets.length + spawnedRaw.length >= 1,
-      `Recovered 2nd-job handler ${heroId}:${clip} (${sk.name}) spawned 0 FX!`
-    );
-    for (const t of spawnedTemplets) {
-      assert.ok(validTemplets.has(t), `${heroId}:${clip} (${sk.name}) referenced nonexistent templet '${t}'`);
-    }
-    for (const r of spawnedRaw) {
-      assert.ok(validRaw.has(r), `${heroId}:${clip} (${sk.name}) referenced nonexistent raw FX '${r}'`);
+      assert.ok(
+        spawnedTemplets.length + spawnedRaw.length >= 1,
+        `Recovered 2nd-job handler ${heroId}:${clip} (${sk.name}) spawned 0 FX!`
+      );
+      for (const t of spawnedTemplets) {
+        assert.ok(validTemplets.has(t), `${heroId}:${clip} (${sk.name}) referenced nonexistent templet '${t}'`);
+      }
+      for (const r of spawnedRaw) {
+        assert.ok(validRaw.has(r), `${heroId}:${clip} (${sk.name}) referenced nonexistent raw FX '${r}'`);
+      }
     }
   }
 

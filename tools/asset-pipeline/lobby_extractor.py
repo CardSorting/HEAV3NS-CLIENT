@@ -21,7 +21,7 @@ from typing import Any
 
 from PIL import Image
 
-from directx_x import parse_directx_x
+from directx_x import XAnimSet, parse_directx_scene, parse_directx_x
 from glb_writer import export_skinned_character_glb
 from hero_fx_extractor import extract_hero_skill_fx
 from kac import KacClip, KacTrack
@@ -29,6 +29,22 @@ from kom import KomIndex
 from ksm import KsmFile, parse_ksm
 from recovered_skills_registry import EXTRA_RECOVERED_2ND_JOB_CLIPS
 from ui_extractor import parse_tet_rects
+
+
+def _xanimset_to_kac_clip(aset: XAnimSet, field_idx_by_name: dict[str, int], export_name: str) -> KacClip:
+    """Losslessly converts a DirectX `xof` XAnimSet (e.g. Pyro Knight / Blazing Heart) into a KAC clip."""
+    tracks: list[KacTrack] = []
+    for tr in aset.tracks:
+        bidx = field_idx_by_name.get(tr.frame_name)
+        if bidx is None:
+            continue
+        s_keys = [(float(t), v) for t, v in tr.scale_keys]
+        t_keys = [(float(t), v) for t, v in tr.trans_keys]
+        r_keys = [(float(t), v) for t, v in tr.rot_keys]
+        if s_keys or t_keys or r_keys:
+            tracks.append(KacTrack(bone_index=bidx, scale_keys=s_keys, trans_keys=t_keys, rot_keys=r_keys))
+    tps = aset.ticks_per_second if aset.ticks_per_second > 0 else 4800.0
+    return KacClip(name=export_name, clip_type=0, ticks_per_second=tps, playback_type=0, tracks=tracks)
 
 
 CHARACTER_STATE_LUA: dict[str, str] = {
@@ -1439,55 +1455,69 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                         if src_clip is not None:
                             mapped_combat.append(dataclasses.replace(src_clip, name=canon_name))
 
-                # Recover genuine 1st/2nd-job KAC skill clips from skeleton-verified Motion_<hero>_<class>.x files
-                # Supports exact bone order AND bit-for-bit identical bone parent-child topologies via lossless bone-name remap.
+                # Recover genuine 1st/2nd-job KAC skill clips from skeleton-verified Motion_<hero>_<class>.x files.
+                # Supports:
+                #   1. Exact KSM bone order
+                #   2. Permuted KSM bone order with identical parent-child topology (e.g. Dimension Witch, Sheath Knight)
+                #   3. Verified subset/superset KSM bone projection (0 Bip01 parent-child mismatches, e.g. Battle Magician, Shelling Guardian)
+                #   4. DirectX `xof 0303bzip0032` XAnimSet files (e.g. Pyro Knight `motion_el_pk.x`, Blazing Heart `motion_el_bh.x`)
                 field_idx_by_name = {b.name: b.index for b in ksm_field_clean.bones}
                 field_parent_map = {
                     b.name: (ksm_field_clean.bones[b.parent_index].name if b.parent_index >= 0 else None)
                     for b in ksm_field_clean.bones
                 }
-                extra_ksm_cache: dict[str, tuple[KsmFile, dict[int, int] | None] | None] = {}
+                extra_clips_cache: dict[str, dict[str, KacClip]] = {}
                 for rec in EXTRA_RECOVERED_2ND_JOB_CLIPS.get(cid, []):
                     mf = rec["motion"]
-                    if mf not in extra_ksm_cache:
+                    if mf not in extra_clips_cache:
                         mraw_extra = kom.read_bytes(mf)
-                        if mraw_extra:
+                        loaded_clips: dict[str, KacClip] = {}
+                        if mraw_extra and mraw_extra.startswith(b"KSM"):
                             k_extra = parse_ksm(mraw_extra)
                             ex_names = [b.name for b in k_extra.bones]
                             if ex_names == field_bone_names:
-                                extra_ksm_cache[mf] = (k_extra, None)
+                                for c in k_extra.clips:
+                                    loaded_clips.setdefault(c.name, c)
                             else:
                                 ex_parent_map = {
                                     b.name: (k_extra.bones[b.parent_index].name if b.parent_index >= 0 else None)
                                     for b in k_extra.bones
                                 }
-                                if ex_parent_map == field_parent_map:
-                                    remap = {b.index: field_idx_by_name[b.name] for b in k_extra.bones}
-                                    extra_ksm_cache[mf] = (k_extra, remap)
-                                else:
-                                    extra_ksm_cache[mf] = None
-                        else:
-                            extra_ksm_cache[mf] = None
-                    cached_extra = extra_ksm_cache[mf]
-                    if not cached_extra:
+                                shared_bip = [bn for bn in ex_parent_map if bn in field_parent_map and "Bip01" in bn]
+                                bip_mismatch = [bn for bn in shared_bip if ex_parent_map[bn] != field_parent_map[bn]]
+                                if len(shared_bip) >= 20 and len(bip_mismatch) == 0:
+                                    remap = {
+                                        b.index: field_idx_by_name[b.name]
+                                        for b in k_extra.bones
+                                        if b.name in field_idx_by_name
+                                    }
+                                    for c in k_extra.clips:
+                                        if c.name in loaded_clips:
+                                            continue
+                                        loaded_clips[c.name] = dataclasses.replace(
+                                            c,
+                                            tracks=[
+                                                dataclasses.replace(tr, bone_index=remap[tr.bone_index])
+                                                for tr in c.tracks
+                                                if tr.bone_index in remap
+                                            ],
+                                        )
+                        elif mraw_extra and mraw_extra.startswith(b"xof "):
+                            x_scene = parse_directx_scene(mraw_extra)
+                            for aset in x_scene.anim_sets:
+                                if aset.name not in loaded_clips:
+                                    loaded_clips[aset.name] = _xanimset_to_kac_clip(aset, field_idx_by_name, aset.name)
+                        extra_clips_cache[mf] = loaded_clips
+
+                    ex_by_name = extra_clips_cache[mf]
+                    if not ex_by_name:
                         continue
-                    k_extra, bone_remap = cached_extra
-                    ex_by_name = {c.name: c for c in k_extra.clips}
                     parts = [ex_by_name[sn] for sn in rec["clips"] if sn in ex_by_name]
                     if not parts:
                         continue
                     export_name = rec["export_clip"]
                     clip_obj = _concat_kac_clips(export_name, parts)
-                    if bone_remap is not None:
-                        clip_obj = dataclasses.replace(
-                            clip_obj,
-                            tracks=[
-                                dataclasses.replace(tr, bone_index=bone_remap[tr.bone_index])
-                                for tr in clip_obj.tracks
-                                if tr.bone_index in bone_remap
-                            ],
-                        )
-                    if clip_obj.duration_seconds < 0.15:
+                    if clip_obj.duration_seconds < 0.12:
                         continue
                     mapped_combat.append(clip_obj)
                     recovered_skill_clips[str(rec["skill_id"])] = {

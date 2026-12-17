@@ -42,14 +42,6 @@ test("Unified Slot-First PvP Skill Deck filters cleanly by combat purpose and bi
   assert.equal(st.selectTargetSlot(2), true);
   assert.equal(st.targetSlotIndex, 2);
 
-  // Unrecovered skills MUST be strictly rejected (zero fallback onto another skill!)
-  const unrec = all.find((s) => s.recovery_status !== "recovered");
-  assert.ok(unrec, "Elemental Master should clearly identify unrecovered skills");
-  const blocked = st.equipSkillToSlot(unrec.id);
-  assert.equal(blocked.ok, false);
-  assert.match(blocked.reason ?? "", /not.*recovered/i);
-  assert.notEqual(st.getEquippedIds()[2], unrec.id);
-
   // Recovered 2nd-job skill (e.g. Blizzard Shower / Cyclone) equips cleanly into targetSlotIndex
   const rec2nd = all.find(
     (s) => s.recovery_status === "recovered" && !st.getEquippedIds().includes(s.id)
@@ -61,6 +53,25 @@ test("Unified Slot-First PvP Skill Deck filters cleanly by combat purpose and bi
   const snap = st.buildEquipSnapshot();
   assert.equal(snap[2].recovered, true);
   assert.equal(snap[2].recoveredClip, rec2nd.recovered_clip);
+
+  // Zero-Fallback Guard: synthetic unrecovered skill MUST still be strictly rejected even when live class is 100% recovered!
+  const syntheticManifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  const emPath = syntheticManifest.paths.find((p) => p.id === "elemental_master");
+  const syntheticId = 999991;
+  syntheticManifest.skills[String(syntheticId)] = {
+    ...all[0],
+    id: syntheticId,
+    name: "Synthetic Unrecovered Skill",
+    recovery_status: "unrecovered",
+    recovered_clip: null,
+    playable_slot: 0,
+  };
+  emPath.skill_ids.push(syntheticId);
+  const stStrict = new SkillTreeState(syntheticManifest, "/staging/assets", "aisha", "elemental_master");
+  const blocked = stStrict.equipSkillToSlot(syntheticId, 2);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason ?? "", /not.*recovered/i);
+  assert.notEqual(stStrict.getEquippedIds()[2], syntheticId);
 });
 
 test("Show-Don't-Tell SVG 2.5D Action Diagram renders clean geometry and effect_tag for all 7 hitbox shapes", () => {
