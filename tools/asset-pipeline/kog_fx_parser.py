@@ -96,24 +96,44 @@ def _extract_brace_block(lines: list[str], start_idx: int) -> tuple[list[str], i
     return out, i
 
 
+def _resolve_random_exprs(text: str) -> str:
+    return re.sub(
+        r"random\s*\(\s*([0-9.+-]+)\s*,\s*([0-9.+-]+)\s*\)",
+        lambda m: f"{(float(m.group(1)) + float(m.group(2))) * 0.5:.4f}",
+        text,
+        flags=re.I,
+    )
+
+
 def _parse_rgba(text: str) -> list[float] | None:
-    m = re.search(r"rgba\s*\(\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^)]+)\)", text, re.I)
+    clean = _resolve_random_exprs(text)
+    m = re.search(r"rgba\s*\(\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^)]+)\)", clean, re.I)
     if not m:
         return None
-    return [float(m.group(k).strip()) for k in range(1, 5)]
+    try:
+        return [float(m.group(k).strip()) for k in range(1, 5)]
+    except ValueError:
+        return None
 
 
 def _parse_xyz(text: str) -> list[float] | None:
-    m = re.search(r"xyz\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)", text, re.I)
+    clean = _resolve_random_exprs(text)
+    m = re.search(r"xyz\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)", clean, re.I)
     if not m:
         return None
-    return [float(m.group(k).strip()) for k in range(1, 4)]
+    try:
+        return [float(m.group(k).strip()) for k in range(1, 4)]
+    except ValueError:
+        return None
 
 
-def parse_xmesh_templets(script_dir: pathlib.Path = CLIENT_SCRIPT_MAJOR_DIR) -> dict[str, dict[str, Any]]:
-    """Parses exact KOG XMeshPlayer templets from GameMajorXMeshPlayer.txt & GameMinorXMeshPlayer.txt."""
+def parse_xmesh_templets_by_map(
+    wanted_map: dict[str, str],
+    script_dir: pathlib.Path = CLIENT_SCRIPT_MAJOR_DIR,
+) -> dict[str, dict[str, Any]]:
+    """Parses exact KOG XMeshPlayer templets matching `wanted_map` (`templet_name -> fx_key`)."""
     found: dict[str, dict[str, Any]] = {}
-    wanted = set(TARGET_XMESH_TEMPLETS.keys())
+    wanted_lower = {k.lower(): (k, v) for k, v in wanted_map.items()}
 
     for fname in ("GameMajorXMeshPlayer.txt", "GameMinorXMeshPlayer.txt"):
         p = script_dir / fname
@@ -123,13 +143,17 @@ def parse_xmesh_templets(script_dir: pathlib.Path = CLIENT_SCRIPT_MAJOR_DIR) -> 
         i = 0
         while i < len(lines):
             m = re.match(r'^\s*TEMPLET\s+"([^"]+)"', lines[i], re.I)
-            if m and m.group(1) in wanted and m.group(1) not in found:
-                tname = m.group(1)
+            if m and m.group(1).lower() in wanted_lower:
+                canon_name, fx_key = wanted_lower[m.group(1).lower()]
+                if canon_name in found:
+                    _, i = _extract_brace_block(lines, i)
+                    continue
+                tname = canon_name
                 block, next_i = _extract_brace_block(lines, i)
                 entry: dict[str, Any] = {
                     "name": tname,
                     "source_script": fname,
-                    "fx_key": TARGET_XMESH_TEMPLETS[tname],
+                    "fx_key": fx_key,
                     "mesh_name": "",
                     "blend": "additive",
                     "loop": False,
@@ -199,6 +223,11 @@ def parse_xmesh_templets(script_dir: pathlib.Path = CLIENT_SCRIPT_MAJOR_DIR) -> 
                 continue
             i += 1
     return found
+
+
+def parse_xmesh_templets(script_dir: pathlib.Path = CLIENT_SCRIPT_MAJOR_DIR) -> dict[str, dict[str, Any]]:
+    """Parses exact KOG XMeshPlayer templets from GameMajorXMeshPlayer.txt & GameMinorXMeshPlayer.txt."""
+    return parse_xmesh_templets_by_map(TARGET_XMESH_TEMPLETS, script_dir)
 
 
 def parse_effect_sets(script_dir: pathlib.Path = CLIENT_SCRIPT_MAJOR_DIR) -> dict[str, dict[str, Any]]:

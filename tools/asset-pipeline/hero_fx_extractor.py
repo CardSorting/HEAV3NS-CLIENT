@@ -1,9 +1,11 @@
-"""Deterministic offline exporter for all 7 non-Elsword heroes' real original KOG 3D skill FX meshes.
+"""Deterministic offline exporter for all 7 non-Elsword heroes' real original KOG 3D skill FX meshes
+AND their exact compiled KOG `GameMajorXMeshPlayer.txt` / `GameMinorXMeshPlayer.txt` templets.
 
-Reads strictly read-only from the local Elsword KOM archives, converts each verified DirectX `.X`
-effect mesh (with embedded textures and keyframe animation tracks) into web-ready animated GLB
-under gitignored `staging/assets/fx/heroes/<key>.glb`, and writes a SHA-256 verified
-`staging/assets/hero_fx_manifest.json` (Decision 04).
+Reads strictly read-only from the local Elsword KOM archives & ClientScript, converts each
+verified DirectX `.X` effect mesh into web-ready animated GLB under gitignored
+`staging/assets/fx/heroes/<key>.glb`, compiles authentic KOG blend modes (`normal` vs `additive`),
+`ZWriteEnable`, native color/alpha fade curves, and native scale timelines, and writes a SHA-256
+verified `staging/assets/hero_fx_manifest.json` (Decision 04).
 """
 from __future__ import annotations
 
@@ -14,84 +16,138 @@ from typing import Any
 
 from directx_x import parse_directx_scene
 from glb_writer import export_animated_effect_glb
+from kog_fx_parser import CLIENT_SCRIPT_MAJOR_DIR, parse_xmesh_templets_by_map
 from kom import KomIndex
 
-# (fx_key, hero_id, source_x_mesh, scale_factor)
+# (fx_key, hero_id, source_x_mesh, scale_factor, kog_xmesh_templet_name_or_none)
 # Every single entry below is empirically verified against the local KOM corpus to export
 # >= 1 textured visible 3D mesh via `export_animated_effect_glb`.
-HERO_SKILL_FX_SPECS: list[tuple[str, str, str, float]] = [
+HERO_SKILL_FX_SPECS: list[tuple[str, str, str, float, str | None]] = [
     # --- AISHA (Magician / Elemental Master) ---
-    ("aisha_fireball_big", "aisha", "Arme_FireballB.X", 0.01),
-    ("aisha_fireball_small", "aisha", "Arme_FireballS.X", 0.01),
-    ("aisha_lightning_1", "aisha", "aisha_lightning_shower_m01.x", 0.01),
-    ("aisha_lightning_2", "aisha", "aisha_lightning_shower_m02.x", 0.01),
-    ("aisha_lightning_bolt", "aisha", "lightning01.x", 0.01),
-    ("aisha_meteor_call", "aisha", "SpecialAttack_MeteoCall3a-1.X", 0.01),
-    ("aisha_gust_screw", "aisha", "GustScrew01.X", 0.01),
-    ("aisha_gust_storm_1", "aisha", "GustStorm01.X", 0.01),
-    ("aisha_gust_storm_2", "aisha", "GustStorm02.X", 0.01),
+    ("aisha_fireball_big", "aisha", "Arme_FireballB.X", 0.01, "FireBallBig"),
+    ("aisha_fireball_small", "aisha", "Arme_FireballS.X", 0.01, "FireBallShort"),
+    ("aisha_lightning_1", "aisha", "aisha_lightning_shower_m01.x", 0.01, "Aisha_LIGHTNING_SHOWER_M01"),
+    ("aisha_lightning_2", "aisha", "aisha_lightning_shower_m02.x", 0.01, "Aisha_LIGHTNING_SHOWER_M02"),
+    ("aisha_lightning_bolt", "aisha", "lightning01.x", 0.01, "LizardMan_Older_Lightning01"),
+    ("aisha_meteor_call", "aisha", "SpecialAttack_MeteoCall3a-1.X", 0.01, "MeteoCall"),
+    ("aisha_gust_screw", "aisha", "GustScrew01.X", 0.01, "GustScrew01"),
+    ("aisha_gust_storm_1", "aisha", "GustStorm01.X", 0.01, "GustStorm01"),
+    ("aisha_gust_storm_2", "aisha", "GustStorm02.X", 0.01, "GustStorm02"),
     # --- RENA (Archer / Grand Archer / Wind Sneaker) ---
-    ("rena_arrow", "rena", "Lire_Arrow.X", 0.01),
-    ("rena_pierce_arrow", "rena", "Lire_SpecialAttackPierceArrow1a.X", 0.01),
-    ("rena_phoenix", "rena", "Pheonix.X", 0.01),
-    ("rena_perfect_storm_1", "rena", "PerfectStorm01.X", 0.01),
-    ("rena_perfect_storm_2", "rena", "PerfectStorm02.X", 0.01),
-    ("rena_aero_tornado", "rena", "AeroTornado01.X", 0.01),
+    ("rena_arrow", "rena", "Lire_Arrow.X", 0.01, "Arrow"),
+    ("rena_pierce_arrow", "rena", "Lire_SpecialAttackPierceArrow1a.X", 0.01, "GuidedArrow"),
+    ("rena_phoenix", "rena", "Pheonix.X", 0.01, "PhoenixArrow"),
+    ("rena_perfect_storm_1", "rena", "PerfectStorm01.X", 0.01, "PerfectStorm01"),
+    ("rena_perfect_storm_2", "rena", "PerfectStorm02.X", 0.01, "PerfectStorm03"),
+    ("rena_aero_tornado", "rena", "AeroTornado01.X", 0.01, "AeroTornado01"),
     # --- RAVEN (Taker / Reckless Fist / Blade Master) ---
-    ("raven_max_cannon", "raven", "MaximumCanon_Mesh01.X", 0.01),
-    ("raven_earth_breaker", "raven", "EarthBreaker_Mesh01.X", 0.01),
-    ("raven_earth_stone", "raven", "Stone_EarthBreaker.x", 0.01),
-    ("raven_magnum_blaster", "raven", "MagnumBlaster_Mesh01.X", 0.01),
-    ("raven_fire_impact", "raven", "Hand_FireImpact01.X", 0.01),
-    ("raven_charged_bolt", "raven", "Raven_Overtaker_Sp1a_ChargedBolt.X", 0.01),
+    ("raven_max_cannon", "raven", "MaximumCanon_Mesh01.X", 0.01, "Raven_MaximumCanon_Mesh01"),
+    ("raven_earth_breaker", "raven", "EarthBreaker_Mesh01.X", 0.01, "Raven_EarthBreaker01_Mesh"),
+    ("raven_earth_stone", "raven", "Stone_EarthBreaker.x", 0.01, "Raven_EarthBreaker01_Stone"),
+    ("raven_magnum_blaster", "raven", "MagnumBlaster_Mesh01.X", 0.01, "Raven_MagnumBlaster01_Mesh"),
+    ("raven_fire_impact", "raven", "Hand_FireImpact01.X", 0.01, "Raven_DashJumpAttackX01"),
+    ("raven_charged_bolt", "raven", "Raven_Overtaker_Sp1a_ChargedBolt.X", 0.01, "Raven_Overtaker_Sp1a_ChargedBolt"),
     # --- EVE (Another Code / Code: Nemesis / Empress / Battle Seraph) ---
-    ("eve_illusion_strike", "eve", "Eve_IllusionStrike_Mesh01.X", 0.01),
-    ("eve_illusion_stinger_1", "eve", "Eve_Sp2a_IllusionStinger_Mesh01.X", 0.01),
-    ("eve_illusion_stinger_2", "eve", "Eve_Sp2a_IllusionStinger_Mesh02.X", 0.01),
-    ("eve_black_hole_1", "eve", "Eve_Sp3aA_GBH_Mesh01.X", 0.01),
-    ("eve_black_hole_2", "eve", "Eve_Sp3aA_GBH_Mesh02.X", 0.01),
-    ("eve_black_hole_3", "eve", "Eve_Sp3aA_GBH_Mesh03.X", 0.01),
-    ("eve_electronic_field", "eve", "Eve_EP_SI_SA_Electronic_Field_Mesh01.X", 0.01),
-    ("eve_spectro_crystal", "eve", "eve_spectro_model.x", 0.01),
+    ("eve_illusion_strike", "eve", "Eve_IllusionStrike_Mesh01.X", 0.01, "Mesh_Eve_Sp1aA_IllusionStrike01"),
+    ("eve_illusion_stinger_1", "eve", "Eve_Sp2a_IllusionStinger_Mesh01.X", 0.01, "Mesh_Eve_Sp2a_IllusionStinger01"),
+    ("eve_illusion_stinger_2", "eve", "Eve_Sp2a_IllusionStinger_Mesh02.X", 0.01, "Mesh_Eve_Sp2a_IllusionStinger02"),
+    ("eve_black_hole_1", "eve", "Eve_Sp3aA_GBH_Mesh01.X", 0.01, "Mesh_Eve_Sp3aA_GBH01"),
+    ("eve_black_hole_2", "eve", "Eve_Sp3aA_GBH_Mesh02.X", 0.01, "Mesh_Eve_Sp3aA_GBH02"),
+    ("eve_black_hole_3", "eve", "Eve_Sp3aA_GBH_Mesh03.X", 0.01, "Mesh_Eve_Sp3aA_GBH03"),
+    ("eve_electronic_field", "eve", "Eve_EP_SI_SA_Electronic_Field_Mesh01.X", 0.01, "Eve_EP_SI_SA_Electronic_Field_Mesh01"),
+    ("eve_spectro_crystal", "eve", "eve_spectro_model.x", 0.01, "EveProtoPurityCrystal"),
     # --- CHUNG (Guardian / Iron Paladin / Deadly Chaser) ---
-    ("chung_brutal_swing_1", "chung", "CHUNG_BRUTAL_SWING_01.X", 0.01),
-    ("chung_brutal_swing_2", "chung", "CHUNG_BRUTAL_SWING_02.X", 0.01),
-    ("chung_cannon_fx_1", "chung", "CHUNG_Cannon_Effect01.X", 0.01),
-    ("chung_cannon_fx_2", "chung", "CHUNG_Cannon_Effect02.X", 0.01),
-    ("chung_gigantic_impact", "chung", "CHUNG_GIGANTIC_IMPACT04.X", 0.01),
-    ("chung_aceldama_shell", "chung", "CHUNG_ACELDAMA_Shell.X", 0.01),
-    ("chung_detonation", "chung", "CHUNG_Detonation_End04.X", 0.01),
-    ("chung_scare_shell", "chung", "CHUNG_SCARE_CHASE_Shell.X", 0.01),
-    ("chung_lunatic_firewave", "chung", "lunatic_fury_firewave.x", 0.01),
+    ("chung_brutal_swing_1", "chung", "CHUNG_BRUTAL_SWING_01.X", 0.01, "CHUNG_BRUTAL_SWING_01"),
+    ("chung_brutal_swing_2", "chung", "CHUNG_BRUTAL_SWING_02.X", 0.01, "CHUNG_BRUTAL_SWING_02"),
+    ("chung_cannon_fx_1", "chung", "CHUNG_Cannon_Effect01.X", 0.01, "CHUNG_Cannon_Effect01"),
+    ("chung_cannon_fx_2", "chung", "CHUNG_Cannon_Effect02.X", 0.01, "CHUNG_Cannon_Effect02"),
+    ("chung_gigantic_impact", "chung", "CHUNG_GIGANTIC_IMPACT04.X", 0.01, "CHUNG_GIGANTIC_IMPACT04"),
+    ("chung_aceldama_shell", "chung", "CHUNG_ACELDAMA_Shell.X", 0.01, "CHUNG_ACELDAMA_SHELL_MainEffect"),
+    ("chung_detonation", "chung", "CHUNG_Detonation_End04.X", 0.01, "CHUNG_Detonation_End04"),
+    ("chung_scare_shell", "chung", "CHUNG_SCARE_CHASE_Shell.X", 0.01, "MESH_MAJOR_CSI_SI_SA_CHUNG_SCARE_CHASE_SHELL"),
+    ("chung_lunatic_firewave", "chung", "lunatic_fury_firewave.x", 0.01, "CHUNG_LUNATIC_FURY_FireWave01"),
     # --- ARA (Little Xia / Sakra Devanam / Yama Raja) ---
-    ("ara_pulling_pierce", "ara", "ARA_SA_PullingPierce_circle.X", 0.01),
-    ("ara_shadow_rising_floor", "ara", "SA_ARA_SHADOW_RISING_Badak.x", 0.01),
-    ("ara_shadow_rising_atk", "ara", "SA_ARA_SHADOW_RISING_Attack01.x", 0.01),
-    ("ara_shadow_rising_aura", "ara", "SA_ARA_SHADOW_RISING_Attack_Aura.x", 0.01),
-    ("ara_tempest_blade", "ara", "SA_ARA_TEMPEST_DANCE_BLADE.X", 0.01),
-    ("ara_tempest_impact", "ara", "SA_ARA_TEMPEST_DANCE_GROUNDIMPACT.X", 0.01),
-    ("ara_falling_dragon_a", "ara", "si_sa_alh_descent_dragon_stone_a.x", 0.01),
-    ("ara_falling_dragon_b", "ara", "si_sa_alh_descent_dragon_stone_b.x", 0.01),
-    ("ara_shadow_knot_blade", "ara", "sa_ara_shadow_knot_blade01.x", 0.01),
-    ("ara_shadow_knot_sphere", "ara", "shadow_knot_attack_sphere.x", 0.01),
+    ("ara_pulling_pierce", "ara", "ARA_SA_PullingPierce_circle.X", 0.01, "ARA_SA_PullingPierce_M02"),
+    ("ara_shadow_rising_floor", "ara", "SA_ARA_SHADOW_RISING_Badak.x", 0.01, "SA_ARA_SHADOW_RISING_M01"),
+    ("ara_shadow_rising_atk", "ara", "SA_ARA_SHADOW_RISING_Attack01.x", 0.01, "SA_ARA_SHADOW_RISING_M04"),
+    ("ara_shadow_rising_aura", "ara", "SA_ARA_SHADOW_RISING_Attack_Aura.x", 0.01, "SA_ARA_SHADOW_RISING_M03"),
+    ("ara_tempest_blade", "ara", "SA_ARA_TEMPEST_DANCE_BLADE.X", 0.01, None),
+    ("ara_tempest_impact", "ara", "SA_ARA_TEMPEST_DANCE_GROUNDIMPACT.X", 0.01, None),
+    ("ara_falling_dragon_a", "ara", "si_sa_alh_descent_dragon_stone_a.x", 0.01, "SI_SA_ALH_DESCENT_DRAGON_Stone_A"),
+    ("ara_falling_dragon_b", "ara", "si_sa_alh_descent_dragon_stone_b.x", 0.01, "SI_SA_ALH_DESCENT_DRAGON_Stone_B"),
+    ("ara_shadow_knot_blade", "ara", "sa_ara_shadow_knot_blade01.x", 0.01, "SA_ARA_SHADOW_KNOT_M01"),
+    ("ara_shadow_knot_sphere", "ara", "shadow_knot_attack_sphere.x", 0.01, None),
     # --- ELESIS (Free Knight / Grand Master / Blazing Heart) ---
-    ("elesis_spiral_blast_1", "elesis", "SA_EL_SA_SSK_SPIRAL_BLAST_01.X", 0.01),
-    ("elesis_spiral_blast_2", "elesis", "SA_EL_SA_SSK_SPIRAL_BLAST_02.X", 0.01),
-    ("elesis_sonic_blade_1", "elesis", "Elsword_SI_SA_Sonic_Blade_Mesh01.X", 0.01),
-    ("elesis_sonic_blade_2", "elesis", "Elsword_SI_SA_Sonic_Blade_Mesh02.X", 0.01),
-    ("elesis_mega_burster_circle", "elesis", "sa_el_mega_burster_fire_circle.x", 0.01),
-    ("elesis_mega_burster_earth", "elesis", "sa_el_mega_burster_fire_earth.x", 0.01),
-    ("elesis_power_burster", "elesis", "sa_el_power_burster_fire01.x", 0.01),
+    ("elesis_spiral_blast_1", "elesis", "SA_EL_SA_SSK_SPIRAL_BLAST_01.X", 0.01, "SA_SSK_SPIRAL_BLAST_M02"),
+    ("elesis_spiral_blast_2", "elesis", "SA_EL_SA_SSK_SPIRAL_BLAST_02.X", 0.01, "SA_SSK_SPIRAL_BLAST_M08"),
+    ("elesis_sonic_blade_1", "elesis", "Elsword_SI_SA_Sonic_Blade_Mesh01.X", 0.01, "Elsword_SI_SA_Sonic_Blade_Mesh01"),
+    ("elesis_sonic_blade_2", "elesis", "Elsword_SI_SA_Sonic_Blade_Mesh02.X", 0.01, "Elsword_SI_SA_Sonic_Blade_Mesh02"),
+    ("elesis_mega_burster_circle", "elesis", "sa_el_mega_burster_fire_circle.x", 0.01, "SA_EL_MEGA_BURSTER_FIRE_CIRCLE"),
+    ("elesis_mega_burster_earth", "elesis", "sa_el_mega_burster_fire_earth.x", 0.01, "SA_EL_MEGA_BURSTER_M02"),
+    ("elesis_power_burster", "elesis", "sa_el_power_burster_fire01.x", 0.01, "SA_EL_POWER_BURSTER_M02"),
 ]
+
+# DamageEffect-only meshes (no GameMajorXMeshPlayer TEMPLET entry) use clean un-tinted NormalBlending
+DAMAGE_EFFECT_FALLBACK_TEMPLETS: dict[str, dict[str, Any]] = {
+    "Ara_TempestDance_Blade": {
+        "name": "Ara_TempestDance_Blade",
+        "source_script": "DamageEffect.lua",
+        "fx_key": "ara_tempest_blade",
+        "mesh_name": "SA_ARA_TEMPEST_DANCE_BLADE.X",
+        "blend": "normal",
+        "loop": False,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.0,
+        "z_write": False,
+        "initial_color": [1.0, 1.0, 1.0, 0.95],
+        "color_fades": [{"from": 0.45, "to": 0.72, "rgba": [1.0, 1.0, 1.0, 0.0]}],
+        "initial_size": [1.0, 1.0, 1.0],
+        "size_fades": [],
+    },
+    "Ara_TempestDance_GroundImpact": {
+        "name": "Ara_TempestDance_GroundImpact",
+        "source_script": "DamageEffect.lua",
+        "fx_key": "ara_tempest_impact",
+        "mesh_name": "SA_ARA_TEMPEST_DANCE_GROUNDIMPACT.X",
+        "blend": "normal",
+        "loop": False,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.0,
+        "z_write": False,
+        "initial_color": [1.0, 1.0, 1.0, 0.92],
+        "color_fades": [{"from": 0.55, "to": 0.95, "rgba": [1.0, 1.0, 1.0, 0.0]}],
+        "initial_size": [1.0, 1.0, 1.0],
+        "size_fades": [],
+    },
+    "Ara_ShadowKnot_Sphere": {
+        "name": "Ara_ShadowKnot_Sphere",
+        "source_script": "DamageEffect.lua",
+        "fx_key": "ara_shadow_knot_sphere",
+        "mesh_name": "shadow_knot_attack_sphere.x",
+        "blend": "normal",
+        "loop": False,
+        "play_count": 1,
+        "draw_count": 1,
+        "ani_speed": 1.0,
+        "z_write": False,
+        "initial_color": [1.0, 1.0, 1.0, 0.92],
+        "color_fades": [{"from": 0.75, "to": 1.25, "rgba": [1.0, 1.0, 1.0, 0.0]}],
+        "initial_size": [1.0, 1.0, 1.0],
+        "size_fades": [],
+    },
+}
 
 
 def extract_hero_skill_fx(kom: KomIndex, out_dir: pathlib.Path) -> dict[str, Any]:
-    """Exports all 55 real KOG 3D skill effect GLBs for Aisha–Elesis and writes `hero_fx_manifest.json`."""
+    """Exports all 55 real KOG 3D skill FX GLBs + exact compiled KOG XMeshPlayer templets."""
     fx_dir = out_dir / "fx" / "heroes"
     fx_dir.mkdir(parents=True, exist_ok=True)
 
+    wanted_templets: dict[str, str] = {}
     fx_entries: dict[str, dict[str, Any]] = {}
-    for key, hero_id, x_name, scale in HERO_SKILL_FX_SPECS:
+    for key, hero_id, x_name, scale, tname in HERO_SKILL_FX_SPECS:
         raw = kom.read_bytes(x_name)
         if not raw or not raw.startswith(b"xof "):
             raise RuntimeError(f"Missing or non-xof hero skill FX mesh: {x_name} (hero={hero_id})")
@@ -113,19 +169,36 @@ def extract_hero_skill_fx(kom: KomIndex, out_dir: pathlib.Path) -> dict[str, Any
             "bytes": len(glb_bytes),
             "sha256": hashlib.sha256(glb_bytes).hexdigest(),
             "source_mesh": x_name,
+            "templet": tname or "",
             "bone_space": scale == 1.0,
             "submeshes": exported_meshes,
             "anim_clips": anim_clips,
         }
+        if tname:
+            wanted_templets[tname] = key
+
+    templets = parse_xmesh_templets_by_map(wanted_templets, CLIENT_SCRIPT_MAJOR_DIR)
+    missing = sorted(set(wanted_templets.keys()) - set(templets.keys()))
+    if missing:
+        raise RuntimeError(f"Missing KOG XMeshPlayer templets in GameMajor/MinorXMeshPlayer.txt: {missing}")
+
+    # Add DamageEffect-only meshes cleanly
+    for tk, tv in DAMAGE_EFFECT_FALLBACK_TEMPLETS.items():
+        templets[tk] = tv
 
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "fx_count": len(fx_entries),
+        "templet_count": len(templets),
         "fx": fx_entries,
+        "templets": templets,
     }
     manifest_path = out_dir / "hero_fx_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {manifest_path} ({len(fx_entries)} real animated KOG 3D hero skill FX GLBs)")
+    print(
+        f"Wrote {manifest_path} ({len(fx_entries)} real animated KOG 3D hero FX GLBs + "
+        f"{len(templets)} compiled KOG XMeshPlayer templets)"
+    )
     return manifest
 
 

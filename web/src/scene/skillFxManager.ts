@@ -174,9 +174,13 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     if (heroResp && heroResp.ok) {
       const heroManifest = (await heroResp.json()) as {
         fx?: Record<string, { path: string }>;
+        templets?: Record<string, KogTempletSpec>;
       };
       if (heroManifest.fx) {
         loadJobs.push(this.loadFxEntries(baseUrl, Object.entries(heroManifest.fx)));
+      }
+      if (heroManifest.templets) {
+        manifest.templets = { ...(manifest.templets ?? {}), ...heroManifest.templets };
       }
     }
     await Promise.all(loadJobs);
@@ -273,14 +277,15 @@ export class SkillFxManager implements SkillFxRuntimeHost {
           opacity,
           side: THREE.DoubleSide,
           blending,
-          // KOG KOM textures are straight-alpha (never premultiplied); disable ACES desaturation on additive flames/slashes
+          // KOG KOM textures are straight-alpha (never premultiplied); preserve ACES tone-mapping on normal-blended solid FX
           premultipliedAlpha: false,
           toneMapped: !isAdditive,
-          depthWrite: zWrite,
+          depthWrite: zWrite && !isAdditive,
+          alphaTest: zWrite && !isAdditive ? 0.02 : 0,
         });
         mesh.material = mat;
         mesh.frustumCulled = false;
-        mesh.renderOrder = isAdditive ? 4 : 3;
+        mesh.renderOrder = isAdditive ? 4 : zWrite ? 2 : 3;
         mats.push(mat);
       }
     });
@@ -342,8 +347,8 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         baseScale: baseScale.clone(),
         startScale: null,
         endScale: null,
-        vel: new THREE.Vector3(),
-        spinY: 0,
+        vel: new THREE.Vector3(...(opts.vel ?? [0, 0, 0])),
+        spinY: opts.spinY ?? 0,
         tracePlayer: Boolean(opts.tracePlayer),
         traceOffsetLocal: new THREE.Vector3(...(opts.traceOffsetLocal ?? [0, 0, 0])),
         baseColor: [...initColor],

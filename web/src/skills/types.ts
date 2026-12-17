@@ -90,6 +90,8 @@ export interface SpawnTempletOptions {
   rotX?: number;
   rotZ?: number;
   scaleMult?: [number, number, number];
+  vel?: [number, number, number];
+  spinY?: number;
   awakened?: boolean;
   hyperName?: string | null;
   tracePlayer?: boolean;

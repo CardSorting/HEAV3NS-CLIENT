@@ -1,6 +1,9 @@
 /**
- * Elesis (Free Knight / Grand Master / Blazing Heart) 8-Skill Real KOG 3D FX Handlers (`elesisHandlers.ts`).
- * Uses verified extracted KOG `.X` FX GLBs from `hero_fx_manifest.json` & `fx_manifest.json`.
+ * Elesis (Free Knight / Grand Master / Blazing Heart) 8-Skill Authentic KOG XMeshPlayer Handlers (`elesisHandlers.ts`).
+ * Uses exact compiled KOG `GameMajorXMeshPlayer.txt` templets (`MegaSlash`, `MegaSlashBackDust`,
+ * `Elsword_SI_SA_Sonic_Blade_Mesh01`/`02`, `SA_SSK_SPIRAL_BLAST_M02`/`M08`,
+ * `SA_EL_POWER_BURSTER_M02`, `SA_EL_MEGA_BURSTER_FIRE_CIRCLE`, `SA_EL_MEGA_BURSTER_M02`)
+ * with authentic KOG `NormalBlending` / `AdditiveBlending`, native scales, and native fade durations!
  */
 import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types.ts";
 import { fwdPos, HeroAwakeningHandler, HeroComboHandler } from "./heroFxCommon.ts";
@@ -10,25 +13,16 @@ export class ElesisMegaSlashHandler implements SkillEffectHandler {
   readonly clipNames = ["SP1a_MegaSlash"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    host.spawnRaw("mega_slash_dust", {
-      pos: fwdPos(ctx, 0, 0.06),
+    host.spawnTemplet("MegaSlashBackDust", {
+      pos: fwdPos(ctx, 0, 0.05),
       rotY: ctx.yaw,
-      scale: [1.05, 1.05, 1.05],
-      tint: 0xf43f5e,
-      opacity: 0.88,
-      lifetime: 0.9,
     });
-    host.scheduleAt(ctx.pose.action_seq, 0.55, (c) => {
-      host.spawnRaw("mega_slash", {
-        pos: fwdPos(c, 0.85, 0.14),
+    host.scheduleAt(ctx.pose.action_seq, 0.58, (c) => {
+      host.spawnTemplet("MegaSlashHyper", {
+        pos: fwdPos(c, 0.75, 0.08),
         rotY: c.yaw,
-        startScale: [1.05, 1.05, 1.05],
-        endScale: [1.55, 1.55, 1.55],
         tracePlayer: true,
-        traceOffsetLocal: [0.85, 0.14, 0],
-        tint: 0xff3b5c,
-        opacity: 0.96,
-        lifetime: 1.05,
+        traceOffsetLocal: [0.75, 0.08, 0],
       });
     });
   }
@@ -39,26 +33,16 @@ export class ElesisSonicAssaultHandler implements SkillEffectHandler {
   readonly clipNames = ["SP1a_AssaultSlash"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    host.scheduleAt(ctx.pose.action_seq, 0.38, (c) => {
-      host.spawnRaw("elesis_sonic_blade_1", {
-        pos: fwdPos(c, 1.15, 0.85),
+    host.scheduleAt(ctx.pose.action_seq, 0.42, (c) => {
+      host.spawnTemplet("Elsword_SI_SA_Sonic_Blade_Mesh01", {
+        pos: fwdPos(c, 1.15, 0.8),
         rotY: c.yaw,
-        startScale: [0.95, 0.95, 0.95],
-        endScale: [1.65, 1.45, 1.65],
-        vel: [c.tx * 5.2, 0, c.tz * 5.2],
-        tint: 0xf43f5e,
-        opacity: 0.96,
-        lifetime: 0.82,
+        vel: [c.tx * 4.8, 0, c.tz * 4.8],
       });
-      host.spawnRaw("elesis_sonic_blade_2", {
-        pos: fwdPos(c, 1.25, 0.85),
+      host.spawnTemplet("Elsword_SI_SA_Sonic_Blade_Mesh02", {
+        pos: fwdPos(c, 1.25, 0.8),
         rotY: c.yaw,
-        startScale: [0.9, 0.9, 0.9],
-        endScale: [1.75, 1.55, 1.75],
-        vel: [c.tx * 6.0, 0, c.tz * 6.0],
-        tint: 0xff7788,
-        opacity: 0.92,
-        lifetime: 0.78,
+        vel: [c.tx * 5.2, 0, c.tz * 5.2],
       });
     });
   }
@@ -69,37 +53,16 @@ export class ElesisWildShockHandler implements SkillEffectHandler {
   readonly clipNames = ["SP2a_FlameGeyser"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    const seq = ctx.pose.action_seq;
-    host.scheduleAt(seq, 0.42, (c) => {
-      host.spawnRaw("elesis_spiral_blast_1", {
-        pos: fwdPos(c, 1.35, 0.65),
+    host.scheduleAt(ctx.pose.action_seq, 0.45, (c) => {
+      host.spawnTemplet("SA_SSK_SPIRAL_BLAST_M02", {
+        pos: fwdPos(c, 1.3, 0.55),
         rotY: c.yaw,
-        startScale: [1.0, 1.0, 1.0],
-        endScale: [1.95, 1.75, 1.95],
-        vel: [c.tx * 6.5, 0, c.tz * 6.5],
-        tint: 0xff3b5c,
-        opacity: 0.96,
-        lifetime: 1.25,
+        vel: [c.tx * 5.8, 0, c.tz * 5.8],
       });
-      host.spawnRaw("elesis_spiral_blast_2", {
-        pos: fwdPos(c, 1.55, 0.65),
+      host.spawnTemplet("SA_SSK_SPIRAL_BLAST_M08", {
+        pos: fwdPos(c, 1.45, 0.55),
         rotY: c.yaw,
-        startScale: [0.95, 0.95, 0.95],
-        endScale: [2.1, 1.85, 2.1],
-        vel: [c.tx * 7.2, 0, c.tz * 7.2],
-        tint: 0xff8844,
-        opacity: 0.94,
-        lifetime: 1.25,
-      });
-      host.spawnRaw("magnum_blade_fire", {
-        pos: fwdPos(c, 1.45, 0.08),
-        rotY: c.yaw,
-        startScale: [0.9, 0.9, 0.9],
-        endScale: [1.7, 1.65, 1.7],
-        vel: [c.tx * 5.0, 0, c.tz * 5.0],
-        tint: 0xf43f5e,
-        opacity: 0.92,
-        lifetime: 1.15,
+        vel: [c.tx * 6.2, 0, c.tz * 6.2],
       });
     });
   }
@@ -111,34 +74,25 @@ export class ElesisUnlimitedBladeHandler implements SkillEffectHandler {
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     const seq = ctx.pose.action_seq;
-    for (const [t, fwd, rz] of [
-      [0.3, 1.05, 0.28],
-      [0.72, 1.3, -0.28],
-      [1.15, 1.5, 0.22],
-      [1.6, 1.65, -0.22],
+    for (const [t, fwd, rx] of [
+      [0.32, 0.95, 0.25],
+      [0.75, 1.15, -0.25],
+      [1.2, 1.3, 0.22],
+      [1.62, 1.45, -0.22],
     ] as const) {
       host.scheduleAt(seq, t, (c) => {
-        host.spawnRaw("double_slash", {
-          pos: fwdPos(c, fwd, 0.9),
+        host.spawnTemplet("Elsword_SI_SA_Double_Slash_Mesh01", {
+          pos: fwdPos(c, fwd, 0.85),
           rotY: c.yaw,
-          rotZ: rz,
-          startScale: [0.95, 0.95, 0.95],
-          endScale: [1.65, 1.55, 1.65],
-          tint: 0xff3b5c,
-          opacity: 0.95,
-          lifetime: 0.62,
+          rotX: rx,
+          scaleMult: [0.85, 0.85, 0.85],
         });
       });
     }
-    host.scheduleAt(seq, 1.95, (c) => {
-      host.spawnRaw("elesis_power_burster", {
-        pos: fwdPos(c, 1.7, 0.06),
+    host.scheduleAt(seq, 1.98, (c) => {
+      host.spawnTemplet("SA_EL_POWER_BURSTER_M02", {
+        pos: fwdPos(c, 1.45, 0.05),
         rotY: c.yaw,
-        startScale: [1.1, 1.1, 1.1],
-        endScale: [2.1, 2.25, 2.1],
-        tint: 0xff3b5c,
-        opacity: 0.98,
-        lifetime: 1.25,
       });
     });
   }
@@ -149,24 +103,16 @@ export class ElesisKickHandler implements SkillEffectHandler {
   readonly clipNames = ["SI_A_ES_KICK"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
-    host.scheduleAt(ctx.pose.action_seq, 0.22, (c) => {
+    host.scheduleAt(ctx.pose.action_seq, 0.26, (c) => {
       host.spawnRaw("shockwave", {
-        pos: fwdPos(c, 0.95, 0.8),
+        pos: fwdPos(c, 0.9, 0.75),
         rotY: c.yaw,
         rotZ: Math.PI / 2,
-        startScale: [0.65, 0.65, 0.65],
-        endScale: [1.45, 1.45, 1.45],
+        scale: [0.82, 0.82, 0.82],
         tint: 0xf43f5e,
-        opacity: 0.92,
-        lifetime: 0.52,
-      });
-      host.spawnRaw("sword_wave", {
-        pos: fwdPos(c, 1.05, 0.8),
-        rotY: c.yaw,
-        scale: [1.0, 1.0, 1.0],
-        tint: 0xff8899,
-        opacity: 0.9,
-        lifetime: 0.5,
+        opacity: 0.85,
+        timeScale: 2.8,
+        lifetime: 0.45,
       });
     });
   }
@@ -177,24 +123,15 @@ export class ElesisPowerBursterHandler implements SkillEffectHandler {
   readonly clipNames = ["SP2a_FatalFury"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
+    // Exact KOG `SA_EL_POWER_BURSTER_M02` (NormalBlending, alpha ~0.5, native size [1,1,1])
     host.scheduleAt(ctx.pose.action_seq, 0.42, (c) => {
-      host.spawnRaw("elesis_power_burster", {
-        pos: fwdPos(c, 1.45, 0.06),
+      host.spawnTemplet("SA_EL_POWER_BURSTER_M02", {
+        pos: fwdPos(c, 1.35, 0.05),
         rotY: c.yaw,
-        startScale: [1.05, 1.05, 1.05],
-        endScale: [2.05, 2.15, 2.05],
-        tint: 0xff3b5c,
-        opacity: 0.98,
-        lifetime: 1.25,
       });
-      host.spawnRaw("elesis_spiral_blast_1", {
-        pos: fwdPos(c, 1.45, 0.45),
+      host.spawnTemplet("SA_SSK_SPIRAL_BLAST_M02", {
+        pos: fwdPos(c, 1.35, 0.35),
         rotY: c.yaw,
-        startScale: [0.9, 0.9, 0.9],
-        endScale: [1.85, 1.65, 1.85],
-        tint: 0xff8844,
-        opacity: 0.92,
-        lifetime: 1.05,
       });
     });
   }
@@ -205,36 +142,21 @@ export class ElesisMegaBursterHandler implements SkillEffectHandler {
   readonly clipNames = ["SP3a_ArmageddonBlade"] as const;
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
+    // Exact KOG `SA_EL_MEGA_BURSTER_FIRE_CIRCLE` + `SA_EL_MEGA_BURSTER_M02` + `SA_EL_POWER_BURSTER_M02`!
     const seq = ctx.pose.action_seq;
-    host.spawnRaw("elesis_mega_burster_circle", {
-      pos: fwdPos(ctx, 0.3, 0.08),
+    host.spawnTemplet("SA_EL_MEGA_BURSTER_FIRE_CIRCLE", {
+      pos: fwdPos(ctx, 0.25, 0.06),
       rotY: ctx.yaw,
-      startScale: [0.85, 0.85, 0.85],
-      endScale: [2.25, 1.35, 2.25],
-      spinY: 3.5,
-      tint: 0xff3b5c,
-      opacity: 0.94,
-      lifetime: 1.8,
     });
     host.scheduleAt(seq, 0.62, (c) => {
-      const impact = fwdPos(c, 1.45, 0.06);
-      host.spawnRaw("elesis_mega_burster_earth", {
+      const impact = fwdPos(c, 1.35, 0.05);
+      host.spawnTemplet("SA_EL_MEGA_BURSTER_M02", {
         pos: impact,
         rotY: c.yaw,
-        startScale: [1.1, 1.1, 1.1],
-        endScale: [2.2, 2.35, 2.2],
-        tint: 0xff4455,
-        opacity: 0.98,
-        lifetime: 1.55,
       });
-      host.spawnRaw("elesis_power_burster", {
+      host.spawnTemplet("SA_EL_POWER_BURSTER_M02", {
         pos: impact,
         rotY: c.yaw,
-        startScale: [1.15, 1.15, 1.15],
-        endScale: [2.35, 2.5, 2.35],
-        tint: 0xff8844,
-        opacity: 0.96,
-        lifetime: 1.55,
       });
     });
   }
@@ -246,25 +168,10 @@ export class ElesisRushingSwordHandler implements SkillEffectHandler {
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     host.scheduleAt(ctx.pose.action_seq, 0.16, (c) => {
-      host.spawnRaw("elesis_sonic_blade_1", {
-        pos: fwdPos(c, 1.2, 0.85),
+      host.spawnTemplet("Elsword_SI_SA_Sonic_Blade_Mesh01", {
+        pos: fwdPos(c, 1.1, 0.8),
         rotY: c.yaw,
-        startScale: [0.9, 0.9, 0.9],
-        endScale: [1.65, 1.45, 1.65],
-        vel: [c.tx * 7.5, 0, c.tz * 7.5],
-        tint: 0xf43f5e,
-        opacity: 0.96,
-        lifetime: 0.78,
-      });
-      host.spawnRaw("assault_slash", {
-        pos: fwdPos(c, 1.35, 0.85),
-        rotY: c.yaw,
-        startScale: [0.95, 0.95, 0.95],
-        endScale: [1.65, 1.4, 1.65],
         vel: [c.tx * 6.5, 0, c.tz * 6.5],
-        tint: 0xff7788,
-        opacity: 0.92,
-        lifetime: 0.72,
       });
     });
   }
@@ -280,7 +187,7 @@ export function createElesisHandlers(): SkillEffectHandler[] {
     new ElesisPowerBursterHandler(),
     new ElesisMegaBursterHandler(),
     new ElesisRushingSwordHandler(),
-    new HeroAwakeningHandler("elesis", "elesis_mega_burster_circle", 0xf43f5e),
-    new HeroComboHandler("elesis", "sword_wave", "double_slash", 0xf43f5e, false),
+    new HeroAwakeningHandler("elesis", "SA_EL_MEGA_BURSTER_FIRE_CIRCLE", 0xf43f5e),
+    new HeroComboHandler("elesis", "Elsword_Sword_Wave_Slash_M02", "Elsword_SI_SA_Double_Slash_Mesh01", false),
   ];
 }

@@ -1,8 +1,9 @@
 /**
  * Shared Pure Helpers & Reusable Hero Awakening / Basic Combo Handlers (`heroFxCommon.ts`).
  *
- * Every FX key referenced here is guaranteed to exist in `fx_manifest.json` or
- * `hero_fx_manifest.json` (zero missing keys, zero primitive placeholders).
+ * All FX calls use compiled KOG `GameMajorXMeshPlayer.txt` templets (`spawnTemplet`) or
+ * verified `"shockwave"` bursts so every hero preserves KOG's exact blend mode (`normal` vs
+ * `additive`), `ZWriteEnable`, native color/alpha timelines, and native 3D proportions.
  */
 import * as THREE from "three";
 import type { SkillEffectHandler, SkillFrameContext, SkillFxRuntimeHost } from "../types.ts";
@@ -14,35 +15,31 @@ export function fwdPos(ctx: SkillFrameContext, forward: number, height: number):
 export class HeroAwakeningHandler implements SkillEffectHandler {
   readonly id: string;
   readonly clipNames = ["BoostPower"] as const;
-  private readonly primaryFxKey: string;
+  private readonly templetName: string;
   private readonly accentTint: number;
 
-  constructor(heroId: string, primaryFxKey: string, accentTint: number) {
+  constructor(heroId: string, templetName: string, accentTint: number) {
     this.id = `${heroId}_awakening`;
-    this.primaryFxKey = primaryFxKey;
+    this.templetName = templetName;
     this.accentTint = accentTint;
   }
 
   onActionStart(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     host.spawnRaw("shockwave", {
-      pos: fwdPos(ctx, 0, 0.1),
+      pos: fwdPos(ctx, 0, 0.08),
       rotY: ctx.yaw,
-      startScale: [0.6, 0.6, 0.6],
-      endScale: [1.8, 1.15, 1.8],
+      startScale: [0.55, 0.55, 0.55],
+      endScale: [1.55, 1.0, 1.55],
       tint: this.accentTint,
-      opacity: 0.92,
-      timeScale: 1.6,
-      lifetime: 0.9,
+      opacity: 0.85,
+      timeScale: 1.7,
+      lifetime: 0.8,
     });
-    host.spawnRaw(this.primaryFxKey, {
-      pos: fwdPos(ctx, 0, 0.35),
+    host.spawnTemplet(this.templetName, {
+      pos: fwdPos(ctx, 0, 0.2),
       rotY: ctx.yaw,
-      startScale: [0.75, 0.75, 0.75],
-      endScale: [1.35, 1.35, 1.35],
-      spinY: 2.8,
-      tint: this.accentTint,
-      opacity: 0.88,
-      lifetime: 1.05,
+      scaleMult: [0.85, 0.85, 0.85],
+      lifetimeOverride: 0.95,
     });
   }
 }
@@ -66,42 +63,36 @@ export class HeroComboHandler implements SkillEffectHandler {
     "JumpAttackX",
   ] as const;
 
-  private readonly lightKey: string;
-  private readonly heavyKey: string;
-  private readonly tint: number;
+  private readonly lightTemplet: string;
+  private readonly heavyTemplet: string;
   private readonly projectileOnX: boolean;
 
   constructor(
     heroId: string,
-    lightKey: string,
-    heavyKey: string,
-    tint: number,
+    lightTemplet: string,
+    heavyTemplet: string,
     projectileOnX = false
   ) {
     this.id = `${heroId}_basic_combo`;
-    this.lightKey = lightKey;
-    this.heavyKey = heavyKey;
-    this.tint = tint;
+    this.lightTemplet = lightTemplet;
+    this.heavyTemplet = heavyTemplet;
     this.projectileOnX = projectileOnX;
   }
 
   onHitTriggered(host: SkillFxRuntimeHost, ctx: SkillFrameContext): void {
     const isHeavy = ctx.pose.anim_clip.includes("X") || ctx.pose.anim_clip.includes("4");
-    const fxKey = isHeavy ? this.heavyKey : this.lightKey;
-    host.spawnRaw(fxKey, {
-      pos: fwdPos(ctx, isHeavy ? 1.0 : 0.85, 0.95),
+    const tmpl = isHeavy ? this.heavyTemplet : this.lightTemplet;
+    host.spawnTemplet(tmpl, {
+      pos: fwdPos(ctx, isHeavy ? 0.95 : 0.8, 0.95),
       rotY: ctx.yaw,
-      rotZ: ctx.pose.hit_count % 2 === 0 ? 0.24 : -0.24,
-      startScale: isHeavy ? [0.75, 0.75, 0.75] : [0.55, 0.55, 0.55],
-      endScale: isHeavy ? [1.15, 1.15, 1.15] : [0.85, 0.85, 0.85],
+      rotZ: ctx.pose.hit_count % 2 === 0 ? 0.2 : -0.2,
+      scaleMult: isHeavy ? [0.72, 0.72, 0.72] : [0.58, 0.58, 0.58],
       vel:
         this.projectileOnX && isHeavy
-          ? [ctx.tx * 7.5, 0, ctx.tz * 7.5]
-          : [ctx.tx * 1.4, 0, ctx.tz * 1.4],
-      tint: this.tint,
-      opacity: 0.9,
-      timeScale: isHeavy ? 1.4 : 1.9,
-      lifetime: this.projectileOnX && isHeavy ? 0.55 : 0.38,
+          ? [ctx.tx * 8.0, 0, ctx.tz * 8.0]
+          : undefined,
+      timeScale: isHeavy ? 1.3 : 1.7,
+      lifetimeOverride: this.projectileOnX && isHeavy ? 0.55 : 0.38,
     });
   }
 }

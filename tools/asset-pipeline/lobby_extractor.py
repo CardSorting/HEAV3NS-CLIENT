@@ -24,6 +24,7 @@ from PIL import Image
 from directx_x import parse_directx_x
 from glb_writer import export_skinned_character_glb
 from hero_fx_extractor import extract_hero_skill_fx
+from kac import KacClip, KacTrack
 from kom import KomIndex
 from ksm import KsmFile, parse_ksm
 from ui_extractor import parse_tet_rects
@@ -76,6 +77,47 @@ SKILL_CANON_CLIPS: set[str] = {
     "SP3a_ArmageddonBlade",
     "SP2a_RisingSlash",
 }
+
+
+def _concat_kac_clips(name: str, parts: list[KacClip]) -> KacClip:
+    """Seamlessly concatenates multi-stage KOG skill clips (e.g. `_Start` + `_End`) into one continuous clip."""
+    if len(parts) == 1:
+        return dataclasses.replace(parts[0], name=name)
+    tps = parts[0].ticks_per_second if parts[0].ticks_per_second > 0 else 4800.0
+    step_tick = tps / 30.0  # 1 frame @ 30fps between consecutive stages to guarantee strict monotonicity
+    by_bone: dict[int, tuple[list, list, list]] = {}
+    cum_tick = 0.0
+    for idx, clip in enumerate(parts):
+        c_tps = clip.ticks_per_second if clip.ticks_per_second > 0 else tps
+        scale_t = tps / c_tps
+        clip_max = 0.0
+        for trk in clip.tracks:
+            sc, tr, rt = by_bone.setdefault(trk.bone_index, ([], [], []))
+            for src_seq, dst_seq in (
+                (trk.scale_keys, sc),
+                (trk.trans_keys, tr),
+                (trk.rot_keys, rt),
+            ):
+                for tick, val in src_seq:
+                    st = tick * scale_t
+                    if st > clip_max:
+                        clip_max = st
+                    t_out = cum_tick + st
+                    if dst_seq and t_out <= dst_seq[-1][0] + 1e-3:
+                        continue
+                    dst_seq.append((t_out, val))
+        cum_tick += clip_max + (step_tick if idx + 1 < len(parts) else 0.0)
+    tracks = [
+        KacTrack(bone_index=bidx, scale_keys=sc, trans_keys=tr, rot_keys=rt)
+        for bidx, (sc, tr, rt) in sorted(by_bone.items())
+    ]
+    return KacClip(
+        name=name,
+        clip_type=parts[0].clip_type,
+        ticks_per_second=tps,
+        playback_type=parts[0].playback_type,
+        tracks=tracks,
+    )
 
 
 def _is_voice_ogg(ogg_name: str) -> bool:
@@ -160,11 +202,11 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             (1, "SP1a_MegaSlash", "Chain Fireball", 100, 7, "DLG_SKILL_AishaActive_01.tga", "SI_A_AV_CHAIN_FIRE_BALL", "AishaVoice_ChainFireBall.ogg"),
             (2, "SP1a_AssaultSlash", "Binding Circle", 100, 12, "DLG_SKILL_AishaActive_01.tga", "SI_A_AV_BINDING_CIRCLE", "AishaVoice_BindingCircle.ogg"),
             (3, "SP2a_FlameGeyser", "Gust Screw", 200, 9, "DLG_SKILL_AishaActive_01.tga", "SI_SA_AV_GUST_SCREW", "AishaVoice_GustScrew.ogg"),
-            (4, "SP3a_UnlimitedBlade", "Meteor Call", 250, 18, "DLG_SKILL_AishaActive_01.tga", "SI_SA_AV_GUST_STORM", "AishaVoice_MeteoCall.ogg"),
+            (4, "SP3a_UnlimitedBlade", "Meteor Call", 250, 18, "DLG_SKILL_AishaActive_01.tga", "SI_SA_AV_METEO_CALL", "AishaVoice_MeteoCall.ogg"),
             (5, "SI_A_ES_KICK", "Flame Wave", 30, 4, "DLG_SKILL_AishaActive_03.tga", "SI_A_AV_FIRE_ROAD", "AishaVoice_BlazeStep.ogg"),
             (6, "SP2a_FatalFury", "Lightning Bolt", 200, 9, "DLG_SKILL_AishaActive_01.tga", "SI_SA_AV_LIGHTNING_BOLT", "AishaVoice_LightningBolt.ogg"),
             (7, "SP3a_ArmageddonBlade", "Gust Storm", 300, 18, "DLG_SKILL_AishaActive_01.tga", "SI_SA_AV_GUST_STORM", "AishaVoice_GustStorm.ogg"),
-            (8, "SP2a_RisingSlash", "Circle Flame", 150, 9, "DLG_SKILL_AishaActive_03.tga", "SI_SA_AV_ICE_STORM", "AishaVoice_InfernalWave.ogg"),
+            (8, "SP2a_RisingSlash", "Circle Flame", 150, 9, "DLG_SKILL_AishaActive_01.tga", "SI_A_AV_CIRCLE_FLAME", "AishaVoice_InfernalWave.ogg"),
         ],
         "clipMap": {
             "Wait": "Wait3",
@@ -197,7 +239,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             (5, "SI_A_ES_KICK", "Backflip Shot", 30, 5, "DLG_SKILL_LenaActive_01.tga", "SI_A_LE_BACKJUMP_SHOT", "LenaVoice_BackTumblingShot_01.ogg"),
             (6, "SP2a_FatalFury", "Perfect Storm", 200, 9, "DLG_SKILL_LenaActive_01.tga", "SI_SA_LE_PERFECT_STORM", "LenaVoice_PerfectStorm.ogg"),
             (7, "SP3a_ArmageddonBlade", "Phoenix Strike", 250, 20, "DLG_SKILL_LenaActive_01.tga", "SI_SA_LE_PHOENIX_STRIKE", "LenaVoice_PhoenixStrike.ogg"),
-            (8, "SP2a_RisingSlash", "Rising Falcon", 100, 6, "DLG_SKILL_LenaActive_03.tga", "SI_A_LE_RISING_FALCON", "LenaVoice_CrescentKick.ogg"),
+            (8, "SP2a_RisingSlash", "Rising Falcon", 100, 6, "DLG_SKILL_LenaActive_03.tga", "SI_A_LE_RISING_FALCON", "LenaVoice_Shout03.ogg"),
         ],
         "clipMap": {
             "Wait": "Wait3",
@@ -212,7 +254,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             "SI_A_ES_KICK": "SI_A_LE_BACKJUMP_SHOT",
             "SP2a_FatalFury": "SP2a_PerfectStorm",
             "SP3a_ArmageddonBlade": "SP3a_StrafePhoenix",
-            "SP2a_RisingSlash": "SI_A_LSR_ENTANGLE",
+            "SP2a_RisingSlash": "LESI_SI_A_LE_RISING_FALCON",
         },
     },
     "raven": {
@@ -229,8 +271,8 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             (4, "SP3a_UnlimitedBlade", "Seven Burst", 300, 18, "DLG_SKILL_RavenActive_01.tga", "SI_SA_RF_SEVEN_BURST", "RavenVoice_SevenBurst.ogg"),
             (5, "SI_A_ES_KICK", "Breaking Fist", 30, 4, "DLG_SKILL_RavenActive_02.tga", "SI_A_RF_BREAKING_FIST", "RavenVoice_BreakingFist_1.ogg"),
             (6, "SP2a_FatalFury", "Power Assault", 150, 8, "DLG_SKILL_RavenActive_01.tga", "SI_SA_RF_POWER_ASSAULT", "RavenVoice_PowerAssault.ogg"),
-            (7, "SP3a_ArmageddonBlade", "Magnum Blaster", 250, 15, "DLG_SKILL_RavenActive_03.tga", "SI_A_RF_MEGADRILL_BREAK", "RavenVoice_MagnumBlaster.ogg"),
-            (8, "SP2a_RisingSlash", "Ground Impact", 100, 6, "DLG_SKILL_RavenActive_02.tga", "SI_A_RF_GROUND_IMPACT", "RavenVoice_MegadrillBreak.ogg"),
+            (7, "SP3a_ArmageddonBlade", "Magnum Blaster", 250, 15, "DLG_SKILL_RavenActive_01.tga", "SI_SA_RF_MAGNUM_BLASTER", "RavenVoice_MagnumBlaster.ogg"),
+            (8, "SP2a_RisingSlash", "Ground Impact", 100, 6, "DLG_SKILL_RavenActive_02.tga", "SI_A_RF_GROUND_IMPACT", "RavenVoice_Shout03.ogg"),
         ],
         "clipMap": {
             "Wait": "Wait3",
@@ -260,10 +302,10 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             (2, "SP1a_AssaultSlash", "Dimension Link - Century", 100, 8, "DLG_SKILL_EveActive_01.tga", "SI_A_EN_DIMENSION_LINK_SENTRY", "EveVoice_SP1_DimensionLink.ogg"),
             (3, "SP2a_FlameGeyser", "Illusion Stinger", 200, 9, "DLG_SKILL_EveActive_01.tga", "SI_SA_EN_ILLUSION_STINGER", "EveVoice_SP2_IllusionStinger.ogg"),
             (4, "SP3a_UnlimitedBlade", "Generate Black Hole", 300, 21, "DLG_SKILL_EveActive_01.tga", "SI_SA_EN_GENERATE_BLACKHOLE", "EveVoice_SP3_GenerateBlackHole.ogg"),
-            (5, "SI_A_ES_KICK", "Mega Electronball", 30, 5, "DLG_SKILL_EveActive_04.tga", "SI_A_EN_ILLUSION_RAY", "EveVoice_MegaElectronBall.ogg"),
+            (5, "SI_A_ES_KICK", "Mega Electron Ball", 30, 5, "DLG_SKILL_EveActive_01.tga", "SI_A_EN_MEGA_ELECTRONBALL", "EveVoice_MegaElectronBall.ogg"),
             (6, "SP2a_FatalFury", "Dimension Link - Blader", 200, 9, "DLG_SKILL_EveActive_01.tga", "SI_SA_EN_DIMENSION_LINK_BLADER", "EveVoice_SP2_DimensionLinkBlader.ogg"),
             (7, "SP3a_ArmageddonBlade", "Dimension Link - Guardian", 300, 18, "DLG_SKILL_EveActive_01.tga", "SI_SA_EN_DIMENSION_LINK_GUARDIAN", "EveVoice_SP3_DimensionLinkGuardian.ogg"),
-            (8, "SP2a_RisingSlash", "Metal Dust Aura", 100, 8, "DLG_SKILL_EveActive_03.tga", "SI_A_EEL_SPECTRO_EL_CRYSTAL", "EveVoice_MetalDustAura.ogg"),
+            (8, "SP2a_RisingSlash", "Metal Dust Aura", 100, 8, "DLG_SKILL_EveActive_02.tga", "SI_A_EEG_METAL_DUST_AURA", "EveVoice_MetalDustAura.ogg"),
         ],
         "clipMap": {
             "Wait": "Wait3",
@@ -293,10 +335,10 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             (2, "SP1a_AssaultSlash", "Reload Cannon", 25, 4, "DLG_SKILL_ChungActive_01.tga", "SI_A_CC_RELOAD_CANNON", "ChungVoice_CannonStrikeB1.ogg"),
             (3, "SP2a_FlameGeyser", "Gigantic Impact", 250, 18, "DLG_SKILL_ChungActive_01.tga", "SI_SA_CC_GIGANTIC_IMPACT", "ChungVoice_GiganticImpact.ogg"),
             (4, "SP3a_UnlimitedBlade", "Aceldama", 300, 18, "DLG_SKILL_ChungActive_01.tga", "SI_SA_CC_ACELDAMA", "ChungVoice_Aceldama.ogg"),
-            (5, "SI_A_ES_KICK", "Head Shot", 25, 5, "DLG_SKILL_ChungActive_02.tga", "SI_A_CSG_HEAD_SHOT", "ChungVoice_HeadShot.ogg"),
+            (5, "SI_A_ES_KICK", "Aiming Shot", 30, 5, "DLG_SKILL_ChungActive_01.tga", "SI_A_CC_AIMMING_SHOT", "ChungVoice_HeadShot.ogg"),
             (6, "SP2a_FatalFury", "Detonation", 100, 7, "DLG_SKILL_ChungActive_01.tga", "SI_A_CC_DETONATION", "ChungVoice_Detonation.ogg"),
             (7, "SP3a_ArmageddonBlade", "Lunatic Blow", 250, 20, "DLG_SKILL_ChungActive_01.tga", "SI_SA_CC_LUNATIC_BLOW", "ChungVoice_LunaticBlow.ogg"),
-            (8, "SP2a_RisingSlash", "Impact Detonation", 80, 7, "DLG_SKILL_ChungActive_04.tga", "SI_A_CC_IMPACT_DETONATION", "ChungVoice_BurstWolf.ogg"),
+            (8, "SP2a_RisingSlash", "Impact Detonation", 80, 7, "DLG_SKILL_ChungActive_04.tga", "SI_A_CC_IMPACT_DETONATION", "ChungVoice_ImpactDetonation.ogg"),
         ],
         "clipMap": {
             "Wait": "Wait3",
@@ -306,12 +348,12 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             "JumpAttackZ": "JumpAttackZ", "JumpAttackX": "JumpAttackX", "BoostPower": "BoostPower",
             "SP1a_MegaSlash": "SI_SA_CHUNG_BRUTAL_SWING",
             "SP1a_AssaultSlash": "SI_A_CHUNG_RELOAD_CANNON",
-            "SP2a_FlameGeyser": "SI_SA_CHUNG_GIGANTIC_IMPACT_Landing",
+            "SP2a_FlameGeyser": ["SI_SA_CHUNG_GIGANTIC_IMPACT_Start", "SI_SA_CHUNG_GIGANTIC_IMPACT_Landing"],
             "SP3a_UnlimitedBlade": "SI_SA_CHUNG_ACELDAMA",
             "SI_A_ES_KICK": "SI_A_CHUNG_AIMMING_SHOT_Canter",
-            "SP2a_FatalFury": "SI_SA_CHUNG_DETONATION_End",
-            "SP3a_ArmageddonBlade": "SI_SA_CHUNG_LUNATIC_BLOW_EXPLOSION_FINISH",
-            "SP2a_RisingSlash": "SI_A_CHUNG_IMPACT_DETONATION_Finish",
+            "SP2a_FatalFury": ["SI_SA_CHUNG_DETONATION_Start", "SI_SA_CHUNG_DETONATION_End"],
+            "SP3a_ArmageddonBlade": ["SI_SA_CHUNG_LUNATIC_BLOW_EXPLOSION", "SI_SA_CHUNG_LUNATIC_BLOW_EXPLOSION_FINISH"],
+            "SP2a_RisingSlash": ["SI_A_CHUNG_IMPACT_DETONATION_Ready", "SI_A_CHUNG_IMPACT_DETONATION_Finish"],
         },
     },
     "ara": {
@@ -324,10 +366,10 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
         "skills": [
             (1, "SP1a_MegaSlash", "Force Spear", 40, 4, "DLG_SKILL_Ara_Active_01.tga", "SI_A_AM_FORCE_SPEAR", "AraVoice_ForceSpear1.ogg"),
             (2, "SP1a_AssaultSlash", "Quick Thrust", 30, 8, "DLG_SKILL_Ara_Active_02.tga", "SI_A_AM_QUICK_PIERCING", "AraVoice_PullingPierce1.ogg"),
-            (3, "SP2a_FlameGeyser", "Wind Wedge", 100, 7, "DLG_SKILL_Ara_Active_01.tga", "SI_A_AM_WIND_WEDGE", "AraVoice_HellOfTornado1.ogg"),
+            (3, "SP2a_FlameGeyser", "Wind Wedge", 100, 7, "DLG_SKILL_Ara_Active_01.tga", "SI_A_AM_WIND_WEDGE", "AraVoice_WindWedge1.ogg"),
             (4, "SP3a_UnlimitedBlade", "Falling Dragon", 250, 21, "DLG_SKILL_Ara_Active_01.tga", "SI_SA_AM_FALLING_DRAGON", "AraVoice_FallingDragon1.ogg"),
             (5, "SI_A_ES_KICK", "Energy Absorption", 30, 7, "DLG_SKILL_Ara_Active_01.tga", "SI_A_AM_GAIN_FORCE", "AraVoice_GainForce1.ogg"),
-            (6, "SP2a_FatalFury", "Tempest Dance", 90, 8, "DLG_SKILL_Ara_Active_01.tga", "SI_SA_AM_TEMPEST_DANCE", "AraVoice_MoonLightCrescent1.ogg"),
+            (6, "SP2a_FatalFury", "Tempest Dance", 90, 8, "DLG_SKILL_Ara_Active_01.tga", "SI_SA_AM_TEMPEST_DANCE", "AraVoice_TempestDance1.ogg"),
             (7, "SP3a_ArmageddonBlade", "Shadoweave", 250, 18, "DLG_SKILL_Ara_Active_01.tga", "SI_SA_AM_SHADOW_KNOT", "AraVoice_ShadowKnot1.ogg"),
             (8, "SP2a_RisingSlash", "Shadow Press", 100, 7, "DLG_SKILL_Ara_Active_01.tga", "SI_A_AM_SHADOW_RISING", "AraVoice_ShadowRising1.ogg"),
         ],
@@ -339,12 +381,12 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             "JumpAttackZ": "Jump_Attack_Z", "JumpAttackX": "Jump_Attack_X", "BoostPower": "BoostPower",
             "SP1a_MegaSlash": "SI_A_ARA_FORCE_SPEAR",
             "SP1a_AssaultSlash": "SI_A_ARA_QUICK_PIERCING",
-            "SP2a_FlameGeyser": "SI_SA_ARA_WIND_WEDGE_End",
+            "SP2a_FlameGeyser": ["SI_SA_ARA_WIND_WEDGE_Start", "SI_SA_ARA_WIND_WEDGE_End"],
             "SP3a_UnlimitedBlade": "SI_SA_ARA_FALLING_DRAGON",
-            "SI_A_ES_KICK": "SI_A_ARA_TIGER_CLAW_End",
-            "SP2a_FatalFury": "SI_SA_ARA_TEMPEST_DANCE_End",
-            "SP3a_ArmageddonBlade": "SI_SA_ARA_SHADOW_KNOT_End",
-            "SP2a_RisingSlash": "SI_SA_ARA_SHADOW_RISING_End",
+            "SI_A_ES_KICK": "SI_A_ARA_GAIN_FORCE",
+            "SP2a_FatalFury": ["SI_SA_ARA_TEMPEST_DANCE_Start", "SI_SA_ARA_TEMPEST_DANCE_End"],
+            "SP3a_ArmageddonBlade": ["SI_SA_ARA_SHADOW_KNOT_Start", "SI_SA_ARA_SHADOW_KNOT_End"],
+            "SP2a_RisingSlash": ["SI_SA_ARA_SHADOW_RISING_Jump", "SI_SA_ARA_SHADOW_RISING_Landing", "SI_SA_ARA_SHADOW_RISING_End"],
         },
     },
     "elesis": {
@@ -363,7 +405,7 @@ FIELD_MOTION_CONFIG: dict[str, dict[str, Any]] = {
             (5, "SI_A_ES_KICK", "Kick", 30, 6, "DLG_SKILL_ELESIS_Active_01.tga", "SI_A_EL_KICK", "ElesisVoice_Shout05.ogg"),
             (6, "SP2a_FatalFury", "Power Burster", 150, 8, "DLG_SKILL_ELESIS_Active_01.tga", "SI_SA_EL_POWER_BURSTER", "ElesisVoice_PowerBuster.ogg"),
             (7, "SP3a_ArmageddonBlade", "Mega Burster", 250, 15, "DLG_SKILL_ELESIS_Active_01.tga", "SI_SA_EL_MEGA_BURSTER", "ElesisVoice_MegaBuster01.ogg"),
-            (8, "SP2a_RisingSlash", "Rushing Sword", 80, 6, "DLG_SKILL_ELESIS_Active_01.tga", "SI_A_EL_RUSHING_SWORD", "ElesisVoice_DodgeAndSlash_Attack.ogg"),
+            (8, "SP2a_RisingSlash", "Rushing Sword", 80, 6, "DLG_SKILL_ELESIS_Active_01.tga", "SI_A_EL_RUSHING_SWORD", "ElesisVoice_Shout03.ogg"),
         ],
         "clipMap": {
             "Wait": "Wait3",
@@ -851,6 +893,8 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 "mpCost": s_mp,
                 "cooldown": s_cd,
                 "icon": icon_rel,
+                "iconTex": s_tex,
+                "iconKey": s_key,
                 "voice": voice_rel,
             })
 
@@ -861,15 +905,25 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
         audio_timelines_out: dict[str, list[dict[str, Any]]] = {}
 
         for canon_clip in CANON_COMBAT_CLIPS:
-            src_clip = clip_map.get(canon_clip, canon_clip)
-            raw_cues = list(lua_timelines.get(src_clip, []))
+            src_spec = clip_map.get(canon_clip, canon_clip)
+            src_list = src_spec if isinstance(src_spec, list) else [src_spec]
+            src_clip = src_list[0]
+            raw_cues: list[tuple[float, str, int]] = []
+            # Merge Lua SOUND_PLAY cues across all stages of multi-stage skills
+            for stage_idx, stage_name in enumerate(src_list):
+                stage_cues = lua_timelines.get(stage_name, [])
+                if stage_idx == 0:
+                    raw_cues.extend(stage_cues)
+                else:
+                    # Offset subsequent stage cues cleanly after stage 0
+                    for t_s, o_s, r_s in stage_cues:
+                        raw_cues.append((round(t_s + 0.75 * stage_idx, 4), o_s, r_s))
 
-            # For multi-stage skills whose mapped clip is `_End`/`_Landing`/`_FIRE`, inherit the
-            # matching `_Start`/`_Ready` skill voice cue if the mapped clip had no voice of its own.
+            # For multi-stage skills whose mapped clip had no voice cue, resolve from start/ready or skill voice.
             if canon_clip in SKILL_CANON_CLIPS:
                 has_voice = any(_is_voice_ogg(o) for _, o, _ in raw_cues)
                 if not has_voice:
-                    base_stem = re.sub(r"_(End|Landing|FIRE|Finish|Canter)$", "", src_clip)
+                    base_stem = re.sub(r"_(End|Landing|FIRE|Finish|Canter|Start|Ready|Jump)$", "", src_clip)
                     for suffix in ("_Start", "_Ready", "_READY", ""):
                         partner = lua_timelines.get(base_stem + suffix, [])
                         p_voices = [(t, o, r) for t, o, r in partner if _is_voice_ogg(o)]
@@ -951,13 +1005,18 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                 )
                 combat_by_name = {c.name: c for c in ksm_combat.clips}
                 mapped_combat = []
-                for canon_name, src_name in fcfg.get("clipMap", {}).items():
+                for canon_name, src_spec in fcfg.get("clipMap", {}).items():
                     if canon_name == "Wait" and common_wait is not None:
                         mapped_combat.append(dataclasses.replace(common_wait, name="Wait"))
                         continue
-                    src_clip = combat_by_name.get(src_name)
-                    if src_clip is not None:
-                        mapped_combat.append(dataclasses.replace(src_clip, name=canon_name))
+                    if isinstance(src_spec, list):
+                        parts = [combat_by_name[sn] for sn in src_spec if sn in combat_by_name]
+                        if parts:
+                            mapped_combat.append(_concat_kac_clips(canon_name, parts))
+                    else:
+                        src_clip = combat_by_name.get(src_spec)
+                        if src_clip is not None:
+                            mapped_combat.append(dataclasses.replace(src_clip, name=canon_name))
 
                 # Extract per-hero authentic Bip01.x forward root-motion curves
                 bip01_idx = next((b.index for b in ksm_field_clean.bones if b.name == "Bip01"), 0)
@@ -1001,11 +1060,13 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                     f"{sum(1 for cs in audio_timelines_out.values() if cs)}/{len(CANON_COMBAT_CLIPS)} Lua audio timelines"
                 )
 
-        # Attach exact KAC clip duration to each skill slot so WASM matches every hero's real animation length
+        # Attach exact KAC clip duration & sourceClip provenance to each skill slot
         for sk_entry in skills_out:
             dur = clip_durations.get(sk_entry["canonClip"])
             if dur and dur > 0.1:
                 sk_entry["duration"] = dur
+            src_spec = clip_map.get(sk_entry["canonClip"], sk_entry["canonClip"])
+            sk_entry["sourceClip"] = " + ".join(src_spec) if isinstance(src_spec, list) else str(src_spec)
         awake_duration = clip_durations.get("BoostPower", 1.2)
 
         characters_out.append(

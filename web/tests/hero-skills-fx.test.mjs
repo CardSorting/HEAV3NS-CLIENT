@@ -107,7 +107,63 @@ test("All 8 heroes × 9 skill/awakening GLB clips are full-length non-stub skele
   }
 });
 
-test("All 70 real KOG 3D skill FX GLBs exist on disk with valid geometry meshes", () => {
+test("All 64 hero skills have unique verified KOG icons, authentic non-mismatched source clips, and multi-stage durations", () => {
+  const lobbyManifest = JSON.parse(
+    fs.readFileSync(path.join(STAGING_ASSETS, "lobby_manifest.json"), "utf8")
+  );
+  assert.equal(lobbyManifest.characters.length, 8);
+
+  const FORBIDDEN_MISMATCHES = [
+    ["aisha", "Meteor Call", "SI_SA_AV_GUST_STORM"],
+    ["aisha", "Circle Flame", "SI_SA_AV_ICE_STORM"],
+    ["raven", "Magnum Blaster", "SI_A_RF_MEGADRILL_BREAK"],
+    ["eve", "Mega Electron Ball", "SI_A_EN_ILLUSION_RAY"],
+    ["eve", "Metal Dust Aura", "SI_A_EEL_SPECTRO_EL_CRYSTAL"],
+  ];
+
+  for (const ch of lobbyManifest.characters) {
+    assert.equal(ch.skills.length, 8, `${ch.id} must have 8 skills`);
+    const seenKeys = new Set();
+    for (const sk of ch.skills) {
+      assert.ok(sk.icon && fs.existsSync(path.join(STAGING_ASSETS, sk.icon)), `${ch.id} missing icon file for ${sk.name}`);
+      assert.ok(sk.iconKey, `${ch.id} missing iconKey provenance for ${sk.name}`);
+      assert.ok(!seenKeys.has(sk.iconKey), `${ch.id} has duplicate iconKey '${sk.iconKey}' on ${sk.name}`);
+      seenKeys.add(sk.iconKey);
+      for (const [hid, sname, badKey] of FORBIDDEN_MISMATCHES) {
+        if (ch.id === hid && sk.name === sname) {
+          assert.notEqual(sk.iconKey, badKey, `${hid} ${sname} regressed to wrong icon ${badKey}`);
+        }
+      }
+    }
+  }
+
+  const byId = Object.fromEntries(lobbyManifest.characters.map((c) => [c.id, c]));
+  // Verify exact clip fixes (Rena Rising Falcon, Ara Energy Absorption, Chung Aiming Shot & multi-stage clips)
+  const renaFalcon = byId.rena.skills.find((s) => s.name === "Rising Falcon");
+  assert.equal(renaFalcon.sourceClip, "LESI_SI_A_LE_RISING_FALCON");
+  const araAbsorb = byId.ara.skills.find((s) => s.name === "Energy Absorption");
+  assert.equal(araAbsorb.sourceClip, "SI_A_ARA_GAIN_FORCE");
+  const chungAim = byId.chung.skills.find((s) => s.name === "Aiming Shot");
+  assert.equal(chungAim.iconKey, "SI_A_CC_AIMMING_SHOT");
+
+  // Verify all 8 multi-stage Chung & Ara skills include full concatenated Start+End choreography (>= 1.9s)
+  for (const [hid, sname] of [
+    ["chung", "Gigantic Impact"],
+    ["chung", "Detonation"],
+    ["chung", "Lunatic Blow"],
+    ["chung", "Impact Detonation"],
+    ["ara", "Wind Wedge"],
+    ["ara", "Tempest Dance"],
+    ["ara", "Shadoweave"],
+    ["ara", "Shadow Press"],
+  ]) {
+    const sk = byId[hid].skills.find((s) => s.name === sname);
+    assert.ok(sk && sk.sourceClip.includes("+"), `${hid} ${sname} must concatenate multi-stage clips`);
+    assert.ok(sk.duration >= 1.9, `${hid} ${sname} multi-stage duration too short: ${sk.duration}s`);
+  }
+});
+
+test("All 70 real KOG 3D skill FX GLBs and 55 compiled hero XMeshPlayer templets preserve authentic KOG blend modes", () => {
   const fxManifest = JSON.parse(
     fs.readFileSync(path.join(STAGING_ASSETS, "fx_manifest.json"), "utf8")
   );
@@ -130,9 +186,31 @@ test("All 70 real KOG 3D skill FX GLBs exist on disk with valid geometry meshes"
       `FX GLB '${key}' (${meta.source_mesh}) exported 0 meshes`
     );
   }
+
+  // Verify compiled KOG templets preserve NormalBlending on solid/stone/black-hole/normal-fire meshes (no additive washout!)
+  const heroTemplets = heroFxManifest.templets ?? {};
+  assert.ok(Object.keys(heroTemplets).length >= 55, "Expected >= 55 compiled hero KOG templets");
+  for (const normalTmpl of [
+    "Mesh_Eve_Sp3aA_GBH01",
+    "Mesh_Eve_Sp3aA_GBH02",
+    "Mesh_Eve_Sp3aA_GBH03",
+    "SI_SA_ALH_DESCENT_DRAGON_Stone_A",
+    "SI_SA_ALH_DESCENT_DRAGON_Stone_B",
+    "Raven_EarthBreaker01_Stone",
+    "CHUNG_GIGANTIC_IMPACT04",
+    "SA_EL_POWER_BURSTER_M02",
+    "AeroTornado01",
+  ]) {
+    assert.ok(heroTemplets[normalTmpl], `Missing compiled KOG templet '${normalTmpl}'`);
+    assert.equal(
+      heroTemplets[normalTmpl].blend,
+      "normal",
+      `Templet '${normalTmpl}' must use KOG NormalBlending (never forced AdditiveBlending!)`
+    );
+  }
 });
 
-test("SkillFactory dispatches real existing KOG 3D FX keys for ALL 8 heroes × 8 skills + Awakening + Combos", () => {
+test("SkillFactory dispatches real existing KOG 3D FX templets/keys for ALL 8 heroes × 8 skills + Awakening + Combos", () => {
   const fxManifest = JSON.parse(
     fs.readFileSync(path.join(STAGING_ASSETS, "fx_manifest.json"), "utf8")
   );
@@ -143,7 +221,12 @@ test("SkillFactory dispatches real existing KOG 3D FX keys for ALL 8 heroes × 8
     ...Object.keys(fxManifest.fx ?? {}),
     ...Object.keys(heroFxManifest.fx ?? {}),
   ]);
-  const validTemplets = new Set(Object.keys(fxManifest.templets ?? {}));
+  const mergedTemplets = {
+    ...(fxManifest.templets ?? {}),
+    ...(heroFxManifest.templets ?? {}),
+  };
+  const validTemplets = new Set(Object.keys(mergedTemplets));
+  const mergedManifest = { ...fxManifest, templets: mergedTemplets };
 
   const heroIds = SkillFactory.listSupportedHeroIds();
   assert.deepEqual(heroIds, ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"]);
@@ -159,7 +242,7 @@ test("SkillFactory dispatches real existing KOG 3D FX keys for ALL 8 heroes × 8
       const scheduled = [];
 
       const host = {
-        manifest: fxManifest,
+        manifest: mergedManifest,
         spawnRaw(key) {
           spawnedRaw.push(key);
         },
