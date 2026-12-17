@@ -84,6 +84,17 @@ export interface PlayerInput {
   root_motion_dx?: number;
 }
 
+export type HitReactionKind = "flinch" | "heavy" | "launch" | "air_juggle" | "knockdown";
+
+export interface HitReactionInput {
+  kind: HitReactionKind;
+  dir_x: number;
+  vx?: number;
+  vy?: number;
+  stun_secs?: number;
+  kd_add?: number;
+}
+
 export interface PlayerPose {
   pos: [number, number, number];
   vel: [number, number, number];
@@ -110,6 +121,11 @@ export interface PlayerPose {
   active_action_name: string;
   is_special_active: boolean;
   activation_notice: string;
+  in_hitstun?: boolean;
+  hit_reaction_phase?: string;
+  invulnerable_secs?: number;
+  kd_gauge?: number;
+  juggle_count?: number;
 }
 
 export interface HeroSkillSlotOverride {
@@ -169,6 +185,8 @@ interface WasmExports {
   session_load_linemap(worldId: number, ptr: number, len: number, sx: number, sy: number, sz: number): number;
   session_step_player(ptr: number, len: number): number;
   session_set_hero_skills?(ptr: number, len: number): number;
+  session_apply_hit_reaction?(ptr: number, len: number): number;
+  session_reset_hit_reaction?(): void;
 }
 
 const enc = new TextEncoder();
@@ -289,5 +307,23 @@ export class WasmCoreBridge {
     } finally {
       this.ex.wasm_free(ptr, jsonBytes.length || 1);
     }
+  }
+
+  applyHitReaction(req: HitReactionInput): PlayerPose | null {
+    if (typeof this.ex.session_apply_hit_reaction !== "function") {
+      return null;
+    }
+    const jsonBytes = enc.encode(JSON.stringify(req));
+    const ptr = this.writeBytes(jsonBytes);
+    try {
+      this.ex.session_apply_hit_reaction(ptr, jsonBytes.length);
+      return JSON.parse(dec.decode(this.readLastOut())) as PlayerPose | null;
+    } finally {
+      this.ex.wasm_free(ptr, jsonBytes.length || 1);
+    }
+  }
+
+  resetHitReaction(): void {
+    this.ex.session_reset_hit_reaction?.();
   }
 }

@@ -1,9 +1,13 @@
 //! Modular Elsword Swordman combat, 8-slot skill factory catalog, persistent buff & Awakening state machine.
 
 pub mod combos;
+pub mod hit_reaction;
 pub mod skills;
 pub mod types;
 
+pub use hit_reaction::{
+    HitReactionInput, HitReactionKind, HitReactionPhase, HitReactionState, FORCE_DOWN_GAGE_MAX,
+};
 pub use skills::SKILL_SLOTS;
 pub use types::{
     ActionSpec, BaseComboPhysicsOverride, ClassComboOverride, CombatAction, CombatStepOutput,

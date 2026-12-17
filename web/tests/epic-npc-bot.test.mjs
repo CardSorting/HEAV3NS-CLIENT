@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildFighterHurtbox,
   buildPlayerActiveHitbox,
+  classifyAttackReaction,
   testHitboxVsHurtbox,
 } from "../src/pvp/combatHitbox.ts";
 import { EpicNpcBrain } from "../src/pvp/epicNpc/epicNpcBrain.ts";
@@ -89,9 +90,23 @@ test("pvp_epic_npcs_manifest.json exports all 4 official Epic PvP Hero NPCs (Low
       );
     }
 
-    assert.ok(Object.keys(npc.clips).length >= 20, `Expected >= 20 KAC clips for ${npc.id}`);
-    for (const reqClip of ["Wait", "Walk", "Dash", "ComboZ1", "DamageSmallFront"]) {
-      assert.ok(npc.clips[reqClip] > 0, `Missing core clip ${reqClip} on Epic NPC ${npc.id}`);
+    assert.ok(Object.keys(npc.clips).length >= 24, `Expected >= 24 KAC clips for ${npc.id}`);
+    for (const reqClip of [
+      "Wait",
+      "Walk",
+      "Dash",
+      "ComboZ1",
+      "DamageSmallFront",
+      "DamageBigFront",
+      "DamageAirUp",
+      "DamageAirSmall",
+      "DamageAirFall",
+      "DamageAirDown",
+      "DamageAirDownLanding",
+      "DamageDownFront",
+      "DamageStandUpFront",
+    ]) {
+      assert.ok(npc.clips[reqClip] > 0, `Missing core/aerial damage clip ${reqClip} on Epic NPC ${npc.id}`);
     }
     assert.equal(npc.signature_skills.length, 3);
     for (const sk of npc.signature_skills) {
@@ -180,14 +195,19 @@ test("EpicNpcBrain pursues player along real Wally's Castle Roof LineMap, trades
       attack_active: true,
       hit_triggered: true,
       is_special_active: true,
+      in_hitstun: false,
       action_seq: ++seq,
       awakened_secs: 20,
     });
     const res = brain.step(0.04, attackPose);
     totalDmg += res.npcTookDamage;
-    // Wait out brief hitstun/i-frames between hits
-    for (let j = 0; j < 25; j++) {
-      finalRes = brain.step(0.04, makePlayerPose({ pos: [npcPos[0] - 120, npcPos[1], npcPos[2]] }));
+    // Space out safely while Low finishes aerial knockdown + bounce + stand-up wake-up i-frames
+    for (let j = 0; j < 70; j++) {
+      finalRes = brain.step(
+        0.04,
+        makePlayerPose({ pos: [npcPos[0] - 420, npcPos[1], npcPos[2]], in_hitstun: false })
+      );
+      if (finalRes.npcPose.aiState === "walk" || finalRes.npcPose.aiState === "dash") break;
     }
     if (brain.matchWinner) break;
   }
@@ -228,8 +248,18 @@ test("All 5 active playable hero field GLBs contain authentic KOG Damage/Hitstun
     const jsonLen = raw.readUInt32LE(12);
     const gltf = JSON.parse(raw.subarray(20, 20 + jsonLen).toString("utf8"));
     const clipNames = new Set((gltf.animations ?? []).map((a) => a.name));
-    for (const dmgClip of ["DamageSmallFront", "DamageBigFront", "DamageAirDown", "DamageDownFront", "DamageStandUpFront"]) {
-      assert.ok(clipNames.has(dmgClip), `field_${heroId}.glb missing authentic KOG hitstun clip '${dmgClip}'`);
+    for (const dmgClip of [
+      "DamageSmallFront",
+      "DamageBigFront",
+      "DamageAirUp",
+      "DamageAirSmall",
+      "DamageAirFall",
+      "DamageAirDown",
+      "DamageAirDownLanding",
+      "DamageDownFront",
+      "DamageStandUpFront",
+    ]) {
+      assert.ok(clipNames.has(dmgClip), `field_${heroId}.glb missing authentic KOG ground/aerial hitstun clip '${dmgClip}'`);
     }
   }
 
@@ -262,9 +292,11 @@ test("All 5 active playable hero field GLBs contain authentic KOG Damage/Hitstun
   }
   assert.ok(hitRes !== null, "Edan must hit player in close range");
   assert.ok(hitRes.playerHitstunSecs >= 0.3, `Expected playerHitstunSecs >= 0.3s (got ${hitRes.playerHitstunSecs})`);
+  assert.ok(hitRes.playerHitReaction !== null, "Expected authoritative playerHitReaction payload for WASM");
   assert.ok(
     hitRes.playerHitstunClip === "DamageSmallFront" ||
       hitRes.playerHitstunClip === "DamageBigFront" ||
+      hitRes.playerHitstunClip === "DamageAirUp" ||
       hitRes.playerHitstunClip === "DamageAirDown",
     `Unexpected playerHitstunClip: ${hitRes.playerHitstunClip}`
   );
@@ -278,8 +310,181 @@ test("All 5 active playable hero field GLBs contain authentic KOG Damage/Hitstun
       pos: [...trainLm.spawn],
       attack_active: true,
       hit_triggered: true,
+      in_hitstun: true,
       action_seq: 99,
     })
   );
   assert.equal(blockedCounter.npcTookDamage, 0, "Player attack must be blocked during hitstun/hitstop");
+});
+
+test("Aerial launch, mid-air juggle (DamageAirSmall), single bounce knockdown (DamageAirDownLanding -> DamageDownFront -> DamageStandUpFront), and zero-slide physics work on both EpicNpcBrain and compiled WASM", async () => {
+  // 1. Reaction classifier verification
+  assert.equal(classifyAttackReaction("ComboZ1", "ComboZ1", false).reactionType, "flinch");
+  assert.equal(classifyAttackReaction("ComboX1", "ComboX1", false).reactionType, "heavy");
+  assert.equal(classifyAttackReaction("ComboZ3", "ComboZ3", false).reactionType, "launch");
+  assert.equal(classifyAttackReaction("SP2a_FlameGeyser", "Flame Geyser", true).reactionType, "launch");
+  assert.equal(classifyAttackReaction("ComboX3a", "ComboX3a", false).reactionType, "knockdown");
+  assert.equal(classifyAttackReaction("SP1a_MegaSlash", "Mega Slash", true).reactionType, "knockdown");
+
+  // 2. Full EpicNpcBrain aerial launch -> air-juggle -> knockdown bounce -> zero-slide down -> standup i-frames!
+  const epicManifest = JSON.parse(fs.readFileSync(EPIC_MANIFEST_PATH, "utf8"));
+  const trainLm = JSON.parse(
+    fs.readFileSync(path.join(ASSETS_DIR, "pvp/stages/training_room.linemap.json"), "utf8")
+  );
+  const lowSpec = epicManifest.epic_npcs.find((e) => e.id === "low");
+  assert.ok(lowSpec);
+
+  const brain = new EpicNpcBrain({
+    spec: lowSpec,
+    segments: trainLm.segments,
+    spawnPos: [trainLm.spawn[0] + 115, trainLm.spawn[1], trainLm.spawn[2]],
+    landHeight: trainLm.land_height,
+    winKills: 3,
+  });
+
+  // Finish intro grace (~1.0s)
+  for (let i = 0; i < 36; i++) {
+    brain.step(0.03, makePlayerPose({ pos: [trainLm.spawn[0] - 400, trainLm.spawn[1], trainLm.spawn[2]] }));
+  }
+
+  const baseY = brain.getPose().pos[1];
+  // Hit 1: Launcher ComboZ3 lifts NPC > 140 cm!
+  const launchRes = brain.step(
+    0.02,
+    makePlayerPose({
+      pos: [brain.getPose().pos[0] - 110, baseY, brain.getPose().pos[2]],
+      is_right: true,
+      attack_active: true,
+      anim_clip: "ComboZ3",
+      active_action_name: "ComboZ3",
+      action_seq: 50,
+    })
+  );
+  assert.equal(launchRes.npcReactionCallout, "LAUNCH!");
+  assert.equal(launchRes.npcPose.aiState, "air_launch");
+  assert.equal(launchRes.npcPose.animClip, "DamageAirUp");
+
+  let maxNpcY = baseY;
+  let sawAirFall = false;
+  for (let i = 0; i < 24; i++) {
+    const r = brain.step(0.02, makePlayerPose({ pos: [brain.getPose().pos[0] - 110, baseY, brain.getPose().pos[2]] }));
+    maxNpcY = Math.max(maxNpcY, r.npcPose.pos[1]);
+    if (r.npcPose.animClip === "DamageAirFall") sawAirFall = true;
+  }
+  assert.ok(maxNpcY > baseY + 140, `Launcher must lift NPC > 140cm above ground (got +${(maxNpcY - baseY).toFixed(1)}cm)`);
+  assert.ok(sawAirFall, "Launched NPC must transition from DamageAirUp to DamageAirFall past apex");
+
+  // Hit 2: Mid-air ComboZ1 automatically upgrades to air-juggle (DamageAirSmall, AIR COMBO!)
+  const midAirNpc = brain.getPose();
+  const juggleRes = brain.step(
+    0.02,
+    makePlayerPose({
+      pos: [midAirNpc.pos[0] - 100, midAirNpc.pos[1] - 20, midAirNpc.pos[2]],
+      is_right: true,
+      attack_active: true,
+      anim_clip: "ComboZ1",
+      active_action_name: "ComboZ1",
+      action_seq: 51,
+    })
+  );
+  assert.equal(juggleRes.npcReactionCallout, "AIR COMBO!");
+  assert.equal(juggleRes.npcPose.aiState, "air_juggle");
+  assert.equal(juggleRes.npcPose.animClip, "DamageAirSmall");
+
+  // Clear hitstop + hit cooldown, then Hit 3: Knockdown finisher (ComboX3a) -> bounce -> zero-slide down -> standup i-frames!
+  for (let i = 0; i < 12; i++) {
+    brain.step(0.02, makePlayerPose({ pos: [brain.getPose().pos[0] - 100, baseY, brain.getPose().pos[2]] }));
+  }
+  const airNpc2 = brain.getPose();
+  const kdRes = brain.step(
+    0.02,
+    makePlayerPose({
+      pos: [airNpc2.pos[0] - 100, airNpc2.pos[1] - 10, airNpc2.pos[2]],
+      is_right: true,
+      attack_active: true,
+      anim_clip: "ComboX3a",
+      active_action_name: "ComboX3a",
+      action_seq: 52,
+    })
+  );
+  assert.equal(kdRes.npcReactionCallout, "KNOCKDOWN!");
+  assert.equal(kdRes.npcPose.aiState, "knockdown_air");
+  assert.equal(kdRes.npcPose.animClip, "DamageAirDown");
+
+  let sawBounce = false;
+  let sawDownGround = false;
+  let downX0 = null;
+  let downMaxDrift = 0;
+  let sawStandup = false;
+  for (let i = 0; i < 180; i++) {
+    const r = brain.step(0.02, makePlayerPose({ pos: [trainLm.spawn[0] - 500, baseY, trainLm.spawn[2]] }));
+    if (r.npcPose.animClip === "DamageAirDownLanding") sawBounce = true;
+    if (r.npcPose.aiState === "down_ground") {
+      sawDownGround = true;
+      assert.equal(r.npcPose.animClip, "DamageDownFront");
+      if (downX0 === null) downX0 = r.npcPose.pos[0];
+      downMaxDrift = Math.max(downMaxDrift, Math.abs(r.npcPose.pos[0] - downX0));
+    }
+    if (r.npcPose.aiState === "standup") {
+      sawStandup = true;
+      assert.equal(r.npcPose.animClip, "DamageStandUpFront");
+      assert.ok(r.npcPose.invulnerableSecs > 0, "Stand-up must grant wake-up i-frames");
+      assert.equal(r.npcPose.kdGauge, 0, "Stand-up must reset KD gauge to 0");
+      break;
+    }
+  }
+  assert.ok(sawBounce, "Hard knockdown must play DamageAirDownLanding on bounce");
+  assert.ok(sawDownGround, "Hard knockdown must settle into DamageDownFront");
+  assert.ok(downMaxDrift < 0.01, `Downed NPC must have zero ground slide (got drift=${downMaxDrift})`);
+  assert.ok(sawStandup, "Downed NPC must wake up via DamageStandUpFront");
+
+  // 3. Direct compiled WASM binary verification (`session_apply_hit_reaction` + `session_step_player`)
+  const wasmPath = path.resolve(__dirname, "../public/wasm/elsword_client_core.wasm");
+  assert.ok(fs.existsSync(wasmPath), "Compiled elsword_client_core.wasm must exist");
+  const wasmBytes = fs.readFileSync(wasmPath);
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const ex = instance.exports;
+  assert.equal(typeof ex.session_apply_hit_reaction, "function", "WASM must export session_apply_hit_reaction");
+  assert.equal(typeof ex.session_reset_hit_reaction, "function", "WASM must export session_reset_hit_reaction");
+
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const callJson = (fn, payload) => {
+    const bytes = enc.encode(JSON.stringify(payload));
+    const ptr = ex.wasm_alloc(bytes.length || 1);
+    new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
+    fn(ptr, bytes.length);
+    ex.wasm_free(ptr, bytes.length || 1);
+    const outPtr = ex.wasm_last_out_ptr();
+    const outLen = ex.wasm_last_out_len();
+    return JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, outPtr, outLen).slice()));
+  };
+
+  const segBytes = enc.encode(JSON.stringify(trainLm.segments));
+  const segPtr = ex.wasm_alloc(segBytes.length);
+  new Uint8Array(ex.memory.buffer, segPtr, segBytes.length).set(segBytes);
+  ex.session_load_linemap(trainLm.world_id, segPtr, segBytes.length, trainLm.spawn[0], trainLm.spawn[1], trainLm.spawn[2]);
+  ex.wasm_free(segPtr, segBytes.length);
+
+  const wasmLaunch = callJson(ex.session_apply_hit_reaction, {
+    kind: "launch",
+    dir_x: -1,
+    vx: 145,
+    vy: 1300,
+    stun_secs: 0.4,
+    kd_add: 28,
+  });
+  assert.equal(wasmLaunch.in_hitstun, true);
+  assert.equal(wasmLaunch.anim_clip, "DamageAirUp");
+  assert.equal(wasmLaunch.hit_reaction_phase, "air_launch");
+
+  let wasmMaxY = wasmLaunch.pos[1];
+  for (let i = 0; i < 20; i++) {
+    const p = callJson(ex.session_step_player, { move_x: 1, sprint: true, jump: true, dt: 0.02 });
+    wasmMaxY = Math.max(wasmMaxY, p.pos[1]);
+  }
+  assert.ok(
+    wasmMaxY > trainLm.spawn[1] + 150,
+    `WASM launch must lift player > 150cm above ground (got +${(wasmMaxY - trainLm.spawn[1]).toFixed(1)}cm)`
+  );
 });

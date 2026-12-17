@@ -73,7 +73,7 @@ export class SkillAudioPlayer {
    * Each cue fires at most once per `action_seq` at its exact `anim_time`, respecting `cue.rate`.
    */
   update(pose: PlayerPose, rng: () => number = Math.random): void {
-    if (pose.anim_loop || !this.activeProfile) return;
+    if (pose.anim_loop || pose.in_hitstun || !this.activeProfile) return;
     if (pose.action_seq !== this.lastActionSeq) {
       this.lastActionSeq = pose.action_seq;
       this.firedMask = 0;

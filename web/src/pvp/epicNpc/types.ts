@@ -1,6 +1,7 @@
 /**
  * Official Epic PvP Hero NPC Type Contracts (`pvp_epic_npcs_manifest.json`).
  */
+import type { HitReactionInput } from "../../wasm/coreBridge.ts";
 import type { AttackHitboxSpec, BoxVolume25D } from "../combatHitbox.ts";
 
 export interface EpicNpcSignatureSkill {
@@ -51,10 +52,18 @@ export type EpicNpcAiState =
   | "attack"
   | "skill"
   | "hitstun"
+  | "air_launch"
+  | "air_juggle"
+  | "knockdown_air"
+  | "down_landing"
+  | "down_ground"
+  | "standup"
   | "knockdown"
   | "ko"
   | "victory"
   | "defeat";
+
+export type ReactionCallout = "LAUNCH!" | "AIR COMBO!" | "KNOCKDOWN!";
 
 export interface EpicNpcPose {
   npcId: string;
@@ -80,6 +89,8 @@ export interface EpicNpcPose {
   maxMp: number;
   hitFlashSecs: number;
   invulnerableSecs: number;
+  kdGauge: number;
+  juggleCount: number;
   activeSkillName: string;
   activeSkillFxAction: string | null;
   skillCastSeq: number;
@@ -94,10 +105,13 @@ export interface PvpClashTickResult {
   playerHitstunSecs: number;
   playerHitstunClip: string | null;
   playerHitSeq: number;
+  playerHitReaction: HitReactionInput | null;
   hitstopSecs: number;
   playerImpactPos: [number, number, number] | null;
   npcTookDamage: number;
   npcImpactPos: [number, number, number] | null;
+  npcReactionCallout: ReactionCallout | null;
+  playerReactionCallout: ReactionCallout | null;
   playerKoTriggered: boolean;
   npcKoTriggered: boolean;
   npcCastSkillName: string | null;

@@ -1286,12 +1286,16 @@ def extract_lobby_assets(kom: KomIndex, elsword_root: pathlib.Path, out_dir: pat
                         if src_clip is not None:
                             mapped_combat.append(dataclasses.replace(src_clip, name=canon_name))
 
-                # Always merge authentic KOG PvP hitstun / knockdown / standup KAC clips onto all 5 active heroes!
+                # Always merge ALL 9 authentic KOG PvP ground + aerial hitstun / juggle / knockdown / standup KAC clips!
                 seen_mapped = {c.name for c in mapped_combat}
                 for dmg_clip_name in (
                     "DamageSmallFront",
                     "DamageBigFront",
+                    "DamageAirUp",
+                    "DamageAirSmall",
+                    "DamageAirFall",
                     "DamageAirDown",
+                    "DamageAirDownLanding",
                     "DamageDownFront",
                     "DamageStandUpFront",
                 ):

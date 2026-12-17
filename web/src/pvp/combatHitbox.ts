@@ -7,6 +7,8 @@
  * Zero DOM / Three.js dependencies (100% unit-testable in Node).
  */
 
+import type { HitReactionKind } from "../wasm/coreBridge.ts";
+
 export interface BoxVolume25D {
   /** World-space center in KOG cm `(x, y, z)`. */
   center: [number, number, number];
@@ -25,8 +27,161 @@ export interface AttackHitboxSpec extends BoxVolume25D {
   knockbackX: number;
   knockbackY: number;
   hitstunSecs: number;
+  reactionType: HitReactionKind;
+  launchVx: number;
+  launchVy: number;
+  kdValue: number;
   isSpecial: boolean;
   label: string;
+}
+
+export interface ClassifiedReaction {
+  reactionType: HitReactionKind;
+  launchVx: number;
+  launchVy: number;
+  kdValue: number;
+  hitstunSecs: number;
+}
+
+const KNOCKDOWN_PATTERNS = [
+  "COMBOZ4A",
+  "COMBOX3A",
+  "COMBOZXXX",
+  "COMBOXZZZ",
+  "JUMPATTACKX",
+  "DASHATTACKX",
+  "MEGA_SLASH",
+  "MEGASLASH",
+  "LUNA_BLADE",
+  "LUNABLADE",
+  "STORM_BLADE",
+  "STORMBLADE",
+  "UNLIMITED_BLADE",
+  "UNLIMITEDBLADE",
+  "ARMAGEDDON_BLADE",
+  "ARMAGEDDONBLADE",
+  "DOUBLE_SLASH",
+  "DOUBLESLASH",
+  "GIGA_DRIVE",
+  "GIGADRIVE",
+  "HYPER_SONIC",
+  "WINDMILL",
+  "IGNIS_CRUSHER",
+  "ANCIENT_FIRE",
+  "BLOODY_ACCEL",
+  "SWALLOW_ASSAULT",
+  "AIRELINNA",
+  "VIOLENT_ATTACK",
+  "DIVE_KICK",
+  "SHOOTING_STAR",
+];
+
+const LAUNCHER_PATTERNS = [
+  "COMBOZ3",
+  "COMBOZ4",
+  "COMBOX2",
+  "COMBOX3",
+  "COMBOZX",
+  "COMBOZXX",
+  "COMBOXZ",
+  "COMBOXZZ",
+  "JUMPATTACKZ",
+  "DASHCOMBOZ2",
+  "DASHCOMBOZ3",
+  "FLAME_GEYSER",
+  "FLAMEGEYSER",
+  "RISING_SLASH",
+  "RISINGSLASH",
+  "ASSAULT_SLASH",
+  "ASSAULTSLASH",
+  "SHARP_FALL",
+  "SPINNING_KICK",
+  "BURST_WAVE",
+  "PHOENIX_STRIKE",
+  "SCALDIC_SWORD",
+  "FIRE_PLAY",
+  "BLAZING_DANCE",
+  "SHADOW_KNOT",
+  "FLYING_KITE",
+  "MATCHLESS_TRUTH",
+  "TIGER_STANCE",
+  "DRAGON_STANCE",
+  "POWER_ASSAULT",
+  "SHOCKWAVE",
+  "UPPER",
+  "LAUNCH",
+  "RISE",
+];
+
+/**
+ * Classifies an Elsword combo or skill into its authentic KOG hit-reaction physics:
+ *   - Light Flinch (`DamageSmallFront`, auto-upgrades to `DamageAirSmall` if target is airborne)
+ *   - Heavy Stagger (`DamageBigFront`, auto-upgrades to `DamageAirSmall` if target is airborne)
+ *   - Ballistic Launcher (`DamageAirUp` -> `DamageAirFall`, lifts 160-260 cm for air-juggle follow-ups!)
+ *   - Hard Knockdown Finisher (`DamageAirDown` -> single bounce `DamageAirDownLanding` -> `DamageDownFront`)
+ */
+export function classifyAttackReaction(
+  clipName: string,
+  actionName: string,
+  isSpecial: boolean
+): ClassifiedReaction {
+  const key = `${clipName} ${actionName}`.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+  const compact = `${clipName}${actionName}`.toUpperCase().replace(/[^A-Z0-9]+/g, "");
+
+  for (const pat of KNOCKDOWN_PATTERNS) {
+    const pCompact = pat.replace(/_/g, "");
+    if (key.includes(pat) || compact.includes(pCompact)) {
+      return {
+        reactionType: "knockdown",
+        launchVx: isSpecial ? 320 : 275,
+        launchVy: isSpecial ? 1100 : 980,
+        kdValue: 100,
+        hitstunSecs: isSpecial ? 0.65 : 0.48,
+      };
+    }
+  }
+
+  for (const pat of LAUNCHER_PATTERNS) {
+    const pCompact = pat.replace(/_/g, "");
+    if (key.includes(pat) || compact.includes(pCompact)) {
+      return {
+        reactionType: "launch",
+        launchVx: isSpecial ? 165 : 135,
+        launchVy: isSpecial ? 1380 : 1260,
+        kdValue: isSpecial ? 28 : 22,
+        hitstunSecs: isSpecial ? 0.54 : 0.42,
+      };
+    }
+  }
+
+  if (isSpecial) {
+    return {
+      reactionType: "launch",
+      launchVx: 170,
+      launchVy: 1320,
+      kdValue: 32,
+      hitstunSecs: 0.56,
+    };
+  }
+
+  const isHeavy = compact.includes("COMBOX") || compact.includes("DASHCOMBOZ1") || key.startsWith("SK_") || key.startsWith("SI_");
+  if (isHeavy) {
+    return {
+      reactionType: "heavy",
+      launchVx: 82,
+      launchVy: 0,
+      kdValue: 18,
+      hitstunSecs: 0.4,
+    };
+  }
+
+  return {
+    reactionType: "flinch",
+    launchVx: 48,
+    launchVy: 0,
+    kdValue: 12,
+    hitstunSecs: 0.34,
+  };
 }
 
 export const DEFAULT_HURTBOX_HALF_WIDTH = 44; // ~88cm total width (UNIT_WIDTH 77 + padding)
@@ -67,6 +222,10 @@ export function buildForwardHitbox(opts: {
   knockbackX: number;
   knockbackY: number;
   hitstunSecs: number;
+  reactionType?: HitReactionKind;
+  launchVx?: number;
+  launchVy?: number;
+  kdValue?: number;
   isSpecial: boolean;
   label: string;
 }): AttackHitboxSpec {
@@ -86,6 +245,10 @@ export function buildForwardHitbox(opts: {
     knockbackX: opts.knockbackX,
     knockbackY: opts.knockbackY,
     hitstunSecs: opts.hitstunSecs,
+    reactionType: opts.reactionType ?? (opts.isSpecial ? "knockdown" : opts.knockbackY >= 200 ? "launch" : "flinch"),
+    launchVx: opts.launchVx ?? opts.knockbackX,
+    launchVy: opts.launchVy ?? opts.knockbackY,
+    kdValue: opts.kdValue ?? (opts.isSpecial ? 45 : 15),
     isSpecial: opts.isSpecial,
     label: opts.label,
   };
@@ -134,6 +297,7 @@ export function buildPlayerActiveHitbox(pose: {
 }): AttackHitboxSpec | null {
   if (!pose.attack_active && !pose.is_special_active) return null;
   const awakeMult = pose.awakened_secs > 0 ? 1.2 : 1.0;
+  const rx = classifyAttackReaction(pose.anim_clip, pose.active_action_name || "", pose.is_special_active);
 
   if (pose.is_special_active) {
     return buildForwardHitbox({
@@ -143,12 +307,16 @@ export function buildPlayerActiveHitbox(pose: {
       offsetForward: 165,
       offsetY: 110,
       halfLength: 265,
-      halfHeight: 155,
+      halfHeight: 165,
       halfDepth: 190,
       damage: Math.round(1080 * awakeMult),
-      knockbackX: 460,
-      knockbackY: 540,
-      hitstunSecs: 0.68,
+      knockbackX: rx.launchVx,
+      knockbackY: rx.launchVy,
+      hitstunSecs: rx.hitstunSecs,
+      reactionType: rx.reactionType,
+      launchVx: rx.launchVx,
+      launchVy: rx.launchVy,
+      kdValue: rx.kdValue,
       isSpecial: true,
       label: pose.active_action_name || pose.anim_clip,
     });
@@ -164,31 +332,39 @@ export function buildPlayerActiveHitbox(pose: {
       offsetForward: 135,
       offsetY: 98,
       halfLength: 185,
-      halfHeight: 125,
+      halfHeight: 135,
       halfDepth: 170,
       damage: Math.round(760 * awakeMult),
-      knockbackX: 340,
-      knockbackY: 320,
-      hitstunSecs: 0.45,
+      knockbackX: rx.launchVx,
+      knockbackY: rx.launchVy,
+      hitstunSecs: rx.hitstunSecs,
+      reactionType: rx.reactionType,
+      launchVx: rx.launchVx,
+      launchVy: rx.launchVy,
+      kdValue: rx.kdValue,
       isSpecial: false,
       label: pose.active_action_name || pose.anim_clip,
     });
   }
 
-  const isHeavy = clipU.includes("X");
+  const isHeavy = clipU.includes("X") || rx.reactionType === "launch" || rx.reactionType === "knockdown";
   return buildForwardHitbox({
     pos: pose.pos,
     tangent: pose.tangent,
     isRight: pose.is_right,
     offsetForward: isHeavy ? 112 : 96,
-    offsetY: 92,
+    offsetY: 96,
     halfLength: isHeavy ? 142 : 122,
-    halfHeight: 102,
+    halfHeight: 118,
     halfDepth: 155,
     damage: Math.round((isHeavy ? 580 : 410) * awakeMult),
-    knockbackX: isHeavy ? 310 : 210,
-    knockbackY: isHeavy ? 240 : 0,
-    hitstunSecs: isHeavy ? 0.42 : 0.34,
+    knockbackX: rx.launchVx,
+    knockbackY: rx.launchVy,
+    hitstunSecs: rx.hitstunSecs,
+    reactionType: rx.reactionType,
+    launchVx: rx.launchVx,
+    launchVy: rx.launchVy,
+    kdValue: rx.kdValue,
     isSpecial: false,
     label: pose.active_action_name || pose.anim_clip,
   });

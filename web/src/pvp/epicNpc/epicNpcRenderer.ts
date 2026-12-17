@@ -226,10 +226,15 @@ export class EpicNpcVisualController {
         this.hitLight.intensity = 2.6;
         ringMat.color.setHex(0xfacc15);
         ringMat.opacity = 0.95;
+      } else if (pose.aiState === "standup" || pose.invulnerableSecs > 0) {
+        this.hitLight.color.setHex(0xfef08a);
+        this.hitLight.intensity = 1.4 + 0.7 * Math.sin(performance.now() * 0.028);
+        ringMat.color.setHex(0xfef08a);
+        ringMat.opacity = 0.52;
       } else {
         this.hitLight.intensity = 0;
         ringMat.color.setHex(0x3b82f6);
-        ringMat.opacity = pose.invulnerableSecs > 0 ? 0.35 : 0.72;
+        ringMat.opacity = 0.72;
       }
     }
   }

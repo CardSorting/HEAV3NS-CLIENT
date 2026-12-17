@@ -1,0 +1,444 @@
+//! Authoritative 2.5D Fighting-Game Hit-Reaction, Ballistic Launch, Air-Juggle & Knockdown Physics.
+//!
+//! Zero DOM / I/O dependencies. Compiles identically to native Rust and `wasm32-unknown-unknown`.
+//! Implements authentic KOG Elsword PvP reaction rules (`FORCE_DOWN_GAGE_MAX = 100`):
+//!   - Grounded flinch (`DamageSmallFront` / `DamageBigFront`) with high-friction micro-recoil (zero sliding!)
+//!   - Ballistic upward launch (`DamageAirUp` -> `DamageAirFall`) along the 2.5D LineMap rail
+//!   - Mid-air juggle pop (`DamageAirSmall` -> `DamageAirFall`) with escalating gravity per juggle count
+//!   - Hard knockdown (`DamageAirDown` -> single ground bounce `DamageAirDownLanding` -> `DamageDownFront`
+//!     -> wake-up `DamageStandUpFront` with invincibility frames and KD gauge reset)
+
+use serde::{Deserialize, Serialize};
+
+use crate::domain::companion_nav::WorldLineMapGraph;
+use crate::domain::companion_physics::CompanionKinematics;
+
+use super::CombatState;
+
+pub const FORCE_DOWN_GAGE_MAX: f32 = 100.0;
+const BASE_LAUNCH_GRAVITY: f32 = 3400.0;
+const JUGGLE_GRAVITY_STEP: f32 = 320.0;
+const KNOCKDOWN_GRAVITY: f32 = 3800.0;
+const MAX_FALL_SPEED: f32 = 2050.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HitReactionKind {
+    Flinch,
+    Heavy,
+    Launch,
+    AirJuggle,
+    Knockdown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HitReactionPhase {
+    None,
+    GroundFlinch,
+    AirLaunch,
+    AirJuggle,
+    AirKnockdown,
+    DownLanding,
+    DownGround,
+    StandUp,
+}
+
+impl HitReactionPhase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::GroundFlinch => "ground_flinch",
+            Self::AirLaunch => "air_launch",
+            Self::AirJuggle => "air_juggle",
+            Self::AirKnockdown => "air_knockdown",
+            Self::DownLanding => "down_landing",
+            Self::DownGround => "down_ground",
+            Self::StandUp => "stand_up",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HitReactionInput {
+    pub kind: HitReactionKind,
+    /// Knockback direction along 2.5D rail (`+1.0` right, `-1.0` left).
+    pub dir_x: f32,
+    /// Horizontal impulse magnitude (cm/s).
+    #[serde(default)]
+    pub vx: f32,
+    /// Vertical upward launch velocity (cm/s).
+    #[serde(default)]
+    pub vy: f32,
+    /// Grounded hitstun duration (seconds).
+    #[serde(default = "default_stun_secs")]
+    pub stun_secs: f32,
+    /// Knockdown gauge contribution (`0..=100`; reaching `100` forces Knockdown).
+    #[serde(default = "default_kd_add")]
+    pub kd_add: f32,
+}
+
+fn default_stun_secs() -> f32 {
+    0.34
+}
+
+fn default_kd_add() -> f32 {
+    15.0
+}
+
+#[derive(Debug, Clone)]
+pub struct HitReactionState {
+    pub phase: HitReactionPhase,
+    pub timer: f32,
+    pub elapsed: f32,
+    pub clip_name: &'static str,
+    pub hit_seq: u32,
+    pub kd_gauge: f32,
+    pub juggle_count: u8,
+    pub invulnerable_secs: f32,
+    pub bounced: bool,
+    pub rail_vel_x: f32,
+}
+
+impl Default for HitReactionState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HitReactionState {
+    pub fn new() -> Self {
+        Self {
+            phase: HitReactionPhase::None,
+            timer: 0.0,
+            elapsed: 0.0,
+            clip_name: "Wait",
+            hit_seq: 0,
+            kd_gauge: 0.0,
+            juggle_count: 0,
+            invulnerable_secs: 0.0,
+            bounced: false,
+            rail_vel_x: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.phase != HitReactionPhase::None
+    }
+
+    /// Applies an authoritative hit reaction to the player. Returns `true` if accepted,
+    /// or `false` if blocked by wake-up / knockdown invulnerability frames.
+    pub fn apply(
+        &mut self,
+        input: &HitReactionInput,
+        kin: &mut CompanionKinematics,
+        combat: &mut CombatState,
+        tx: f32,
+        tz: f32,
+    ) -> bool {
+        if self.invulnerable_secs > 0.0
+            || matches!(
+                self.phase,
+                HitReactionPhase::AirKnockdown
+                    | HitReactionPhase::DownLanding
+                    | HitReactionPhase::DownGround
+                    | HitReactionPhase::StandUp
+            )
+        {
+            return false;
+        }
+
+        // Immediately interrupt any active player combo/skill & clear buffered dash-slide momentum
+        combat.active = None;
+        combat.elapsed = 0.0;
+        combat.buffered_z = false;
+        combat.buffered_x = false;
+        combat.combo_vel_x = 0.0;
+
+        let dir = if input.dir_x >= 0.0 { 1.0 } else { -1.0 };
+        // Face incoming attack so `Damage*Front` clips orient toward the blow
+        kin.is_right = dir < 0.0;
+
+        self.kd_gauge = (self.kd_gauge + input.kd_add.max(0.0)).min(FORCE_DOWN_GAGE_MAX);
+        self.hit_seq = self.hit_seq.wrapping_add(1);
+        self.elapsed = 0.0;
+
+        let force_kd = self.kd_gauge >= FORCE_DOWN_GAGE_MAX
+            || self.juggle_count >= 4
+            || input.kind == HitReactionKind::Knockdown;
+
+        if force_kd {
+            let launch_vx = dir * input.vx.abs().clamp(210.0, 360.0);
+            let launch_vy = input.vy.abs().clamp(880.0, 1180.0);
+            self.phase = HitReactionPhase::AirKnockdown;
+            self.clip_name = "DamageAirDown";
+            self.timer = 2.0;
+            self.bounced = false;
+            self.rail_vel_x = launch_vx;
+            kin.vel_x = tx * launch_vx;
+            kin.vel_z = tz * launch_vx;
+            kin.vel_y = launch_vy;
+            kin.on_ground = false;
+            return true;
+        }
+
+        if !kin.on_ground || input.kind == HitReactionKind::AirJuggle {
+            // Mid-air juggle pop! Diminishing vertical pop prevents infinite air locks.
+            self.juggle_count = self.juggle_count.saturating_add(1);
+            let pop_vy = (input.vy.abs().max(900.0) - (self.juggle_count as f32) * 85.0)
+                .clamp(520.0, 1060.0);
+            let push_vx = dir * input.vx.abs().clamp(60.0, 160.0);
+            self.phase = HitReactionPhase::AirJuggle;
+            self.clip_name = "DamageAirSmall";
+            self.timer = 0.24;
+            self.rail_vel_x = push_vx;
+            kin.vel_x = tx * push_vx;
+            kin.vel_z = tz * push_vx;
+            kin.vel_y = pop_vy;
+            kin.on_ground = false;
+            return true;
+        }
+
+        if input.kind == HitReactionKind::Launch {
+            self.juggle_count = 1;
+            let launch_vy = input.vy.abs().clamp(1120.0, 1520.0);
+            let launch_vx = dir * input.vx.abs().clamp(95.0, 220.0);
+            self.phase = HitReactionPhase::AirLaunch;
+            self.clip_name = "DamageAirUp";
+            self.timer = 1.8;
+            self.rail_vel_x = launch_vx;
+            kin.vel_x = tx * launch_vx;
+            kin.vel_z = tz * launch_vx;
+            kin.vel_y = launch_vy;
+            kin.on_ground = false;
+            return true;
+        }
+
+        // Grounded flinch or heavy stagger with crisp high-friction micro-recoil (zero ice skating!)
+        let recoil_vx = dir * input.vx.abs().clamp(0.0, 95.0);
+        self.phase = HitReactionPhase::GroundFlinch;
+        self.clip_name = if input.kind == HitReactionKind::Heavy {
+            "DamageBigFront"
+        } else {
+            "DamageSmallFront"
+        };
+        self.timer = input.stun_secs.clamp(0.24, 0.54);
+        self.rail_vel_x = recoil_vx;
+        kin.vel_x = tx * recoil_vx;
+        kin.vel_z = tz * recoil_vx;
+        kin.vel_y = 0.0;
+        true
+    }
+
+    /// Advances hit-reaction physics along the authoritative 2.5D LineMap rail.
+    /// Returns `true` if hit-reaction owns player motion this frame (locking out normal inputs).
+    pub fn step<F>(
+        &mut self,
+        dt: f32,
+        kin: &mut CompanionKinematics,
+        graph: &WorldLineMapGraph,
+        tx: f32,
+        tz: f32,
+        project_fn: F,
+    ) -> bool
+    where
+        F: Fn(&WorldLineMapGraph, u16, [f32; 3]) -> (u16, [f32; 3]),
+    {
+        if self.invulnerable_secs > 0.0 {
+            self.invulnerable_secs = (self.invulnerable_secs - dt).max(0.0);
+        }
+
+        if self.phase == HitReactionPhase::None {
+            if self.kd_gauge > 0.0 {
+                self.kd_gauge = (self.kd_gauge - 24.0 * dt).max(0.0);
+            }
+            self.juggle_count = 0;
+            return false;
+        }
+
+        self.elapsed += dt;
+        self.timer = (self.timer - dt).max(0.0);
+
+        match self.phase {
+            HitReactionPhase::None => return false,
+            HitReactionPhase::GroundFlinch => {
+                // High ground friction stops micro-recoil cleanly in < 0.08s (zero sliding!)
+                self.rail_vel_x *= (-24.0 * dt).exp();
+                if self.rail_vel_x.abs() < 4.0 {
+                    self.rail_vel_x = 0.0;
+                }
+                kin.vel_x = tx * self.rail_vel_x;
+                kin.vel_z = tz * self.rail_vel_x;
+                kin.vel_y = 0.0;
+                if self.rail_vel_x.abs() > 1e-3 {
+                    let next = [
+                        kin.pos[0] + kin.vel_x * dt,
+                        kin.pos[1],
+                        kin.pos[2] + kin.vel_z * dt,
+                    ];
+                    let (seg, snapped) = project_fn(graph, kin.line_index, next);
+                    kin.line_index = seg;
+                    kin.pos = snapped;
+                }
+                if self.timer <= 0.0 {
+                    self.phase = HitReactionPhase::None;
+                    self.rail_vel_x = 0.0;
+                    kin.vel_x = 0.0;
+                    kin.vel_z = 0.0;
+                }
+            }
+            HitReactionPhase::AirLaunch | HitReactionPhase::AirJuggle => {
+                let g = BASE_LAUNCH_GRAVITY + (self.juggle_count as f32) * JUGGLE_GRAVITY_STEP;
+                kin.vel_y = (kin.vel_y - g * dt).max(-MAX_FALL_SPEED);
+                self.rail_vel_x *= (-1.8 * dt).exp();
+                kin.vel_x = tx * self.rail_vel_x;
+                kin.vel_z = tz * self.rail_vel_x;
+
+                let prev_y = kin.pos[1];
+                kin.pos[0] += kin.vel_x * dt;
+                kin.pos[1] += kin.vel_y * dt;
+                kin.pos[2] += kin.vel_z * dt;
+
+                let (seg, rail_pt) = project_fn(graph, kin.line_index, kin.pos);
+                // Keep launched fighter strictly on the 2.5D LineMap rail horizontally (corner wall clamp!)
+                let wall_dist = (kin.pos[0] - rail_pt[0]).hypot(kin.pos[2] - rail_pt[2]);
+                kin.pos[0] = rail_pt[0];
+                kin.pos[2] = rail_pt[2];
+                kin.line_index = seg;
+                if wall_dist > 2.0 {
+                    self.rail_vel_x = 0.0;
+                    kin.vel_x = 0.0;
+                    kin.vel_z = 0.0;
+                }
+
+                if self.phase == HitReactionPhase::AirJuggle && self.timer <= 0.0 {
+                    self.phase = HitReactionPhase::AirLaunch;
+                }
+                if self.phase == HitReactionPhase::AirLaunch {
+                    let target_clip = if kin.vel_y > 60.0 {
+                        "DamageAirUp"
+                    } else {
+                        "DamageAirFall"
+                    };
+                    if self.clip_name != target_clip {
+                        self.clip_name = target_clip;
+                        self.elapsed = 0.0;
+                        self.hit_seq = self.hit_seq.wrapping_add(1);
+                    }
+                }
+
+                if kin.vel_y <= 0.0
+                    && (prev_y >= rail_pt[1] - 28.0 || self.elapsed > 0.08)
+                    && kin.pos[1] <= rail_pt[1]
+                {
+                    kin.pos = rail_pt;
+                    kin.line_index = seg;
+                    kin.vel_x = 0.0;
+                    kin.vel_z = 0.0;
+                    kin.vel_y = 0.0;
+                    kin.on_ground = true;
+                    self.rail_vel_x = 0.0;
+                    self.phase = HitReactionPhase::DownLanding;
+                    self.clip_name = "DamageAirDownLanding";
+                    self.timer = 0.22;
+                    self.elapsed = 0.0;
+                    self.hit_seq = self.hit_seq.wrapping_add(1);
+                }
+            }
+            HitReactionPhase::AirKnockdown => {
+                kin.vel_y = (kin.vel_y - KNOCKDOWN_GRAVITY * dt).max(-MAX_FALL_SPEED);
+                self.rail_vel_x *= (-1.4 * dt).exp();
+                kin.vel_x = tx * self.rail_vel_x;
+                kin.vel_z = tz * self.rail_vel_x;
+
+                let prev_y = kin.pos[1];
+                kin.pos[0] += kin.vel_x * dt;
+                kin.pos[1] += kin.vel_y * dt;
+                kin.pos[2] += kin.vel_z * dt;
+
+                let (seg, rail_pt) = project_fn(graph, kin.line_index, kin.pos);
+                let wall_dist = (kin.pos[0] - rail_pt[0]).hypot(kin.pos[2] - rail_pt[2]);
+                kin.pos[0] = rail_pt[0];
+                kin.pos[2] = rail_pt[2];
+                kin.line_index = seg;
+                if wall_dist > 2.0 {
+                    self.rail_vel_x = 0.0;
+                    kin.vel_x = 0.0;
+                    kin.vel_z = 0.0;
+                }
+                if kin.vel_y <= 0.0
+                    && (prev_y >= rail_pt[1] - 28.0 || self.elapsed > 0.08)
+                    && kin.pos[1] <= rail_pt[1]
+                {
+                    kin.pos = rail_pt;
+                    kin.line_index = seg;
+                    if !self.bounced {
+                        // Authentic KOG single ground micro-bounce on hard knockdown slam!
+                        self.bounced = true;
+                        self.rail_vel_x *= 0.28;
+                        kin.vel_x = tx * self.rail_vel_x;
+                        kin.vel_z = tz * self.rail_vel_x;
+                        kin.vel_y = 460.0;
+                        kin.on_ground = false;
+                        self.clip_name = "DamageAirDownLanding";
+                        self.elapsed = 0.0;
+                        self.hit_seq = self.hit_seq.wrapping_add(1);
+                    } else {
+                        // Dead-stop on second touch-down (zero ground sliding!)
+                        kin.vel_x = 0.0;
+                        kin.vel_z = 0.0;
+                        kin.vel_y = 0.0;
+                        kin.on_ground = true;
+                        self.rail_vel_x = 0.0;
+                        self.phase = HitReactionPhase::DownGround;
+                        self.clip_name = "DamageDownFront";
+                        self.timer = 0.40;
+                        self.elapsed = 0.0;
+                        self.hit_seq = self.hit_seq.wrapping_add(1);
+                    }
+                }
+            }
+            HitReactionPhase::DownLanding => {
+                kin.vel_x = 0.0;
+                kin.vel_z = 0.0;
+                kin.vel_y = 0.0;
+                if self.timer <= 0.0 {
+                    self.phase = HitReactionPhase::DownGround;
+                    self.clip_name = "DamageDownFront";
+                    self.timer = 0.34;
+                    self.elapsed = 0.0;
+                    self.hit_seq = self.hit_seq.wrapping_add(1);
+                }
+            }
+            HitReactionPhase::DownGround => {
+                kin.vel_x = 0.0;
+                kin.vel_z = 0.0;
+                kin.vel_y = 0.0;
+                if self.timer <= 0.0 {
+                    self.phase = HitReactionPhase::StandUp;
+                    self.clip_name = "DamageStandUpFront";
+                    self.timer = 0.38;
+                    self.elapsed = 0.0;
+                    self.invulnerable_secs = 0.72; // Golden wake-up i-frames!
+                    self.kd_gauge = 0.0;
+                    self.juggle_count = 0;
+                    self.hit_seq = self.hit_seq.wrapping_add(1);
+                }
+            }
+            HitReactionPhase::StandUp => {
+                kin.vel_x = 0.0;
+                kin.vel_z = 0.0;
+                kin.vel_y = 0.0;
+                if self.timer <= 0.0 {
+                    self.phase = HitReactionPhase::None;
+                }
+            }
+        }
+
+        true
+    }
+}

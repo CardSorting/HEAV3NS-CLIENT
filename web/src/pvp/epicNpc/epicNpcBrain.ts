@@ -9,7 +9,7 @@
  *   - Hitstun, knockback, KD i-frames, multi-hit Special Active cadence, KO/Respawn & Settlement
  *   - Zero DOM / Three.js dependencies (100% unit-testable in Node!)
  */
-import type { LineSegmentInput, PlayerPose } from "../../wasm/coreBridge.ts";
+import type { HitReactionInput, LineSegmentInput, PlayerPose } from "../../wasm/coreBridge.ts";
 import {
   buildFighterHurtbox,
   buildForwardHitbox,
@@ -23,12 +23,19 @@ import type {
   EpicNpcPose,
   EpicNpcSignatureSkill,
   PvpClashTickResult,
+  ReactionCallout,
 } from "./types.ts";
 
 const GRAVITY = 4200; // cm/s^2 matching KOG INIT_PHYSIC
+const BASE_LAUNCH_GRAVITY = 3400; // Matches Rust `hit_reaction.rs` 1:1
+const JUGGLE_GRAVITY_STEP = 320;
+const KNOCKDOWN_GRAVITY = 3800;
+const MAX_FALL_SPEED = 2050;
+const FORCE_DOWN_GAGE_MAX = 100;
 const MAX_MP = 300;
 const PLAYER_DEFAULT_MAX_HP = 11250;
-const MIN_FIGHTER_SEPARATION_CM = 82; // Authentic 2.5D body pushbox prevents overlap/sliding through!
+const MIN_FIGHTER_SEPARATION_CM = 82; // Authentic 2.5D body pushbox prevents grounded overlap/sliding through!
+const PUSHBOX_VERTICAL_BAND_CM = 95; // Allows clean aerial launches & overhead jump-overs!
 
 interface GroundProjection {
   y: number;
@@ -77,7 +84,9 @@ export class EpicNpcBrain {
 
   private hitFlashSecs = 0;
   private invulnerableSecs = 0.85;
-  private hitComboTaken = 0;
+  private kdGauge = 0;
+  private juggleCount = 0;
+  private kdBounced = false;
 
   // Epic NPC active swing/skill hitbox window
   private attackHitCount = 0;
@@ -232,6 +241,8 @@ export class EpicNpcBrain {
       maxMp: MAX_MP,
       hitFlashSecs: this.hitFlashSecs,
       invulnerableSecs: this.invulnerableSecs,
+      kdGauge: Math.round(this.kdGauge),
+      juggleCount: this.juggleCount,
       activeSkillName: this.activeSkill?.name ?? "",
       activeSkillFxAction: this.activeSkill?.fx_action ?? null,
       skillCastSeq: this.skillCastSeq,
@@ -242,22 +253,68 @@ export class EpicNpcBrain {
     if (this.aiState !== "attack" && this.aiState !== "skill") return null;
     if (this.animTime < this.attackHitStart || this.animTime > this.attackHitEnd) return null;
     const isSkill = this.aiState === "skill";
+    const isLauncher = (!isSkill && this.comboStage >= 2) || (isSkill && this.attackHitCount === 0);
+    const isKdFinisher = isSkill && this.attackHitCount >= 1;
+    const reactionType = isKdFinisher
+      ? "knockdown"
+      : isLauncher
+        ? "launch"
+        : this.comboStage === 1
+          ? "heavy"
+          : "flinch";
+    const launchVx = isKdFinisher ? 300 : isLauncher ? 150 : this.comboStage === 1 ? 82 : 48;
+    const launchVy = isKdFinisher ? 1020 : isLauncher ? 1280 : 0;
+    const kdValue = isKdFinisher ? 100 : isLauncher ? 28 : this.comboStage === 1 ? 18 : 14;
     return buildForwardHitbox({
       pos: this.pos,
       tangent: this.tangent,
       isRight: this.isRight,
       offsetForward: this.currentAttackOffset,
-      offsetY: isSkill ? 105 : 92,
+      offsetY: isSkill ? 105 : 94,
       halfLength: this.currentAttackRange,
-      halfHeight: isSkill ? 135 : 98,
+      halfHeight: isSkill ? 145 : 112,
       halfDepth: isSkill ? 175 : 155,
       damage: this.currentAttackDamage,
-      knockbackX: isSkill ? 420 : 220,
-      knockbackY: isSkill ? 360 : 0,
-      hitstunSecs: isSkill ? 0.55 : 0.35,
+      knockbackX: launchVx,
+      knockbackY: launchVy,
+      hitstunSecs: isSkill ? 0.55 : this.comboStage >= 1 ? 0.4 : 0.34,
+      reactionType,
+      launchVx,
+      launchVy,
+      kdValue,
       isSpecial: isSkill,
       label: this.activeSkill?.name ?? this.animClip,
     });
+  }
+
+  private isNpcReactionInvulnerable(): boolean {
+    return (
+      this.invulnerableSecs > 0 ||
+      this.aiState === "knockdown_air" ||
+      this.aiState === "down_landing" ||
+      this.aiState === "down_ground" ||
+      this.aiState === "standup" ||
+      this.aiState === "ko" ||
+      this.aiState === "defeat" ||
+      this.aiState === "victory"
+    );
+  }
+
+  private isNpcAirReaction(): boolean {
+    return (
+      this.aiState === "air_launch" ||
+      this.aiState === "air_juggle" ||
+      this.aiState === "knockdown_air"
+    );
+  }
+
+  private isNpcDownOrRecovering(): boolean {
+    return (
+      this.aiState === "down_landing" ||
+      this.aiState === "down_ground" ||
+      this.aiState === "standup" ||
+      this.aiState === "ko"
+    );
   }
 
   public step(dt: number, playerPose: PlayerPose): PvpClashTickResult {
@@ -277,10 +334,13 @@ export class EpicNpcBrain {
         playerHitstunSecs: this.playerHitstunSecs,
         playerHitstunClip: this.playerHitstunSecs > 0 ? this.playerHitstunClip : null,
         playerHitSeq: this.playerHitSeq,
+        playerHitReaction: null,
         hitstopSecs: this.hitstopSecs,
         playerImpactPos: null,
         npcTookDamage: 0,
         npcImpactPos: null,
+        npcReactionCallout: null,
+        playerReactionCallout: null,
         playerKoTriggered: false,
         npcKoTriggered: false,
         npcCastSkillName: null,
@@ -316,12 +376,25 @@ export class EpicNpcBrain {
 
     let npcTookDamage = 0;
     let npcImpactPos: [number, number, number] | null = null;
+    let npcReactionCallout: ReactionCallout | null = null;
     let playerTookDamage = 0;
     let playerImpactPos: [number, number, number] | null = null;
+    let playerHitReaction: HitReactionInput | null = null;
+    let playerReactionCallout: ReactionCallout | null = null;
     let npcKoTriggered = false;
     let playerKoTriggered = false;
     let npcCastSkillName: string | null = null;
     let npcCastFxAction: string | null = null;
+
+    if (
+      this.aiState !== "hitstun" &&
+      !this.isNpcAirReaction() &&
+      !this.isNpcDownOrRecovering() &&
+      this.kdGauge > 0
+    ) {
+      this.kdGauge = Math.max(0, this.kdGauge - 24 * safeDt);
+      if (this.kdGauge === 0) this.juggleCount = 0;
+    }
 
     const playerHurtbox = buildFighterHurtbox(playerPose.pos, playerPose.tangent, 1.0);
     const npcHurtbox = buildFighterHurtbox(this.pos, this.tangent, this.spec.unit_scale);
@@ -338,10 +411,13 @@ export class EpicNpcBrain {
         playerHitstunSecs: 0,
         playerHitstunClip: null,
         playerHitSeq: this.playerHitSeq,
+        playerHitReaction: null,
         hitstopSecs: 0,
         playerImpactPos: null,
         npcTookDamage: 0,
         npcImpactPos: null,
+        npcReactionCallout: null,
+        playerReactionCallout: null,
         playerKoTriggered: false,
         npcKoTriggered: false,
         npcCastSkillName: null,
@@ -351,8 +427,11 @@ export class EpicNpcBrain {
       };
     }
 
-    // 1. FULL-WINDOW PLAYER -> EPIC NPC HITBOX COLLISION (blocked while player is hitstunned!)
-    if (playerHitbox && this.playerHitstunSecs <= 0 && this.invulnerableSecs <= 0 && this.aiState !== "ko") {
+    // 1. FULL-WINDOW PLAYER -> EPIC NPC HITBOX COLLISION (blocked while player is hitstunned or NPC has KD/wake-up i-frames!)
+    // Trust authoritative Rust WASM `playerPose.in_hitstun` whenever present (single source of truth!).
+    const playerInHitstun =
+      typeof playerPose.in_hitstun === "boolean" ? playerPose.in_hitstun : this.playerHitstunSecs > 0;
+    if (playerHitbox && !playerInHitstun && !this.isNpcReactionInvulnerable()) {
       if (playerPose.action_seq !== this.lastPlayerActionSeq) {
         this.lastPlayerActionSeq = playerPose.action_seq;
         this.playerActionHitsLanded = 0;
@@ -370,41 +449,87 @@ export class EpicNpcBrain {
           this.hp = Math.max(0, this.hp - npcTookDamage);
           this.mp = Math.min(MAX_MP, this.mp + 14);
           this.hitFlashSecs = 0.2;
-          this.hitstopSecs = playerHitbox.isSpecial ? 0.08 : 0.05;
           this.activeSkill = null;
-          this.hitComboTaken += 1;
 
-          // Tight grounded micro-recoil (zero ice-skating slide across the floor!)
           const pushDir = playerPose.is_right ? 1 : -1;
-          this.velX = pushDir * (playerHitbox.isSpecial ? 190 : 95);
           this.isRight = !playerPose.is_right;
+
+          // Multi-hit Special Actives launch on hits 1..2 and slam down on final hit #3!
+          let effectiveReaction = playerHitbox.reactionType;
+          let kdAdd = playerHitbox.kdValue;
+          if (playerHitbox.isSpecial && maxHitsForAction > 1 && this.playerActionHitsLanded < maxHitsForAction) {
+            effectiveReaction = "launch";
+            kdAdd = 28;
+          } else if (playerHitbox.isSpecial && this.playerActionHitsLanded >= maxHitsForAction) {
+            effectiveReaction = "knockdown";
+            kdAdd = FORCE_DOWN_GAGE_MAX;
+          }
+
+          this.kdGauge = Math.min(FORCE_DOWN_GAGE_MAX, this.kdGauge + kdAdd);
 
           if (this.hp <= 0) {
             this.redScore += 1;
             npcKoTriggered = true;
             this.invulnerableSecs = 2.4;
-            this.hitComboTaken = 0;
-            this.velX = pushDir * 160;
+            this.kdGauge = 0;
+            this.juggleCount = 0;
+            this.hitstopSecs = 0.09;
+            this.velX = pushDir * 240;
+            this.velY = 920;
+            this.onGround = false;
             if (this.redScore >= this.winKills) {
               this.matchWinner = "red";
               this.transition("defeat", ["Lose", "DamageDownFront"], false, 4.0);
             } else {
-              this.transition("ko", ["DamageDownFront", "DamageAirDown", "Lose"], false, 2.2);
+              this.transition("ko", ["DamageAirDown", "DamageDownFront", "Lose"], false, 2.2);
             }
-          } else if (this.hitComboTaken >= 5 || (playerHitbox.isSpecial && this.playerActionHitsLanded >= 3)) {
-            this.hitComboTaken = 0;
-            this.invulnerableSecs = 0.72;
-            this.velX = pushDir * 210;
-            this.velY = Math.max(480, playerHitbox.knockbackY * 0.85);
-            this.onGround = false;
-            this.transition("knockdown", ["DamageAirDown", "DamageBigFront"], false, 0.72);
           } else {
-            this.transition(
-              "hitstun",
-              playerHitbox.isSpecial ? ["DamageBigFront", "DamageSmallFront"] : ["DamageSmallFront", "DamageBigFront"],
-              false,
-              playerHitbox.hitstunSecs
-            );
+            const forceKd =
+              this.kdGauge >= FORCE_DOWN_GAGE_MAX ||
+              this.juggleCount >= 4 ||
+              effectiveReaction === "knockdown";
+
+            if (forceKd) {
+              // Authentic KOG Hard Knockdown arc -> single bounce `DamageAirDownLanding` -> `DamageDownFront` -> `DamageStandUpFront`
+              this.kdBounced = false;
+              this.velX = pushDir * Math.max(220, Math.min(360, playerHitbox.launchVx || 280));
+              this.velY = Math.max(880, Math.min(1180, playerHitbox.launchVy || 1000));
+              this.onGround = false;
+              this.hitstopSecs = 0.08;
+              npcReactionCallout = "KNOCKDOWN!";
+              this.transition("knockdown_air", ["DamageAirDown", "DamageBigFront"], false, 2.2);
+            } else if (!this.onGround || effectiveReaction === "air_juggle") {
+              // Authentic KOG Mid-Air Juggle Pop (`DamageAirSmall`, diminishing pop height per juggle!)
+              this.juggleCount += 1;
+              const popVy = Math.max(520, Math.min(1060, Math.max(900, playerHitbox.launchVy || 900) - this.juggleCount * 85));
+              this.velX = pushDir * Math.max(60, Math.min(155, playerHitbox.launchVx || 95));
+              this.velY = popVy;
+              this.onGround = false;
+              this.hitstopSecs = 0.055;
+              npcReactionCallout = "AIR COMBO!";
+              this.transition("air_juggle", ["DamageAirSmall", "DamageAirUp", "DamageSmallFront"], false, 0.24);
+            } else if (effectiveReaction === "launch") {
+              // Authentic KOG Ballistic Launcher (`DamageAirUp` -> `DamageAirFall`, lifts 160-260 cm!)
+              this.juggleCount = 1;
+              this.velX = pushDir * Math.max(95, Math.min(220, playerHitbox.launchVx || 140));
+              this.velY = Math.max(1120, Math.min(1520, playerHitbox.launchVy || 1280));
+              this.onGround = false;
+              this.hitstopSecs = 0.07;
+              npcReactionCallout = "LAUNCH!";
+              this.transition("air_launch", ["DamageAirUp", "DamageAirSmall", "DamageBigFront"], false, 2.0);
+            } else {
+              // Grounded flinch or heavy stagger with tight high-friction micro-recoil (zero sliding!)
+              this.velX = pushDir * Math.min(95, Math.max(0, playerHitbox.launchVx || 60));
+              this.hitstopSecs = effectiveReaction === "heavy" ? 0.06 : 0.045;
+              this.transition(
+                "hitstun",
+                effectiveReaction === "heavy"
+                  ? ["DamageBigFront", "DamageSmallFront"]
+                  : ["DamageSmallFront", "DamageBigFront"],
+                false,
+                playerHitbox.hitstunSecs
+              );
+            }
           }
         }
       }
@@ -417,18 +542,56 @@ export class EpicNpcBrain {
 
     if (this.aiState === "ko") {
       this.stateTimer -= safeDt;
-      this.velX *= Math.exp(-16 * safeDt);
+      this.velX *= Math.exp((this.onGround ? -18 : -1.8) * safeDt);
+      if (this.onGround && Math.abs(this.velX) < 5) this.velX = 0;
       if (this.stateTimer <= 0) {
         this.respawnNpc();
       }
-    } else if (this.aiState === "intro" || this.aiState === "hitstun" || this.aiState === "knockdown") {
+    } else if (this.aiState === "intro" || this.aiState === "hitstun") {
       this.stateTimer -= safeDt;
-      // High ground friction kills ice-skating while preserving clean airborne arc on knockdown
-      this.velX *= Math.exp((this.onGround ? -22 : -4) * safeDt);
-      if (Math.abs(this.velX) < 6) this.velX = 0;
+      this.velX *= Math.exp(-24 * safeDt);
+      if (Math.abs(this.velX) < 4) this.velX = 0;
       if (this.stateTimer <= 0) {
         this.velX = 0;
-        this.transition("idle", ["Wait"], true, 0.2);
+        this.transition("idle", ["Wait"], true, 0.18);
+      }
+    } else if (this.aiState === "air_launch" || this.aiState === "air_juggle") {
+      this.stateTimer -= safeDt;
+      this.velX *= Math.exp(-1.8 * safeDt);
+      if (this.aiState === "air_juggle" && this.stateTimer <= 0) {
+        this.aiState = "air_launch";
+      }
+      if (this.aiState === "air_launch") {
+        const targetClip = this.velY > 60 ? "DamageAirUp" : "DamageAirFall";
+        if (this.animClip !== targetClip && this.spec.clips[targetClip] !== undefined) {
+          this.animClip = targetClip;
+          this.animTime = 0;
+          this.actionSeq += 1;
+        }
+      }
+    } else if (this.aiState === "knockdown_air" || this.aiState === "knockdown") {
+      this.stateTimer -= safeDt;
+      this.velX *= Math.exp(-1.4 * safeDt);
+    } else if (this.aiState === "down_landing") {
+      this.stateTimer -= safeDt;
+      this.velX = 0;
+      if (this.stateTimer <= 0) {
+        this.transition("down_ground", ["DamageDownFront", "DamageAirDownLanding"], false, 0.36);
+      }
+    } else if (this.aiState === "down_ground") {
+      this.stateTimer -= safeDt;
+      this.velX = 0;
+      if (this.stateTimer <= 0) {
+        this.invulnerableSecs = 0.72; // Golden wake-up i-frames matching Rust WASM 1:1!
+        this.kdGauge = 0;
+        this.juggleCount = 0;
+        this.transition("standup", ["DamageStandUpFront", "Wait"], false, 0.38);
+      }
+    } else if (this.aiState === "standup") {
+      this.stateTimer -= safeDt;
+      this.velX = 0;
+      if (this.stateTimer <= 0) {
+        this.transition("idle", ["Wait"], true, 0.15);
       }
     } else if (this.aiState === "attack" || this.aiState === "skill") {
       this.stateTimer -= safeDt;
@@ -446,7 +609,15 @@ export class EpicNpcBrain {
         this.attackHitCount < this.attackMaxHits &&
         this.animTime >= this.attackNextHitAt
       ) {
-        const playerHasIframes = this.playerInvulnSecs > 0 || playerPose.is_special_active;
+        const playerPhase = playerPose.hit_reaction_phase ?? "none";
+        const playerHasIframes =
+          this.playerInvulnSecs > 0 ||
+          (playerPose.invulnerable_secs ?? 0) > 0 ||
+          playerPose.is_special_active ||
+          playerPhase === "air_knockdown" ||
+          playerPhase === "down_landing" ||
+          playerPhase === "down_ground" ||
+          playerPhase === "stand_up";
         if (!playerHasIframes) {
           const hitTest = testHitboxVsHurtbox(npcHitbox, playerHurtbox);
           if (hitTest.hit) {
@@ -461,19 +632,51 @@ export class EpicNpcBrain {
             this.playerHitComboTaken += 1;
             this.mp = Math.min(MAX_MP, this.mp + 16);
 
-            // Authentic Player Hitstun & Knockdown (locks player movement & drives real Damage* KAC clips!)
-            const isKnockdown = this.aiState === "skill" || this.playerHitComboTaken >= 4;
-            if (isKnockdown) {
+            // Emit authoritative 2.5D HitReactionInput for Rust WASM `core.applyHitReaction(...)`!
+            const attackDir = this.isRight ? 1 : -1;
+            const willForceKd =
+              npcHitbox.reactionType === "knockdown" ||
+              (playerPose.kd_gauge ?? 0) + npcHitbox.kdValue >= FORCE_DOWN_GAGE_MAX ||
+              (playerPose.juggle_count ?? 0) >= 4;
+            const reactionKind = willForceKd
+              ? "knockdown"
+              : !playerPose.on_ground
+                ? "air_juggle"
+                : npcHitbox.reactionType;
+
+            playerHitReaction = {
+              kind: reactionKind,
+              dir_x: attackDir,
+              vx: npcHitbox.launchVx,
+              vy: npcHitbox.launchVy,
+              stun_secs: npcHitbox.hitstunSecs,
+              kd_add: npcHitbox.kdValue,
+            };
+
+            if (reactionKind === "knockdown") {
               this.playerHitComboTaken = 0;
               this.playerHitstunSecs = 0.72;
               this.playerHitstunClip = "DamageAirDown";
-              this.playerInvulnSecs = 1.05; // Wake-up grace prevents infinite stunlock
+              this.playerInvulnSecs = 0.25;
               this.hitstopSecs = 0.08;
-            } else {
-              this.playerHitstunSecs = this.comboStage >= 2 ? 0.44 : 0.34;
-              this.playerHitstunClip = this.comboStage >= 2 ? "DamageBigFront" : "DamageSmallFront";
-              this.playerInvulnSecs = 0.24;
+              playerReactionCallout = "KNOCKDOWN!";
+            } else if (reactionKind === "air_juggle") {
+              this.playerHitstunSecs = 0.34;
+              this.playerHitstunClip = "DamageAirSmall";
+              this.playerInvulnSecs = 0.16;
               this.hitstopSecs = 0.055;
+              playerReactionCallout = "AIR COMBO!";
+            } else if (reactionKind === "launch") {
+              this.playerHitstunSecs = 0.56;
+              this.playerHitstunClip = "DamageAirUp";
+              this.playerInvulnSecs = 0.16;
+              this.hitstopSecs = 0.07;
+              playerReactionCallout = "LAUNCH!";
+            } else {
+              this.playerHitstunSecs = npcHitbox.hitstunSecs;
+              this.playerHitstunClip = reactionKind === "heavy" ? "DamageBigFront" : "DamageSmallFront";
+              this.playerInvulnSecs = 0.18;
+              this.hitstopSecs = 0.05;
             }
 
             if (this.playerHp <= 0) {
@@ -484,6 +687,7 @@ export class EpicNpcBrain {
               this.playerHitstunSecs = 0;
               this.playerHitstunClip = null;
               this.playerHitComboTaken = 0;
+              playerHitReaction = null;
               if (this.blueScore >= this.winKills) {
                 this.matchWinner = "blue";
                 this.activeSkill = null;
@@ -551,10 +755,25 @@ export class EpicNpcBrain {
       }
     }
 
-    // 3. Integrate 2.5D LineMap Kinematics, Gravity & Soft Fighter Body Pushbox (zero overlap/sliding through!)
-    this.pos[0] = Math.max(this.minX, Math.min(this.maxX, this.pos[0] + this.velX * safeDt));
+    // 3. Integrate 2.5D LineMap Kinematics, Ballistic Gravity, Corner Clamping & Elevation-Aware Body Pushbox
+    const nextX = this.pos[0] + this.velX * safeDt;
+    if (nextX <= this.minX || nextX >= this.maxX) {
+      this.pos[0] = Math.max(this.minX, Math.min(this.maxX, nextX));
+      if (this.isNpcAirReaction()) {
+        // Authentic corner juggle wall stop!
+        this.velX = 0;
+      }
+    } else {
+      this.pos[0] = nextX;
+    }
 
-    if (this.aiState !== "ko" && Math.abs(this.pos[1] - playerPose.pos[1]) < 120) {
+    const playerDowned =
+      playerPose.hit_reaction_phase === "down_ground" || playerPose.hit_reaction_phase === "stand_up";
+    if (
+      !this.isNpcDownOrRecovering() &&
+      !playerDowned &&
+      Math.abs(this.pos[1] - playerPose.pos[1]) < PUSHBOX_VERTICAL_BAND_CM
+    ) {
       const sepDx = this.pos[0] - playerPose.pos[0];
       const absSep = Math.abs(sepDx);
       if (absSep < MIN_FIGHTER_SEPARATION_CM) {
@@ -570,19 +789,59 @@ export class EpicNpcBrain {
     }
 
     if (!this.onGround) {
-      this.velY -= GRAVITY * safeDt;
+      const effGravity =
+        this.aiState === "air_launch" || this.aiState === "air_juggle"
+          ? BASE_LAUNCH_GRAVITY + this.juggleCount * JUGGLE_GRAVITY_STEP
+          : this.aiState === "knockdown_air" || this.aiState === "ko"
+            ? KNOCKDOWN_GRAVITY
+            : GRAVITY;
+      this.velY = Math.max(-MAX_FALL_SPEED, this.velY - effGravity * safeDt);
+      const prevY = this.pos[1];
       this.pos[1] += this.velY * safeDt;
       const proj = this.projectToRail(this.pos[0], this.pos[1]);
-      if (proj && this.velY <= 0 && this.pos[1] <= proj.y + 18) {
+      if (proj && this.velY <= 0 && (prevY >= proj.y - 28 || this.animTime > 0.08) && this.pos[1] <= proj.y + 8) {
         this.pos[1] = proj.y;
         this.pos[2] = proj.z;
         this.lineIndex = proj.lineIndex;
         this.tangent = proj.tangent;
-        this.velY = 0;
-        this.velX = 0; // Stop horizontal slide immediately upon landing!
-        this.onGround = true;
-        if (this.aiState === "jump") {
-          this.transition("idle", ["Wait"], true, 0.15);
+        if (this.aiState === "knockdown_air") {
+          if (!this.kdBounced) {
+            // Single authentic KOG ground micro-bounce on hard knockdown slam!
+            this.kdBounced = true;
+            this.velX *= 0.28;
+            this.velY = 460;
+            this.onGround = false;
+            this.animClip = this.pickClip(["DamageAirDownLanding", "DamageDownFront"]);
+            this.animTime = 0;
+            this.actionSeq += 1;
+          } else {
+            // Dead-stop on second touch-down (zero ground slide!)
+            this.velY = 0;
+            this.velX = 0;
+            this.onGround = true;
+            this.transition("down_ground", ["DamageDownFront", "DamageAirDownLanding"], false, 0.4);
+          }
+        } else if (this.aiState === "air_launch" || this.aiState === "air_juggle") {
+          this.velY = 0;
+          this.velX = 0;
+          this.onGround = true;
+          this.transition("down_landing", ["DamageAirDownLanding", "DamageDownFront"], false, 0.22);
+        } else if (this.aiState === "ko") {
+          this.velY = 0;
+          this.velX = 0;
+          this.onGround = true;
+          if (this.animClip !== "DamageDownFront" && this.spec.clips["DamageDownFront"] !== undefined) {
+            this.animClip = "DamageDownFront";
+            this.animTime = 0;
+            this.actionSeq += 1;
+          }
+        } else {
+          this.velY = 0;
+          this.velX = 0;
+          this.onGround = true;
+          if (this.aiState === "jump") {
+            this.transition("idle", ["Wait"], true, 0.15);
+          }
         }
       }
     } else {
@@ -613,10 +872,13 @@ export class EpicNpcBrain {
       playerHitstunSecs: this.playerHitstunSecs,
       playerHitstunClip: this.playerHitstunSecs > 0 ? this.playerHitstunClip : null,
       playerHitSeq: this.playerHitSeq,
+      playerHitReaction,
       hitstopSecs: this.hitstopSecs,
       playerImpactPos,
       npcTookDamage,
       npcImpactPos,
+      npcReactionCallout,
+      playerReactionCallout,
       playerKoTriggered,
       npcKoTriggered,
       npcCastSkillName,
@@ -684,6 +946,9 @@ export class EpicNpcBrain {
     this.velX = 0;
     this.velY = 0;
     this.onGround = true;
+    this.kdGauge = 0;
+    this.juggleCount = 0;
+    this.kdBounced = false;
     if (restoreHp) {
       this.hp = this.maxHp;
       this.mp = Math.max(this.mp, 100);

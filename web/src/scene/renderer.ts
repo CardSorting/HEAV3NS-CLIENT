@@ -711,8 +711,10 @@ export class ElswordRenderer {
           if (restarted) {
             this.activeActionSeq = pose.action_seq;
             this.playClip(desiredClip, false, true, pose.anim_time, pose.anim_speed || 1.0);
-            this.skillFx.onActionStart(pose, wx, wy, wz, yaw);
-            this.onActionStarted?.(desiredClip);
+            if (!pose.in_hitstun) {
+              this.skillFx.onActionStart(pose, wx, wy, wz, yaw);
+              this.onActionStarted?.(desiredClip);
+            }
           }
         } else {
           this.playClip(desiredClip, true, false, 0, 1.0);
@@ -765,6 +767,9 @@ export class ElswordRenderer {
       if (this.playerHitFlashSecs > 0) {
         this.auraLight.color.setHex(0xff1e2d);
         this.auraLight.intensity = 3.8;
+      } else if ((pose.invulnerable_secs ?? 0) > 0) {
+        this.auraLight.color.setHex(0xfef08a);
+        this.auraLight.intensity = 1.6 + 0.9 * Math.sin(performance.now() * 0.03);
       } else if (awake) {
         const pulse = 0.85 + 0.14 * Math.sin(performance.now() * 0.012);
         this.auraObj.scale.set(pulse, 0.65, pulse);

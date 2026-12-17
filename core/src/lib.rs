@@ -16,7 +16,7 @@ mod wasm_abi {
     use crate::client_session::{
         ClientSession, ClientTcpCommand, ClientUdpCommand, LineSegmentInput, PlayerInput,
     };
-    use crate::combat::HeroSkillProfileInput;
+    use crate::combat::{HeroSkillProfileInput, HitReactionInput};
 
     thread_local! {
         static SESSION: RefCell<ClientSession> = RefCell::new(ClientSession::new());
@@ -137,5 +137,20 @@ mod wasm_abi {
         };
         SESSION.with(|s| s.borrow_mut().set_hero_skills(profile));
         set_out(b"true".to_vec())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn session_apply_hit_reaction(json_ptr: *const u8, json_len: usize) -> usize {
+        let json_bytes = unsafe { std::slice::from_raw_parts(json_ptr, json_len) };
+        let Ok(req) = serde_json::from_slice::<HitReactionInput>(json_bytes) else {
+            return set_out(b"null".to_vec());
+        };
+        let pose = SESSION.with(|s| s.borrow_mut().apply_hit_reaction(&req));
+        set_out(serde_json::to_vec(&pose).unwrap_or_else(|_| b"null".to_vec()))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn session_reset_hit_reaction() {
+        SESSION.with(|s| s.borrow_mut().reset_hit_reaction());
     }
 }

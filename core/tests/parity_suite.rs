@@ -412,3 +412,165 @@ fn parity_swordman_combos_and_skill_activations() {
         after_ab.armageddon_secs
     );
 }
+
+#[test]
+fn parity_aerial_launch_juggle_and_knockdown_physics() {
+    use elsword_client_core::combat::{HitReactionInput, HitReactionKind};
+
+    let segs = vec![LineSegmentInput {
+        line_num: 1,
+        line_type: 0,
+        before_line: -1,
+        next_line: -1,
+        start: [1000.0, 100.0, 0.0],
+        end: [3000.0, 100.0, 0.0],
+    }];
+    let mut client = ClientSession::new();
+    let p0 = client.load_linemap(20001, &segs, [2000.0, 100.0, 0.0]);
+    assert!(!p0.in_hitstun);
+    assert_eq!(p0.hit_reaction_phase, "none");
+
+    // 1. Launch while player is mid-attack: must immediately interrupt combo, lock input, and lift > 120 cm
+    let atk = client
+        .step_player(&PlayerInput {
+            attack_z: true,
+            dt: 0.02,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(atk.anim_clip, "ComboZ1");
+
+    let launch_pose = client
+        .apply_hit_reaction(&HitReactionInput {
+            kind: HitReactionKind::Launch,
+            dir_x: 1.0,
+            vx: 140.0,
+            vy: 1280.0,
+            stun_secs: 0.35,
+            kd_add: 25.0,
+        })
+        .unwrap();
+    assert!(launch_pose.in_hitstun);
+    assert_eq!(launch_pose.anim_clip, "DamageAirUp");
+    assert_eq!(launch_pose.hit_reaction_phase, "air_launch");
+    assert!(!launch_pose.on_ground);
+    assert!((launch_pose.kd_gauge - 25.0).abs() < 0.01);
+
+    let mut max_y = launch_pose.pos[1];
+    let mut saw_air_fall = false;
+    for _ in 0..24 {
+        let p = client
+            .step_player(&PlayerInput {
+                move_x: -1,
+                sprint: true,
+                jump: true,
+                attack_z: true,
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(p.in_hitstun, "inputs must stay locked while airborne in launch");
+        assert_ne!(p.anim_clip, "ComboZ1");
+        assert_ne!(p.anim_clip, "Walk");
+        max_y = max_y.max(p.pos[1]);
+        if p.anim_clip == "DamageAirFall" {
+            saw_air_fall = true;
+        }
+    }
+    assert!(
+        max_y > 260.0,
+        "launch must lift character > 160 cm above ground Y=100 (got max_y={max_y:.1})"
+    );
+    assert!(saw_air_fall, "launch must transition from DamageAirUp to DamageAirFall past apex");
+
+    // 2. Mid-air juggle hit while airborne -> DamageAirSmall upward pop!
+    let juggle_pose = client
+        .apply_hit_reaction(&HitReactionInput {
+            kind: HitReactionKind::Flinch,
+            dir_x: 1.0,
+            vx: 95.0,
+            vy: 920.0,
+            stun_secs: 0.3,
+            kd_add: 25.0,
+        })
+        .unwrap();
+    assert_eq!(juggle_pose.anim_clip, "DamageAirSmall");
+    assert_eq!(juggle_pose.hit_reaction_phase, "air_juggle");
+    assert!(juggle_pose.vel[1] > 650.0, "juggle pop must re-apply upward vel_y");
+    assert_eq!(juggle_pose.juggle_count, 2);
+
+    // 3. Push KD gauge to 100 -> forces AirKnockdown (DamageAirDown) -> single ground bounce (DamageAirDownLanding)
+    //    -> dead-stop DamageDownFront (0 cm slide!) -> DamageStandUpFront with wake-up i-frames!
+    let kd_pose = client
+        .apply_hit_reaction(&HitReactionInput {
+            kind: HitReactionKind::Flinch,
+            dir_x: 1.0,
+            vx: 260.0,
+            vy: 960.0,
+            stun_secs: 0.3,
+            kd_add: 60.0,
+        })
+        .unwrap();
+    assert_eq!(kd_pose.anim_clip, "DamageAirDown");
+    assert_eq!(kd_pose.hit_reaction_phase, "air_knockdown");
+    assert!((kd_pose.kd_gauge - 100.0).abs() < 0.01);
+
+    let mut saw_bounce_landing = false;
+    let mut saw_down_ground = false;
+    let mut down_ground_x: Option<f32> = None;
+    let mut down_ground_max_drift = 0.0f32;
+    let mut saw_stand_up = false;
+    let mut recovered = false;
+
+    for _ in 0..180 {
+        let p = client
+            .step_player(&PlayerInput {
+                move_x: 1,
+                dt: 0.02,
+                ..Default::default()
+            })
+            .unwrap();
+        if p.anim_clip == "DamageAirDownLanding" {
+            saw_bounce_landing = true;
+        }
+        if p.hit_reaction_phase == "down_ground" {
+            assert_eq!(p.anim_clip, "DamageDownFront");
+            saw_down_ground = true;
+            if let Some(x0) = down_ground_x {
+                down_ground_max_drift = down_ground_max_drift.max((p.pos[0] - x0).abs());
+            } else {
+                down_ground_x = Some(p.pos[0]);
+            }
+        }
+        if p.hit_reaction_phase == "stand_up" {
+            assert_eq!(p.anim_clip, "DamageStandUpFront");
+            assert!(p.invulnerable_secs > 0.0, "stand-up must grant wake-up i-frames");
+            assert_eq!(p.kd_gauge, 0.0, "stand-up must reset KD gauge to 0");
+            saw_stand_up = true;
+            // Verify hits during wake-up i-frames are rejected
+            let blocked = client
+                .apply_hit_reaction(&HitReactionInput {
+                    kind: HitReactionKind::Launch,
+                    dir_x: -1.0,
+                    vx: 120.0,
+                    vy: 900.0,
+                    stun_secs: 0.35,
+                    kd_add: 30.0,
+                })
+                .unwrap();
+            assert_eq!(blocked.hit_reaction_phase, "stand_up");
+        }
+        if saw_stand_up && !p.in_hitstun {
+            recovered = true;
+            break;
+        }
+    }
+    assert!(saw_bounce_landing, "hard knockdown must play DamageAirDownLanding on bounce");
+    assert!(saw_down_ground, "hard knockdown must enter DamageDownFront");
+    assert!(
+        down_ground_max_drift < 0.01,
+        "downed character must have zero ground slide (got drift={down_ground_max_drift:.3} cm)"
+    );
+    assert!(saw_stand_up, "downed character must transition to DamageStandUpFront");
+    assert!(recovered, "character must cleanly recover control after stand-up");
+}

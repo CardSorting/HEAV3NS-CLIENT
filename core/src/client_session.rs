@@ -6,7 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::combat::{
-    CombatState, CombatStepOutput, HeroSkillProfileInput, MAX_MP, SKILL_SLOT_COUNT,
+    CombatState, CombatStepOutput, HeroSkillProfileInput, HitReactionInput, HitReactionState,
+    MAX_MP, SKILL_SLOT_COUNT,
 };
 use crate::domain::companion_nav::{LineSegment, WorldLineMapGraph, WorldSpawnPoint};
 use crate::domain::companion_physics::{CharacterPhysicsPriors, CompanionKinematics};
@@ -268,6 +269,11 @@ pub struct PlayerPose {
     pub active_action_name: String,
     pub is_special_active: bool,
     pub activation_notice: String,
+    pub in_hitstun: bool,
+    pub hit_reaction_phase: String,
+    pub invulnerable_secs: f32,
+    pub kd_gauge: f32,
+    pub juggle_count: u8,
 }
 
 pub struct ClientSession {
@@ -280,6 +286,7 @@ pub struct ClientSession {
     phys: CharacterPhysicsPriors,
     kin: Option<CompanionKinematics>,
     combat: CombatState,
+    hit_reaction: HitReactionState,
 }
 
 impl Default for ClientSession {
@@ -305,6 +312,7 @@ impl ClientSession {
             phys: CharacterPhysicsPriors::default(),
             kin: None,
             combat: CombatState::new(),
+            hit_reaction: HitReactionState::new(),
         }
     }
 
@@ -773,6 +781,7 @@ impl ClientSession {
             line_index: start_line as i32,
         };
         let kin = CompanionKinematics::at_spawn(&spawn);
+        self.hit_reaction.reset();
         let idle_combat = CombatStepOutput {
             attack_active: false,
             camera_shake: 0.0,
@@ -793,6 +802,41 @@ impl ClientSession {
         self.combat.set_hero_skills(profile);
     }
 
+    /// Resets active hit-reaction, KD gauge, juggle counter, and wake-up invulnerability.
+    pub fn reset_hit_reaction(&mut self) {
+        self.hit_reaction.reset();
+    }
+
+    /// Applies an authoritative 2.5D hit reaction (flinch, heavy, launch, air juggle, or knockdown)
+    /// to the player, interrupting active attacks and initializing ballistic kinematics.
+    pub fn apply_hit_reaction(&mut self, input: &HitReactionInput) -> Option<PlayerPose> {
+        let graph = self.world_graph.as_ref()?;
+        let kin = self.kin.as_mut()?;
+        let cur_seg = graph
+            .segments
+            .iter()
+            .find(|s| s.line_num == kin.line_index)
+            .or_else(|| graph.segments.first())?;
+        let dx = cur_seg.end[0] - cur_seg.start[0];
+        let dz = cur_seg.end[2] - cur_seg.start[2];
+        let horiz_len = dx.hypot(dz).max(1e-3);
+        let tx = dx / horiz_len;
+        let tz = dz / horiz_len;
+
+        self.hit_reaction.apply(input, kin, &mut self.combat, tx, tz);
+        let kin_copy = *kin;
+        let idle_combat = CombatStepOutput {
+            attack_active: false,
+            camera_shake: 0.0,
+            notice: String::new(),
+            hit_triggered: false,
+            speed_impulse_x: 0.0,
+            speed_impulse_y: None,
+            use_root_motion: false,
+        };
+        Some(self.pose_from_kin(graph, &kin_copy, false, false, &idle_combat))
+    }
+
     /// Steps player 2.5D LineMap physics & Elsword Swordman combat/skill state for one frame.
     pub fn step_player(&mut self, input: &PlayerInput) -> Option<PlayerPose> {
         let graph = self.world_graph.as_ref()?;
@@ -809,6 +853,27 @@ impl ClientSession {
         let horiz_len = dx.hypot(dz).max(1e-3);
         let tx = dx / horiz_len;
         let tz = dz / horiz_len;
+
+        if self
+            .hit_reaction
+            .step(dt, kin, graph, tx, tz, project_along_rail)
+        {
+            // Player is in authoritative hitstun / aerial launch / juggle / knockdown / standup:
+            // lock out all locomotion, jump, and attack inputs while still decaying cooldowns & buffs.
+            let combat_out = self.combat.step(
+                dt,
+                kin.on_ground,
+                false,
+                false,
+                false,
+                0,
+                false,
+                input.refill_mp,
+                input.mp_delta,
+            );
+            let kin_copy = *kin;
+            return Some(self.pose_from_kin(graph, &kin_copy, false, false, &combat_out));
+        }
 
         let moving = input.move_x != 0;
         let was_dashing = moving && input.sprint && kin.on_ground;
@@ -952,7 +1017,17 @@ impl ClientSession {
         };
 
         let (anim_clip, anim_time, anim_speed, anim_loop, udp_state, active_action_name, is_special_active) =
-            if let Some(action) = self.combat.active {
+            if self.hit_reaction.is_active() {
+                (
+                    self.hit_reaction.clip_name.to_string(),
+                    self.hit_reaction.elapsed,
+                    1.0,
+                    false,
+                    9,
+                    String::new(),
+                    false,
+                )
+            } else if let Some(action) = self.combat.active {
                 let sp = action.spec();
                 let (_, _, eff_speed, eff_name, eff_clip) = self.combat.effective_action_timing(action);
                 (
@@ -997,7 +1072,7 @@ impl ClientSession {
             anim_time,
             anim_speed,
             anim_loop,
-            action_seq: self.combat.action_seq,
+            action_seq: self.combat.action_seq.wrapping_add(self.hit_reaction.hit_seq),
             tangent,
             udp_state,
             mp: self.combat.mp,
@@ -1013,6 +1088,11 @@ impl ClientSession {
             active_action_name,
             is_special_active,
             activation_notice: combat_out.notice.clone(),
+            in_hitstun: self.hit_reaction.is_active(),
+            hit_reaction_phase: self.hit_reaction.phase.as_str().to_string(),
+            invulnerable_secs: self.hit_reaction.invulnerable_secs,
+            kd_gauge: self.hit_reaction.kd_gauge,
+            juggle_count: self.hit_reaction.juggle_count,
         }
     }
 }

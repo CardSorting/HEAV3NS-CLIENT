@@ -6,7 +6,7 @@
  */
 import * as THREE from "three";
 
-export type DamagePopupKind = "player-hit" | "player-crit" | "npc-hit" | "ko";
+export type DamagePopupKind = "player-hit" | "player-crit" | "npc-hit" | "callout" | "ko";
 
 const tmpVec = new THREE.Vector3();
 
