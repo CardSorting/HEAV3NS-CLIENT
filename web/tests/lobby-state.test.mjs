@@ -25,13 +25,13 @@ function loadManifest() {
   return JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
 }
 
-test("KOM lobby_manifest.json has all 8 original characters with real GLB & sprites on disk", () => {
+test("KOM lobby_manifest.json has all 5 active PvP heroes (6 core classes) with real GLB & sprites on disk", () => {
   assert.equal(fs.existsSync(MANIFEST_PATH), true, "lobby_manifest.json must exist in staging/assets");
   const manifest = loadManifest();
-  assert.equal(manifest.character_count, 8);
-  assert.equal(manifest.characters.length, 8);
+  assert.equal(manifest.character_count, 5);
+  assert.equal(manifest.characters.length, 5);
 
-  const expectedIds = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];
+  const expectedIds = ["elsword", "rena", "raven", "ara", "elesis"];
   assert.deepEqual(
     manifest.characters.map((c) => c.id),
     expectedIds
@@ -71,7 +71,7 @@ test("KOM lobby_manifest.json has all 8 original characters with real GLB & spri
     }
 
     // Verify available 2nd-job classes with authentic KOM 2nd-job cut-ins & Show-Don't-Tell pedagogy data
-    assert.ok(Array.isArray(c.secondClasses) && c.secondClasses.length >= 2, `${c.id} must define >= 2 second classes`);
+    assert.ok(Array.isArray(c.secondClasses) && c.secondClasses.length >= 1, `${c.id} must define >= 1 second class`);
     for (const sc of c.secondClasses) {
       assert.ok(sc.unitClass >= 100, `${sc.id} must use a 2nd-job UNIT_CLASS >= 100`);
       assert.ok(sc.cutinImage && fs.existsSync(path.join(STAGING_ASSETS, sc.cutinImage)), `${sc.id} missing 2nd-job cutin PNG`);
@@ -82,7 +82,10 @@ test("KOM lobby_manifest.json has all 8 original characters with real GLB & spri
   }
 
   const totalSecondClasses = manifest.characters.reduce((acc, c) => acc + c.secondClasses.length, 0);
-  assert.equal(totalSecondClasses, 22, "All 22 verified 2nd-job classes must be present in lobby_manifest.json");
+  assert.equal(totalSecondClasses, 5, "All 5 iconic PvP classes (LK, WS, BM, SD, BH) must be present in lobby_manifest.json");
+  for (const c of manifest.characters) {
+    assert.equal(c.secondClasses.length, 1, `${c.id} must expose exactly 1 iconic PvP class`);
+  }
 });
 
 test("validateNickname enforces 2-12 char alphanumeric/underscore/hyphen & duplicate rules", () => {
@@ -117,7 +120,7 @@ test("LobbyState PvP lifecycle: Lv.65 2nd-class starter, 2nd-class creation, sel
   const tpl = st.selectCreateTemplate("elesis");
   assert.equal(tpl?.id, "elesis");
   assert.equal(st.getActivePreviewTemplate().id, "elesis");
-  assert.equal(st.getActiveCreateSecondClass()?.id, "grand_master");
+  assert.equal(st.getActiveCreateSecondClass()?.id, "blazing_heart");
 
   const bh = st.selectCreateSecondClass("blazing_heart");
   assert.equal(bh?.id, "blazing_heart");
@@ -142,12 +145,12 @@ test("LobbyState PvP lifecycle: Lv.65 2nd-class starter, 2nd-class creation, sel
   assert.equal(st.getSelectedCharacter()?.classTitle, "Blazing Heart");
   assert.equal(st.getSelectedCharacter()?.unitClass, 121);
 
-  // Fill remaining slots up to MAX_CHARACTER_SLOTS (6) across distinct 2nd classes
+  // Fill remaining slots up to MAX_CHARACTER_SLOTS (6) across active PvP fighters
   const extraChars = [
-    ["aisha", "ArcaneMage", "void_princess"],
-    ["rena", "WindRanger", "night_watcher"],
+    ["rena", "WindRanger", "wind_sneaker"],
     ["raven", "BladeArm", "blade_master"],
-    ["eve", "NasodQueen", "code_empress"],
+    ["ara", "SpearFox", "sakra_devanam"],
+    ["elsword", "KnightTwo", "lord_knight"],
   ];
   for (const [cid, nick, scId] of extraChars) {
     const res = st.createCharacter(cid, nick, scId);
@@ -158,7 +161,7 @@ test("LobbyState PvP lifecycle: Lv.65 2nd-class starter, 2nd-class creation, sel
   assert.equal(st.roster.length, MAX_CHARACTER_SLOTS);
 
   // 7th character must be rejected
-  const overflow = st.createCharacter("chung", "IronGuard");
+  const overflow = st.createCharacter("elsword", "RuneBlade");
   assert.equal(overflow.ok, false);
   assert.match(overflow.error ?? "", /full/i);
 

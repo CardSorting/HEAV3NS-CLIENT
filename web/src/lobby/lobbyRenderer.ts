@@ -350,7 +350,7 @@ export function renderLobbyChrome(
 
       <div class="lob-create-grid">
         <aside class="lob-roster-rail" aria-label="Playable Heroes">
-          <div class="lob-panel-head">1 · SELECT HERO (8)</div>
+          <div class="lob-panel-head">1 · SELECT HERO (${state.manifest.characters.length})</div>
           <div class="lob-pick-list">${rosterButtons}</div>
         </aside>
 
@@ -443,7 +443,7 @@ export function renderLobbyChrome(
           <span class="lob-logo-pill">HEAV3NS PvP</span>
           <div>
             <div class="lob-title">PVP FIGHTER SELECT</div>
-            <div class="lob-sub">Lv.${PVP_START_LEVEL} Instant PvP · All Skills Unlocked · 22 2nd-Job Classes</div>
+            <div class="lob-sub">Lv.${PVP_START_LEVEL} Instant PvP · 10 Curated Skills · 5 Iconic Fighters</div>
           </div>
         </div>
         <div class="lob-top-actions">

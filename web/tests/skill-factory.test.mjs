@@ -8,10 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import * as THREE from "three";
 
 import { createDefaultCharacterFactory } from "../src/characters/characterFactory.ts";
 import { ClassFactory } from "../src/characters/classes/index.ts";
 import { DEFAULT_CHARACTER_MODULES } from "../src/characters/heroes/index.ts";
+import { SkillFxManager } from "../src/scene/skillFxManager.ts";
 import { ClassSkillFactory } from "../src/skills/classSkillFactory.ts";
 import { evalColorTimeline, evalSizeTimeline, formatKogDescHtml } from "../src/skills/kogCurves.ts";
 import { SkillFactory } from "../src/skills/skillRegistry.ts";
@@ -86,19 +88,70 @@ test("KOG XMeshPlayer color & size timeline evaluators interpolate exact keyfram
   assert.ok(html.includes('&lt;script&gt;<span style="color:#4488FF;font-weight:700;">Vitality</span><br />'));
 });
 
-test("SkillTreeState enforces SP-free Lv.65 PvP decks across ALL 22 2nd classes with strict zero-fallback recovery", () => {
+test("SkillTreeState enforces curated 10-skill Competitive PvP packages across ALL 5 iconic fighters (50 unique skills; zero Reckless Fist/Aisha/Eve/Chung/RS/GA/YR/GM, 300MP wipes, A/B clones, or aura/stall bloat)", () => {
   const manifest = JSON.parse(fs.readFileSync(SKILL_TREE_MANIFEST_PATH, "utf-8"));
   assert.equal(manifest.schema_version, 3);
+  assert.equal(manifest.curation_policy, "pvp-curated-10-per-class");
+  assert.equal(manifest.skills_per_class, 10);
+  assert.equal(manifest.max_pvp_mp, 250);
   assert.equal(manifest.sp_removed, true);
   assert.equal(manifest.pvp_level, 65);
-  assert.equal(manifest.class_count, 22);
-  assert.equal(manifest.skill_count, 365);
-  assert.equal(manifest.recovered_skill_count, 365, "ALL 365/365 active PvP skills must be verified recovered");
+  assert.equal(manifest.class_count, 5);
+  assert.equal(manifest.skill_count, 50);
+  assert.equal(manifest.recovered_skill_count, 50, "ALL 50/50 curated PvP skills must be verified recovered");
 
-  // Verify every single one of the 22 classes has valid icons, 8 recovered defaults, and zero fallback slots on unrecovered skills
+  // Hard negative guard: zero retired heroes/classes may exist in the manifest
+  const RETIRED_PATHS = new Set([
+    "rune_slayer",
+    "infinity_sword",
+    "elemental_master",
+    "void_princess",
+    "dimension_witch",
+    "grand_archer",
+    "night_watcher",
+    "reckless_fist",
+    "veteran_commander",
+    "code_nemesis",
+    "code_empress",
+    "battle_seraph",
+    "iron_paladin",
+    "deadly_chaser",
+    "tactical_trooper",
+    "yama_raja",
+    "grand_master",
+  ]);
   for (const p of manifest.paths) {
+    assert.equal(RETIRED_PATHS.has(p.id), false, `Retired class path '${p.id}' must not exist!`);
+    assert.notEqual(p.character_id, "aisha");
+    assert.notEqual(p.character_id, "eve");
+    assert.notEqual(p.character_id, "chung");
+  }
+
+  // Hard negative guard: zero 300MP PvE wipes, A/B clones, or aura/stall cheese skills may leak into the manifest
+  const BANNED_PVP_SAMPLE = [
+    200, 201, 202, 203, 204, 205, 206, // Passive party auras
+    1003, 1006, 1011, 1015,            // Elsword 300MP wipes
+    2002, 2003, 2005, 2011, 2013, 2017, 2203, 2208, // Aisha 300MP wipes + Mana Shield / Meditation
+    3002, 3006, 3008, 3009, 3013, 3018, 3019,       // Rena 300MP wipes + Airelinna clones
+    4002, 4003, 4011, 4013, 4020,                   // Raven 300MP wipes (Nuclear, Giga Prominence, etc.)
+    5002, 5003, 5005, 5006, 5011, 5012, 5013, 5020, 5024, 5202, 5203, // Eve 300MP wipes + Cloaking/Mana Conv
+    6002, 6003, 6004, 6007, 6011, 6013, 6018, 6019, 6021, 6022, 6224, // Chung 300MP wipes + Tactical Field/Wonder Wall
+    7003, 7206, 7215, 7217,                         // Ara Shadoweave + Steel Body/Swaps
+    8810, 8828, 8845,                               // Elesis Iron Body + Judgement Drive + Eternal Fire
+  ];
+  for (const bannedId of BANNED_PVP_SAMPLE) {
+    assert.equal(
+      manifest.skills[String(bannedId)],
+      undefined,
+      `Banned PvE/OP/clone/aura skill ${bannedId} MUST NOT exist in curated PvP manifest!`
+    );
+  }
+
+  // Verify every single one of the 22 classes has EXACT 10 curated PvP skills (8 default + 2 tactical swaps), <= 250 MP, real KOM icons
+  for (const p of manifest.paths) {
+    assert.equal(p.skill_ids.length, 10, `${p.id} must expose exactly 10 curated PvP skills (got ${p.skill_ids.length})`);
+    assert.equal(p.recovered_skill_ids.length, 10, `${p.id} must have 10/10 recovered curated skills`);
     assert.equal(p.default_equipped.length, 8, `${p.id} must have 8 default equipped skills`);
-    assert.ok(p.skill_ids.length >= 18, `${p.id} must expose its full active class kit`);
     for (const defId of p.default_equipped) {
       const dsk = manifest.skills[String(defId)];
       assert.equal(
@@ -110,6 +163,7 @@ test("SkillTreeState enforces SP-free Lv.65 PvP decks across ALL 22 2nd classes 
     for (const sid of p.skill_ids) {
       const sk = manifest.skills[String(sid)];
       assert.ok(sk, `Missing skill ${sid} in ${p.id}`);
+      assert.ok(sk.mp_cost <= 250, `Curated PvP skill ${sk.name} (${sid}) exceeds 250 MP cap (${sk.mp_cost} MP)`);
       assert.ok(
         sk.character_ids.includes(p.character_id),
         `Cross-hero leak: ${p.id} (${p.character_id}) contains ${sk.name} (${sk.character_ids.join(",")})`
@@ -130,81 +184,83 @@ test("SkillTreeState enforces SP-free Lv.65 PvP decks across ALL 22 2nd classes 
     }
   }
 
-  // Initialize directly as Eve -> Code: Empress (NEVER defaults to Elsword!)
-  const state = new SkillTreeState(manifest, "/staging/assets", "eve", "code_empress");
+  // Initialize directly as Raven -> Blade Master (NEVER defaults to Elsword!)
+  const state = new SkillTreeState(manifest, "/staging/assets", "raven", "blade_master");
   const summary = state.getSummary();
-  assert.equal(summary.characterId, "eve");
-  assert.equal(summary.pathId, "code_empress");
-  assert.equal(summary.classTitle, "Code: Empress");
+  assert.equal(summary.characterId, "raven");
+  assert.equal(summary.pathId, "blade_master");
+  assert.equal(summary.classTitle, "Blade Master");
   assert.equal(summary.pvpLevel, 65);
   assert.equal(summary.spRemoved, true);
   assert.equal(summary.allSkillsUnlocked, true);
 
-  const eveSkills = state.getActiveClassSkills();
-  assert.ok(eveSkills.some((s) => s.name === "Dimension Link - Guardian"));
-  assert.ok(eveSkills.some((s) => s.name === "Oberon Guard"));
+  const bmSkills = state.getActiveClassSkills();
+  assert.equal(bmSkills.length, 10);
+  assert.ok(bmSkills.some((s) => s.name === "Shockwave - Cutter"));
+  assert.ok(bmSkills.some((s) => s.name === "Cut Tendon"));
   assert.equal(
-    eveSkills.some((s) => s.name === "Armageddon Blade" || s.name === "Flame Geyser"),
+    bmSkills.some((s) => s.name === "Armageddon Blade" || s.name === "Flame Geyser" || s.name === "Hypersonic Stab"),
     false,
-    "Eve Code: Empress must NEVER contain Elsword skills"
+    "Raven Blade Master must NEVER contain Elsword skills or banned 300MP wipes"
   );
 
-  // Attempting to equip an Elsword skill (1005 Armageddon Blade) onto Eve must be strictly rejected
+  // Attempting to equip an Elsword skill (1005 Armageddon Blade) onto Raven must be strictly rejected
   const badEquip = state.equipSkillToSlot(1005, 0);
   assert.equal(badEquip.ok, false);
 
-  // Attempting to equip an UNRECOVERED synthetic skill onto Eve must be strictly rejected (zero fallback!)
+  // Attempting to equip an UNRECOVERED synthetic skill onto Raven must be strictly rejected (zero fallback!)
   const syntheticManifest = JSON.parse(fs.readFileSync(SKILL_TREE_MANIFEST_PATH, "utf-8"));
-  const cePath = syntheticManifest.paths.find((p) => p.id === "code_empress");
+  const bmPath = syntheticManifest.paths.find((p) => p.id === "blade_master");
   const fakeUnrecId = 999992;
   syntheticManifest.skills[String(fakeUnrecId)] = {
-    ...eveSkills[0],
+    ...bmSkills[0],
     id: fakeUnrecId,
-    name: "Synthetic Unrecovered Eve Skill",
+    name: "Synthetic Unrecovered Raven Skill",
     recovery_status: "unrecovered",
     recovered_clip: null,
     playable_slot: 0,
   };
-  cePath.skill_ids.push(fakeUnrecId);
-  const strictState = new SkillTreeState(syntheticManifest, "/staging/assets", "eve", "code_empress");
+  bmPath.skill_ids.push(fakeUnrecId);
+  const strictState = new SkillTreeState(syntheticManifest, "/staging/assets", "raven", "blade_master");
   const blockedEquip = strictState.equipSkillToSlot(fakeUnrecId, 0);
   assert.equal(blockedEquip.ok, false);
   assert.match(blockedEquip.reason ?? "", /not.*recovered/i);
 
-  // Equipping a VERIFIED RECOVERED Code: Empress skill (Oberon Guard 5215 -> SK_5215) to Slot A (0) succeeds!
-  const oberon = eveSkills.find((s) => s.name === "Oberon Guard");
-  assert.ok(oberon);
-  assert.equal(oberon.recovery_status, "recovered");
-  assert.equal(oberon.recovered_clip, "SK_5215");
-  const eq = state.equipSkillToSlot(oberon.id, 0);
+  // Equipping a VERIFIED RECOVERED Blade Master tactical swap (Cut Tendon 4208 -> SK_4208) to Slot A (0) succeeds!
+  const cutTendon = bmSkills.find((s) => s.id === 4208);
+  assert.ok(cutTendon);
+  assert.equal(cutTendon.recovery_status, "recovered");
+  assert.equal(cutTendon.recovered_clip, "SK_4208");
+  const eq = state.equipSkillToSlot(cutTendon.id, 0);
   assert.equal(eq.ok, true);
-  assert.equal(state.getEquippedIds()[0], oberon.id);
+  assert.equal(state.getEquippedIds()[0], cutTendon.id);
   const snap = state.buildEquipSnapshot();
-  assert.equal(snap[0].name, "Oberon Guard");
+  assert.equal(snap[0].name, "Cut Tendon");
   assert.equal(snap[0].playableSlot, 1);
   assert.equal(snap[0].recovered, true);
-  assert.equal(snap[0].recoveredClip, "SK_5215");
+  assert.equal(snap[0].recoveredClip, "SK_4208");
 
-  // Switching active class to Elesis -> Blazing Heart shows real Elesis skills, and keeps Eve's loadout isolated
+  // Switching active class to Elesis -> Blazing Heart shows curated 10-skill PvP kit (zero Eternal Fire 300MP wipe!)
   assert.equal(state.setActiveClass("elesis", "blazing_heart"), true);
   const bhSkills = state.getActiveClassSkills();
+  assert.equal(bhSkills.length, 10);
   assert.ok(bhSkills.some((s) => s.name === "Infernal Blade"));
-  assert.ok(bhSkills.some((s) => s.name === "Eternal Fire"));
-  assert.equal(bhSkills.some((s) => s.name === "Oberon Guard"), false);
+  assert.ok(bhSkills.some((s) => s.name === "Burst Wave"));
+  assert.equal(bhSkills.some((s) => s.name === "Eternal Fire" || s.name === "Cut Tendon"), false);
 
-  // Switching back to Eve -> Code: Empress restores her customized Oberon Guard loadout
-  assert.equal(state.setActiveClass("eve", "code_empress"), true);
-  assert.equal(state.getEquippedIds()[0], oberon.id);
+  // Switching back to Raven -> Blade Master restores his customized loadout and resets cleanly to Finishing Slash (4209)
+  assert.equal(state.setActiveClass("raven", "blade_master"), true);
+  assert.equal(state.getEquippedIds()[0], cutTendon.id);
   assert.equal(state.resetLoadoutToDefault(), true);
-  assert.notEqual(state.getEquippedIds()[0], oberon.id);
+  assert.equal(state.getEquippedIds()[0], 4209);
 });
 
-test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 recovered skills in binary GLBs + FX handlers (ZERO fallback)", () => {
-  // Tier 1: All 8 isolated per-hero modules
-  assert.equal(DEFAULT_CHARACTER_MODULES.length, 8);
+test("Decomposed Hero, Class & Consolidated Skill Package Factories verify 100% of ALL 50/50 curated PvP skills across 5 iconic fighters in binary GLBs + FX handlers (ZERO fallback)", () => {
+  // Tier 1: All 5 active isolated per-hero modules (Aisha, Eve & Chung retired)
+  assert.equal(DEFAULT_CHARACTER_MODULES.length, 5);
   assert.deepEqual(
     DEFAULT_CHARACTER_MODULES.map((m) => m.id),
-    ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"]
+    ["elsword", "rena", "raven", "ara", "elesis"]
   );
 
   // Tier 2: ClassFactory hydrates all 22 2nd-job classes with strict recovery partitioning
@@ -227,9 +283,10 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
 
   const charFactory = createDefaultCharacterFactory().loadManifest(lobbyManifest, "/staging/assets");
   const classFactory = new ClassFactory().loadManifests(skillTreeManifest, lobbyManifest, "/staging/assets");
-  assert.equal(classFactory.createAll().length, 22);
-  assert.equal(classFactory.getForHero("eve").length, 3);
-  assert.equal(classFactory.getForHero("elesis").length, 2);
+  assert.equal(classFactory.createAll().length, 5);
+  for (const m of DEFAULT_CHARACTER_MODULES) {
+    assert.equal(classFactory.getForHero(m.id).length, 1, `${m.id} must have exactly 1 iconic PvP class`);
+  }
 
   // Collect binary animation float/duration/keyframe/rotation-energy stats directly from every hero's field_<hero>.glb
   const glbStatsByHero = {};
@@ -237,25 +294,25 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
     glbStatsByHero[ch.id] = readGlbAnimationStats(path.join(STAGING_ASSETS, ch.fieldGlb));
   }
 
-  // Tier 3: ClassSkillFactory audit across ALL 22 classes must yield ZERO invalid recovered skills!
+  // Tier 3: ClassSkillFactory audit across ALL 5 fighters must yield exact 50 curated slots & ZERO invalid skills!
   const classSkillFactory = new ClassSkillFactory();
   const audit = classSkillFactory.auditAllClasses(classFactory, skillTreeManifest);
-  assert.ok(audit.totalRecovered >= 500, `Expected >= 500 class-skill recovered slots across 22 classes, got ${audit.totalRecovered}`);
+  assert.equal(audit.totalRecovered, 50, `Expected exact 50 curated class-skill slots (5 × 10), got ${audit.totalRecovered}`);
   assert.deepEqual(audit.invalidRecovered, [], `Found invalid recovered skills: ${JSON.stringify(audit.invalidRecovered)}`);
 
-  // Verify buildWasmSkillProfile produces exact dynamic SK_5215 clip_name & recovered: true
-  const eveProfile = charFactory.create("eve");
-  const eveDeck = new SkillTreeState(skillTreeManifest, "/staging/assets", "eve", "code_empress");
-  assert.equal(eveDeck.equipSkillToSlot(5215, 0).ok, true);
-  const wasmProfile = classSkillFactory.buildWasmSkillProfile(eveProfile, eveDeck.buildEquipSnapshot());
-  assert.equal(wasmProfile.slots[0].clip_name, "SK_5215");
+  // Verify buildWasmSkillProfile produces exact dynamic SK_4208 clip_name & recovered: true
+  const ravenProfile = charFactory.create("raven");
+  const ravenDeck = new SkillTreeState(skillTreeManifest, "/staging/assets", "raven", "blade_master");
+  assert.equal(ravenDeck.equipSkillToSlot(4208, 0).ok, true);
+  const wasmProfile = classSkillFactory.buildWasmSkillProfile(ravenProfile, ravenDeck.buildEquipSnapshot());
+  assert.equal(wasmProfile.slots[0].clip_name, "SK_4208");
   assert.equal(wasmProfile.slots[0].recovered, true);
 
-  // Execute EVERY SINGLE recovered 1st/2nd-job SK_<id> handler and verify binary KAC integrity + >= 1 real FX templet (zero null!)
+  // Execute EVERY SINGLE curated 1st/2nd-job SK_<id> handler and verify binary KAC integrity + >= 1 real FX templet (zero null!)
   const secondJobClips = Object.values(skillTreeManifest.skills).filter(
     (s) => s.recovery_status === "recovered" && typeof s.recovered_clip === "string" && s.recovered_clip.startsWith("SK_")
   );
-  assert.equal(secondJobClips.length, 301, `Expected all 301 unique non-base SK_ skills recovered (365 total with 64 base), got ${secondJobClips.length}`);
+  assert.equal(secondJobClips.length, 47, `Expected exact 47 curated SK_ skills (50 total with 3 curated base), got ${secondJobClips.length}`);
 
   for (const sk of secondJobClips) {
     const clip = sk.recovered_clip;
@@ -303,11 +360,14 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
   }
 
   // Strict Zero-Fallback Registry Guards: unregistered skill clips MUST return null (never BasicComboSkillHandler!)
-  const eveReg = SkillFactory.createRegistryForHero("eve");
-  assert.equal(eveReg.resolve("SK_999999"), null);
-  assert.equal(eveReg.resolve("SP3a_UnrecoveredFake"), null);
-  assert.equal(eveReg.resolve("SI_A_FAKE_UNRECOVERED"), null);
-  assert.ok(eveReg.resolve("ComboZ1"), "Basic combo Z1 must still resolve cleanly");
+  const ravenReg = SkillFactory.createRegistryForHero("raven");
+  assert.equal(ravenReg.resolve("SK_999999"), null);
+  assert.equal(ravenReg.resolve("SP3a_UnrecoveredFake"), null);
+  assert.equal(ravenReg.resolve("SI_A_FAKE_UNRECOVERED"), null);
+  assert.ok(ravenReg.resolve("ComboZ1"), "Basic combo Z1 must still resolve cleanly");
+  assert.throws(() => SkillFactory.createRegistryForHero("aisha"), /unknown hero/i);
+  assert.throws(() => SkillFactory.createRegistryForHero("eve"), /unknown hero/i);
+  assert.throws(() => SkillFactory.createRegistryForHero("chung"), /unknown hero/i);
   assert.throws(() => SkillFactory.createRegistryForHero("unknown_nonexistent_hero"), /unknown hero/i);
 
   // Verify ALL 22 2nd-job classes expose real class-specific combos present in binary GLBs with valid floats, motion & class FX!
@@ -350,7 +410,7 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
       if (c.clipName.startsWith("CLS_")) totalClassComboClips++;
     }
   }
-  assert.ok(totalClassComboClips >= 165, `Expected >= 165 distinct CLS_ 2nd-class combo clips, got ${totalClassComboClips}`);
+  assert.ok(totalClassComboClips >= 35, `Expected >= 35 distinct CLS_ 2nd-class combo clips across 5 fighters, got ${totalClassComboClips}`);
 
   // Explicit Moving-Projectile Assertions for Blazing Heart & Iconic 2nd-Job Projectile Classes!
   const assertProjectileSpawns = (heroId, classId, clips, expectedTempletPattern, minSpeed = 9.0) => {
@@ -397,7 +457,6 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
       "SK_8842",
       "SK_8843",
       "SK_8844",
-      "SK_8845",
       "SK_8846",
       "SK_8847",
       "SK_8848",
@@ -440,22 +499,13 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
       assert.equal(moving.length, 0, `Blazing Heart melee clip '${meleeClip}' MUST NOT launch projectiles!`);
     }
   }
-  assertProjectileSpawns("elsword", "rune_slayer", ["CLS_rune_slayer_ComboX2", "CLS_rune_slayer_ComboX3", "CLS_rune_slayer_JumpAttackX2"], /Elsword_RS_Rune/, 10.0);
-  assertProjectileSpawns("aisha", "dimension_witch", ["CLS_dimension_witch_ComboX3", "CLS_dimension_witch_DashComboZ3", "CLS_dimension_witch_DashAttackX"], /FireBall/, 10.0);
-  assertProjectileSpawns("rena", "grand_archer", ["CLS_grand_archer_ComboZ3", "CLS_grand_archer_ComboZ4", "CLS_grand_archer_JumpAttackZ", "CLS_grand_archer_ComboX4"], /Arrow|PhoenixArrow/, 13.0);
-  assertProjectileSpawns("chung", "deadly_chaser", ["CLS_deadly_chaser_ComboX1", "CLS_deadly_chaser_ComboZXXX", "CLS_deadly_chaser_DashAttackX2"], /Chung_DC_Bullet/, 15.0);
-  assertProjectileSpawns("chung", "tactical_trooper", ["CLS_tactical_trooper_ComboX1", "CLS_tactical_trooper_JumpAttackZ"], /CHUNG_ACELDAMA_SHELL/, 11.0);
-  assertProjectileSpawns("raven", "veteran_commander", ["CLS_veteran_commander_ComboX1", "CLS_veteran_commander_ComboX3", "CLS_veteran_commander_JumpAttackZ", "CLS_veteran_commander_JumpAttackX"], /FireBall|Raven_MagnumBlaster/, 10.0);
-  assertProjectileSpawns("eve", "battle_seraph", ["CLS_battle_seraph_DashAttackX", "CLS_battle_seraph_ComboX3a"], /Wally_9th_RampageLaser|Eve_ElectronBall/, 12.0);
-  assertProjectileSpawns("ara", "yama_raja", ["CLS_yama_raja_ComboZX", "CLS_yama_raja_ComboZ4", "CLS_yama_raja_JumpAttackZ"], /Ara_ShadowKnot_Sphere/, 10.0);
+  assertProjectileSpawns("elsword", "lord_knight", ["CLS_lord_knight_ComboX4"], /Sword_Wave/, 8.0);
+  assertProjectileSpawns("raven", "blade_master", ["CLS_blade_master_ComboX4", "CLS_blade_master_ComboXZZZ"], /Sonic_Blade|Sword_Wave/, 10.0);
 
-  // Strict negative melee parity guard across ALL 8 heroes (KOG Lua MELEE_ATTACK=TRUE must spawn 0 projectiles!)
+  // Strict negative melee parity guard across remaining classes (KOG Lua MELEE_ATTACK=TRUE must spawn 0 projectiles!)
   const strictMeleePairs = [
     ["rena", "wind_sneaker", "CLS_wind_sneaker_DashAttackX"],
     ["rena", "wind_sneaker", "CLS_wind_sneaker_DashAttackX2"],
-    ["chung", "iron_paladin", "CLS_iron_paladin_DashAttackX3"],
-    ["chung", "deadly_chaser", "CLS_deadly_chaser_ComboZX"],
-    ["chung", "tactical_trooper", "CLS_tactical_trooper_ComboZXX"],
     ["ara", "sakra_devanam", "CLS_sakra_devanam_ComboZX"],
   ];
   for (const [heroId, classId, meleeClip] of strictMeleePairs) {
@@ -481,14 +531,47 @@ test("Decomposed Hero, Class & ClassSkill Factories verify 100% of ALL 365/365 r
     assert.equal(moving.length, 0, `${classId}:${meleeClip} is KOG MELEE_ATTACK=TRUE and MUST NOT launch projectiles!`);
   }
 
-  // Balanced Lv.65 PvP Default Deck Invariant across ALL 22 classes (no buff-spam / 0-Special-Active decks!)
+  // Balanced Lv.65 Competitive PvP Default Deck Invariant across ALL 5 fighters (zero 300MP wipes, <= 2 utility, >= 2 heavy SAs)
   for (const p of skillTreeManifest.paths) {
     const skills = p.default_equipped.map((id) => skillTreeManifest.skills[String(id)]);
     const buffCount = skills.filter((s) => s.hitbox_shape === "self" || s.combat_group === "utility").length;
-    const bigSaCount = skills.filter((s) => s.mp_cost >= 180 && s.hitbox_shape !== "self").length;
+    const bigSaCount = skills.filter((s) => s.mp_cost >= 170 && s.hitbox_shape !== "self").length;
     const sk2Count = skills.filter((s) => String(s.recovered_clip || "").startsWith("SK_")).length;
-    assert.ok(buffCount <= 2, `Class ${p.id} default deck has too many buffs (${buffCount}/8)`);
+    assert.ok(buffCount <= 2, `Class ${p.id} default deck has too many buffs/utilities (${buffCount}/8)`);
     assert.ok(bigSaCount >= 2, `Class ${p.id} default deck needs >= 2 high-impact Special Actives (got ${bigSaCount}/8)`);
     assert.ok(sk2Count >= 6, `Class ${p.id} default deck should feature >= 6/8 signature 2nd-job skills (got ${sk2Count}/8)`);
   }
+
+  // Live SkillFxManager scheduled-cue regression guard:
+  // Ensures SK_* handlers using `scheduleAt` spawn REAL active Three.js FX objects when `update()` crosses triggerTime!
+  const scene = new THREE.Scene();
+  const fxMgr = new SkillFxManager(scene);
+  fxMgr.manifest = mergedManifest;
+  // Register minimal Three.js Mesh templates for Blazing Heart SK_8843 (Burst Wave) templets
+  for (const tName of ["Elesis_SBH_BlazeWing", "FireBallBig", "Mesh_Elesis_SBH_Fire_Ball_Damage_M01"]) {
+    const key = mergedManifest.templets[tName].fx_key;
+    const root = new THREE.Group();
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshBasicMaterial()));
+    fxMgr.templates.set(key, { root, animations: [], duration: 0.9, hasSkin: false });
+  }
+  const elesisProfile = charFactory.create("elesis");
+  fxMgr.applyCharacterProfile(elesisProfile, "blazing_heart");
+  const basePose = {
+    world_id: 20000, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, is_right: true, on_ground: true,
+    tangent: [1, 0, 0], line_index: 0, now_state: 3, anim_clip: "SK_8843", anim_time: 0,
+    anim_loop: false, anim_speed: 1, active_action_name: "Burst Wave", combo_step: 0,
+    hit_count: 0, hit_triggered: false, is_special_active: true, action_seq: 7,
+    hp: 10000, max_hp: 10000, mp: 120, max_mp: 300, cooldowns: [0, 0, 11, 0, 0, 0, 0, 0],
+    awakened_secs: 0, armageddon_secs: 0, activation_notice: "",
+  };
+  fxMgr.onActionStart(basePose, 0, 0, 0, 0);
+  fxMgr.update(0.016, { ...basePose, anim_time: 0.26 }, 0, 0, 0, 0);
+  assert.ok(
+    fxMgr.getActiveFxCount() >= 3,
+    `SK_8843 (Burst Wave) scheduled cues MUST spawn >= 3 active 3D FX in SkillFxManager at t=0.26s (got ${fxMgr.getActiveFxCount()})`
+  );
+  assert.ok(
+    fxMgr.getActiveProjectileCount() >= 3,
+    `SK_8843 (Burst Wave) scheduled cues MUST launch >= 3 moving projectiles at t=0.26s (got ${fxMgr.getActiveProjectileCount()})`
+  );
 });

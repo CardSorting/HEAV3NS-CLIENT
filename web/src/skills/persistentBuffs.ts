@@ -5,9 +5,9 @@
  * on `Dummy1_Rhand`, cleanly extensible to `Phantom Sword`, `Sword Enchant`, etc.).
  */
 import * as THREE from "three";
-import type { PlayerPose } from "../wasm/coreBridge";
-import { resolveKogTemplet } from "./kogCurves";
-import type { FxManifest } from "./types";
+import type { PlayerPose } from "../wasm/coreBridge.ts";
+import { resolveKogTemplet } from "./kogCurves.ts";
+import type { FxManifest } from "./types.ts";
 
 export interface MeshCloneResult {
   obj: THREE.Object3D;

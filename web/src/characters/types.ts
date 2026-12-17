@@ -10,11 +10,8 @@ import type { EquippedSlotInfo } from "../ui/skillTreeUi.ts";
 
 export type CharacterId =
   | "elsword"
-  | "aisha"
   | "rena"
   | "raven"
-  | "eve"
-  | "chung"
   | "ara"
   | "elesis";
 

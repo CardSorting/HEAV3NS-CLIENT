@@ -24,51 +24,35 @@ from typing import Any, Callable
 from PIL import Image
 
 from kom import KomIndex
+from pvp_skill_curation import (
+    CURATED_PVP_CLASS_PACKAGES,
+    CURATED_PVP_SKILL_IDS,
+    CURATION_POLICY_ID,
+    MAX_PVP_MP_COST,
+    PVP_MP_OVERRIDES,
+)
 from recovered_skills_registry import BASE_RECOVERED_BY_HERO
 from ui_extractor import parse_tet_rects
 
-# All 22 verified 2nd-job classes from Enum.lua (UNIT_CLASS 100..121)
+# 5 Core Competitive PvP Classes (1 iconic class per active hero: LK, WS, BM, SD, BH)
 ALL_SECOND_CLASS_PATHS: list[dict[str, Any]] = [
-    # Elsword (3)
+    # Elsword
     {"id": "lord_knight", "character_id": "elsword", "unit_class": "UC_ELSWORD_LORD_KNIGHT", "title": "Lord Knight", "archetype": "VANGUARD", "accent": "#ef4444", "cutin": "lobby/cutins_2nd/lord_knight.png"},
-    {"id": "rune_slayer", "character_id": "elsword", "unit_class": "UC_ELSWORD_RUNE_SLAYER", "title": "Rune Slayer", "archetype": "SPELLBLADE", "accent": "#3b82f6", "cutin": "lobby/cutins_2nd/rune_slayer.png"},
-    {"id": "infinity_sword", "character_id": "elsword", "unit_class": "UC_ELSWORD_INFINITY_SWORD", "title": "Infinity Sword", "archetype": "DUELIST", "accent": "#f97316", "cutin": "lobby/cutins_2nd/infinity_sword.png"},
-    # Aisha (3)
-    {"id": "elemental_master", "character_id": "aisha", "unit_class": "UC_ARME_ELEMENTAL_MASTER", "title": "Elemental Master", "archetype": "ELEMENTALIST", "accent": "#38bdf8", "cutin": "lobby/cutins_2nd/elemental_master.png"},
-    {"id": "void_princess", "character_id": "aisha", "unit_class": "UC_ARME_VOID_PRINCESS", "title": "Void Princess", "archetype": "VOID ZONER", "accent": "#a855f7", "cutin": "lobby/cutins_2nd/void_princess.png"},
-    {"id": "dimension_witch", "character_id": "aisha", "unit_class": "UC_ARME_DIMENSION_WITCH", "title": "Dimension Witch", "archetype": "MELEE MAGE", "accent": "#ec4899", "cutin": "lobby/cutins_2nd/dimension_witch.png"},
-    # Rena (3)
+    # Rena
     {"id": "wind_sneaker", "character_id": "rena", "unit_class": "UC_LIRE_WIND_SNEAKER", "title": "Wind Sneaker", "archetype": "STRIKER", "accent": "#22c55e", "cutin": "lobby/cutins_2nd/wind_sneaker.png"},
-    {"id": "grand_archer", "character_id": "rena", "unit_class": "UC_LIRE_GRAND_ARCHER", "title": "Grand Archer", "archetype": "SNIPER", "accent": "#10b981", "cutin": "lobby/cutins_2nd/grand_archer.png"},
-    {"id": "night_watcher", "character_id": "rena", "unit_class": "UC_LIRE_NIGHT_WATCHER", "title": "Night Watcher", "archetype": "TRAPPER", "accent": "#84cc16", "cutin": "lobby/cutins_2nd/night_watcher.png"},
-    # Raven (3)
+    # Raven
     {"id": "blade_master", "character_id": "raven", "unit_class": "UC_RAVEN_BLADE_MASTER", "title": "Blade Master", "archetype": "ASSASSIN", "accent": "#38bdf8", "cutin": "lobby/cutins_2nd/blade_master.png"},
-    {"id": "reckless_fist", "character_id": "raven", "unit_class": "UC_RAVEN_RECKLESS_FIST", "title": "Reckless Fist", "archetype": "BRAWLER", "accent": "#f97316", "cutin": "lobby/cutins_2nd/reckless_fist.png"},
-    {"id": "veteran_commander", "character_id": "raven", "unit_class": "UC_RAVEN_VETERAN_COMMANDER", "title": "Veteran Commander", "archetype": "PYRO CORSAIR", "accent": "#ef4444", "cutin": "lobby/cutins_2nd/veteran_commander.png"},
-    # Eve (3)
-    {"id": "code_nemesis", "character_id": "eve", "unit_class": "UC_EVE_CODE_NEMESIS", "title": "Code: Nemesis", "archetype": "SPEAR GUARD", "accent": "#ec4899", "cutin": "lobby/cutins_2nd/code_nemesis.png"},
-    {"id": "code_empress", "character_id": "eve", "unit_class": "UC_EVE_CODE_EMPRESS", "title": "Code: Empress", "archetype": "SUMMONER", "accent": "#c084fc", "cutin": "lobby/cutins_2nd/code_empress.png"},
-    {"id": "battle_seraph", "character_id": "eve", "unit_class": "UC_EVE_BATTLE_SERAPH", "title": "Code: Battle Seraph", "archetype": "LASER CORE", "accent": "#38bdf8", "cutin": "lobby/cutins_2nd/battle_seraph.png"},
-    # Chung (3)
-    {"id": "iron_paladin", "character_id": "chung", "unit_class": "UC_CHUNG_IRON_PALADIN", "title": "Iron Paladin", "archetype": "JUGGERNAUT", "accent": "#38bdf8", "cutin": "lobby/cutins_2nd/iron_paladin.png"},
-    {"id": "deadly_chaser", "character_id": "chung", "unit_class": "UC_CHUNG_DEADLY_CHASER", "title": "Deadly Chaser", "archetype": "GUNSLINGER", "accent": "#60a5fa", "cutin": "lobby/cutins_2nd/deadly_chaser.png"},
-    {"id": "tactical_trooper", "character_id": "chung", "unit_class": "UC_CHUNG_TACTICAL_TROOPER", "title": "Tactical Trooper", "archetype": "ARTILLERY", "accent": "#0ea5e9", "cutin": "lobby/cutins_2nd/tactical_trooper.png"},
-    # Ara (2)
+    # Ara
     {"id": "sakra_devanam", "character_id": "ara", "unit_class": "UC_ARA_SAKRA_DEVANAM", "title": "Sakra Devanam", "archetype": "LANCE ARTS", "accent": "#fb923c", "cutin": "lobby/cutins_2nd/sakra_devanam.png"},
-    {"id": "yama_raja", "character_id": "ara", "unit_class": "UC_ARA_YAMA_RAJA", "title": "Yama Raja", "archetype": "SPIRIT ARTS", "accent": "#a855f7", "cutin": "lobby/cutins_2nd/yama_raja.png"},
-    # Elesis (2)
-    {"id": "grand_master", "character_id": "elesis", "unit_class": "UC_ELESIS_GRAND_MASTER", "title": "Grand Master", "archetype": "WARLORD", "accent": "#f43f5e", "cutin": "lobby/cutins_2nd/grand_master.png"},
+    # Elesis
     {"id": "blazing_heart", "character_id": "elesis", "unit_class": "UC_ELESIS_BLAZING_HEART", "title": "Blazing Heart", "archetype": "PYRO KNIGHT", "accent": "#fb7185", "cutin": "lobby/cutins_2nd/blazing_heart.png"},
 ]
 
 # Exact native 3D combat slot mapping (slots 1..8) per hero -> authentic NewSkillTempletVer2 IDs
 HERO_NATIVE_SLOTS: dict[str, dict[int, int]] = {
     "elsword": {1200: 1, 1201: 2, 1001: 3, 1002: 4, 1204: 5, 1000: 6, 1005: 7, 1009: 8},
-    "aisha": {2200: 1, 2201: 2, 2000: 3, 2008: 4, 2205: 5, 2001: 6, 2002: 7, 2204: 8},
     "rena": {3201: 1, 3200: 2, 3001: 3, 3002: 4, 3202: 5, 3000: 6, 3003: 7, 3204: 8},
     "raven": {4200: 1, 4201: 2, 4001: 3, 4002: 4, 4206: 5, 4000: 6, 4006: 7, 4204: 8},
-    "eve": {5200: 1, 5201: 2, 5000: 3, 5002: 4, 5204: 5, 5001: 6, 5003: 7, 5207: 8},
-    "chung": {6200: 1, 6203: 2, 6002: 3, 6003: 4, 6204: 5, 6201: 6, 6000: 7, 6202: 8},
     "ara": {7203: 1, 7207: 2, 7200: 3, 7002: 4, 7204: 5, 7001: 6, 7003: 7, 7201: 8},
     "elesis": {8801: 1, 8802: 2, 8803: 3, 8804: 4, 8805: 5, 8806: 6, 8807: 7, 8808: 8},
 }
@@ -186,23 +170,23 @@ def _classify_pvp_pedagogy(
     """Derives plain-English Show-Don't-Tell PvP metadata from real KOG skill name, MP, CD & description."""
     low = f"{name} {_clean_kog_text(main_desc)}".lower()
 
-    # 1. MP Tier Bucket & Visual Bar Count (0..3)
+    # 1. MP Tier Bucket & Visual Bar Count (0..3) — PvP-capped at 250 MP (zero 300 MP PvE wipes)
     if mp <= 100:
         tier_bucket = "quick"
-    elif mp <= 200:
+    elif mp < 200:
         tier_bucket = "core"
     else:
         tier_bucket = "finisher"
-    mp_bars = 0 if mp < 25 else (1 if mp <= 110 else (2 if mp <= 210 else 3))
+    mp_bars = 0 if mp < 25 else (1 if mp <= 110 else (2 if mp <= 200 else 3))
 
     # 2. Geometric Hitbox Shape, Arena Range Zone & Intuitive Combat Group (`close` | `ranged` | `finisher` | `utility`)
     name_low = name.lower()
     if any(k in name_low for k in ("electron ball", "fireball", "arrow", "shot", "missile", "grenade", "bomb", "shell", "aceldama", "meteor", "blizzard")):
         shape, zone = "projectile", "long"
-        role = "BURST" if mp >= 250 else "ZONE"
-        group = "finisher" if mp >= 250 else "ranged"
-        effect_tag = "BARRAGE" if mp >= 250 else "PROJECTILE"
-        when = "Poking safely from range" if mp < 250 else "Bombarding the whole lane"
+        role = "BURST" if mp >= 200 else "ZONE"
+        group = "finisher" if mp >= 200 else "ranged"
+        effect_tag = "BARRAGE" if mp >= 200 else "PROJECTILE"
+        when = "Poking safely from range" if mp < 200 else "Punishing across the lane"
         effect = "Ranged projectile attack"
     elif any(k in name_low for k in ("tesla shock", "ground impact", "earth break")):
         shape, zone = "aoe", "close"
@@ -214,7 +198,7 @@ def _classify_pvp_pedagogy(
     elif any(k in low for k in ("dimension link", "summon", "oberon", "ophelia", "ferdinand", "century", "blader", "guardian", "statue", "trap", "seed", "mine", "turret", "spit fire")):
         shape, zone = "summon", "mid"
         role = "SUMMON"
-        group = "finisher" if mp >= 250 else "ranged"
+        group = "finisher" if mp >= 200 else "ranged"
         effect_tag = "SUMMON"
         when = "Letting a summon pressure for you"
         effect = "Summons an ally or trap"
@@ -225,40 +209,40 @@ def _classify_pvp_pedagogy(
         effect_tag = "SUPER ARMOR" if ("armor" in low or "iron body" in low or "guard" in low) else "SELF BUFF"
         when = "Powering up or tanking hits"
         effect = "Buffs you or blocks stagger"
-    elif any(k in name_low for k in ("teleport", "blink", "flash", "shadow step", "roll", "rush", "dash", "dodge", "assault", "pierc", "glide", "dive", "falcon", "backflip", "wolf fang", "quick thrust")):
+    elif any(k in name_low for k in ("teleport", "blink", "flash", "shadow step", "roll", "rushing", "burning rush", "dash", "dodge", "assault", "pierc", "glide", "dive", "falcon", "backflip", "wolf fang", "quick thrust")):
         shape, zone = "dash", "mid"
         role = "MOBILITY" if mp <= 60 else "CATCH"
-        group = "utility" if mp <= 60 else ("finisher" if mp >= 250 else "close")
+        group = "utility" if mp <= 60 else ("finisher" if mp >= 200 else "close")
         effect_tag = "INVINCIBLE" if "invincib" in low else "DASH CATCH"
         when = "Closing distance or dodging"
         effect = "Fast dash strike or evade"
     elif any(k in low for k in ("laser", "beam", "ray", "wave", "cannon", "geyser", "stinger", "phoenix", "buster", "shockwave", "sword wave", "blade", "spear", "linear", "extinction", "sweep", "gust")):
         shape, zone = "beam", ("long" if mp >= 150 or character_id in ("aisha", "rena", "eve", "chung") else "mid")
-        role = "BURST" if mp >= 250 else ("ZONE" if zone == "long" else "PRESSURE")
-        group = "finisher" if mp >= 250 else "ranged"
+        role = "BURST" if mp >= 200 else ("ZONE" if zone == "long" else "PRESSURE")
+        group = "finisher" if mp >= 200 else "ranged"
         effect_tag = "PIERCE BEAM" if zone == "long" else "WAVE STRIKE"
         when = "Hitting enemies across the lane" if zone == "long" else "Controlling mid-screen space"
         effect = "Long piercing wave attack"
     elif any(k in low for k in ("arrow", "shot", "fireball", "electron", "missile", "bolt", "orb", "grenade", "bomb", "shell", "rune", "bullet", "mortar", "aceldama", "meteor", "blizzard", "icicle", "flame")):
         shape, zone = "projectile", "long"
-        role = "BURST" if mp >= 250 else "ZONE"
-        group = "finisher" if mp >= 250 else "ranged"
-        effect_tag = "BARRAGE" if mp >= 250 else "PROJECTILE"
-        when = "Poking safely from range" if mp < 250 else "Bombarding the whole lane"
+        role = "BURST" if mp >= 200 else "ZONE"
+        group = "finisher" if mp >= 200 else "ranged"
+        effect_tag = "BARRAGE" if mp >= 200 else "PROJECTILE"
+        when = "Poking safely from range" if mp < 200 else "Punishing across the lane"
         effect = "Ranged projectile attack"
     elif any(k in low for k in ("black hole", "storm", "tornado", "vortex", "eruption", "impact", "circle", "field", "binding", "burst", "explosion", "quake", "tremor", "geyser", "heaven's fist", "shadoweave", "falling dragon", "windmill", "sandstorm", "detonation", "lunatic")):
         shape, zone = "aoe", ("mid" if mp >= 150 else "close")
-        role = "BURST" if mp >= 250 else "PRESSURE"
-        group = "finisher" if mp >= 250 else "close"
+        role = "BURST" if mp >= 200 else "PRESSURE"
+        group = "finisher" if mp >= 200 else "close"
         effect_tag = "PULL VORTEX" if ("suck" in low or "pull" in low or "black hole" in low) else "WIDE AOE"
-        when = "Hitting everyone nearby" if mp < 250 else "Ending the round on a catch"
+        when = "Hitting everyone nearby" if mp < 200 else "Ending the round on a catch"
         effect = "Large area explosion"
     else:
         shape, zone = "melee", "close"
-        role = "BURST" if mp >= 250 else ("CATCH" if mp <= 100 else "PRESSURE")
-        group = "finisher" if mp >= 250 else "close"
+        role = "BURST" if mp >= 200 else ("CATCH" if mp <= 100 else "PRESSURE")
+        group = "finisher" if mp >= 200 else "close"
         effect_tag = "MULTI-HIT" if mp >= 200 else "CLOSE STRIKE"
-        when = "Punishing close mistakes" if mp <= 100 else ("Extending close combos" if mp <= 200 else "Finishing a stunned foe")
+        when = "Punishing close mistakes" if mp <= 100 else ("Extending close combos" if mp < 200 else "Finishing a stunned foe")
         effect = "Direct close-range attack"
 
     # Refine visual effect tag from real KOG keywords
@@ -432,7 +416,7 @@ def extract_skill_tree_data_and_sprites(
         if not mid:
             continue
         sid = int(mid.group(1))
-        if sid not in needed_skill_ids:
+        if sid not in needed_skill_ids or sid not in CURATED_PVP_SKILL_IDS:
             continue
         etype = int((re.search(r"m_eType\s*=\s*(\d+)", blk) or [None, "0"])[1])
         is_passive = etype in (1, 2, 8)
@@ -446,7 +430,7 @@ def extract_skill_tree_data_and_sprites(
         ipiece = (re.search(r'm_wstrIconTexturePieceName\s*=\s*"([^"]*)"', blk) or [None, ""])[1]
         cool_times = _parse_lua_num_array(blk, "m_SkillCoolTime", limit=20)
         mp_costs = _parse_lua_num_array(blk, "m_MPConsumption", limit=20)
-        mp_cost = float(mp_costs[0]) if mp_costs else 0.0
+        mp_cost = float(PVP_MP_OVERRIDES.get(sid, mp_costs[0] if mp_costs else 0.0))
         cooldown = float(cool_times[0]) if cool_times else 0.0
 
         owners = sorted(skill_owner_heroes.get(sid, {"elsword"}))
@@ -505,6 +489,8 @@ def extract_skill_tree_data_and_sprites(
     elesis_base = BASE_RECOVERED_BY_HERO.get("elesis", {})
     for e_sk in ELESIS_BASE_SKILLS + ELESIS_CLASS_SKILLS["grand_master"] + ELESIS_CLASS_SKILLS["blazing_heart"]:
         sid = int(e_sk["id"])
+        if sid not in CURATED_PVP_SKILL_IDS:
+            continue
         icon_rel = f"ui/skill_icons/{sid}.png"
         if crop_to_png(e_sk["tex"], e_sk["piece"], out_dir / icon_rel):
             icon_count += 1
@@ -561,7 +547,7 @@ def extract_skill_tree_data_and_sprites(
             "trade_off": e_sk["tradeoff"],
         }
 
-    # Build strict per-2nd-class skill decks — default_equipped ONLY contains 100%-recovered skills!
+    # Build strict per-2nd-class curated 10-skill Competitive PvP packages!
     paths_out: list[dict[str, Any]] = []
     for pdef in ALL_SECOND_CLASS_PATHS:
         cid = pdef["character_id"]
@@ -569,78 +555,30 @@ def extract_skill_tree_data_and_sprites(
         cls = pdef["unit_class"]
 
         if cid == "elesis":
-            class_skill_ids = [s["id"] for s in ELESIS_BASE_SKILLS] + [
+            valid_class_ids = {s["id"] for s in ELESIS_BASE_SKILLS} | {
                 s["id"] for s in ELESIS_CLASS_SKILLS[pid]
-            ]
+            }
         else:
-            raw_nodes = sorted(tree_by_class.get(cls, []), key=lambda n: (n["row"], n["col"]))
-            seen_ids: set[int] = set()
-            class_skill_ids = []
-            for n in raw_nodes:
-                sid = n["skill_id"]
-                if str(sid) in skills_by_id and sid not in seen_ids:
-                    seen_ids.add(sid)
-                    class_skill_ids.append(sid)
+            valid_class_ids = {
+                n["skill_id"] for n in tree_by_class.get(cls, []) if str(n["skill_id"]) in skills_by_id
+            }
+
+        curated_pkg = CURATED_PVP_CLASS_PACKAGES[pid]
+        class_skill_ids: list[int] = []
+        for sid in curated_pkg:
+            assert sid in valid_class_ids, (
+                f"Curated PvP skill {sid} does not belong to class {pid} ({cls})!"
+            )
+            assert str(sid) in skills_by_id, f"Curated PvP skill {sid} missing from skills_by_id!"
+            assert skills_by_id[str(sid)]["mp_cost"] <= MAX_PVP_MP_COST, (
+                f"Curated PvP skill {sid} ({skills_by_id[str(sid)]['name']}) exceeds {MAX_PVP_MP_COST} MP!"
+            )
+            class_skill_ids.append(sid)
 
         recovered_ids = [
             sid for sid in class_skill_ids if skills_by_id[str(sid)]["recovery_status"] == "recovered"
         ]
-        # Build balanced Lv.65 PvP 8-slot deck prioritizing this 2nd-job class's OWN signature SK_* skills:
-        # Slot A (A,S,D,C): [Fast Active/Catch, Mid 100-170MP SA, Heavy 180-240MP SA, 250-300MP Finisher]
-        # Slot B (Q,W,E,R): [Utility/Mobility (<=1 buff), Mid SA, Heavy SA, 250-300MP Finisher]
-        def _is_sk2(sid: int) -> bool:
-            return str(skills_by_id[str(sid)].get("recovered_clip") or "").startswith("SK_")
-
-        def _is_self_buff(sid: int) -> bool:
-            sk = skills_by_id[str(sid)]
-            return sk.get("hitbox_shape") == "self" or sk.get("combat_group") == "utility"
-
-        # Sort helper: strictly prefer this class's 2nd-job SK_* skills over shared base skills, then higher skill ID (2nd-job > 1st-job)
-        def _rank(sid: int) -> tuple[int, int, int]:
-            sk = skills_by_id[str(sid)]
-            return (0 if _is_sk2(sid) else 1, -int(sk.get("mp_cost", 0)), -int(sid))
-
-        dmg_skills = [sid for sid in recovered_ids if not _is_self_buff(sid)]
-        buff_skills = [sid for sid in recovered_ids if _is_self_buff(sid)]
-
-        finishers = sorted([s for s in dmg_skills if int(skills_by_id[str(s)].get("mp_cost", 0)) >= 250], key=_rank)
-        heavies = sorted([s for s in dmg_skills if 170 <= int(skills_by_id[str(s)].get("mp_cost", 0)) < 250], key=_rank)
-        mids = sorted([s for s in dmg_skills if 75 <= int(skills_by_id[str(s)].get("mp_cost", 0)) < 170], key=_rank)
-        fasts = sorted([s for s in dmg_skills if int(skills_by_id[str(s)].get("mp_cost", 0)) < 75], key=_rank)
-        utils = sorted(buff_skills, key=lambda s: (0 if _is_sk2(s) else 1, -int(s)))
-        all_dmg_ranked = sorted(dmg_skills, key=_rank)
-
-        used: set[int] = set()
-        def _take(*pools: list[int]) -> int | None:
-            for pool in pools:
-                for sid in pool:
-                    if sid not in used:
-                        used.add(sid)
-                        return sid
-            for sid in recovered_ids:
-                if sid not in used:
-                    used.add(sid)
-                    return sid
-            return None
-
-        # Compose 8 balanced slots: [A=fast, S=mid, D=heavy, C=finisher, Q=util/fast, W=mid, E=heavy, R=finisher]
-        slot_plan = [
-            _take(fasts, mids, all_dmg_ranked),
-            _take(mids, heavies, fasts, all_dmg_ranked),
-            _take(heavies, finishers, mids, all_dmg_ranked),
-            _take(finishers, heavies, all_dmg_ranked),
-            _take(utils, fasts, mids, all_dmg_ranked),
-            _take(mids, fasts, heavies, all_dmg_ranked),
-            _take(heavies, finishers, mids, all_dmg_ranked),
-            _take(finishers, heavies, all_dmg_ranked),
-        ]
-        default_equipped: list[int] = [sid for sid in slot_plan if sid is not None]
-        for sid in recovered_ids:
-            if len(default_equipped) >= 8:
-                break
-            if sid not in used:
-                default_equipped.append(sid)
-                used.add(sid)
+        default_equipped = list(class_skill_ids[:8])
 
         paths_out.append({
             "id": pid,
@@ -658,6 +596,9 @@ def extract_skill_tree_data_and_sprites(
     recovered_total = sum(1 for sk in skills_by_id.values() if sk["recovery_status"] == "recovered")
     manifest = {
         "schema_version": 3,
+        "curation_policy": CURATION_POLICY_ID,
+        "skills_per_class": 10,
+        "max_pvp_mp": MAX_PVP_MP_COST,
         "pvp_level": 65,
         "sp_removed": True,
         "strict_recovery": True,

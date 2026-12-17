@@ -1,9 +1,9 @@
 /**
  * Pure State Machine for PvP Character Select Roster & 2nd-Class Creation (`lobbyState.ts`).
  *
- * Manages up to 6 playable Lv.65 PvP character slots, 22 available 2nd-job classes,
- * authentic KOG nickname validation, localStorage persistence, and automatic migration
- * of any legacy Lv.1 base-class entries to Lv.65 2nd-job PvP characters.
+ * Manages up to 6 playable Lv.65 PvP character slots, 12 symmetric 2nd-job classes
+ * (6 heroes × 2 paths), authentic KOG nickname validation, localStorage persistence, and automatic
+ * migration/pruning of any legacy base-class or retired hero/path entries to valid Lv.65 PvP classes.
  */
 import type {
   CreateCharacterResult,
@@ -147,13 +147,15 @@ export class LobbyState {
     const tpl = this.getTemplate(ch.characterId);
     const sc = this.getSecondClass(ch.characterId, ch.secondClassId);
     const isBaseClass = !ch.secondClassId || (tpl && ch.unitClass === tpl.unitClass);
+    const isRetiredPath = Boolean(sc && ch.secondClassId && ch.secondClassId !== sc.id);
+    const needsRebind = Boolean(sc && (isBaseClass || isRetiredPath));
     return {
       ...ch,
       level: Math.max(PVP_START_LEVEL, ch.level || PVP_START_LEVEL),
       secondClassId: sc?.id ?? ch.secondClassId,
-      unitClass: isBaseClass && sc ? sc.unitClass : ch.unitClass,
-      classTitle: isBaseClass && sc ? sc.name : ch.classTitle,
-      cutinImage: ch.cutinImage ?? sc?.cutinImage ?? tpl?.cutinImage,
+      unitClass: needsRebind && sc ? sc.unitClass : ch.unitClass,
+      classTitle: needsRebind && sc ? sc.name : ch.classTitle,
+      cutinImage: needsRebind && sc ? sc.cutinImage : (ch.cutinImage ?? sc?.cutinImage ?? tpl?.cutinImage),
       location: ch.location === "Ruben Village" ? "PvP Arena · Ruben" : ch.location,
     };
   }
@@ -166,6 +168,7 @@ export class LobbyState {
       const parsed = JSON.parse(raw) as SavedLobbyCharacter[];
       if (Array.isArray(parsed) && parsed.length > 0) {
         this.roster = parsed
+          .filter((ch) => Boolean(this.getTemplate(ch.characterId)))
           .slice(0, MAX_CHARACTER_SLOTS)
           .map((ch) => this.migrateCharacterToPvp(ch));
         this.saveRoster();

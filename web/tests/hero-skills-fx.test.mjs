@@ -17,7 +17,6 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { EVE_MODULE } from "../src/characters/characterModules.ts";
 import { SkillFactory } from "../src/skills/skillRegistry.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -61,11 +60,11 @@ function readAccessorFloats(json, bin, idx) {
   return { count, comp, out };
 }
 
-test("All 8 heroes × 9 skill/awakening GLB clips are full-length non-stub skeletal animations", () => {
+test("All 5 active heroes × 9 skill/awakening GLB clips are full-length non-stub skeletal animations", () => {
   const lobbyManifest = JSON.parse(
     fs.readFileSync(path.join(STAGING_ASSETS, "lobby_manifest.json"), "utf8")
   );
-  assert.equal(lobbyManifest.characters.length, 8);
+  assert.equal(lobbyManifest.characters.length, 5);
 
   for (const ch of lobbyManifest.characters) {
     const glbPath = path.join(STAGING_ASSETS, ch.fieldGlb);
@@ -108,26 +107,19 @@ test("All 8 heroes × 9 skill/awakening GLB clips are full-length non-stub skele
   }
 });
 
-test("All 64 hero skills have unique verified KOG icons, authentic non-mismatched source clips, and multi-stage durations", () => {
+test("All 40 active hero skills have unique verified KOG icons, authentic non-mismatched source clips, and multi-stage durations", () => {
   const lobbyManifest = JSON.parse(
     fs.readFileSync(path.join(STAGING_ASSETS, "lobby_manifest.json"), "utf8")
   );
-  assert.equal(lobbyManifest.characters.length, 8);
+  assert.equal(lobbyManifest.characters.length, 5);
 
   const FORBIDDEN_MISMATCHES = [
-    ["aisha", "Meteor Call", "SI_SA_AV_GUST_STORM"],
-    ["aisha", "Circle Flame", "SI_SA_AV_ICE_STORM"],
     ["raven", "Magnum Blaster", "SI_A_RF_MEGADRILL_BREAK"],
-    ["eve", "Mega Electron Ball", "SI_A_EN_ILLUSION_RAY"],
-    ["eve", "Photon Flash", "SI_A_EEG_METAL_DUST_AURA"],
   ];
 
   const STRICT_BASE_CLASS_ICON_PREFIX = {
-    aisha: ["SI_A_AV_", "SI_SA_AV_"],
     rena: ["SI_A_LE_", "SI_SA_LE_"],
     raven: ["SI_A_RF_", "SI_SA_RF_"],
-    eve: ["SI_A_EN_", "SI_SA_EN_"],
-    chung: ["SI_A_CC_", "SI_SA_CC_"],
     ara: ["SI_A_AM_", "SI_SA_AM_"],
     elesis: ["SI_A_EL_", "SI_SA_EL_"],
   };
@@ -156,27 +148,14 @@ test("All 64 hero skills have unique verified KOG icons, authentic non-mismatche
   }
 
   const byId = Object.fromEntries(lobbyManifest.characters.map((c) => [c.id, c]));
-  // Verify Eve base-class audio isolation (zero Code:Exotic IronScraps or Code:Electra ParticleRay bleed!)
-  const eveMebVoices = (byId.eve.audioTimelines.SI_A_ES_KICK ?? []).map((c) => c.ogg.toLowerCase());
-  assert.ok(!eveMebVoices.some((o) => o.includes("ironscraps")), `Eve Mega Electron Ball leaked IronScraps audio: ${eveMebVoices}`);
-  const evePhotonVoices = (byId.eve.audioTimelines.SP2a_RisingSlash ?? []).map((c) => c.ogg.toLowerCase());
-  assert.ok(!evePhotonVoices.some((o) => o.includes("particleray") || o.includes("spectro")), `Eve Photon Flash leaked Electra audio: ${evePhotonVoices}`);
-  assert.equal(byId.eve.skills[7].name, "Photon Flash");
-  assert.equal(byId.eve.skills[7].sourceClip, "SI_A_EVE_PHOTON_BLINK");
-  // Verify exact clip fixes (Rena Rising Falcon, Ara Energy Absorption, Chung Aiming Shot & multi-stage clips)
+  // Verify exact clip fixes (Rena Rising Falcon, Ara Energy Absorption & multi-stage clips)
   const renaFalcon = byId.rena.skills.find((s) => s.name === "Rising Falcon");
   assert.equal(renaFalcon.sourceClip, "LESI_SI_A_LE_RISING_FALCON");
   const araAbsorb = byId.ara.skills.find((s) => s.name === "Energy Absorption");
   assert.equal(araAbsorb.sourceClip, "SI_A_ARA_GAIN_FORCE");
-  const chungAim = byId.chung.skills.find((s) => s.name === "Aiming Shot");
-  assert.equal(chungAim.iconKey, "SI_A_CC_AIMMING_SHOT");
 
-  // Verify all 8 multi-stage Chung & Ara skills include full concatenated Start+End choreography (>= 1.9s)
+  // Verify all 4 multi-stage Ara skills include full concatenated Start+End choreography (>= 1.9s)
   for (const [hid, sname] of [
-    ["chung", "Gigantic Impact"],
-    ["chung", "Detonation"],
-    ["chung", "Lunatic Blow"],
-    ["chung", "Impact Detonation"],
     ["ara", "Wind Wedge"],
     ["ara", "Tempest Dance"],
     ["ara", "Shadoweave"],
@@ -258,7 +237,7 @@ test("SkillFactory dispatches real existing KOG 3D FX templets/keys for ALL 8 he
   const mergedManifest = { ...fxManifest, templets: mergedTemplets };
 
   const heroIds = SkillFactory.listSupportedHeroIds();
-  assert.deepEqual(heroIds, ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"]);
+  assert.deepEqual(heroIds, ["elsword", "rena", "raven", "ara", "elesis"]);
 
   for (const heroId of heroIds) {
     const reg = SkillFactory.createRegistryForHero(heroId);
@@ -329,22 +308,7 @@ test("SkillFactory dispatches real existing KOG 3D FX templets/keys for ALL 8 he
     }
   }
 
-  // Verify Aisha fireball & Rena arrow projectiles launch forward with proper forward orientation!
-  const aishaReg = SkillFactory.createRegistryForHero("aisha");
-  const aishaSpawns = [];
-  aishaReg.resolve("ComboX1")?.onHitTriggered?.(
-    {
-      manifest: mergedManifest,
-      spawnRaw() {},
-      spawnTemplet(name, opts) { aishaSpawns.push({ name, opts }); },
-      scheduleAt() {},
-    },
-    { pose: { anim_clip: "ComboX1", anim_time: 0.25, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 }, wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false }
-  );
-  assert.equal(aishaSpawns.length, 1);
-  assert.equal(aishaSpawns[0].name, "FireBallBig");
-  assert.ok(aishaSpawns[0].opts.vel[0] > 5, "Aisha ComboX1 must launch forward fireball projectile");
-
+  // Verify Rena arrow projectile launches forward with proper forward orientation!
   const renaReg = SkillFactory.createRegistryForHero("rena");
   const renaSpawns = [];
   renaReg.resolve("ComboX1")?.onHitTriggered?.(
@@ -362,153 +326,7 @@ test("SkillFactory dispatches real existing KOG 3D FX templets/keys for ALL 8 he
   assert.ok(Math.abs(renaSpawns[0].opts.rotY) < 1e-4, "Rena Arrow must match character yaw so arrowhead points forward");
 });
 
-test("Eve (Base Another Code) mounts dual Moby+Remy drones, disables Elsword SlashTrace, and fires pure Base Eve combo FX", () => {
-  assert.equal(EVE_MODULE.supportsSlashTrace, false, "Eve must disable Elsword 1.6m greatsword SlashTraceRibbon");
-
-  // 1. Both Lobby & Field Eve GLBs must mount Moby (Dummy1_Rhand -> Weapon) AND Remy (Dummy2_Lhand -> Weapon2) with zero empty node names
-  for (const rel of ["lobby/char_eve.glb", "lobby/field_eve.glb"]) {
-    const { json } = readGlb(path.join(STAGING_ASSETS, rel));
-    const emptyNodes = json.nodes.filter((n) => !n.name);
-    assert.equal(emptyNodes.length, 0, `${rel} contains unnamed nodes that can collide in AnimationMixer`);
-    const rhand = json.nodes.find((n) => n.name === "Dummy1_Rhand");
-    const lhand = json.nodes.find((n) => n.name === "Dummy2_Lhand");
-    assert.ok(rhand, `${rel} missing Dummy1_Rhand`);
-    assert.ok(lhand, `${rel} missing Dummy2_Lhand`);
-    const rKids = (rhand.children ?? []).map((i) => json.nodes[i]?.name);
-    const lKids = (lhand.children ?? []).map((i) => json.nodes[i]?.name);
-    assert.ok(rKids.includes("Weapon"), `${rel} Dummy1_Rhand missing Moby drone ('Weapon'): ${rKids}`);
-    assert.ok(lKids.includes("Weapon2"), `${rel} Dummy2_Lhand missing Remy drone ('Weapon2'): ${lKids}`);
-  }
-
-  // 2. All 14 Base Eve combos fire deterministic Base Eve FX (zero Illusion Strike/Stinger spears, forward Electron Balls on X1/X2/X3/DashX!)
-  const fxManifest = JSON.parse(fs.readFileSync(path.join(STAGING_ASSETS, "fx_manifest.json"), "utf8"));
-  const heroFxManifest = JSON.parse(fs.readFileSync(path.join(STAGING_ASSETS, "hero_fx_manifest.json"), "utf8"));
-  const mergedManifest = { ...fxManifest, templets: { ...fxManifest.templets, ...heroFxManifest.templets } };
-  const eveReg = SkillFactory.createRegistryForHero("eve");
-
-  const baseCombos = [
-    "ComboZ1", "ComboZ2", "ComboZ3", "ComboZ4", "ComboZ4a",
-    "ComboX1", "ComboX2", "ComboX3", "ComboX3a",
-    "DashComboZ1", "DashComboZ2", "DashAttackX",
-    "JumpAttackZ", "JumpAttackX",
-  ];
-  for (const clip of baseCombos) {
-    const handler = eveReg.resolve(clip);
-    assert.ok(handler, `Eve missing handler for ${clip}`);
-    const spawned = [];
-    const scheduled = [];
-    const host = {
-      manifest: mergedManifest,
-      spawnRaw(key, opts) { spawned.push({ kind: "raw", name: key, opts }); },
-      spawnTemplet(name, opts) { spawned.push({ kind: "templet", name, opts }); },
-      scheduleAt(_seq, _t, fire) { scheduled.push(fire); },
-    };
-    const ctx = {
-      pose: { anim_clip: clip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
-      wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
-    };
-    handler.onActionStart?.(host, ctx);
-    for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 0.4 } });
-
-    assert.ok(spawned.length >= 1, `Eve base combo '${clip}' spawned 0 FX!`);
-    for (const s of spawned) {
-      assert.equal(s.kind, "templet", `Eve base combo '${clip}' must use real compiled KOG templets (no null/raw shockwave!)`);
-      assert.ok(
-        !s.name.includes("IllusionStrike") && !s.name.includes("IllusionStinger"),
-        `Eve base combo '${clip}' leaked Special Active spear FX '${s.name}'!`
-      );
-    }
-    if (["ComboX1", "ComboX2", "ComboX3", "DashAttackX"].includes(clip)) {
-      assert.ok(
-        spawned.some((s) => (s.name === "Eve_ElectronBall_Small" || s.name === "Eve_ElectronBall_Mega") && Array.isArray(s.opts?.vel) && s.opts.vel[0] > 7),
-        `Eve '${clip}' must fire real animated Electron Ball projectile!`
-      );
-    }
-    if (clip === "ComboX3") {
-      assert.ok(
-        spawned.some((s) => s.name === "Mesh_Eve_AttackX3_Triangle01"),
-        "Eve ComboX3 must spawn authentic Base Eve Mesh_Eve_AttackX3_Triangle01"
-      );
-    }
-  }
-
-  // 3. Verify all 3 Dimension Link Summon GLBs (Century, Blader, Guardian) & both Electron Ball GLBs are real textured animated 3D assets!
-  const summonChecks = [
-    ["fx/heroes/eve_summon_century.glb", "Attack_Eve", "Nasod_Watch_Body_Eve.tga", 2],
-    ["fx/heroes/eve_summon_blader.glb", "SP_Rampage", "Wally_9th_Eve.tga", 2],
-    ["fx/heroes/eve_summon_guardian.glb", "SP_IceWave", "Nasod_Element_Fire_Body_Eve.tga", 5],
-  ];
-  for (const [rel, clipName, expectedTex, minSkins] of summonChecks) {
-    const { json } = readGlb(path.join(STAGING_ASSETS, rel));
-    assert.ok((json.skins?.length ?? 0) >= minSkins, `${rel} missing skinned mesh bindings (${json.skins?.length})`);
-    assert.ok((json.meshes?.length ?? 0) >= 2, `${rel} missing summon meshes`);
-    assert.ok((json.images ?? []).some((i) => i.name === expectedTex), `${rel} missing authentic texture ${expectedTex}`);
-    const anim = (json.animations ?? []).find((a) => a.name === clipName);
-    assert.ok(anim && anim.channels.length >= 70, `${rel} missing real KAC skeletal animation '${clipName}' (channels=${anim?.channels?.length ?? 0})`);
-  }
-
-  for (const rel of ["fx/heroes/eve_electron_ball_small.glb", "fx/heroes/eve_electron_ball_mega.glb"]) {
-    const { json } = readGlb(path.join(STAGING_ASSETS, rel));
-    assert.equal(json.meshes?.length, 4, `${rel} must contain all 4 KOG GameMajorParticle2 Electron Ball layers`);
-    assert.equal(json.images?.length, 4, `${rel} must embed all 4 KOM Electron Ball textures`);
-    assert.equal(json.animations?.[0]?.name, "ElectronBall_Loop", `${rel} missing ElectronBall_Loop animation`);
-  }
-
-  // 4. Verify all 3 Dimension Link skills spawn their real animated 3D summon + compiled GameMajorXMeshPlayer attack FX (ZERO null/raw shockwave!)
-  const dlChecks = [
-    ["SP1a_AssaultSlash", "Eve_Summon_Century", ["Lightning01_Nasod_Watch", "Lightning02_Nasod_Watch", "Lightning03_Nasod_Watch"]],
-    ["SP2a_FatalFury", "Eve_Summon_Blader", ["Wally_9th_RampageLaser01_Mesh"]],
-    ["SP3a_ArmageddonBlade", "Eve_Summon_Guardian", ["Nasod_Element_Fire_PerfectStorm01", "Eve_Guardian_BladeWave01"]],
-  ];
-  for (const [clip, summonTmpl, attackTmpls] of dlChecks) {
-    const handler = eveReg.resolve(clip);
-    const spawned = [];
-    const scheduled = [];
-    const host = {
-      manifest: mergedManifest,
-      spawnRaw(key, opts) { spawned.push({ kind: "raw", name: key, opts }); },
-      spawnTemplet(name, opts) { spawned.push({ kind: "templet", name, opts }); },
-      scheduleAt(_seq, _t, fire) { scheduled.push(fire); },
-    };
-    const ctx = {
-      pose: { anim_clip: clip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
-      wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
-    };
-    handler.onActionStart?.(host, ctx);
-    for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 1.0 } });
-    assert.ok(spawned.every((s) => s.kind === "templet"), `Eve '${clip}' must never spawn null/raw shockwave`);
-    assert.ok(spawned.some((s) => s.name === summonTmpl), `Eve '${clip}' missing real 3D summon '${summonTmpl}'`);
-    for (const at of attackTmpls) {
-      assert.ok(spawned.some((s) => s.name === at), `Eve '${clip}' missing real summon attack FX '${at}'`);
-    }
-  }
-
-  // 5. Verify XY-plane Mesh_Eve_AttackX3_Triangle01 never gets spinY (prevents 90-deg edge-on disappearance!)
-  for (const clip of ["ComboX3", "SI_A_ES_KICK", "DashAttackX", "JumpAttackX"]) {
-    const handler = eveReg.resolve(clip);
-    const spawned = [];
-    const scheduled = [];
-    const host = {
-      manifest: mergedManifest,
-      spawnRaw() {},
-      spawnTemplet(name, opts) { spawned.push({ name, opts }); },
-      scheduleAt(_seq, _t, fire) { scheduled.push(fire); },
-    };
-    const ctx = {
-      pose: { anim_clip: clip, anim_time: 0, action_seq: 1, hit_count: 1, awakened_secs: 0, armageddon_secs: 0 },
-      wx: 0, wy: 0, wz: 0, yaw: 0, tx: 1, tz: 0, awakened: false,
-    };
-    handler.onActionStart?.(host, ctx);
-    for (const fire of scheduled) fire({ ...ctx, pose: { ...ctx.pose, anim_time: 0.5 } });
-    const tris = spawned.filter((s) => s.name === "Mesh_Eve_AttackX3_Triangle01");
-    assert.ok(tris.length >= 1, `Eve '${clip}' missing Mesh_Eve_AttackX3_Triangle01`);
-    for (const t of tris) {
-      assert.ok(!t.opts?.spinY, `Eve '${clip}' must NOT apply spinY to XY-plane Mesh_Eve_AttackX3_Triangle01`);
-    }
-  }
-});
-
-test("Compiled elsword_client_core.wasm honors exact per-hero MP costs & KAC durations for all 64 skills", async () => {
+test("Compiled elsword_client_core.wasm honors exact per-hero MP costs & KAC durations for all 48 active skills", async () => {
   const lobbyManifest = JSON.parse(
     fs.readFileSync(path.join(STAGING_ASSETS, "lobby_manifest.json"), "utf8")
   );

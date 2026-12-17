@@ -8,7 +8,6 @@
  *     falling back onto another skill or basic combo FX!
  */
 import type { SkillEffectHandler } from "./types.ts";
-import { createAishaHandlers } from "./handlers/aishaHandlers.ts";
 import { createAraHandlers } from "./handlers/araHandlers.ts";
 import {
   AssaultSlashSkillHandler,
@@ -16,10 +15,8 @@ import {
   BasicComboSkillHandler,
   KickSkillHandler,
 } from "./handlers/baseHandlers.ts";
-import { createChungHandlers } from "./handlers/chungHandlers.ts";
 import { ClassComboFxFactory } from "./handlers/classComboFxFactory.ts";
 import { createElesisHandlers } from "./handlers/elesisHandlers.ts";
-import { createEveHandlers } from "./handlers/eveHandlers.ts";
 import { ArmageddonBladeSkillHandler, RisingSlashSkillHandler } from "./handlers/knightHandlers.ts";
 import { createRavenHandlers } from "./handlers/ravenHandlers.ts";
 import { createRecoveredSecondJobHandlers } from "./handlers/recoveredSecondJobHandlers.ts";
@@ -105,11 +102,6 @@ function buildRegistryFromHandlers(handlers: SkillEffectHandler[]): SkillHandler
 }
 
 const HERO_REGISTRY_BUILDERS: Record<string, () => SkillHandlerRegistry> = {
-  aisha: () =>
-    buildRegistryFromHandlers([
-      ...createAishaHandlers(),
-      ...createRecoveredSecondJobHandlers("aisha"),
-    ]),
   rena: () =>
     buildRegistryFromHandlers([
       ...createRenaHandlers(),
@@ -119,16 +111,6 @@ const HERO_REGISTRY_BUILDERS: Record<string, () => SkillHandlerRegistry> = {
     buildRegistryFromHandlers([
       ...createRavenHandlers(),
       ...createRecoveredSecondJobHandlers("raven"),
-    ]),
-  eve: () =>
-    buildRegistryFromHandlers([
-      ...createEveHandlers(),
-      ...createRecoveredSecondJobHandlers("eve"),
-    ]),
-  chung: () =>
-    buildRegistryFromHandlers([
-      ...createChungHandlers(),
-      ...createRecoveredSecondJobHandlers("chung"),
     ]),
   ara: () =>
     buildRegistryFromHandlers([

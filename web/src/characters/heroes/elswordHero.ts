@@ -1,6 +1,6 @@
 import type { CharacterModuleSpec } from "../types.ts";
 
-export const ELSWORD_SECOND_CLASS_IDS = ["lord_knight", "rune_slayer", "infinity_sword"] as const;
+export const ELSWORD_SECOND_CLASS_IDS = ["lord_knight"] as const;
 
 export const ELSWORD_MODULE: CharacterModuleSpec = {
   id: "elsword",

@@ -9,16 +9,16 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
-import type { CharacterRuntimeProfile } from "../characters/types";
-import type { PlayerPose } from "../wasm/coreBridge";
+import type { CharacterRuntimeProfile } from "../characters/types.ts";
+import type { PlayerPose } from "../wasm/coreBridge.ts";
 import {
   applyElswordCharacterShader,
   disposeShadedObjectTree,
   type ElswordShaderGlobals,
-} from "./characterShaders";
-import { evalColorTimeline, evalSizeTimeline, resolveKogTemplet } from "../skills/kogCurves";
-import { PersistentArmageddonBladeController } from "../skills/persistentBuffs";
-import { SkillFactory, type SkillHandlerRegistry } from "../skills/skillRegistry";
+} from "./characterShaders.ts";
+import { evalColorTimeline, evalSizeTimeline, resolveKogTemplet } from "../skills/kogCurves.ts";
+import { PersistentArmageddonBladeController } from "../skills/persistentBuffs.ts";
+import { SkillFactory, type SkillHandlerRegistry } from "../skills/skillRegistry.ts";
 import type {
   FxManifest,
   KogTempletSpec,
@@ -26,10 +26,10 @@ import type {
   SkillFxRuntimeHost,
   SpawnRawOptions,
   SpawnTempletOptions,
-} from "../skills/types";
-import { SlashTraceRibbon } from "./slashTrace";
+} from "../skills/types.ts";
+import { SlashTraceRibbon } from "./slashTrace.ts";
 
-export type { FxManifest, KogSkillTimelineSpec } from "../skills/types";
+export type { FxManifest, KogSkillTimelineSpec } from "../skills/types.ts";
 
 interface FxTemplate {
   root: THREE.Group;
@@ -531,10 +531,11 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       const impactDelay = this.skillImpactTimes.get(pose.anim_clip) ?? 0.24;
       const deferred: Array<(liveCtx: SkillFrameContext) => void> = [];
       let usedExplicitSchedule = false;
+      let proxyActive = true;
       const proxyHost: SkillFxRuntimeHost = {
         manifest: this.manifest,
         spawnTemplet: (templetName, opts) => {
-          if (opts.tracePlayer) {
+          if (!proxyActive || opts.tracePlayer) {
             this.spawnTemplet(templetName, opts);
           } else {
             const relFwd =
@@ -552,7 +553,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
           }
         },
         spawnRaw: (key, opts) => {
-          if (opts.tracePlayer) {
+          if (!proxyActive || opts.tracePlayer) {
             this.spawnRaw(key, opts);
           } else {
             const relFwd =
@@ -575,6 +576,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         },
       };
       handler.onActionStart(proxyHost, initCtx);
+      proxyActive = false;
       if (deferred.length > 0) {
         if (usedExplicitSchedule) {
           // Handler already owns its schedule — flush immediate wind-up FX right away

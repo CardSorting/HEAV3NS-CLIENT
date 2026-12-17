@@ -31,11 +31,8 @@ function loadManifest() {
 
 const HERO_VOICE_PREFIXES = {
   elsword: ["elswordvoice_", "elswordpvoice_"],
-  aisha: ["aishavoice_", "sound_arme_"],
   rena: ["lenavoice_"],
   raven: ["ravenvoice_"],
-  eve: ["evevoice_"],
-  chung: ["chungvoice_", "chungpartvoice_"],
   ara: ["aravoice_"],
   elesis: ["elesisvoice_"],
 };
@@ -57,24 +54,21 @@ const BASIC_ATTACK_CLIPS = [
   "JumpAttackX",
 ];
 
-const PURE_WEAPON_Z1_Z2_HEROES = ["elsword", "aisha", "rena", "raven", "eve", "chung", "elesis"];
+const PURE_WEAPON_Z1_Z2_HEROES = ["elsword", "rena", "raven", "elesis"];
 
-test("CharacterFactory registers all 8 hero modules and hydrates complete CharacterRuntimeProfiles", () => {
+test("CharacterFactory registers all 5 active hero modules and hydrates complete CharacterRuntimeProfiles", () => {
   const factory = createDefaultCharacterFactory();
   assert.deepEqual(factory.getRegisteredIds(), [
     "elsword",
-    "aisha",
     "rena",
     "raven",
-    "eve",
-    "chung",
     "ara",
     "elesis",
   ]);
 
   factory.loadManifest(loadManifest(), "/staging/assets");
   const profiles = factory.createAll();
-  assert.equal(profiles.length, 8);
+  assert.equal(profiles.length, 5);
 
   const elsword = factory.create("elsword");
   assert.equal(elsword.archetype, "swordsman");
@@ -95,11 +89,6 @@ test("CharacterFactory registers all 8 hero modules and hydrates complete Charac
   assert.equal(elesis.skills.clipToDisplayName["SP2a_FlameGeyser"], "Wild Shock");
   assert.equal(elesis.skills.equippedSlots[2].iconUrl, "/staging/assets/lobby/skills/elesis_slot3.png");
 
-  const aisha = factory.create("aisha");
-  assert.equal(aisha.archetype, "mage");
-  assert.equal(aisha.skills.clipToDisplayName["SP1a_MegaSlash"], "Chain Fireball");
-  assert.equal(aisha.meshes.cutinUrl, "/staging/assets/lobby/cutin_aisha.png");
-
   const rena = factory.create("rena");
   assert.equal(rena.fx.weaponAttachBone, "Dummy1_Lhand");
 
@@ -118,7 +107,7 @@ test("CharacterFactory supports registering a 9th hero module without touching r
     title: "Tracer",
     weaponLabel: "Nasod Dynamo",
     accent: "#8b5cf6",
-    fieldGlb: "lobby/field_eve.glb",
+    fieldGlb: "lobby/field_elsword.glb",
   };
   const customFactory = new CharacterFactory(false);
   customFactory.registerModule({
@@ -232,22 +221,5 @@ test("SkillAudioPlayer fires exact Lua SOUND_PLAY cues ONCE at exact timestamps 
       ["ElesisVoice_WildShock.ogg", true],
       ["Slash2.ogg", false],
     ]
-  );
-
-  // Aisha Z1: ONLY Stickslash1.ogg at 0.15s, zero voice (no Impact Hammer!)
-  audio.setActiveCharacterProfile(factory.create("aisha"));
-  audio.clearRecentEvents();
-  audio.update({ anim_loop: false, action_seq: 3, anim_clip: "ComboZ1", anim_time: 0.20 });
-  assert.deepEqual(
-    audio.getRecentEvents().map((e) => [e.ogg, e.isVoice]),
-    [["Stickslash1.ogg", false]]
-  );
-
-  // Aisha Chain Fireball (SP1a_MegaSlash): AishaVoice_ChainFireBall.ogg at 0.01s
-  audio.clearRecentEvents();
-  audio.update({ anim_loop: false, action_seq: 4, anim_clip: "SP1a_MegaSlash", anim_time: 0.05 });
-  assert.deepEqual(
-    audio.getRecentEvents().map((e) => [e.ogg, e.isVoice]),
-    [["AishaVoice_ChainFireBall.ogg", true]]
   );
 });

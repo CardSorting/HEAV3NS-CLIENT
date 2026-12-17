@@ -1,6 +1,6 @@
 import type { CharacterModuleSpec } from "../types.ts";
 
-export const ARA_SECOND_CLASS_IDS = ["sakra_devanam", "yama_raja"] as const;
+export const ARA_SECOND_CLASS_IDS = ["sakra_devanam"] as const;
 
 export const ARA_MODULE: CharacterModuleSpec = {
   id: "ara",
