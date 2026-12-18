@@ -222,8 +222,10 @@ def run_audit(assets: pathlib.Path) -> int:
 
     # 3. Exhaustive binary GLB audit across 100% of unique GLBs
     checked_glbs: set[str] = set()
+    glb_has_anims: dict[str, bool] = {}
+    glb_has_self_skin: dict[str, bool] = {}
 
-    def audit_glb(rel_path: str, hero_id: str, expect_skinned: bool) -> None:
+    def audit_glb(rel_path: str, hero_id: str, expect_skinned: bool, is_fx_mesh: bool = False) -> None:
         if not rel_path or rel_path in checked_glbs:
             return
         checked_glbs.add(rel_path)
@@ -252,7 +254,9 @@ def run_audit(assets: pathlib.Path) -> int:
         accs = g.get("accessors", [])
         mats = g.get("materials", [])
         imgs = g.get("images", [])
+        textures = g.get("textures", [])
         nodes = g.get("nodes", [])
+        img_modes: list[str] = []
 
         if not imgs:
             rec("no_embedded_images", rel_path)
@@ -260,11 +264,14 @@ def run_audit(assets: pathlib.Path) -> int:
             bvi = img.get("bufferView")
             if bvi is None:
                 rec("missing_image_bufferView", (rel_path, ii))
+                img_modes.append("UNKNOWN")
                 continue
             bv = bvs[bvi]
             ib = bin_data[bv.get("byteOffset", 0) : bv.get("byteOffset", 0) + bv["byteLength"]]
             try:
-                im = Image.open(io.BytesIO(ib)).convert("RGBA")
+                raw_im = Image.open(io.BytesIO(ib))
+                img_modes.append(raw_im.mode)
+                im = raw_im.convert("RGBA")
                 w, h = im.size
                 if w <= 2 or h <= 2:
                     rec("tiny_texture", (rel_path, w, h))
@@ -282,21 +289,33 @@ def run_audit(assets: pathlib.Path) -> int:
                         if low_nonblk > tot_px * 0.05:
                             rec("skinned_garbage_alpha_eating_uv", (rel_path, round(low_a_frac, 3)))
             except Exception as exc:
+                img_modes.append("ERROR")
                 rec("corrupt_png_in_glb", (rel_path, str(exc)))
 
         for mi, mat in enumerate(mats):
-            if "baseColorTexture" not in mat.get("pbrMetallicRoughness", {}):
+            bct = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+            if bct is None:
                 rec("untextured_material", (rel_path, mi))
+            elif not is_fx_mesh and mat.get("alphaMode") == "BLEND":
+                ti = bct.get("index", -1)
+                if 0 <= ti < len(textures):
+                    src_i = textures[ti].get("source", -1)
+                    if 0 <= src_i < len(img_modes) and img_modes[src_i] == "RGB":
+                        rec("opaque_rgb_material_using_alpha_blend", (rel_path, mi, imgs[src_i].get("name", "")))
 
         skins = g.get("skins", [])
+        is_self_skinned_attached = (not expect_skinned) and len(skins) > 0
+        glb_has_self_skin[rel_path] = is_self_skinned_attached
         skin_joints = skins[0]["joints"] if skins else []
         joint_count = len(skin_joints)
-        # Verify ALL skins (including per-submesh skins) have finite IBMs and exact bone-name parity
+        # Verify ALL skins (including per-submesh KSM skins AND self-skinned attached bone trees)
         skin_mats_by_skin: list[list[list[float]]] = []
         live_bone_worlds = hero_bones[hero_id][3] if (expect_skinned and hero_id in hero_bones) else {}
         for sk_i, sk in enumerate(skins):
             ibm_ai = sk.get("inverseBindMatrices")
             sk_joints = sk.get("joints", [])
+            if any(not (0 <= ji < len(nodes)) for ji in sk_joints):
+                rec("oob_skin_joint_node", (rel_path, sk_i, len(nodes)))
             if expect_skinned and hero_id in hero_bones:
                 live_bones, _, expected_jc, _ = hero_bones[hero_id]
                 if len(sk_joints) != expected_jc:
@@ -321,11 +340,14 @@ def run_audit(assets: pathlib.Path) -> int:
                         smats.append(_mul_col(wm, ibm) if wm is not None else ibm)
             skin_mats_by_skin.append(smats)
 
-        # Map each mesh index to its node's skin index so multi-submesh skinned GLBs evaluate each submesh with its OWN skin!
+        # Map each mesh index to its node's skin index & ensure self-skinned mesh nodes sit at identity transform!
         mesh_to_skin: dict[int, int] = {}
-        for n in nodes:
+        for ni, n in enumerate(nodes):
             if "mesh" in n and "skin" in n:
                 mesh_to_skin[n["mesh"]] = n["skin"]
+                if is_self_skinned_attached:
+                    if "translation" in n or "rotation" in n or "scale" in n or "matrix" in n:
+                        rec("self_skinned_mesh_node_non_identity", (rel_path, ni, n.get("name", "")))
 
         total_verts = 0
         total_tris = 0
@@ -379,7 +401,9 @@ def run_audit(assets: pathlib.Path) -> int:
                     nfloats = struct.unpack_from(f"<{nacc['count'] * 3}f", bin_data, noff)
                     if any(not math.isfinite(f) for f in nfloats):
                         rec("nan_inf_normal", rel_path)
-                if expect_skinned:
+                mesh_is_skinned = expect_skinned or (mesh_i in mesh_to_skin)
+                if mesh_is_skinned:
+                    sk_j_count = len(skins[sk_for_mesh]["joints"]) if sk_for_mesh < len(skins) else joint_count
                     j_ai = attrs.get("JOINTS_0")
                     w_ai = attrs.get("WEIGHTS_0")
                     if j_ai is None or w_ai is None:
@@ -397,13 +421,13 @@ def run_audit(assets: pathlib.Path) -> int:
                         for vi in range(vcnt):
                             j0, j1, j2, j3 = struct.unpack_from(jfmt, bin_data, joff + vi * jstep)
                             w0, w1, w2, w3 = struct.unpack_from("<4f", bin_data, woff + vi * 16)
-                            if max(j0, j1, j2, j3) >= joint_count:
+                            if max(j0, j1, j2, j3) >= sk_j_count:
                                 oob = True
                                 break
                             ws = w0 + w1 + w2 + w3
                             if not math.isfinite(ws) or ws < 0.01:
                                 zero_w += 1
-                            elif smats_for_mesh:
+                            elif expect_skinned and smats_for_mesh:
                                 px, py, pz = struct.unpack_from("<3f", bin_data, poff + vi * 12)
                                 dx = dy = dz = 0.0
                                 for jj, ww in ((j0, w0), (j1, w1), (j2, w2), (j3, w3)):
@@ -419,7 +443,7 @@ def run_audit(assets: pathlib.Path) -> int:
                                 if dy > dmax[1]: dmax[1] = dy
                                 if dz > dmax[2]: dmax[2] = dz
                         if oob:
-                            rec("oob_joint_index", (rel_path, joint_count))
+                            rec("oob_joint_index", (rel_path, sk_j_count))
                         if zero_w > 0:
                             rec("zero_weight_collapsed_verts", (rel_path, zero_w, vcnt))
         if expect_skinned and dmax[1] > -1e20:
@@ -431,29 +455,95 @@ def run_audit(assets: pathlib.Path) -> int:
         if total_verts == 0 or total_tris == 0:
             rec("empty_glb_geometry", (rel_path, total_verts, total_tris))
 
+        # Verify embedded glTF 2.0 animations (strictly increasing finite timestamps, valid targets, finite TRS)
+        anims = g.get("animations", [])
+        glb_has_anims[rel_path] = len(anims) > 0
+        for ai, anim in enumerate(anims):
+            chans = anim.get("channels", [])
+            samps = anim.get("samplers", [])
+            if not chans or not samps:
+                rec("empty_animation_clip", (rel_path, ai))
+                continue
+            max_dur = 0.0
+            for ch in chans:
+                tgt = ch.get("target", {})
+                tnode = tgt.get("node", -1)
+                tpath = tgt.get("path", "")
+                si = ch.get("sampler", -1)
+                if not (0 <= tnode < len(nodes)):
+                    rec("oob_anim_target_node", (rel_path, ai, tnode, len(nodes)))
+                    continue
+                if not (0 <= si < len(samps)):
+                    rec("oob_anim_sampler", (rel_path, ai, si))
+                    continue
+                samp = samps[si]
+                in_acc = accs[samp["input"]]
+                out_acc = accs[samp["output"]]
+                if in_acc["count"] != out_acc["count"] or in_acc["count"] < 1:
+                    rec("anim_sampler_count_mismatch", (rel_path, ai, in_acc["count"], out_acc["count"]))
+                    continue
+                ibv = bvs[in_acc["bufferView"]]
+                ioff = ibv.get("byteOffset", 0) + in_acc.get("byteOffset", 0)
+                tvals = struct.unpack_from(f"<{in_acc['count']}f", bin_data, ioff)
+                if any(not math.isfinite(tv) or tv < -1e-5 for tv in tvals):
+                    rec("nan_or_negative_anim_time", (rel_path, ai))
+                if any(tvals[i + 1] <= tvals[i] for i in range(len(tvals) - 1)):
+                    rec("non_monotonic_anim_time", (rel_path, ai, tvals[:6]))
+                if tvals:
+                    max_dur = max(max_dur, tvals[-1])
+                comp_n = 4 if tpath == "rotation" else 3
+                obv = bvs[out_acc["bufferView"]]
+                ooff = obv.get("byteOffset", 0) + out_acc.get("byteOffset", 0)
+                ovals = struct.unpack_from(f"<{out_acc['count'] * comp_n}f", bin_data, ooff)
+                if any(not math.isfinite(ov) for ov in ovals):
+                    rec("nan_inf_anim_value", (rel_path, ai, tpath))
+                elif tpath == "rotation":
+                    for qi in range(out_acc["count"]):
+                        qx, qy, qz, qw = ovals[qi * 4 : qi * 4 + 4]
+                        qn = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+                        if abs(qn - 1.0) > 0.02:
+                            rec("non_unit_anim_quat", (rel_path, ai, round(qn, 4)))
+                            break
+            if max_dur <= 1e-4:
+                rec("zero_duration_anim_clip", (rel_path, ai, max_dur))
+
     for k, ent in gm["items"].items():
         hid = ent.get("heroId", "all")
+        item_paths: list[str] = []
         if ent.get("path"):
-            audit_glb(ent["path"], hid, ent["mode"] == "skinned")
+            audit_glb(ent["path"], hid, ent["mode"] == "skinned", is_fx_mesh=False)
+            item_paths.append(ent["path"])
         if ent.get("secondaryPath"):
-            audit_glb(ent["secondaryPath"], hid, False)
+            audit_glb(ent["secondaryPath"], hid, False, is_fx_mesh=False)
+            item_paths.append(ent["secondaryPath"])
         if ent.get("hyperPath"):
-            audit_glb(ent["hyperPath"], hid, False)
+            audit_glb(ent["hyperPath"], hid, False, is_fx_mesh=False)
+            item_paths.append(ent["hyperPath"])
         if ent.get("secondaryHyperPath"):
-            audit_glb(ent["secondaryHyperPath"], hid, False)
+            audit_glb(ent["secondaryHyperPath"], hid, False, is_fx_mesh=False)
+            item_paths.append(ent["secondaryHyperPath"])
         for am in ent.get("attachedMeshes", []):
-            audit_glb(am["path"], hid, False)
+            audit_glb(am["path"], hid, False, is_fx_mesh=True)
+            item_paths.append(am["path"])
         for ap in ent.get("attachedParticles", []):
             if ap.get("texturePath"):
                 tp = assets / ap["texturePath"]
                 if not tp.is_file() or tp.stat().st_size < 32:
                     rec("missing_particle_texture", ap["texturePath"])
             if ap.get("meshPath"):
-                audit_glb(ap["meshPath"], hid, False)
+                audit_glb(ap["meshPath"], hid, False, is_fx_mesh=True)
+                item_paths.append(ap["meshPath"])
+        if ent.get("hasAnimation") and not any(glb_has_anims.get(p, False) for p in item_paths):
+            rec("manifest_hasAnimation_but_glb_missing_anims", (k, ent.get("sourceMesh", ""), item_paths))
+        if ent.get("selfSkinned") and not any(glb_has_self_skin.get(p, False) for p in item_paths):
+            rec("manifest_selfSkinned_but_glb_missing_skins", (k, ent.get("sourceMesh", ""), item_paths))
 
+    animated_glbs = sum(1 for v in glb_has_anims.values() if v)
+    self_skinned_glbs = sum(1 for v in glb_has_self_skin.values() if v)
     print(
         f"Audited {cs['product_count']} Cash Shop products, {len(checked_icons)} unique PNG icons, "
-        f"{gm['gear_count']} gear entries, {len(checked_glbs)} unique binary GLBs across all 8 heroes."
+        f"{gm['gear_count']} gear entries, {len(checked_glbs)} unique binary GLBs "
+        f"({animated_glbs} animated GLBs, {self_skinned_glbs} self-skinned attached GLBs) across all 8 heroes."
     )
     print(f"  by_hero_cashshop: {cs.get('by_hero_counts')}")
     print(f"  by_hero_gear_3d:  {gm.get('by_hero_counts')}")

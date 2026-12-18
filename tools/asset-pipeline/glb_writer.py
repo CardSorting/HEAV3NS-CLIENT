@@ -172,6 +172,7 @@ class _GlbBuilder:
         self.skins: list[dict] = []
         self.animations: list[dict] = []
         self._tex_cache: dict[str, int] = {}
+        self._tex_alpha_mode: dict[int, str] = {}
         self._mat_cache: dict[tuple, int] = {}
 
     def _pad4(self) -> None:
@@ -267,6 +268,16 @@ class _GlbBuilder:
                 img = img.convert("RGBA")
                 px = list(img.get_flattened_data())
                 img.putdata([((r * a) // 255, (g * a) // 255, (b * a) // 255, a) for r, g, b, a in px])
+            # Classify final sanitized texture alpha AFTER abits=0 gloss-mask stripping so
+            # opaque RGB textures NEVER inherit alphaMode="BLEND" (depthWrite=false) from siblings!
+            detected_alpha_mode = "OPAQUE"
+            if img.mode == "RGBA":
+                a_ext = img.getchannel("A").getextrema()
+                if a_ext[0] < 250:
+                    a_hist = img.getchannel("A").histogram()
+                    a_tot = max(1, img.size[0] * img.size[1])
+                    semi_frac = sum(a_hist[15:240]) / a_tot
+                    detected_alpha_mode = "BLEND" if semi_frac > 0.03 else "MASK"
             buf = io.BytesIO()
             img.save(buf, format="PNG", optimize=True)
             png_bytes = buf.getvalue()
@@ -278,6 +289,7 @@ class _GlbBuilder:
         tex_idx = len(self.textures)
         self.textures.append({"source": img_idx})
         self._tex_cache[lk] = tex_idx
+        self._tex_alpha_mode[tex_idx] = detected_alpha_mode
         return tex_idx
 
     def add_material(
@@ -287,8 +299,10 @@ class _GlbBuilder:
         tex_idx: int | None,
         alpha_blend: bool = False,
         double_sided: bool = True,
+        alpha_mode: str | None = None,
     ) -> int:
-        key = (tex_idx, round(diffuse[0], 3), round(diffuse[1], 3), round(diffuse[2], 3), round(diffuse[3], 3), alpha_blend)
+        resolved_mode = alpha_mode if alpha_mode is not None else ("BLEND" if alpha_blend else ("MASK" if tex_idx is not None else "OPAQUE"))
+        key = (tex_idx, round(diffuse[0], 3), round(diffuse[1], 3), round(diffuse[2], 3), round(diffuse[3], 3), resolved_mode)
         if key in self._mat_cache:
             return self._mat_cache[key]
         pbr: dict = {
@@ -303,9 +317,9 @@ class _GlbBuilder:
             "pbrMetallicRoughness": pbr,
             "doubleSided": double_sided,
         }
-        if alpha_blend:
+        if resolved_mode == "BLEND":
             mat["alphaMode"] = "BLEND"
-        elif tex_idx is not None:
+        elif resolved_mode == "MASK" and tex_idx is not None:
             mat["alphaMode"] = "MASK"
             mat["alphaCutoff"] = 0.25
         idx = len(self.materials)
@@ -357,6 +371,8 @@ def _mesh_to_primitives(
     scale_factor: float = 1.0,
     premultiply_alpha: bool = False,
     opaque_abits0: bool = False,
+    auto_alpha_mode: bool = False,
+    allow_auto_blend: bool = True,
 ) -> list[dict]:
     if not xmesh.positions or not xmesh.faces:
         return []
@@ -494,7 +510,16 @@ def _mesh_to_primitives(
                 opaque_abits0=opaque_abits0,
             )
             mname = tex_name
-        mat_idx = gb.add_material(mname, diffuse, tex_idx, alpha_blend=alpha_blend)
+        mat_alpha_mode: str | None = None
+        if auto_alpha_mode:
+            if tex_idx is not None:
+                detected = gb._tex_alpha_mode.get(tex_idx, "OPAQUE")
+                if detected == "BLEND" and not allow_auto_blend:
+                    detected = "MASK"
+                mat_alpha_mode = detected
+            else:
+                mat_alpha_mode = "OPAQUE"
+        mat_idx = gb.add_material(mname, diffuse, tex_idx, alpha_blend=alpha_blend, alpha_mode=mat_alpha_mode)
         primitives.append({"attributes": attrs, "indices": idx_acc, "material": mat_idx})
     return primitives
 
@@ -1281,3 +1306,395 @@ def export_electron_ball_glb(
         gb.animations.append({"name": "ElectronBall_Loop", "channels": channels, "samplers": samplers})
 
     return gb.finish_glb([root_idx]), exported, len(gb.animations)
+
+
+def has_real_scene_motion(xscene: XScene) -> bool:
+    """Returns True iff the DirectX .X scene contains at least one non-hidden animation track
+    whose keyframed transforms actually move across time (filters out 2-frame static pose stubs)."""
+    if not xscene.anim_sets:
+        return False
+    for aset in xscene.anim_sets:
+        for trk in aset.tracks:
+            if _is_hidden_fx_frame(trk.frame_name):
+                continue
+            if len(trk.mat_keys) >= 2:
+                m0 = trk.mat_keys[0][1]
+                if any(any(abs(m[i] - m0[i]) > 1e-4 for i in range(16)) for _, m in trk.mat_keys[1:]):
+                    return True
+            if len(trk.trans_keys) >= 2:
+                v0 = trk.trans_keys[0][1]
+                if any(any(abs(v[i] - v0[i]) > 1e-4 for i in range(3)) for _, v in trk.trans_keys[1:]):
+                    return True
+            if len(trk.rot_keys) >= 2:
+                q0 = trk.rot_keys[0][1]
+                if any(abs(abs(sum(q[i] * q0[i] for i in range(4))) - 1.0) > 1e-4 for _, q in trk.rot_keys[1:]):
+                    return True
+            if len(trk.scale_keys) >= 2:
+                s0 = trk.scale_keys[0][1]
+                if any(any(abs(s[i] - s0[i]) > 1e-4 for i in range(3)) for _, s in trk.scale_keys[1:]):
+                    return True
+    return False
+
+
+def _dedup_key_series(keys: list[tuple[int, object]]) -> list[tuple[int, object]]:
+    """Ensures strictly increasing keyframe ticks (glTF 2.0 requires monotonically increasing input times)."""
+    if len(keys) <= 1:
+        return keys
+    out: list[tuple[int, object]] = []
+    last_tk = -1
+    for tk, val in sorted(keys, key=lambda kv: kv[0]):
+        if tk == last_tk and out:
+            out[-1] = (tk, val)
+        else:
+            out.append((tk, val))
+            last_tk = tk
+    return out
+
+
+def export_modular_animated_gear_glb(
+    part_name: str,
+    xscene: XScene,
+    tex_loader: Callable[[str], bytes | None],
+    alpha_blend: bool = False,
+    opaque_abits0: bool = False,
+    auto_alpha_mode: bool = True,
+    allow_auto_blend: bool = True,
+    premultiply_alpha: bool = False,
+) -> tuple[bytes | None, list[str], bool]:
+    """Exports an animated rigid OR self-skinned DirectX .X weapon/accessory/FX model at cm scale.
+
+    Preserves:
+      - Full `XFrame` node hierarchy (for rigid animated weapons/halos/drones & internal jiggle/wing bones)
+      - Internal self-skinned `SkinnedMesh`es (`Jiggle_Bone_*`, `Bone01..03`, etc.) mounted at identity
+        under `GearAnim_Root` so `bindMatrix = Identity` and Three.js `AttachedBindMode` evaluates
+        `targetBone.matrixWorld * boneLocal * IBM * v` with exact DirectX 9 `ID3DXSkinInfo` parity
+      - Per-material alpha classification (`OPAQUE` / `MASK` / `BLEND`) AFTER `abits=0` sanitization
+      - All real `AnimationSet` clips converted to glTF 2.0 TRS animations with shortest-arc quaternion
+        continuity and deduplicated strictly-increasing timestamps.
+
+    Returns `(glb_bytes_or_None, exported_clip_names, is_self_skinned)`.
+    """
+    gb = _GlbBuilder()
+    root_idx = len(gb.nodes)
+    gb.nodes.append({"name": f"{part_name}_AnimRoot", "children": []})
+
+    frame_name_to_node: dict[str, int] = {}
+    frame_priority: dict[str, int] = {}
+    skinned_pending: list[tuple[str, XMesh]] = []
+    exported_mesh_count = [0]
+
+    def register_frame(name: str, nidx: int, prio: int) -> None:
+        if not name:
+            return
+        if prio >= frame_priority.get(name, -1):
+            frame_name_to_node[name] = nidx
+            frame_priority[name] = prio
+        lk = name.lower()
+        if prio >= frame_priority.get(lk, -1):
+            frame_name_to_node[lk] = nidx
+            frame_priority[lk] = prio
+
+    def build_frame(fr: XFrame, parent_node: int, hidden_ancestor: bool) -> None:
+        is_hidden = hidden_ancestor or _is_hidden_fx_frame(fr.name)
+        mat_col = d3dx_mat_to_gltf_col_major(fr.local_matrix)
+        t, q, s = decompose_gltf_mat4(mat_col)
+
+        node: dict = {"name": fr.name or f"frame_{len(gb.nodes)}"}
+        if any(abs(v) > 1e-5 for v in t):
+            node["translation"] = [round(t[0], 6), round(t[1], 6), round(t[2], 6)]
+        if abs(q[0]) > 1e-5 or abs(q[1]) > 1e-5 or abs(q[2]) > 1e-5 or abs(q[3] - 1.0) > 1e-5:
+            node["rotation"] = [round(q[0], 6), round(q[1], 6), round(q[2], 6), round(q[3], 6)]
+        if any(abs(v - 1.0) > 1e-4 for v in s):
+            node["scale"] = [round(s[0], 6), round(s[1], 6), round(s[2], 6)]
+
+        rigid_prims: list[dict] = []
+        if not is_hidden:
+            for xm in fr.meshes:
+                if not any(mat.texture for mat in xm.materials):
+                    continue
+                if xm.skin_weights:
+                    skinned_pending.append((fr.name or xm.name or part_name, xm))
+                else:
+                    rigid_prims.extend(
+                        _mesh_to_primitives(
+                            gb,
+                            xm,
+                            tex_loader,
+                            bake_world=False,
+                            alpha_blend=alpha_blend,
+                            scale_factor=1.0,
+                            premultiply_alpha=premultiply_alpha,
+                            opaque_abits0=opaque_abits0,
+                            auto_alpha_mode=auto_alpha_mode,
+                            allow_auto_blend=allow_auto_blend,
+                        )
+                    )
+        if rigid_prims:
+            midx = len(gb.meshes)
+            gb.meshes.append({"name": fr.name or f"{part_name}_m{midx}", "primitives": rigid_prims})
+            node["mesh"] = midx
+            exported_mesh_count[0] += 1
+
+        nidx = len(gb.nodes)
+        gb.nodes.append(node)
+        gb.nodes[parent_node].setdefault("children", []).append(nidx)
+
+        prio = (2 if fr.children else 0) + (2 if rigid_prims else 0) + (1 if fr.meshes else 0)
+        register_frame(fr.name, nidx, prio)
+
+        for ch in fr.children:
+            build_frame(ch, nidx, is_hidden)
+
+    for rf in xscene.frames:
+        build_frame(rf, root_idx, False)
+
+    for xm in xscene.loose_meshes:
+        if not any(mat.texture for mat in xm.materials):
+            continue
+        if xm.skin_weights:
+            skinned_pending.append((xm.name or part_name, xm))
+        else:
+            prims = _mesh_to_primitives(
+                gb,
+                xm,
+                tex_loader,
+                bake_world=False,
+                alpha_blend=alpha_blend,
+                scale_factor=1.0,
+                premultiply_alpha=premultiply_alpha,
+                opaque_abits0=opaque_abits0,
+                auto_alpha_mode=auto_alpha_mode,
+                allow_auto_blend=allow_auto_blend,
+            )
+            if prims:
+                midx = len(gb.meshes)
+                gb.meshes.append({"name": xm.name or f"{part_name}_loose_{midx}", "primitives": prims})
+                nidx = len(gb.nodes)
+                gb.nodes.append({"name": xm.name or f"{part_name}_loose_{midx}", "mesh": midx})
+                gb.nodes[root_idx]["children"].append(nidx)
+                exported_mesh_count[0] += 1
+
+    # Bind self-skinned meshes directly under root_idx at IDENTITY transform so bindMatrix = Identity!
+    is_self_skinned = False
+    for sk_idx, (sk_label, xm) in enumerate(skinned_pending):
+        joint_nodes: list[int] = []
+        joint_ibms: list[list[float]] = []
+        local_bone_to_joint: dict[str, int] = {}
+        for sw in xm.skin_weights:
+            bn = sw.bone_name
+            bn_low = bn.lower()
+            if bn_low in local_bone_to_joint:
+                continue
+            target_n = frame_name_to_node.get(bn)
+            if target_n is None:
+                target_n = frame_name_to_node.get(bn_low)
+            if target_n is None:
+                continue
+            local_bone_to_joint[bn_low] = len(joint_nodes)
+            joint_nodes.append(target_n)
+            joint_ibms.append(d3dx_mat_to_gltf_col_major(sw.matrix_offset))
+
+        if not joint_nodes:
+            # Fallback to rigid baked export if no matching internal bones exist
+            prims = _mesh_to_primitives(
+                gb,
+                xm,
+                tex_loader,
+                bake_world=True,
+                alpha_blend=alpha_blend,
+                scale_factor=1.0,
+                premultiply_alpha=premultiply_alpha,
+                opaque_abits0=opaque_abits0,
+                auto_alpha_mode=auto_alpha_mode,
+                allow_auto_blend=allow_auto_blend,
+            )
+            if prims:
+                midx = len(gb.meshes)
+                gb.meshes.append({"name": sk_label, "primitives": prims})
+                nidx = len(gb.nodes)
+                gb.nodes.append({"name": sk_label, "mesh": midx})
+                gb.nodes[root_idx]["children"].append(nidx)
+                exported_mesh_count[0] += 1
+            continue
+
+        sk_prims = _mesh_to_primitives(
+            gb,
+            xm,
+            tex_loader,
+            bake_world=False,
+            alpha_blend=alpha_blend,
+            bone_name_to_joint=local_bone_to_joint,
+            scale_factor=1.0,
+            premultiply_alpha=premultiply_alpha,
+            opaque_abits0=opaque_abits0,
+            auto_alpha_mode=auto_alpha_mode,
+            allow_auto_blend=allow_auto_blend,
+        )
+        if not sk_prims:
+            continue
+
+        ibm_bytes = bytearray()
+        for m in joint_ibms:
+            ibm_bytes.extend(struct.pack("<16f", *m))
+        ibm_acc = gb.add_accessor(bytes(ibm_bytes), 5126, len(joint_ibms), "MAT4")
+        skin_i = len(gb.skins)
+        gb.skins.append(
+            {
+                "name": f"{sk_label}_SelfSkin_{sk_idx}",
+                "inverseBindMatrices": ibm_acc,
+                "joints": joint_nodes,
+                "skeleton": root_idx,
+            }
+        )
+        midx = len(gb.meshes)
+        gb.meshes.append({"name": sk_label, "primitives": sk_prims})
+        nidx = len(gb.nodes)
+        gb.nodes.append({"name": sk_label, "mesh": midx, "skin": skin_i})
+        gb.nodes[root_idx]["children"].append(nidx)
+        exported_mesh_count[0] += 1
+        is_self_skinned = True
+
+    if exported_mesh_count[0] == 0:
+        return None, [], False
+
+    # Export DirectX AnimationSets -> glTF 2.0 TRS animations
+    time_acc_cache: dict[bytes, int] = {}
+
+    def _get_time_acc(times: list[float]) -> int:
+        raw_t = struct.pack(f"<{len(times)}f", *times)
+        cached = time_acc_cache.get(raw_t)
+        if cached is not None:
+            return cached
+        acc_i = gb.add_accessor(raw_t, 5126, len(times), "SCALAR", min_vals=[min(times)], max_vals=[max(times)])
+        time_acc_cache[raw_t] = acc_i
+        return acc_i
+
+    clip_names: list[str] = []
+    for aset in xscene.anim_sets:
+        tps = aset.ticks_per_second if aset.ticks_per_second > 0 else 4800.0
+        channels: list[dict] = []
+        samplers: list[dict] = []
+        has_any_moving_channel = False
+
+        for trk in aset.tracks:
+            if _is_hidden_fx_frame(trk.frame_name):
+                continue
+            target_node = frame_name_to_node.get(trk.frame_name)
+            if target_node is None:
+                target_node = frame_name_to_node.get(trk.frame_name.lower())
+            if target_node is None:
+                continue
+
+            if trk.mat_keys:
+                dedup = _dedup_key_series(trk.mat_keys)  # type: ignore[arg-type]
+                if not dedup:
+                    continue
+                t0 = dedup[0][0]
+                times = [(tk - t0) / tps for tk, _ in dedup]
+                ts_vals: list[tuple[float, float, float]] = []
+                qs_vals: list[tuple[float, float, float, float]] = []
+                ss_vals: list[tuple[float, float, float]] = []
+                prev_q: tuple[float, float, float, float] | None = None
+                for _, m_row in dedup:
+                    tv, qv, sv = decompose_gltf_mat4(d3dx_mat_to_gltf_col_major(m_row))  # type: ignore[arg-type]
+                    if prev_q is not None:
+                        if prev_q[0] * qv[0] + prev_q[1] * qv[1] + prev_q[2] * qv[2] + prev_q[3] * qv[3] < 0.0:
+                            qv = (-qv[0], -qv[1], -qv[2], -qv[3])
+                    prev_q = qv
+                    ts_vals.append(tv)
+                    qs_vals.append(qv)
+                    ss_vals.append(sv)
+
+                if len(times) >= 2:
+                    if (
+                        any(any(abs(v[i] - ts_vals[0][i]) > 1e-4 for i in range(3)) for v in ts_vals[1:])
+                        or any(abs(abs(sum(q[i] * qs_vals[0][i] for i in range(4))) - 1.0) > 1e-4 for q in qs_vals[1:])
+                        or any(any(abs(v[i] - ss_vals[0][i]) > 1e-4 for i in range(3)) for v in ss_vals[1:])
+                    ):
+                        has_any_moving_channel = True
+
+                # Emit T, R, S channels (collapsing >2 identical frames to 2 endpoints for compact GLBs)
+                for path_name, vals, acc_type, comp_cnt in (
+                    ("translation", ts_vals, "VEC3", 3),
+                    ("rotation", qs_vals, "VEC4", 4),
+                    ("scale", ss_vals, "VEC3", 3),
+                ):
+                    cur_t = times
+                    cur_v = vals
+                    if len(cur_v) > 2:
+                        v0 = cur_v[0]
+                        if all(all(abs(v[i] - v0[i]) < 1e-5 for i in range(comp_cnt)) for v in cur_v[1:]):
+                            cur_t = [cur_t[0], cur_t[-1]]
+                            cur_v = [v0, v0]
+                    t_acc = _get_time_acc(cur_t)
+                    v_b = bytearray()
+                    fmt = "<4f" if comp_cnt == 4 else "<3f"
+                    for item in cur_v:
+                        v_b.extend(struct.pack(fmt, *item))
+                    v_acc = gb.add_accessor(bytes(v_b), 5126, len(cur_t), acc_type)
+                    s_idx = len(samplers)
+                    samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                    channels.append({"sampler": s_idx, "target": {"node": target_node, "path": path_name}})
+            else:
+                if trk.trans_keys:
+                    dedup_t = _dedup_key_series(trk.trans_keys)  # type: ignore[arg-type]
+                    t0 = dedup_t[0][0]
+                    times = [(tk - t0) / tps for tk, _ in dedup_t]
+                    t_vals = [(v[0], v[1], -v[2]) for _, v in dedup_t]  # type: ignore[index]
+                    if len(t_vals) >= 2 and any(any(abs(v[i] - t_vals[0][i]) > 1e-4 for i in range(3)) for v in t_vals[1:]):
+                        has_any_moving_channel = True
+                    t_acc = _get_time_acc(times)
+                    v_b = bytearray()
+                    for vx, vy, vz in t_vals:
+                        v_b.extend(struct.pack("<3f", vx, vy, vz))
+                    v_acc = gb.add_accessor(bytes(v_b), 5126, len(times), "VEC3")
+                    s_idx = len(samplers)
+                    samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                    channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "translation"}})
+
+                if trk.rot_keys:
+                    dedup_r = _dedup_key_series(trk.rot_keys)  # type: ignore[arg-type]
+                    t0 = dedup_r[0][0]
+                    times = [(tk - t0) / tps for tk, _ in dedup_r]
+                    q_vals: list[tuple[float, float, float, float]] = []
+                    prev_q = None
+                    for _, q_raw in dedup_r:
+                        gq = d3dx_quat_to_gltf(q_raw)  # type: ignore[arg-type]
+                        if prev_q is not None:
+                            if prev_q[0] * gq[0] + prev_q[1] * gq[1] + prev_q[2] * gq[2] + prev_q[3] * gq[3] < 0.0:
+                                gq = (-gq[0], -gq[1], -gq[2], -gq[3])
+                        prev_q = gq
+                        q_vals.append(gq)
+                    if len(q_vals) >= 2 and any(abs(abs(sum(q[i] * q_vals[0][i] for i in range(4))) - 1.0) > 1e-4 for q in q_vals[1:]):
+                        has_any_moving_channel = True
+                    t_acc = _get_time_acc(times)
+                    v_b = bytearray()
+                    for gq in q_vals:
+                        v_b.extend(struct.pack("<4f", *gq))
+                    v_acc = gb.add_accessor(bytes(v_b), 5126, len(times), "VEC4")
+                    s_idx = len(samplers)
+                    samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                    channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "rotation"}})
+
+                if trk.scale_keys:
+                    dedup_s = _dedup_key_series(trk.scale_keys)  # type: ignore[arg-type]
+                    t0 = dedup_s[0][0]
+                    times = [(tk - t0) / tps for tk, _ in dedup_s]
+                    s_vals = [v for _, v in dedup_s]
+                    if len(s_vals) >= 2 and any(any(abs(v[i] - s_vals[0][i]) > 1e-4 for i in range(3)) for v in s_vals[1:]):  # type: ignore[index]
+                        has_any_moving_channel = True
+                    t_acc = _get_time_acc(times)
+                    v_b = bytearray()
+                    for sx, sy, sz in s_vals:  # type: ignore[misc]
+                        v_b.extend(struct.pack("<3f", sx, sy, sz))
+                    v_acc = gb.add_accessor(bytes(v_b), 5126, len(times), "VEC3")
+                    s_idx = len(samplers)
+                    samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                    channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "scale"}})
+
+        if channels and has_any_moving_channel:
+            cname = aset.name or "Normal"
+            gb.animations.append({"name": cname, "channels": channels, "samplers": samplers})
+            clip_names.append(cname)
+
+    return gb.finish_glb([root_idx]), clip_names, is_self_skinned

@@ -25,8 +25,14 @@ from typing import Any, Callable
 
 from PIL import Image
 
-from directx_x import XMesh, parse_directx_x
-from glb_writer import _GlbBuilder, _mesh_to_primitives, d3dx_mat_to_gltf_col_major
+from directx_x import XMesh, parse_directx_scene, parse_directx_x
+from glb_writer import (
+    _GlbBuilder,
+    _mesh_to_primitives,
+    d3dx_mat_to_gltf_col_major,
+    export_modular_animated_gear_glb,
+    has_real_scene_motion,
+)
 from kom import KomIndex
 from ksm import KsmFile, parse_ksm
 
@@ -290,6 +296,8 @@ def export_modular_skinned_gear_glb(
             bone_name_to_joint=bone_name_to_joint,
             scale_factor=1.0,
             opaque_abits0=True,
+            auto_alpha_mode=True,
+            allow_auto_blend=False,
         )
         if not sub_prims:
             continue
@@ -328,6 +336,8 @@ def export_modular_attached_gear_glb(
     tex_loader: Callable[[str], bytes | None],
     alpha_blend: bool = False,
     opaque_abits0: bool = False,
+    auto_alpha_mode: bool = False,
+    allow_auto_blend: bool = True,
 ) -> bytes | None:
     """Exports a rigid bone-attached weapon/accessory/effect .X/.Y mesh at cm scale."""
     gb = _GlbBuilder()
@@ -344,6 +354,8 @@ def export_modular_attached_gear_glb(
                 alpha_blend=alpha_blend,
                 scale_factor=1.0,
                 opaque_abits0=opaque_abits0,
+                auto_alpha_mode=auto_alpha_mode,
+                allow_auto_blend=allow_auto_blend,
             )
         )
     if not prims:
@@ -672,9 +684,9 @@ def extract_gear_meshes(
 
     lock = threading.Lock()
     entries: dict[str, dict[str, Any]] = {}
-    mesh_cache: dict[str, tuple[str, str, int, str, list[str]]] = {}
+    mesh_cache: dict[str, tuple[str, str, int, str, list[str], list[str], bool]] = {}
     mesh_inflight: dict[str, threading.Event] = {}
-    fx_mesh_cache: dict[str, str] = {}
+    fx_mesh_cache: dict[str, tuple[str, list[str]]] = {}
     ptex_cache: dict[str, str] = {}
     xet_cache: dict[str, dict[str, str]] = {}
 
@@ -714,38 +726,51 @@ def extract_gear_meshes(
         except Exception:
             return ""
 
-    def export_fx_mesh(mesh_name: str, xet_map: dict[str, str]) -> str:
+    def export_fx_mesh(mesh_name: str, xet_map: dict[str, str]) -> tuple[str, list[str]]:
         ck = f"{mesh_name.lower()}|{sorted(xet_map.items())}"
         with lock:
             if ck in fx_mesh_cache:
                 return fx_mesh_cache[ck]
         raw = kom.read_bytes(mesh_name)
         if not raw or not raw.startswith(b"xof "):
-            return ""
+            return ("", [])
         try:
-            xms = parse_directx_x(raw)
+            xscene = parse_directx_scene(raw)
         except Exception:
-            return ""
+            return ("", [])
+        xms = xscene.all_meshes()
         if not xms:
-            return ""
+            return ("", [])
         tex_loader = _make_xet_tex_loader(kom, xet_map)
-        glb = export_modular_attached_gear_glb(
-            pathlib.Path(mesh_name).stem,
-            xms,
-            tex_loader,
-            alpha_blend=True,
-        )
+        fx_clips: list[str] = []
+        if has_real_scene_motion(xscene):
+            glb, fx_clips, _ = export_modular_animated_gear_glb(
+                pathlib.Path(mesh_name).stem,
+                xscene,
+                tex_loader,
+                alpha_blend=True,
+                auto_alpha_mode=False,
+                allow_auto_blend=True,
+            )
+        else:
+            glb = export_modular_attached_gear_glb(
+                pathlib.Path(mesh_name).stem,
+                xms,
+                tex_loader,
+                alpha_blend=True,
+            )
         if not glb or glb[:4] != b"glTF":
-            return ""
+            return ("", [])
         ck_hash = hashlib.sha256(ck.encode("utf-8")).hexdigest()[:8]
         safe = re.sub(r"[^a-zA-Z0-9_]+", "_", pathlib.Path(mesh_name).stem).lower()
         fname = f"fx_{safe}_{ck_hash}.glb"
         out_path = gear_dir / fname
         out_path.write_bytes(glb)
         rel = f"gear/{fname}"
+        res_fx = (rel, fx_clips)
         with lock:
-            fx_mesh_cache[ck] = rel
-        return rel
+            fx_mesh_cache[ck] = res_fx
+        return res_fx
 
     def export_single_mesh(
         hero_id: str,
@@ -755,9 +780,9 @@ def extract_gear_meshes(
         xet_map: dict[str, str],
         prefix: str = "gear",
         equip_pos: str = "",
-    ) -> tuple[str, str, int, str, list[str]]:
+    ) -> tuple[str, str, int, str, list[str], list[str], bool]:
         if not model_name:
-            return ("", "attached", 0, "", [])
+            return ("", "attached", 0, "", [], [], False)
         cache_key = f"{prefix}|{hero_id}|{model_name.lower()}|{use_type}|{xet_name.lower()}|{equip_pos}"
         while True:
             with lock:
@@ -770,19 +795,23 @@ def extract_gear_meshes(
                     break
             ev.wait()
 
-        result: tuple[str, str, int, str, list[str]] = ("", "attached", 0, "", [])
+        result: tuple[str, str, int, str, list[str], list[str], bool] = ("", "attached", 0, "", [], [], False)
         try:
             raw = kom.read_bytes(model_name)
             if raw and raw.startswith(b"xof "):
                 try:
-                    xmeshes = parse_directx_x(raw)
+                    xscene = parse_directx_scene(raw)
+                    xmeshes = xscene.all_meshes()
                 except Exception:
+                    xscene = None
                     xmeshes = []
-                if xmeshes:
+                if xscene is not None and xmeshes:
                     tex_loader = _make_xet_tex_loader(kom, xet_map)
                     has_skin = any(xm.skin_weights and any(m.texture for m in xm.materials) for xm in xmeshes)
                     target_ksm = ksm_by_hero.get(hero_id)
                     covered_parts: list[str] = []
+                    anim_clips: list[str] = []
+                    is_self_skinned = False
                     if use_type == "UT_SKIN" and has_skin and target_ksm is not None:
                         covered_parts = _infer_covered_body_parts(xmeshes, equip_pos)
                         glb = export_modular_skinned_gear_glb(
@@ -791,20 +820,41 @@ def extract_gear_meshes(
                         mode = "skinned"
                     else:
                         is_weapon = equip_pos == "EP_WEAPON_HAND"
-                        semi_alpha = False if is_weapon else _has_semitransparent_texture(xmeshes, tex_loader)
-                        glb = export_modular_attached_gear_glb(
-                            f"{prefix}_{hero_id}",
-                            xmeshes,
-                            tex_loader,
-                            alpha_blend=semi_alpha,
-                            opaque_abits0=is_weapon,
-                        )
+                        has_motion = has_real_scene_motion(xscene)
+                        if has_skin or has_motion:
+                            glb, anim_clips, is_self_skinned = export_modular_animated_gear_glb(
+                                f"{prefix}_{hero_id}",
+                                xscene,
+                                tex_loader,
+                                alpha_blend=False,
+                                opaque_abits0=is_weapon,
+                                auto_alpha_mode=True,
+                                allow_auto_blend=not is_weapon,
+                            )
+                        else:
+                            glb = export_modular_attached_gear_glb(
+                                f"{prefix}_{hero_id}",
+                                xmeshes,
+                                tex_loader,
+                                alpha_blend=False,
+                                opaque_abits0=is_weapon,
+                                auto_alpha_mode=True,
+                                allow_auto_blend=not is_weapon,
+                            )
                         mode = "attached"
                     if glb and glb[:4] == b"glTF" and len(glb) > 64:
                         h12 = hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:12]
                         fname = f"{prefix}_{hero_id}_{h12}.glb"
                         (gear_dir / fname).write_bytes(glb)
-                        result = (f"gear/{fname}", mode, len(glb), _sha256_bytes(glb), covered_parts)
+                        result = (
+                            f"gear/{fname}",
+                            mode,
+                            len(glb),
+                            _sha256_bytes(glb),
+                            covered_parts,
+                            anim_clips,
+                            is_self_skinned,
+                        )
         finally:
             with lock:
                 mesh_cache[cache_key] = result
@@ -826,47 +876,64 @@ def extract_gear_meshes(
         xet_name: str = info.get("xet_name", "")
         xet_map = get_xet_map(xet_name)
 
-        # 1. Export primary gear GLB bound to this hero's exact KSM skeleton (if skinned)
-        rel_path, mode, byte_len, digest, covered_parts = export_single_mesh(
+        # 1. Export primary gear GLB bound to this hero's exact KSM skeleton (if skinned) or animated/self-skinned attached rig
+        rel_path, mode, byte_len, digest, covered_parts, anim_clips, is_self_skinned = export_single_mesh(
             hero_id, model_name, use_type, xet_name, xet_map, prefix="gear", equip_pos=equip_pos
         )
+        all_anim_clips: list[str] = list(anim_clips)
 
         # 1b. Export dual-model secondary GLB (e.g. Eve Moby+Remy drones, dual arm bracelets!)
         sec_path = ""
         if model_name1:
-            s_path, _, _, _, _ = export_single_mesh(
-                hero_id, model_name1, "UT_ATTACH_NORMAL", xet_name, xet_map, prefix="gear2"
+            s_path, _, _, _, _, s_clips, s_self_sk = export_single_mesh(
+                hero_id, model_name1, "UT_ATTACH_NORMAL", xet_name, xet_map, prefix="gear2", equip_pos=equip_pos
             )
             sec_path = s_path
+            for c in s_clips:
+                if c not in all_anim_clips:
+                    all_anim_clips.append(c)
+            is_self_skinned = is_self_skinned or s_self_sk
 
         # 2. Export real KOG `ATTACHED_MESH` glowing effect meshes (e.g. Nasod Lightsaber effect1 + effect2!)
         exported_fx_meshes: list[dict[str, Any]] = []
         for idx_m, am in enumerate(info.get("attached_meshes", [])):
-            fx_rel = export_fx_mesh(am["mesh_name"], xet_map)
+            fx_rel, fx_clips = export_fx_mesh(am["mesh_name"], xet_map)
             if fx_rel:
-                exported_fx_meshes.append(
-                    {
-                        "path": fx_rel,
-                        "bone": am["bone_name"],
-                        "sourceMesh": am["mesh_name"],
-                        "blend": "additive",
-                        "layerIndex": idx_m,
-                    }
-                )
+                fx_obj: dict[str, Any] = {
+                    "path": fx_rel,
+                    "bone": am["bone_name"],
+                    "sourceMesh": am["mesh_name"],
+                    "blend": "additive",
+                    "layerIndex": idx_m,
+                }
+                if fx_clips:
+                    fx_obj["hasAnimation"] = True
+                    for c in fx_clips:
+                        if c not in all_anim_clips:
+                            all_anim_clips.append(c)
+                exported_fx_meshes.append(fx_obj)
 
         # 3. Export real KOG `m_bCanHyperMode` Awakening transformation mesh (`Hyper_<ModelName>`)
         hyper_rel = ""
         sec_hyper_rel = ""
         if info.get("can_hyper") and model_name:
-            h_path, _, _, _, _ = export_single_mesh(
-                hero_id, f"Hyper_{model_name}", "UT_ATTACH_NORMAL", xet_name, xet_map, prefix="hyper"
+            h_path, _, _, _, _, h_clips, h_self_sk = export_single_mesh(
+                hero_id, f"Hyper_{model_name}", "UT_ATTACH_NORMAL", xet_name, xet_map, prefix="hyper", equip_pos=equip_pos
             )
             hyper_rel = h_path
+            for c in h_clips:
+                if c not in all_anim_clips:
+                    all_anim_clips.append(c)
+            is_self_skinned = is_self_skinned or h_self_sk
             if model_name1:
-                sh_path, _, _, _, _ = export_single_mesh(
-                    hero_id, f"Hyper_{model_name1}", "UT_ATTACH_NORMAL", xet_name, xet_map, prefix="hyper2"
+                sh_path, _, _, _, _, sh_clips, sh_self_sk = export_single_mesh(
+                    hero_id, f"Hyper_{model_name1}", "UT_ATTACH_NORMAL", xet_name, xet_map, prefix="hyper2", equip_pos=equip_pos
                 )
                 sec_hyper_rel = sh_path
+                for c in sh_clips:
+                    if c not in all_anim_clips:
+                        all_anim_clips.append(c)
+                is_self_skinned = is_self_skinned or sh_self_sk
 
         # 4. Export real KOG `ATTACHED_PARTICLE` emitters & textures from `UIMajorParticle.txt`
         exported_particles: list[dict[str, Any]] = []
@@ -898,7 +965,7 @@ def extract_gear_meshes(
                 if trel:
                     p_entry["texturePath"] = trel
             if pdef["meshName"]:
-                mrel = export_fx_mesh(pdef["meshName"], {})
+                mrel, _ = export_fx_mesh(pdef["meshName"], {})
                 if mrel:
                     p_entry["meshPath"] = mrel
             if p_entry.get("texturePath") or p_entry.get("meshPath"):
@@ -940,6 +1007,11 @@ def extract_gear_meshes(
             entry["slashTraceColor"] = info["slash_trace_color"]
         if info.get("slash_trace_tip_color"):
             entry["slashTraceTipColor"] = info["slash_trace_tip_color"]
+        if all_anim_clips:
+            entry["hasAnimation"] = True
+            entry["animClips"] = all_anim_clips
+        if is_self_skinned:
+            entry["selfSkinned"] = True
 
         return (key, entry)
 
@@ -974,17 +1046,21 @@ def extract_gear_meshes(
     hyper_count = sum(1 for e in entries.values() if e.get("hyperPath"))
     attached_mesh_items = sum(1 for e in entries.values() if e.get("attachedMeshes"))
     attached_particle_items = sum(1 for e in entries.values() if e.get("attachedParticles"))
+    animated_gear_count = sum(1 for e in entries.values() if e.get("hasAnimation"))
+    self_skinned_gear_count = sum(1 for e in entries.values() if e.get("selfSkinned"))
     by_hero_counts: dict[str, int] = {}
     for e in entries.values():
         hid = e.get("heroId", "all")
         by_hero_counts[hid] = by_hero_counts.get(hid, 0) + 1
 
     manifest = {
-        "schema_version": 3,
+        "schema_version": 4,
         "gear_count": len(entries),
         "unique_glb_files": len([f for f in referenced_files if f.endswith(".glb")]),
         "skinned_count": skinned_count,
         "attached_count": attached_count,
+        "animated_gear_count": animated_gear_count,
+        "self_skinned_gear_count": self_skinned_gear_count,
         "dual_model_count": dual_model_count,
         "xet_swapped_count": xet_applied_count,
         "hyper_mesh_count": hyper_count,
@@ -999,6 +1075,7 @@ def extract_gear_meshes(
     print(
         f"Wrote {manifest_path} ({len(entries)} gear items -> {manifest['unique_glb_files']} unique GLBs, "
         f"{skinned_count} skinned + {attached_count} attached | "
+        f"{animated_gear_count} animated ({self_skinned_gear_count} self-skinned), "
         f"{dual_model_count} dual-model, {xet_applied_count} XET swaps, {hyper_count} Hyper meshes, "
         f"{attached_mesh_items} ATTACHED_MESH FX, {attached_particle_items} ATTACHED_PARTICLE FX, "
         f"pruned {pruned} stale files) | by_hero={dict(sorted(by_hero_counts.items()))}"

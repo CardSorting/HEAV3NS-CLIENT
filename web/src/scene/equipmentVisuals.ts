@@ -26,6 +26,7 @@ import {
 import {
   buildGlowingAttachedMesh,
   GearParticleEmitter,
+  selectGearAnimationClip,
   updateGlowingAttachedMesh,
   type AttachedMeshSpec,
   type AttachedParticleSpec,
@@ -56,6 +57,12 @@ export interface GearManifestEntry {
   coveredParts?: string[];
   /** Per-hero KOG `m_FrameOffset<Hero>X/Y/Z` (cm in D3DX LH) for universal attached accessories. */
   frameOffsets?: Record<string, [number, number, number]>;
+  /** True when the extracted GLB(s) carry live KOG DirectX `.X` AnimationSet clips. */
+  hasAnimation?: boolean;
+  /** Exported glTF animation clip names on primary/secondary/hyper/FX GLBs. */
+  animClips?: string[];
+  /** True when an attached accessory/weapon uses its own internal self-skinned bone hierarchy (e.g. Jiggle_Bone wings/capes/tails). */
+  selfSkinned?: boolean;
 }
 
 export interface GearManifest {
@@ -64,6 +71,8 @@ export interface GearManifest {
   unique_glb_files?: number;
   skinned_count: number;
   attached_count: number;
+  animated_gear_count?: number;
+  self_skinned_gear_count?: number;
   dual_model_count?: number;
   xet_swapped_count?: number;
   hyper_mesh_count?: number;
@@ -88,6 +97,9 @@ interface MountedVisual {
   secondaryHyperGroup: THREE.Object3D | null;
   glowHandles: GlowingMeshHandle[];
   particleEmitters: GearParticleEmitter[];
+  mixers: THREE.AnimationMixer[];
+  animClips: string[];
+  isSelfSkinned: boolean;
   xetApplied: string | null;
   slashTraceColor: [number, number, number] | null;
   isDualModel: boolean;
@@ -228,6 +240,10 @@ export class EquipmentVisualManager {
   }
 
   private disposeMountedVisual(mv: MountedVisual): void {
+    for (const mixer of mv.mixers) {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(mixer.getRoot());
+    }
     for (const em of mv.particleEmitters) {
       em.dispose();
     }
@@ -267,6 +283,27 @@ export class EquipmentVisualManager {
     for (const part of parts) {
       part.visible = visible;
       syncLinkedOutlineVisibility(part);
+    }
+  }
+
+  private attachGearAnimationMixer(
+    root: THREE.Object3D,
+    clips: readonly THREE.AnimationClip[],
+    mixers: THREE.AnimationMixer[],
+    animClips: string[]
+  ): void {
+    const clip = selectGearAnimationClip(clips);
+    if (!clip) return;
+    const mixer = new THREE.AnimationMixer(root);
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopRepeat, Infinity);
+    action.reset().play();
+    // Snap to keyframe 0 immediately so newly equipped animated wings/capes/drones never flash rest pose
+    mixer.update(0);
+    mixers.push(mixer);
+    const label = clip.name || "Normal";
+    if (!animClips.includes(label)) {
+      animClips.push(label);
     }
   }
 
@@ -489,6 +526,9 @@ export class EquipmentVisualManager {
         const mountedObjects: THREE.Object3D[] = [];
         const glowHandles: GlowingMeshHandle[] = [];
         const particleEmitters: GearParticleEmitter[] = [];
+        const mixers: THREE.AnimationMixer[] = [];
+        const animClips: string[] = [];
+        let isSelfSkinned = Boolean(d.entry.selfSkinned);
         let normalGroup: THREE.Object3D | null = null;
         let hyperGroup: THREE.Object3D | null = null;
         let secondaryNormalGroup: THREE.Object3D | null = null;
@@ -546,6 +586,9 @@ export class EquipmentVisualManager {
               const m = obj as THREE.Mesh;
               if (m.isMesh) {
                 m.frustumCulled = false;
+                if ((m as THREE.SkinnedMesh).isSkinnedMesh) {
+                  isSelfSkinned = true;
+                }
                 totalVerts += m.geometry.attributes.position?.count ?? 0;
                 attachedMeshes.push(m);
               }
@@ -558,6 +601,7 @@ export class EquipmentVisualManager {
                 this.maxAnisotropy
               );
             }
+            this.attachGearAnimationMixer(gltf.scene, gltf.animations, mixers, animClips);
             group.add(gltf.scene);
             targetBone.add(group);
             mountedObjects.push(group);
@@ -577,6 +621,9 @@ export class EquipmentVisualManager {
             const m = obj as THREE.Mesh;
             if (m.isMesh) {
               m.frustumCulled = false;
+              if ((m as THREE.SkinnedMesh).isSkinnedMesh) {
+                isSelfSkinned = true;
+              }
               totalVerts += m.geometry.attributes.position?.count ?? 0;
               secMeshes.push(m);
             }
@@ -589,6 +636,7 @@ export class EquipmentVisualManager {
               this.maxAnisotropy
             );
           }
+          this.attachGearAnimationMixer(sGltf.scene, sGltf.animations, mixers, animClips);
           sGroup.add(sGltf.scene);
           secBone.add(sGroup);
           mountedObjects.push(sGroup);
@@ -607,6 +655,9 @@ export class EquipmentVisualManager {
             const m = obj as THREE.Mesh;
             if (m.isMesh) {
               m.frustumCulled = false;
+              if ((m as THREE.SkinnedMesh).isSkinnedMesh) {
+                isSelfSkinned = true;
+              }
               hMeshes.push(m);
             }
           });
@@ -618,6 +669,7 @@ export class EquipmentVisualManager {
               this.maxAnisotropy
             );
           }
+          this.attachGearAnimationMixer(hGltf.scene, hGltf.animations, mixers, animClips);
           hGroup.add(hGltf.scene);
           hGroup.visible = this.isAwakened;
           if (normalGroup) {
@@ -639,6 +691,9 @@ export class EquipmentVisualManager {
             const m = obj as THREE.Mesh;
             if (m.isMesh) {
               m.frustumCulled = false;
+              if ((m as THREE.SkinnedMesh).isSkinnedMesh) {
+                isSelfSkinned = true;
+              }
               shMeshes.push(m);
             }
           });
@@ -650,6 +705,7 @@ export class EquipmentVisualManager {
               this.maxAnisotropy
             );
           }
+          this.attachGearAnimationMixer(shGltf.scene, shGltf.animations, mixers, animClips);
           shGroup.add(shGltf.scene);
           shGroup.visible = this.isAwakened;
           if (secondaryNormalGroup) {
@@ -670,6 +726,7 @@ export class EquipmentVisualManager {
           if (seq !== this.syncSeq || !this.elswordRoot) return;
           const fxBone = this.resolveTargetBone(spec.bone, d.entry.attachBone);
           const handle = buildGlowingAttachedMesh(fGltf.scene, spec.layerIndex, spec.blend);
+          this.attachGearAnimationMixer(fGltf.scene, fGltf.animations, mixers, animClips);
           fxBone.add(handle.group);
           glowHandles.push(handle);
         }
@@ -685,6 +742,7 @@ export class EquipmentVisualManager {
             const pGltf = await this.loader.parseAsync(pMeshBufs[i]!.slice(0), "");
             if (seq !== this.syncSeq || !this.elswordRoot) return;
             pMeshScene = pGltf.scene;
+            this.attachGearAnimationMixer(pGltf.scene, pGltf.animations, mixers, animClips);
           }
           const emitter = new GearParticleEmitter(spec, tex, pMeshScene);
           pBone.add(emitter.root);
@@ -707,6 +765,9 @@ export class EquipmentVisualManager {
             secondaryHyperGroup,
             glowHandles,
             particleEmitters,
+            mixers,
+            animClips,
+            isSelfSkinned,
             xetApplied: d.entry.xet ?? null,
             slashTraceColor: d.entry.slashTraceColor ?? null,
             isDualModel: Boolean(secondaryNormalGroup),
@@ -743,6 +804,9 @@ export class EquipmentVisualManager {
           mv.secondaryNormalGroup.visible = !awakened;
         }
       }
+      for (let i = 0; i < mv.mixers.length; i++) {
+        mv.mixers[i].update(dt);
+      }
       for (let i = 0; i < mv.glowHandles.length; i++) {
         updateGlowingAttachedMesh(mv.glowHandles[i], this.fxElapsed);
       }
@@ -758,6 +822,26 @@ export class EquipmentVisualManager {
     return wep?.slashTraceColor ?? null;
   }
 
+  /** Deterministic fingerprint of live animated gear bone/node transforms to verify live motion over time. */
+  private sampleMixerMotionFingerprint(mixers: THREE.AnimationMixer[]): number {
+    let acc = 0;
+    for (let i = 0; i < mixers.length; i++) {
+      const root = mixers[i].getRoot() as THREE.Object3D | null;
+      if (!root) continue;
+      root.traverse((obj) => {
+        acc +=
+          obj.position.x * 1.13 +
+          obj.position.y * 2.27 +
+          obj.position.z * 3.41 +
+          obj.quaternion.x * 17.3 +
+          obj.quaternion.y * 29.7 +
+          obj.quaternion.z * 43.1 +
+          obj.scale.x * 5.1;
+      });
+    }
+    return Math.round(acc * 10000) / 10000;
+  }
+
   /** Diagnostic snapshot for automated verification & telemetry inspection. */
   getActiveVisualSummary(): {
     activeCharacterId: string;
@@ -765,6 +849,7 @@ export class EquipmentVisualManager {
     manifestGearCount: number;
     awakenedHyperMode: boolean;
     activeSlashTraceColor: [number, number, number] | null;
+    animatedSlots: number;
     mountedSlots: Record<
       string,
       {
@@ -776,6 +861,10 @@ export class EquipmentVisualManager {
         xetApplied: string | null;
         glowLayers: number;
         particleEmitters: number;
+        animMixerCount: number;
+        animClips: string[];
+        selfSkinned: boolean;
+        animMotionFingerprint: number;
         hasHyperMesh: boolean;
         hyperVisible: boolean;
         isDualModel: boolean;
@@ -794,12 +883,18 @@ export class EquipmentVisualManager {
         xetApplied: string | null;
         glowLayers: number;
         particleEmitters: number;
+        animMixerCount: number;
+        animClips: string[];
+        selfSkinned: boolean;
+        animMotionFingerprint: number;
         hasHyperMesh: boolean;
         hyperVisible: boolean;
         isDualModel: boolean;
       }
     > = {};
+    let animatedSlots = 0;
     for (const [k, v] of this.mounted.entries()) {
+      if (v.mixers.length > 0) animatedSlots += 1;
       mountedSlots[k] = {
         itemName: v.itemName,
         sourceMesh: v.sourceMesh,
@@ -809,6 +904,10 @@ export class EquipmentVisualManager {
         xetApplied: v.xetApplied,
         glowLayers: v.glowHandles.length,
         particleEmitters: v.particleEmitters.length,
+        animMixerCount: v.mixers.length,
+        animClips: [...v.animClips],
+        selfSkinned: v.isSelfSkinned,
+        animMotionFingerprint: v.mixers.length > 0 ? this.sampleMixerMotionFingerprint(v.mixers) : 0,
         hasHyperMesh: Boolean(v.hyperGroup),
         hyperVisible: Boolean(v.hyperGroup?.visible),
         isDualModel: v.isDualModel,
@@ -824,6 +923,7 @@ export class EquipmentVisualManager {
       manifestGearCount: this.manifest?.gear_count ?? 0,
       awakenedHyperMode: this.isAwakened,
       activeSlashTraceColor: this.getActiveSlashTraceColor(),
+      animatedSlots,
       mountedSlots,
       hiddenDefaultParts,
     };

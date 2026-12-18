@@ -17,6 +17,7 @@ export interface AttachedMeshSpec {
   sourceMesh: string;
   blend: "additive" | "alpha";
   layerIndex: number;
+  hasAnimation?: boolean;
 }
 
 export interface AttachedParticleSpec {
@@ -47,6 +48,17 @@ export interface GlowingMeshHandle {
   baseOpacities: number[];
   layerIndex: number;
   phaseOffset: number;
+}
+
+/** Selects the canonical looping KOG equipment clip (`Normal` / `Wait` / first valid clip). */
+export function selectGearAnimationClip(
+  clips: readonly THREE.AnimationClip[]
+): THREE.AnimationClip | null {
+  if (!clips || clips.length === 0) return null;
+  const preferred = clips.find((c) => /^(normal|nomal|wait|idle)$/i.test(c.name.trim()));
+  if (preferred && preferred.tracks.length > 0) return preferred;
+  const withTracks = clips.find((c) => c.tracks.length > 0);
+  return withTracks ?? clips[0] ?? null;
 }
 
 /**

@@ -12,16 +12,26 @@ import {
   buildGlowingAttachedMesh,
   GearParticleEmitter,
   resolveParticleAnchorOffsetCm,
+  selectGearAnimationClip,
   updateGlowingAttachedMesh,
 } from "../src/scene/equipmentEffects.ts";
 
 const ASSETS_DIR = path.resolve(import.meta.dirname, "../../staging/assets");
 const GEAR_MANIFEST_PATH = path.join(ASSETS_DIR, "gear_manifest.json");
 
-test("gear_manifest v3 covers ALL 8 heroes + universal accessories with dual-model drones, XET swaps, Hyper meshes, and FX", () => {
+function parseGlbJson(filePath) {
+  const buf = fs.readFileSync(filePath);
+  assert.equal(buf.subarray(0, 4).toString("ascii"), "glTF");
+  const jsonLen = buf.readUInt32LE(12);
+  return JSON.parse(buf.subarray(20, 20 + jsonLen).toString("utf8"));
+}
+
+test("gear_manifest v4 covers ALL 8 heroes + universal accessories with animated gear, self-skinned rigs, dual-model drones, XET swaps, Hyper meshes, and FX", () => {
   const manifest = JSON.parse(fs.readFileSync(GEAR_MANIFEST_PATH, "utf8"));
-  assert.equal(manifest.schema_version, 3);
+  assert.equal(manifest.schema_version, 4);
   assert.ok(manifest.gear_count >= 4500, `Expected >= 4500 recovered 3D gear items, got ${manifest.gear_count}`);
+  assert.ok(manifest.animated_gear_count >= 140, `Expected >= 140 animated 3D gear items, got ${manifest.animated_gear_count}`);
+  assert.ok(manifest.self_skinned_gear_count >= 60, `Expected >= 60 self-skinned animated accessories, got ${manifest.self_skinned_gear_count}`);
   assert.ok(manifest.xet_swapped_count >= 1500, `Expected >= 1500 XET texture swaps, got ${manifest.xet_swapped_count}`);
   assert.ok(manifest.hyper_mesh_count >= 40, `Expected >= 40 Hyper Awakening meshes, got ${manifest.hyper_mesh_count}`);
   assert.ok(manifest.dual_model_count >= 100, `Expected >= 100 dual-model weapons/bracelets, got ${manifest.dual_model_count}`);
@@ -100,6 +110,57 @@ test("gear_manifest v3 covers ALL 8 heroes + universal accessories with dual-mod
   assert.ok(hellSpirit.attachedParticles?.length >= 6);
   const meshEmitter = hellSpirit.attachedParticles.find((p) => p.particleType === "PT_MESH");
   assert.ok(meshEmitter?.meshPath && fs.existsSync(path.join(ASSETS_DIR, meshEmitter.meshPath)));
+
+  // 5. Embedded KOG `.X` Animations & Self-Skinned Internal Bone Rigs + Per-Material Alpha Sanitization:
+  //    - 130646 (Elsword self-skinned jiggle-bone cape/wings): real internal skin + glTF animations!
+  //    - 117173 (Common self-skinned animated tail): real internal skin + glTF animations!
+  //    - 131015 (Common animated face accessory): glTF animations AND opaque RGB (NOT alphaMode BLEND!)
+  //    - 131835 (Multi-texture animated accessory): glTF animations with per-material alpha!
+  for (const selfSkId of ["130646", "117173"]) {
+    const ent = manifest.items[selfSkId];
+    assert.ok(ent?.hasAnimation && ent?.selfSkinned, `Item ${selfSkId} must be animated + selfSkinned`);
+    const gltf = parseGlbJson(path.join(ASSETS_DIR, ent.path));
+    assert.ok((gltf.animations?.length ?? 0) >= 1, `${selfSkId} GLB must embed glTF animations`);
+    assert.ok((gltf.skins?.length ?? 0) >= 1, `${selfSkId} GLB must embed internal self-skin joints`);
+  }
+  const faceAnim = manifest.items["131015"];
+  assert.ok(faceAnim?.hasAnimation, "131015 must preserve its embedded 1.67s AnimationSet");
+  const faceGltf = parseGlbJson(path.join(ASSETS_DIR, faceAnim.path));
+  assert.ok((faceGltf.animations?.length ?? 0) >= 1);
+  assert.ok(
+    faceGltf.materials.every((m) => m.alphaMode !== "BLEND"),
+    "131015 opaque abits=0 RGB texture must NOT use alphaMode BLEND (prevents depth-sort corruption)"
+  );
+});
+
+test("selectGearAnimationClip prioritizes canonical looping KOG Normal/Wait clips and drives live THREE.AnimationMixer motion", () => {
+  const kf = new THREE.QuaternionKeyframeTrack("Jiggle_Bone_1.quaternion", [0, 0.5, 1.0], [
+    0, 0, 0, 1,
+    0, 0.3827, 0, 0.9239,
+    0, 0, 0, 1,
+  ]);
+  const clipOther = new THREE.AnimationClip("EffectOnly", 1.0, [kf]);
+  const clipNormal = new THREE.AnimationClip("Normal", 1.0, [kf]);
+  assert.equal(selectGearAnimationClip([clipOther, clipNormal]), clipNormal);
+  assert.equal(selectGearAnimationClip([clipOther]), clipOther);
+  assert.equal(selectGearAnimationClip([]), null);
+
+  const root = new THREE.Group();
+  const bone = new THREE.Bone();
+  bone.name = "Jiggle_Bone_1";
+  root.add(bone);
+
+  const mixer = new THREE.AnimationMixer(root);
+  const action = mixer.clipAction(clipNormal);
+  action.setLoop(THREE.LoopRepeat, Infinity);
+  action.reset().play();
+  mixer.update(0);
+  const q0 = bone.quaternion.y;
+  mixer.update(0.5);
+  const qHalf = bone.quaternion.y;
+  assert.ok(Math.abs(qHalf - q0) > 0.3, `Expected live bone rotation delta > 0.3, got ${Math.abs(qHalf - q0)}`);
+  mixer.stopAllAction();
+  mixer.uncacheRoot(root);
 });
 
 test("buildGlowingAttachedMesh configures additive unlit plasma material with hum animation", () => {
