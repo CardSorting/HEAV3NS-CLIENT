@@ -97,9 +97,6 @@ export class InputController {
         } else if (e.code === "KeyI") {
           this.onToggleWindow?.("win-bag");
           return;
-        } else if (e.code === "KeyU") {
-          this.onToggleWindow?.("win-char");
-          return;
         } else if (e.code === "KeyK") {
           this.onToggleWindow?.("win-skill");
           return;

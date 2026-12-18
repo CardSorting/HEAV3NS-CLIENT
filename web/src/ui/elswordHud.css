@@ -641,7 +641,6 @@ html, body {
   display: flex;
   flex-direction: column;
 }
-.el-window.el-win-char { width: min(560px, 92vw); }
 .el-window.el-win-quest { width: min(590px, 92vw); }
 .el-window.el-win-server { width: min(540px, 92vw); }
 .el-window.el-win-help { width: min(620px, 92vw); }
@@ -701,27 +700,6 @@ html, body {
   font-weight: 800;
   letter-spacing: 0.3px;
 }
-.el-char-hero {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  margin-bottom: 14px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: radial-gradient(circle at 18% 50%, rgba(251, 191, 36, 0.16), rgba(255, 255, 255, 0.03) 72%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-}
-.el-char-portrait {
-  width: 92px;
-  height: 104px;
-  object-fit: contain;
-  flex-shrink: 0;
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.72));
-}
-.el-char-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.el-char-title { font-size: 17px; font-weight: 900; color: #fef08a; }
-.el-char-sub { font-size: 13px; color: #cbd5e1; }
-.el-char-pos { font-size: 13px; color: #93c5fd; font-weight: 700; }
 
 .el-win-row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
 .el-win-body input {

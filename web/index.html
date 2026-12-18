@@ -220,10 +220,6 @@
         <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP" />
         <span class="k">P Arena</span>
       </button>
-      <button class="el-menu-btn" id="menu-char" data-win="win-char" title="Character Status (U)">
-        <img src="/staging/assets/ui/menu_myinfo.png" alt="Char" />
-        <span class="k">U Char</span>
-      </button>
       <button class="el-menu-btn" id="menu-bag" data-win="win-bag" title="Item Bag / Inventory (I)">
         <img src="/staging/assets/ui/icon_eq_weapon.png" alt="Bag" />
         <span class="k">I Bag</span>
@@ -293,11 +289,6 @@
           <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP Arena" />
           <span class="mdc-name">PvP Arena</span>
           <span class="mdc-key">P</span>
-        </button>
-        <button class="mob-drawer-card" type="button" data-mob-win="win-char">
-          <img src="/staging/assets/ui/menu_myinfo.png" alt="Character" />
-          <span class="mdc-name">Character</span>
-          <span class="mdc-key">U</span>
         </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-bag">
           <img src="/staging/assets/ui/icon_eq_weapon.png" alt="Item Bag" />
@@ -447,30 +438,6 @@
       <div id="inventory-mount" class="inv-mount"></div>
     </div>
 
-    <!-- FLOATING WINDOW: Character Status (U) -->
-    <div id="win-char" class="el-window el-win-char" role="dialog" aria-modal="true" aria-label="Character Status">
-      <div class="el-win-head">
-        <span>Character Status — Elsword (U)</span>
-        <button class="el-win-close" data-close="win-char" aria-label="Close Character Status">×</button>
-      </div>
-      <div class="el-win-body">
-        <div class="el-char-hero">
-          <img class="el-char-portrait" src="/staging/assets/ui/standing_elsword.png" alt="Elsword" />
-          <div class="el-char-meta">
-            <div id="char-line" class="el-char-title">Elsword (Swordman · Lv.1)</div>
-            <div class="el-char-sub">Ruben Village · 68-Bone KSM + 31 KAC Clips</div>
-            <div id="char-pos-detail" class="el-char-pos">Pos: (2700, 68, 0) · Line #6</div>
-          </div>
-        </div>
-        <div class="el-combo-row"><span>Max HP / Max MP</span><b><span id="char-hp-stat">11,250</span> / 300</b></div>
-        <div class="el-combo-row"><span>Physical Attack / Defense</span><b id="char-phys-stat">1,420 / 680</b></div>
-        <div class="el-combo-row"><span>Magical Attack / Defense</span><b id="char-mag-stat">980 / 540</b></div>
-        <div class="el-combo-row"><span>Critical / Action Speed</span><b id="char-crit-stat">12% / 100%</b></div>
-        <div class="el-combo-row"><span>Walk / Dash Speed</span><b>500 / 750</b></div>
-        <div class="el-combo-row"><span>Way of the Sword</span><b id="char-wos-stat">Vitality Aura</b></div>
-      </div>
-    </div>
-
     <!-- FLOATING WINDOW: Authentic KOG Season-2 New Skill Tree (DLG_UI_Skill_Tree_New + DLG_UI_Skill_Desc) (K) -->
     <div id="win-skill" class="el-window kst-window" role="dialog" aria-modal="true" aria-label="Skill Tree">
       <div class="el-win-head">
@@ -522,7 +489,7 @@
         <div class="el-combo-row"><span>Skill Slot B / Swap A↔B</span><b>Q · W · E · R · Space</b></div>
         <div class="el-combo-row"><span>Awakening (Boost)</span><b>Left Ctrl</b></div>
         <div class="el-combo-row"><span>PvP Ruleset</span><b>Lv.65 · All Skills Unlocked · No QuickSlots</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>P Arena · U Char · I Bag · K Skill · M Shop · O Net · Esc</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>P Arena · I Bag · K Skill · M Shop · O Net · Esc</b></div>
         <div class="el-win-row" style="margin-top:12px;">
           <button id="btn-toggle-rail" class="el-btn sec">Toggle 2.5D LineMap Rail (`)</button>
         </div>

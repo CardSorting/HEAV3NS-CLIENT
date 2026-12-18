@@ -67,7 +67,6 @@ export class WindowManagerWidget implements HudWidget {
   private readonly windowIds = [
     "win-pvp",
     "win-bag",
-    "win-char",
     "win-skill",
     "win-shop",
     "win-server",

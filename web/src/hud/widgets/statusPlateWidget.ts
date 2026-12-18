@@ -1,5 +1,5 @@
 /**
- * Top-Left Character Status Plate, Buff Bar, Way of the Sword & Character Modal Stats Widget.
+ * Top-Left Character Status Plate, Buff Bar & Way of the Sword Widget.
  */
 import type { CharacterRuntimeProfile } from "../../characters/types.ts";
 import type { ComputedCharacterStats, ConsumeMutationResult } from "../../inventory/types.ts";
@@ -31,13 +31,6 @@ export class StatusPlateWidget implements HudWidget {
   private buffArmageddonSec!: HTMLSpanElement;
   private buffAwakening!: HTMLDivElement;
   private buffAwakeningSec!: HTMLSpanElement;
-  private charWosStat!: HTMLElement;
-  private charHpStat!: HTMLElement;
-  private charPhysStat: HTMLElement | null = null;
-  private charMagStat: HTMLElement | null = null;
-  private charCritStat: HTMLElement | null = null;
-  private charLine!: HTMLDivElement;
-  private charPosDetail!: HTMLDivElement;
   private edVal!: HTMLElement;
 
   private maxHp = 11250;
@@ -45,7 +38,6 @@ export class StatusPlateWidget implements HudWidget {
   private wosBalance = -35;
   private walkedNotified = false;
   private supportsArmageddonBuff = true;
-  private activeClassTitle = "Lord Knight";
   private clipToSkillName = new Map<string, string>();
 
   public mount(ctx: HudContext): void {
@@ -72,13 +64,6 @@ export class StatusPlateWidget implements HudWidget {
     this.buffArmageddonSec = $<HTMLSpanElement>("buff-armageddon-sec");
     this.buffAwakening = $<HTMLDivElement>("buff-awakening");
     this.buffAwakeningSec = $<HTMLSpanElement>("buff-awakening-sec");
-    this.charWosStat = $<HTMLElement>("char-wos-stat");
-    this.charHpStat = $<HTMLElement>("char-hp-stat");
-    this.charPhysStat = document.getElementById("char-phys-stat");
-    this.charMagStat = document.getElementById("char-mag-stat");
-    this.charCritStat = document.getElementById("char-crit-stat");
-    this.charLine = $<HTMLDivElement>("char-line");
-    this.charPosDetail = $<HTMLDivElement>("char-pos-detail");
     this.edVal = $<HTMLElement>("el-ed-val");
 
     $<HTMLDivElement>("el-beads").onclick = () => ctx.callbacks.onAwake();
@@ -86,10 +71,7 @@ export class StatusPlateWidget implements HudWidget {
     this.unsubs.push(
       ctx.bus.on("stats:changed", ({ stats }) => this.applyStats(stats)),
       ctx.bus.on("consumable:used", ({ result }) => this.applyConsumable(result)),
-      ctx.bus.on("unit:selected", ({ unit }) => this.applyUnitInfo(unit)),
-      ctx.bus.on("pos:updated", ({ x, y, z, lineIndex }) => {
-        this.charPosDetail.textContent = `Pos: (${x.toFixed(0)}, ${y.toFixed(0)}, ${z.toFixed(0)}) · Line #${lineIndex}`;
-      })
+      ctx.bus.on("unit:selected", ({ unit }) => this.applyUnitInfo(unit))
     );
   }
 
@@ -98,16 +80,6 @@ export class StatusPlateWidget implements HudWidget {
     this.maxHp = Math.max(1, stats.maxHp);
     this.curHp = Math.min(this.maxHp, Math.max(1, Math.round(this.maxHp * ratio)));
     this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
-    this.charHpStat.textContent = this.maxHp.toLocaleString();
-    if (this.charPhysStat) {
-      this.charPhysStat.textContent = `${stats.physAtk.toLocaleString()} / ${stats.physDef.toLocaleString()}`;
-    }
-    if (this.charMagStat) {
-      this.charMagStat.textContent = `${stats.magAtk.toLocaleString()} / ${stats.magDef.toLocaleString()}`;
-    }
-    if (this.charCritStat) {
-      this.charCritStat.textContent = `${stats.critPct}% / ${stats.speedPct}%`;
-    }
   }
 
   public applyUnitInfo(u: UnitSummary): void {
@@ -117,8 +89,6 @@ export class StatusPlateWidget implements HudWidget {
     this.charNameEl.textContent = u.nickname;
     this.lvTagEl.textContent = `Lv.${pvpLevel}`;
     this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
-    this.charHpStat.textContent = this.maxHp.toLocaleString();
-    this.charLine.textContent = `${u.nickname} (${this.activeClassTitle} · Lv.${pvpLevel})`;
     this.edVal.textContent = u.ed.toLocaleString();
   }
 
@@ -128,13 +98,11 @@ export class StatusPlateWidget implements HudWidget {
     classTitle: string,
     level: number
   ): void {
-    this.activeClassTitle = classTitle;
     this.supportsArmageddonBuff = profile.capabilities.supportsArmageddonBuff;
     this.clipToSkillName = new Map(Object.entries(profile.skills.clipToDisplayName));
     this.charNameEl.textContent = nickname;
     if (this.classTagEl) this.classTagEl.textContent = classTitle;
     this.lvTagEl.textContent = `Lv.${level}`;
-    this.charLine.textContent = `${nickname} (${classTitle} · Lv.${level})`;
     if (this.portraitImgEl) {
       this.portraitImgEl.src = profile.meshes.portraitUrl;
       this.portraitImgEl.alt = nickname;
@@ -242,7 +210,6 @@ export class StatusPlateWidget implements HudWidget {
     this.wosFill.style.width = `${wosPct.toFixed(1)}%`;
     this.wosFill.classList.toggle("destruction", isDestruction);
     this.wosLabel.textContent = isDestruction ? "DESTRUCTION" : "VITALITY";
-    this.charWosStat.textContent = isDestruction ? "Destruction Aura (Red)" : "Vitality Aura (Blue)";
 
     if (pose.activation_notice) {
       let notice = pose.activation_notice;
