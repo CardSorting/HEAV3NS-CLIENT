@@ -468,6 +468,112 @@ async function bootstrap(): Promise<void> {
     const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
     posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
   });
+  // Gesture-First Field-of-View Zoom (Zero Visible Buttons! Strictly Disabled & Locked in PvP!)
+  const fovWhisperEl = document.getElementById("el-fov-whisper");
+  let fovWhisperTimer: number | null = null;
+  const isFieldZoomContextAllowed = (): boolean => {
+    if (inLobby || modalBlocked || portraitLocked) return false;
+    if (document.body.classList.contains("pvp-active")) return false;
+    if (document.body.classList.contains("boutique-open")) return false;
+    if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return false;
+    return renderer.fieldZoom.isAllowed();
+  };
+  const syncFieldZoomWhisper = (showToast = false): void => {
+    const snap = renderer.fieldZoom.getSnapshot();
+    if (!fovWhisperEl) return;
+    fovWhisperEl.dataset.fov = snap.fovDeg.toFixed(1);
+    fovWhisperEl.dataset.zoom = snap.zoomFactor.toFixed(2);
+    fovWhisperEl.dataset.allowed = snap.allowed ? "1" : "0";
+    if (!snap.allowed) {
+      fovWhisperEl.classList.remove("visible");
+      if (fovWhisperTimer !== null) {
+        window.clearTimeout(fovWhisperTimer);
+        fovWhisperTimer = null;
+      }
+      return;
+    }
+    if (showToast) {
+      fovWhisperEl.textContent = `${snap.zoomFactor.toFixed(2)}×`;
+      fovWhisperEl.classList.add("visible");
+      if (fovWhisperTimer !== null) window.clearTimeout(fovWhisperTimer);
+      fovWhisperTimer = window.setTimeout(() => {
+        fovWhisperEl.classList.remove("visible");
+        fovWhisperTimer = null;
+      }, 850);
+    }
+  };
+  renderer.fieldZoom.onChange(() => syncFieldZoomWhisper(true));
+  syncFieldZoomWhisper(false);
+
+  // Desktop Mouse-Wheel + Laptop Trackpad Pinch (`ctrlKey`) FOV Zoom on 3D Canvas ONLY!
+  // Never hijacks scrollable Chat, Item Bag, Skill Tree, or Boutique drawers.
+  viewportEl.addEventListener(
+    "wheel",
+    (e) => {
+      if (!isFieldZoomContextAllowed()) {
+        if (
+          e.ctrlKey &&
+          (document.body.classList.contains("pvp-active") ||
+            pvpArenaRef?.getSnapshot()?.phase === "in_arena")
+        ) {
+          e.preventDefault();
+        }
+        return;
+      }
+      e.preventDefault();
+      renderer.fieldZoom.nudgeWheel(e.deltaY, e.deltaMode, e.ctrlKey);
+    },
+    { passive: false }
+  );
+
+  // Desktop Middle-Click on 3D Canvas smoothly resets Field of View to canonical 1.00×
+  viewportEl.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button === 1 && isFieldZoomContextAllowed()) {
+      e.preventDefault();
+      renderer.fieldZoom.reset();
+    }
+  });
+
+  // Mobile Two-Finger Pinch-to-Zoom on 3D Canvas ONLY (zero conflict with joystick, combat buttons, or hero tap!)
+  const activePinchPointers = new Map<number, { x: number; y: number }>();
+  let lastPinchDist: number | null = null;
+  let suppressHeroTapUntil = 0;
+
+  viewportEl.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse") return;
+    activePinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePinchPointers.size === 2) {
+      const pts = Array.from(activePinchPointers.values());
+      lastPinchDist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+      charTapDown = null;
+      suppressHeroTapUntil = performance.now() + 300;
+    }
+  });
+  viewportEl.addEventListener("pointermove", (e) => {
+    if (!activePinchPointers.has(e.pointerId)) return;
+    activePinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePinchPointers.size === 2 && isFieldZoomContextAllowed()) {
+      const pts = Array.from(activePinchPointers.values());
+      const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+      if (lastPinchDist !== null && Math.abs(dist - lastPinchDist) > 1.5) {
+        renderer.fieldZoom.applyPinch(lastPinchDist, dist);
+        lastPinchDist = dist;
+        suppressHeroTapUntil = performance.now() + 300;
+      }
+    }
+  });
+  const releasePinchPointer = (pointerId: number): void => {
+    if (!activePinchPointers.delete(pointerId)) return;
+    if (activePinchPointers.size < 2) {
+      if (lastPinchDist !== null) {
+        suppressHeroTapUntil = performance.now() + 260;
+      }
+      lastPinchDist = null;
+    }
+  };
+  window.addEventListener("pointerup", (e) => releasePinchPointer(e.pointerId), true);
+  window.addEventListener("pointercancel", (e) => releasePinchPointer(e.pointerId), true);
+
   window.addEventListener("keydown", (e) => {
     if (inLobby) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
@@ -476,6 +582,19 @@ async function bootstrap(): Promise<void> {
       if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
       const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
       posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && isFieldZoomContextAllowed()) {
+      if (e.key === "=" || e.key === "+" || e.code === "NumpadAdd") {
+        e.preventDefault();
+        renderer.fieldZoom.stepIn();
+      } else if (e.key === "-" || e.key === "_" || e.code === "NumpadSubtract") {
+        e.preventDefault();
+        renderer.fieldZoom.stepOut();
+      } else if (e.key === "0" || e.code === "Numpad0") {
+        e.preventDefault();
+        renderer.fieldZoom.reset();
+      }
     }
   });
 
@@ -495,6 +614,10 @@ async function bootstrap(): Promise<void> {
       if (inLobby) return;
       if (e.button !== 0 && e.pointerType === "mouse") return;
       if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+      if (activePinchPointers.size >= 2 || performance.now() < suppressHeroTapUntil) {
+        charTapDown = null;
+        return;
+      }
       if (!isCharacterTapSurface(e.target)) {
         charTapDown = null;
         return;
@@ -514,6 +637,7 @@ async function bootstrap(): Promise<void> {
       if (!down || down.id !== e.pointerId) return;
       charTapDown = null;
       if (inLobby || pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+      if (activePinchPointers.size >= 2 || performance.now() < suppressHeroTapUntil) return;
       const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       const elapsed = performance.now() - down.t;
       if (dist > 10 || elapsed > 420) return;
@@ -696,6 +820,10 @@ async function bootstrap(): Promise<void> {
     $<HTMLDivElement>("pvp-overlays"),
     {
       async onEnterArenaStage(stage, stageLineMap, match) {
+        // Immediately lock PvP competitive FOV & hide non-PvP field zoom UI before loading stage
+        document.body.classList.add("pvp-active");
+        posePicker.close();
+        renderer.setPvpCombatMode(true);
         const spawnMarkers = [
           ...stageLineMap.red_spawns.map((s) => ({ pos: s.pos, team: "red" as const })),
           ...stageLineMap.blue_spawns.map((s) => ({ pos: s.pos, team: "blue" as const })),
@@ -759,7 +887,6 @@ async function bootstrap(): Promise<void> {
         }
       },
       async onReturnToVillage() {
-        renderer.setPvpCombatMode(false);
         activeEpicBrain = null;
         playerHitstunSecs = 0;
         arenaHitstopSecs = 0;
@@ -783,6 +910,8 @@ async function bootstrap(): Promise<void> {
             },
           }
         );
+        document.body.classList.remove("pvp-active");
+        renderer.setPvpCombatMode(false);
         activeStageWorldId = linemap.world_id;
         activeStageLineMap = linemap.segments;
         activeStageSpawn = [...linemap.spawn];

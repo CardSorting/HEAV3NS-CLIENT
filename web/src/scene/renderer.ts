@@ -19,6 +19,7 @@ import {
 import { EquipmentVisualManager, type GearManifest } from "./equipmentVisuals";
 import type { BoxVolume25D } from "../pvp/combatHitbox";
 import { EpicNpcVisualController } from "../pvp/epicNpc/epicNpcRenderer";
+import { FieldZoomController, type FieldZoomSnapshot } from "./cameraZoom";
 import { compute25DCharacterYaw } from "./orientation";
 import { buildGraphicNovelEnvironment } from "./rendering/environmentBuilder";
 import {
@@ -112,6 +113,8 @@ export class ElswordRenderer {
   private poseController: IdlePoseController | null = null;
   private lastPoseSeq = -1;
   private pvpCombatActive = false;
+  public readonly fieldZoom = new FieldZoomController();
+  private lastCameraDist = 9.5;
   private lineMapGroup: THREE.Group | null = null;
 
   private camPos = new THREE.Vector3();
@@ -216,7 +219,13 @@ export class ElswordRenderer {
 
     const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
     this.camera.aspect = window.innerWidth / window.innerHeight;
-    this.camera.fov = compact ? 48 : 45;
+    const isArena = this.activeWorldKey !== "ruben_village";
+    const rig = this.fieldZoom.tick(0, {
+      compact,
+      isPvp: isArena || this.pvpCombatActive,
+      isBoutique: this.boutiqueActive,
+    });
+    this.camera.fov = this.boutiqueActive ? (compact ? 48 : 45) : rig.fovDeg;
     if (!this.boutiqueActive && this.boutiqueViewOffsetApplied) {
       this.camera.clearViewOffset();
       this.boutiqueViewOffsetApplied = false;
@@ -280,12 +289,19 @@ export class ElswordRenderer {
   /** Enables or exits Live 3D Dress-Up Boutique camera framing & 360° turntable rotation. */
   public setBoutiqueMode(active: boolean): void {
     this.boutiqueActive = active;
+    this.fieldZoom.setBoutiqueLocked(active);
     this.boutiqueCachedSafeRect = null;
     this.boutiqueLastRectPollMs = 0;
+    const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
     if (active) {
       this.boutiqueZoom = "full";
       this.boutiqueYawOffset = 0.24;
       this.boutiqueAwakened = false;
+      const baseFov = compact ? 48 : 45;
+      if (Math.abs(this.camera.fov - baseFov) > 0.01) {
+        this.camera.fov = baseFov;
+        this.camera.updateProjectionMatrix();
+      }
     } else {
       this.boutiqueAwakened = false;
       this.forceClipPreview(null);
@@ -402,6 +418,16 @@ export class ElswordRenderer {
     root.name = `World_${worldKey}`;
     this.worldRoot = root;
     this.activeWorldKey = worldKey;
+    const isArena = worldKey !== "ruben_village";
+    this.fieldZoom.setPvpLocked(this.pvpCombatActive || isArena);
+    if (isArena || this.pvpCombatActive) {
+      const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
+      const baseFov = compact ? 48 : 45;
+      if (Math.abs(this.camera.fov - baseFov) > 0.01) {
+        this.camera.fov = baseFov;
+        this.camera.updateProjectionMatrix();
+      }
+    }
     this.applyAtmosphere(atmosphere);
     this.telemetry.recordWorldStats(stats);
     this.scene.add(root);
@@ -733,9 +759,35 @@ export class ElswordRenderer {
 
   public setPvpCombatMode(active: boolean): void {
     this.pvpCombatActive = active;
+    const isArena = this.activeWorldKey !== "ruben_village";
+    this.fieldZoom.setPvpLocked(active || isArena);
     if (active) {
       this.equipmentVisuals.setWeaponPoseHidden(false);
+      // Immediately enforce canonical competitive PvP FOV with zero transition carryover
+      const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
+      const baseFov = compact ? 48 : 45;
+      if (Math.abs(this.camera.fov - baseFov) > 0.01) {
+        this.camera.fov = baseFov;
+        this.camera.updateProjectionMatrix();
+      }
     }
+  }
+
+  /** Diagnostic snapshot of live camera FOV & zoom state (for QA & HUD feedback). */
+  public getCameraZoomDiagnostics(): FieldZoomSnapshot & {
+    liveFovDeg: number;
+    liveCamDist: number;
+    isArena: boolean;
+    pvpCombatActive: boolean;
+  } {
+    const snap = this.fieldZoom.getSnapshot();
+    return {
+      ...snap,
+      liveFovDeg: this.camera.fov,
+      liveCamDist: this.lastCameraDist,
+      isArena: this.activeWorldKey !== "ruben_village",
+      pvpCombatActive: this.pvpCombatActive,
+    };
   }
 
   forceClipPreview(name: string | null): void {
@@ -1112,11 +1164,18 @@ export class ElswordRenderer {
       }
       const isArena = this.activeWorldKey !== "ruben_village";
       const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
-      const camDist = isArena ? (compact ? 12.2 : 11.4) : compact ? 10.6 : 9.5;
-      const camY = isArena ? (compact ? 2.85 : 2.95) : compact ? 2.55 : 2.6;
-      const lookY = compact ? 0.95 : 1.25;
-      this.tmpTargetCam.set(wx + nx * camDist, wy + camY, wz + nz * camDist);
-      this.tmpTargetLook.set(wx, wy + lookY, wz);
+      const rig = this.fieldZoom.tick(dt, {
+        compact,
+        isPvp: isArena || this.pvpCombatActive,
+        isBoutique: false,
+      });
+      if (Math.abs(this.camera.fov - rig.fovDeg) > 0.01) {
+        this.camera.fov = rig.fovDeg;
+        this.camera.updateProjectionMatrix();
+      }
+      this.lastCameraDist = rig.camDist;
+      this.tmpTargetCam.set(wx + nx * rig.camDist, wy + rig.camY, wz + nz * rig.camDist);
+      this.tmpTargetLook.set(wx, wy + rig.lookY, wz);
     }
 
     if (!this.camInit) {
