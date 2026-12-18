@@ -323,7 +323,8 @@ export function renderCashShopDom(
     state.viewMode === "browse" &&
     !state.searchQuery.trim() &&
     state.quickFilter === "all" &&
-    ((state.activePillar === "dressup" && state.activeShelf === "acc") || state.activePillar === "items") &&
+    state.activePillar === "dressup" &&
+    state.activeShelf === "acc" &&
     subCats.length > 1;
 
   const subCatsHtml = showSubCats

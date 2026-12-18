@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { createDefaultCashShopFactory } from "../src/cashshop/cashShopFactory.ts";
-import { CashShopState } from "../src/cashshop/cashShopState.ts";
+import { BOUTIQUE_PILLARS, CashShopState } from "../src/cashshop/cashShopState.ts";
 
 const MANIFEST_PATH = path.resolve(
   import.meta.dirname,
@@ -66,8 +66,15 @@ test("CashShopState enforces K-Ching balance, cart checkout, gifting, and Factor
   assert.equal(st.balance, defaultBal);
   const fashionItem = st.items.find((i) => i.handler.archetype === "costume");
   const pkgItem = st.items.find((i) => i.handler.archetype === "package");
-  const usableItem = st.items.find((i) => i.handler.archetype === "consumable");
-  assert.ok(fashionItem && pkgItem && usableItem);
+  const accItem = st.items.find((i) => i.handler.archetype === "accessory");
+  assert.ok(fashionItem && pkgItem && accItem);
+  // Consumables ("usable") are strictly filtered out of the PvP Cash Shop!
+  assert.equal(
+    st.items.filter((i) => i.handler.archetype === "consumable" || i.spec.mainTab === "usable").length,
+    0,
+    "CashShopState must filter out all consumable/usable items"
+  );
+  assert.equal(st.countsByArchetype.consumable, 0);
 
   // 1. Direct Buy -> deducts K-Ching and places order in Cash Locker
   const buyRes = st.buyNow(fashionItem.spec.productNo, 2);
@@ -87,9 +94,9 @@ test("CashShopState enforces K-Ching balance, cart checkout, gifting, and Factor
   const dupClaim = st.claimLockerEntry(buyRes.entries[0].entryId);
   assert.equal(dupClaim.ok, false);
 
-  // 4. Add Package + Usable to Cart & atomic checkout -> Claim All unpacks bundle cleanly
+  // 4. Add Package + Accessory to Cart & atomic checkout -> Claim All unpacks bundle cleanly
   st.addToCart(pkgItem.spec.productNo, 1);
-  st.addToCart(usableItem.spec.productNo, 1);
+  st.addToCart(accItem.spec.productNo, 1);
   assert.equal(st.getCartCount(), 2);
   const cartTotal = st.getCartTotal();
   const balBeforeCart = st.balance;
@@ -104,8 +111,8 @@ test("CashShopState enforces K-Ching balance, cart checkout, gifting, and Factor
   assert.ok(allClaims.every((r) => r.ok && (r.deliveredItems?.length ?? 0) >= 1));
 
   // 5. Gifting validation & insufficient K-Ching guard
-  assert.equal(st.giftProduct(usableItem.spec.productNo, "   ").ok, false);
-  const giftOk = st.giftProduct(usableItem.spec.productNo, "Aisha");
+  assert.equal(st.giftProduct(accItem.spec.productNo, "   ").ok, false);
+  const giftOk = st.giftProduct(accItem.spec.productNo, "Aisha");
   assert.equal(giftOk.ok, true);
 
   st.balance = 10;
@@ -221,14 +228,20 @@ test("Gacha Dress-Up Boutique shelves, rarity tiers, spotlight banner, and multi
   assert.ok((buyLook.deliveredItems?.length ?? 0) >= 4);
   assert.equal(st.getFittingRoomSummary().slots.length, 0);
 
-  // 7. 4-Pillar Navigation (Showcase / Dress-Up / FX & Glow / Items), Banner Carousel & Style Me!
+  // 7. Streamlined 2-Pillar Navigation (Showcase / Dress-Up), Banner Carousel, FX Quick Filter & Style Me!
+  assert.deepEqual(
+    BOUTIQUE_PILLARS.map((p) => p.id),
+    ["showcase", "dressup"],
+    "Cash Shop must expose exactly 2 pillars: Showcase and Dress-Up"
+  );
   st.setBoutiquePillar("showcase");
   assert.ok(st.getSpotlightBanners(3).length >= 2, "Spotlight Carousel must return multiple distinct SSR sets");
 
-  st.setBoutiquePillar("fx");
+  st.setQuickFilter("fx");
   const fxItems = st.queryVisibleItems();
-  assert.ok(fxItems.length >= 10, `FX & Glow pillar must surface >= 10 glowing/hyper items, got ${fxItems.length}`);
+  assert.ok(fxItems.length >= 10, `FX Glow quick filter must surface >= 10 glowing/hyper items, got ${fxItems.length}`);
   assert.ok(fxItems.every((i) => Boolean(i.spec.hasSpecialFx)));
+  st.setQuickFilter("all");
 
   const styled = st.applyRandomStyleForActiveHero(7);
   assert.equal(styled.ok, true);

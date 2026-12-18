@@ -8664,7 +8664,7 @@ body.boutique-open #pvp-overlays {
 /* 4 Crystal-Clear Gacha Pillars */
 .cs-pillar-bar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
   padding: 7px 12px;
   background: rgba(7, 10, 20, 0.78);

@@ -38,7 +38,6 @@ export const CASHSHOP_TABS: readonly { id: CashShopMainTab; label: string }[] = 
   { id: "fashion", label: "Fashion" },
   { id: "accessory", label: "Accessory" },
   { id: "package", label: "Packages" },
-  { id: "usable", label: "Usable" },
   { id: "setup", label: "Setup" },
   { id: "summon", label: "Pets & Mounts" },
 ];
@@ -50,8 +49,6 @@ export const BOUTIQUE_PILLARS: readonly {
 }[] = [
   { id: "showcase", icon: "✦", label: "Showcase" },
   { id: "dressup", icon: "👗", label: "Dress-Up" },
-  { id: "fx", icon: "✨", label: "FX & Glow" },
-  { id: "items", icon: "🎁", label: "Items" },
 ];
 
 export const DRESSUP_SHELVES: readonly {
@@ -180,9 +177,15 @@ export class CashShopState {
     this.manifest = manifest;
     this.baseUrl = baseUrl;
     const built = factory.createCatalog(manifest, baseUrl);
-    this.items = built.items;
-    this.byProductNo = built.byProductNo;
-    this.countsByArchetype = built.countsByArchetype;
+    // Filter out all consumable ("usable") items from the PvP Cash Shop Boutique
+    this.items = built.items.filter(
+      (item) => item.handler.archetype !== "consumable" && item.spec.mainTab !== "usable"
+    );
+    this.byProductNo = new Map(this.items.map((item) => [item.spec.productNo, item]));
+    this.countsByArchetype = {
+      ...built.countsByArchetype,
+      consumable: 0,
+    };
     this.balance = manifest.default_kching_balance || 100_000;
     const firstHot = this.queryVisibleItems()[0] ?? this.items[0];
     this.selectedProductNo = firstHot ? firstHot.spec.productNo : 0;
@@ -263,7 +266,7 @@ export class CashShopState {
     return this.wishlist.size;
   }
 
-  /** Switches one of the 4 crystal-clear Gacha Boutique pillars (Showcase / Dress-Up / FX & Glow / Items). */
+  /** Switches between the 2 focused Gacha Boutique pillars (Showcase / Dress-Up). */
   setBoutiquePillar(pillar: CashShopBoutiquePillar): void {
     this.activePillar = pillar;
     this.quickFilter = "all";
@@ -279,14 +282,6 @@ export class CashShopState {
         this.activeTab = "package";
         this.activeSubCategory = 0;
       }
-    } else if (pillar === "fx") {
-      this.activeShelf = "featured";
-      this.activeTab = "hot";
-      this.activeSubCategory = 0;
-    } else if (pillar === "items") {
-      this.activeShelf = "more";
-      this.activeTab = "summon";
-      this.activeSubCategory = 0;
     }
     const visible = this.queryVisibleItems();
     if (visible.length > 0 && !visible.some((i) => i.spec.productNo === this.selectedProductNo)) {
@@ -389,7 +384,7 @@ export class CashShopState {
   /** Switches the iconic 1-tap Dress-Up Boutique shelf (maps cleanly onto canonical KOG tabs/subcats). */
   setBoutiqueShelf(shelf: CashShopBoutiqueShelf): void {
     this.activeShelf = shelf;
-    this.activePillar = shelf === "featured" ? "showcase" : shelf === "more" ? "items" : "dressup";
+    this.activePillar = shelf === "featured" ? "showcase" : "dressup";
     this.viewMode = "browse";
     this.page = 1;
     switch (shelf) {
@@ -518,11 +513,8 @@ export class CashShopState {
       if (this.quickFilter === "wishlist") {
         return true;
       }
-      if (this.activePillar === "fx") {
-        return Boolean(s.hasSpecialFx);
-      }
-      if (this.activeShelf === "more" || this.activePillar === "items") {
-        return s.mainTab === "summon" || s.mainTab === "usable" || s.mainTab === "setup";
+      if (this.activeShelf === "more") {
+        return s.mainTab === "summon" || s.mainTab === "setup";
       }
       const matchesTab = this.activeTab === "hot" ? s.isHot : s.mainTab === this.activeTab;
       if (!matchesTab) return false;
@@ -767,8 +759,7 @@ export class CashShopState {
   setTab(tab: CashShopMainTab): void {
     this.activeTab = tab;
     this.activeSubCategory = 0;
-    this.activePillar =
-      tab === "hot" ? "showcase" : tab === "usable" || tab === "setup" || tab === "summon" ? "items" : "dressup";
+    this.activePillar = tab === "hot" ? "showcase" : "dressup";
     this.activeShelf =
       tab === "hot"
         ? "featured"

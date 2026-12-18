@@ -12,7 +12,7 @@ export type CashShopMainTab =
   | "package"
   | "summon";
 
-export type CashShopBoutiquePillar = "showcase" | "dressup" | "fx" | "items";
+export type CashShopBoutiquePillar = "showcase" | "dressup";
 
 export type CashShopBoutiqueShelf =
   | "featured"
