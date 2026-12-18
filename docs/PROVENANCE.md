@@ -1,3 +1,4 @@
+<!-- [LAYER: UI] -->
 # Shared Rust Core Provenance & Sync Procedure (Decision 03)
 
 Per **EC-CLIENT-01 Decision 03**, `HEAV3NS-CLIENT` mirrors selected pure-Rust protocol and 2.5D physics modules from `joyswordcloud` (`elsword-rust`) for Phase 1 so `joyswordcloud` remains untouched until shared-crate extraction is earned.

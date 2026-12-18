@@ -1,3 +1,4 @@
+<!-- [LAYER: UI] -->
 # HEAV3NS-CLIENT — Browser-Native Elsword Client
 
 An independently implemented, browser-native Elsword presentation client built under **Executive Commission EC-CLIENT-01** (`Phase 0` + `Phase 1` bounded authorization).
@@ -14,7 +15,8 @@ An independently implemented, browser-native Elsword presentation client built u
 | `core/` | Pure-Rust crate (`elsword-client-core`) mirroring `knc_security`, `udp_relay`, `companion_nav`, and `companion_physics` from `joyswordcloud @ 7402646` (compiled to native for tests and `wasm32-unknown-unknown` for browser). |
 | `tools/asset-pipeline/` | Deterministic Python offline asset compiler converting local KOM V.0.3 + DirectX `.x`/`.y` + `KSM` v0x0200 + **`KAC` v0x0100** + `LineMap` Lua into glTF 2.0 / GLB + JSON + SHA-256 `manifest.json` under gitignored `staging/assets/`. |
 | `web/` | TypeScript + Vite 6 + Three.js WebGL2 presentation client loading `elsword_client_core.wasm` and SHA-256 verified staged GLBs. |
-| `docs/` | Binary format specifications (`KAC_SPECIFICATION.md`), evidence ledger (`EVIDENCE_LEDGER.md`), and mirrored Rust provenance (`PROVENANCE.md`). |
+| `bin/` | Deterministic documentation validator ([`docs-check.mjs`](bin/docs-check.mjs)) and changelog/roadmap autoroller ([`docs-roll.mjs`](bin/docs-roll.mjs)). |
+| `docs/` | Full engineering documentation portal ([`docs/README.md`](docs/README.md)): architecture, knowledgebase (`KB-01`–`KB-04`), binary specs, ADRs, playbooks, post-mortems, and audits. |
 
 ## Build & Verification
 

@@ -1,3 +1,4 @@
+<!-- [LAYER: UI] -->
 # KOG Animation Container (`KAC`) v0x0100 — Binary Decoding Specification
 
 **Status:** `VERIFIED` (Disassembled from `x2.exe`, verified across `998 / 998` KSM+KAC files / `35,912,497` keyframes with `0` errors, and cross-validated against native `d3dx9_43.dll`).  

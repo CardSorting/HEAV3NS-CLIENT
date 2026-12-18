@@ -1,3 +1,4 @@
+<!-- [LAYER: UI] -->
 # Binary Format Evidence Ledger (EC-CLIENT-01 Phase 0)
 
 Every binary-format finding in `HEAV3NS-CLIENT` is logged with exact source provenance, verification method, and evidence classification (`VERIFIED`, `CORROBORATED`, `INFERRED`, `UNKNOWN`).

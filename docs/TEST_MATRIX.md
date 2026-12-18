@@ -1,0 +1,49 @@
+<!-- [LAYER: UI] -->
+# Test Matrix & Verification Ledger (`HEAV3NS-CLIENT`)
+
+Complete inventory of automated verification suites across Rust (`core/`), Python (`tools/asset-pipeline/`), and TypeScript/Node (`web/tests/`), with **Observed** baseline results recorded on `2026-12-18` against commit `579bbb1`.
+
+## 1. Summary Baseline (Observed `2026-12-18`)
+
+| Layer | Command | Observed Result | Notes |
+|---|---|---|---|
+| **Rust Core (`core/`)** | `cargo test --manifest-path core/Cargo.toml` | **9/9 passed** (`2` unit + `7` parity integration) | Zero failures; validates KNC SA0/DES, `KSerBuffer`, UDP `0x16`/`0x1a`, Ruben LineMap, combos, aerial juggle, and zero-teleport rail walls. |
+| **Web Typecheck (`web/`)** | `npm --prefix web run typecheck` | **Passed (`tsc --noEmit` exit 0)** | Zero TypeScript errors across all `web/src/` modules. |
+| **Web Unit & WASM Suites (`web/`)** | `npm --prefix web test` | **102/102 passed** (`4.88 s`) | Covers all 22 `*.test.mjs` suites including live compiled `elsword_client_core.wasm` integration tests. |
+| **Python Asset Pipeline (`tools/asset-pipeline/`)** | `python -m unittest discover -s tools/asset-pipeline -p "test_*.py" -v` | **4/5 passed, 1 known drift** (`1.35 s`) | **Observed Discrepancy:** `test_staged_glbs_have_valid_glb_header_and_kac_clips` asserts `len(st_manifest["paths"]) == 3` (Phase 1 Elsword 3-path expectation), while staged assets now contain `8` hero paths (tracked in [`AUDIT-001`](reports/AUDIT-001-git-history-baseline-and-verification-ledger.md) & [`discovery.md`](roadmap/discovery.md)). |
+| **Docs Governance (`bin/`)** | `node bin/docs-roll.mjs --check; node bin/docs-check.mjs .` | **Passed** | Verifies layer tags, link integrity, section contracts, indexes, and 100% Code-to-Doc ownership. |
+
+## 2. Rust & Python Suites
+
+| Suite File | Type | Verification Coverage |
+|---|---|---|
+| `core/tests/parity_suite.rs` | Rust Integration (`7` tests) | KNC SA0 handshake & roundtrip, `KSerBuffer` BE/UTF-16LE, UDP `0x16`/`0x1a` combat sync, Ruben Village 2.5D LineMap movement/jump, SwordMan combos/skills, aerial launch/juggle/knockdown physics, and zero-teleport stage wall containment. |
+| `tools/asset-pipeline/test_pipeline.py` | Python `unittest` (`5` tests) | D3DX quaternion handedness/norm preservation, real DirectX MSZIP/TXT equipment parsing, real `Motion_Elsword_Field.x` KSM+KAC decode, synthetic KAC bitmask decoding, and staged GLB/manifest header validation. |
+
+## 3. Web & WASM Test Suites (`web/tests/`)
+
+| Suite File | Subsystem Under Test | Key Verified Invariants |
+|---|---|---|
+| `web/tests/camera-zoom.test.mjs` | Camera & PvP Lock | Optical FOV magnification bounds, critically damped spring convergence (zero overshoot), strict PvP FOV/distance lock, and zero visible zoom buttons. |
+| `web/tests/cashshop-factory.test.mjs` | Cash Shop & Boutique | 6 archetypes across 23 KOG categories, K-Ching checkout/gifting/locker, 8-hero filtering, and mobile-first gacha boutique fitting room. |
+| `web/tests/character-factory.test.mjs` | Character Modules & Audio | 8-hero registration (`5` PvP + `3` town-only), open/closed 9th-hero extensibility, zero cross-hero voice leakage, and exact Lua `SOUND_PLAY` cue timestamps. |
+| `web/tests/character-shaders.test.mjs` | EC-ART-01 & Face Rig | Mesh role classification, matte anti-gloss cel invariants, shared shader uniforms, and `AnimeFaceRig` seam-welded normals + 8-hero blink state machine. |
+| `web/tests/epic-npc-bot.test.mjs` | PvP Epic NPCs & Combat | 4 official Epic PvP NPCs (`Low`, `Edan`, `Lime`, `Penensio`), `EpicNpcBrain` LineMap pursuit/KO, 2.5D hitbox intersection, KOG hitstun/juggle/KD physics, and 13-arena zero-teleport wall containment. |
+| `web/tests/equipment-effects.test.mjs` | 3D Gear & Atomic Swaps | `gear_manifest` v4 8-hero coverage, animated `.X` gear clips, additive glow meshes, particle emitters, Ara `Hair_1` regression guard, and atomic double-buffered zero-gap swaps. |
+| `web/tests/fashion-stylist.test.mjs` | Zenith v6 Fashion Stylist | K-Means OKLab palettes, real GLB skin%, hair-hat guard, 7x7 silhouette register quarantine, >=78% harmony across 8 heroes x 5 strategies, pinning, Look History, and 8-lane Spicy Allure engine. |
+| `web/tests/hero-skills-fx.test.mjs` | 8-Hero Skill FX Parity | 100% KOG icon/clip/voice parity, untextured FX rejection, Eve dual Moby/Remy drones & KSM 3D summons, and pure-melee Blazing Heart guard. |
+| `web/tests/hud-factory.test.mjs` | 9-Widget HUD Factory | Modular widget instantiation, `HudEventBus` pub/sub synchronization, and HUD state parity. |
+| `web/tests/idle-animation-invariants.test.mjs` | Idle Loop Integrity | Enforces loop-closed KOG Wait/LobbyWait clips across all 8 heroes (prevents `0.033s`/`0.1s` bind-stub regressions). |
+| `web/tests/idle-poses.test.mjs` | Swappable Idle Poses | 8-hero pose factory registration, radial pose halo selection, and clean pose switching. |
+| `web/tests/inventory-equip.test.mjs` | Inventory & Paperdoll | Combat Equipment vs Avatar Costume layer separation, 8-slot accessory resolution, and desktop/mobile equip/unequip flows. |
+| `web/tests/lobby-state.test.mjs` | Character Lobby | Lv.65 2nd-class creation, select/delete lifecycle, and 6-slot character cap. |
+| `web/tests/mobile-controls.test.mjs` | Mobile & Input Locks | Circular clear-glass joystick math, virtual D-pad dash/jump parity, Skill Page combat input block, and Aisha/Chung/Eve visual-only combat lock. |
+| `web/tests/mobile-skill-tree.test.mjs` | Mobile Skill Deck | Slot-first PvP Skill Deck filtering, `targetSlotIndex` binding, and 7-shape SVG 2.5D action diagrams. |
+| `web/tests/orientation-25d.test.mjs` | 2.5D Rail Orientation | Exact local `+X` forward axis alignment along flat and curved Ruben Village LineMap segments. |
+| `web/tests/pvp-arena.test.mjs` | PvP Arenas & Queue | 12 Season 2 arenas + Training Room GLB/LineMap integrity, 3-map veto cap, `/v1/pvp/arena/*` client + offline fallback, and strict showcase-hero PvP queue block. |
+| `web/tests/rendering-system.test.mjs` | EC-ART-01 Rendering | Adaptive desktop/tablet/mobile-lite quality profiles, texel-snapped shadows, `mesh_m1` filtering, world batching, deterministic shader cache keys, and bounded `SlashTraceRibbon`. |
+| `web/tests/secondary-spring-physics.test.mjs` | Anisotropic Physics v3 | C1-smooth anisotropic multi-bounce, 100G saturation, exact `inverseBindMatrices` zero cross-axis roll (`det(S) === 1.0`), 30/60/120 FPS convergence (<0.25 deg), and zero drift over 1,000 frames. |
+| `web/tests/showcase-framing.test.mjs` | Responsive Framing & Lock | 5-viewport Lobby & Cash Shop 3D frustum safe-rect containment, kinetic touch drag-to-scroll inertia, and strict mobile landscape-only lock. |
+| `web/tests/skill-factory.test.mjs` | Curated 80-Skill Factory | KOG `XMeshPlayer` timeline interpolation, 10-skill packages across all 8 iconic heroes (80 unique skills, zero 300MP wipes or clones), and binary GLB + FX handler zero-fallback check. |
+| `web/tests/wasm-core.test.mjs` | Compiled WASM Integration | Compiled `elsword_client_core.wasm` LineMap physics, UDP `0x16`/`0x1a` codec, 2nd-job combo chains, `SK_<id>` zero-fallback guard, and KOG `SPEED_TIME` + `ANIM_SPEED` locomotion. |
+| `web/tests/live-server-proof.mjs` | Live Server E2E Proof | Standalone integration proof script validating live WebSocket tunnel connectivity against local `elsword-rust` on `127.0.0.1:8080`. |
