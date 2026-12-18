@@ -9,6 +9,7 @@
 import { createDefaultCashShopFactory } from "../cashshop/cashShopFactory";
 import { renderCashShopDom, type CashShopUiState } from "../cashshop/cashShopRenderer";
 import { CashShopState } from "../cashshop/cashShopState";
+import type { FashionStyleIndex, FashionStyleModeId } from "../cashshop/styling/types";
 import type { CashShopDeliveredBagItem, CashShopManifest } from "../cashshop/types";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
 
@@ -58,13 +59,24 @@ export class CashShopController {
   }
 
   async load(baseUrl = "/staging/assets"): Promise<CashShopManifest> {
-    const resp = await fetch(`${baseUrl}/cashshop_manifest.json`);
+    const [resp, styleResp] = await Promise.all([
+      fetch(`${baseUrl}/cashshop_manifest.json`),
+      fetch(`${baseUrl}/fashion_style_index.json`).catch(() => null),
+    ]);
     if (!resp.ok) {
       throw new Error(`Failed to fetch cashshop_manifest.json (${resp.status})`);
     }
     const manifest = (await resp.json()) as CashShopManifest;
+    let styleIndex: FashionStyleIndex | null = null;
+    if (styleResp && styleResp.ok) {
+      try {
+        styleIndex = (await styleResp.json()) as FashionStyleIndex;
+      } catch {
+        styleIndex = null;
+      }
+    }
     const factory = createDefaultCashShopFactory();
-    this.state = new CashShopState(manifest, factory, baseUrl);
+    this.state = new CashShopState(manifest, factory, baseUrl, styleIndex);
     this.state.setActiveHero(this.pendingHeroId);
     this.render();
     return manifest;
@@ -257,7 +269,24 @@ export class CashShopController {
         const res = st.applyRandomStyleForActiveHero();
         if (res.ok) {
           this.cb.onPreview3d?.(res.summary.overlay);
-          this.flashToast(`🎲 Styled with ${res.styledName}!`, "ok");
+          const msg = res.plan
+            ? `✨ ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (${res.plan.strategyLabel})`
+            : `🎲 Styled with ${res.styledName}!`;
+          this.flashToast(msg, "ok");
+        }
+        this.render();
+      },
+      onSelectStyleMode: (mode: FashionStyleModeId) => {
+        st.setStyleMode(mode);
+        this.ui.compareBaseLook = false;
+        this.ui.studioMenuOpen = false;
+        const res = st.applyRandomStyleForActiveHero(undefined, { mode });
+        if (res.ok) {
+          this.cb.onPreview3d?.(res.summary.overlay);
+          const msg = res.plan
+            ? `✨ ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (${res.plan.strategyLabel})`
+            : `🎲 Styled with ${res.styledName}!`;
+          this.flashToast(msg, "ok");
         }
         this.render();
       },

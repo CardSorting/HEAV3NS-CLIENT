@@ -13,6 +13,19 @@ import { resolveEquipSlot } from "../inventory/slotResolver.ts";
 import { EQUIP_SLOT_DEFS, getSlotLayer, type EquipSlotId, type InventoryItem } from "../inventory/types.ts";
 import type { CashShopItemFactory } from "./cashShopFactory.ts";
 import { resolveSpecHeroId } from "./itemHandlers.ts";
+import {
+  createDefaultFashionStylistFactory,
+  type FashionStylistFactory,
+} from "./styling/fashionStylistFactory.ts";
+import { buildHeroFashionPool } from "./styling/profileCatalog.ts";
+import type {
+  FashionColorFamily,
+  FashionStyleIndex,
+  FashionStyleModeId,
+  FashionThemeId,
+  HeroFashionPool,
+  StyledLookPlan,
+} from "./styling/types.ts";
 import type {
   CashShopArchetype,
   CashShopBoutiquePillar,
@@ -168,14 +181,23 @@ export class CashShopState {
   private locker: CashShopLockerEntry[] = [];
   private fittingSlots = new Map<EquipSlotId, InternalFittingEntry>();
   private nextTransNo = 1001;
+  private readonly stylistFactory: FashionStylistFactory;
+  private fashionStyleIndex: FashionStyleIndex | null = null;
+  private readonly heroFashionPools = new Map<string, HeroFashionPool>();
+  public activeStyleMode: FashionStyleModeId = "auto";
+  public lastStyledLook: StyledLookPlan | null = null;
 
   constructor(
     manifest: CashShopManifest,
     factory: CashShopItemFactory,
-    baseUrl = "/staging/assets"
+    baseUrl = "/staging/assets",
+    styleIndex: FashionStyleIndex | null = null,
+    stylistFactory: FashionStylistFactory = createDefaultFashionStylistFactory()
   ) {
     this.manifest = manifest;
     this.baseUrl = baseUrl;
+    this.fashionStyleIndex = styleIndex;
+    this.stylistFactory = stylistFactory;
     const built = factory.createCatalog(manifest, baseUrl);
     // Filter out all consumable, setup ticket, and pet-care items from the PvP Fashion Cash Shop
     this.items = built.items.filter(
@@ -315,59 +337,105 @@ export class CashShopState {
       case "acc":
         return slots.has("head_acc") || slots.has("back_acc") || slots.has("arm_acc") || slots.has("ring");
       case "sets":
-        return Array.from(slots.values()).some((e) => Boolean(e.sourcePackageNo));
+        return (
+          Array.from(slots.values()).some((e) => Boolean(e.sourcePackageNo)) ||
+          (this.lastStyledLook !== null && slots.size >= 3)
+        );
       default:
         return false;
     }
   }
 
-  /** "Style Me!" 1-tap dress-up makeover: tries on a random coordinated Costume Set + optional FX Glow piece! */
-  applyRandomStyleForActiveHero(seed?: number): {
+  /** Attaches the real-pixel `fashion_style_index.json` payload and refreshes cached hero pools. */
+  setFashionStyleIndex(index: FashionStyleIndex | null): void {
+    this.fashionStyleIndex = index;
+    this.heroFashionPools.clear();
+  }
+
+  getFashionStylistFactory(): FashionStylistFactory {
+    return this.stylistFactory;
+  }
+
+  setStyleMode(mode: FashionStyleModeId): void {
+    this.activeStyleMode = mode;
+  }
+
+  getHeroFashionPool(heroId = this.activeHeroId): HeroFashionPool {
+    const key = heroId.trim().toLowerCase() || "elsword";
+    let pool = this.heroFashionPools.get(key);
+    if (!pool) {
+      pool = buildHeroFashionPool(key, this.items, this.fashionStyleIndex);
+      this.heroFashionPools.set(key, pool);
+    }
+    return pool;
+  }
+
+  /**
+   * "Style Me!" 1-tap Fashion Showcase makeover powered by `FashionStylistFactory`:
+   * Generates theme-, series-, and color-harmony-coordinated ensembles with real pixel
+   * palettes, anti-repeat rotation, and zero clashing accessory combos.
+   */
+  applyRandomStyleForActiveHero(
+    seed?: number,
+    options?: {
+      mode?: FashionStyleModeId;
+      preferredTheme?: FashionThemeId;
+      preferredColor?: FashionColorFamily;
+    }
+  ): {
     ok: boolean;
     styledName: string;
+    plan: StyledLookPlan | null;
     summary: FittingRoomSummary;
   } {
-    const heroSets = this.items.filter(
+    const pool = this.getHeroFashionPool(this.activeHeroId);
+    const plan = this.stylistFactory.generateStyledLook(pool, {
+      mode: options?.mode ?? this.activeStyleMode,
+      seed,
+      preferredTheme: options?.preferredTheme,
+      preferredColor: options?.preferredColor,
+    });
+
+    this.fittingSlots.clear();
+    this.lastStyledLook = null;
+
+    if (plan && plan.productNos.length > 0) {
+      for (const pno of plan.productNos) {
+        this.toggleFittingRoomProduct(pno);
+      }
+      this.selectedProductNo = plan.productNos[0];
+      this.lastStyledLook = plan;
+      const summary = this.getFittingRoomSummary();
+      return {
+        ok: summary.slots.length > 0,
+        styledName: `${plan.lookTitle} (${plan.score.totalScore}% Match)`,
+        plan,
+        summary,
+      };
+    }
+
+    // Ultra-safe fallback for synthetic/minimal test catalogs with only packages
+    const fallbackPkg = this.items.find(
       (it) =>
         this.getItemHeroId(it) === this.activeHeroId &&
         it.handler.archetype === "package" &&
         it.spec.has3dMesh
     );
-    const fxPieces = this.items.filter(
-      (it) =>
-        this.isItemCompatibleWithActiveHero(it) &&
-        Boolean(it.spec.hasSpecialFx) &&
-        (it.handler.archetype === "costume" || it.handler.archetype === "accessory")
-    );
-    const pick = <T>(arr: T[], offset = 0): T | null => {
-      if (arr.length === 0) return null;
-      const idx =
-        seed !== undefined
-          ? Math.abs(Math.floor(seed + offset)) % arr.length
-          : Math.floor(Math.random() * arr.length);
-      return arr[idx];
-    };
-    this.fittingSlots.clear();
-    const chosenSet = pick(heroSets, 0);
-    let styledName = "";
-    if (chosenSet) {
-      this.toggleFittingRoomProduct(chosenSet.spec.productNo);
-      this.selectedProductNo = chosenSet.spec.productNo;
-      styledName = chosenSet.spec.name;
-    }
-    const chosenFx = pick(fxPieces, 3);
-    if (chosenFx && chosenFx.handler.archetype === "accessory") {
-      this.toggleFittingRoomProduct(chosenFx.spec.productNo);
-      styledName = styledName ? `${styledName} + ${chosenFx.spec.name}` : chosenFx.spec.name;
+    if (fallbackPkg) {
+      this.toggleFittingRoomProduct(fallbackPkg.spec.productNo);
+      this.selectedProductNo = fallbackPkg.spec.productNo;
+      const summary = this.getFittingRoomSummary();
+      return { ok: summary.slots.length > 0, styledName: fallbackPkg.spec.name, plan: null, summary };
     }
     const summary = this.getFittingRoomSummary();
-    return { ok: summary.slots.length > 0, styledName: styledName || "Custom Outfit", summary };
+    return { ok: false, styledName: "Custom Outfit", plan: null, summary };
   }
 
   setActiveHero(heroId: string): void {
     const normalized = heroId.trim().toLowerCase() || "elsword";
     if (normalized !== this.activeHeroId) {
       this.fittingSlots.clear();
+      this.lastStyledLook = null;
     }
     this.activeHeroId = normalized;
     this.page = 1;
@@ -689,6 +757,7 @@ export class CashShopState {
 
   clearFittingRoom(): FittingRoomSummary {
     this.fittingSlots.clear();
+    this.lastStyledLook = null;
     return this.getFittingRoomSummary();
   }
 
@@ -754,6 +823,7 @@ export class CashShopState {
       }
     }
     this.fittingSlots.clear();
+    this.lastStyledLook = null;
     return {
       ok: true,
       totalCost: spent,

@@ -21,6 +21,11 @@ import {
   DRESSUP_SHELVES,
   type CashShopState,
 } from "./cashShopState";
+import {
+  FASHION_THEME_LABELS,
+  STYLE_MODE_OPTIONS,
+  type FashionStyleModeId,
+} from "./styling/types";
 import { bindDragScroll, bindTurntableSpin } from "../ui/touchDragScroll";
 import type {
   CashShopBoutiquePillar,
@@ -69,6 +74,7 @@ export interface CashShopDomActions {
   onTapProductCard: (productNo: number) => void;
   onTryOnBanner: (productNo: number) => void;
   onStyleMe: () => void;
+  onSelectStyleMode: (mode: FashionStyleModeId) => void;
   onToggleCompareLook: () => void;
   onJumpToPaperdollSlot: (shelf: CashShopBoutiqueShelf) => void;
   onRemoveFittingSlot: (slot: string) => void;
@@ -236,9 +242,22 @@ export function renderCashShopDom(
   </div>`;
 
   const canAffordLook = fitting.slots.length > 0 && state.balance >= fitting.totalCost;
+  const styledLook = state.lastStyledLook;
+  const styledBadgeHtml =
+    styledLook && fitting.slots.length > 0
+      ? `<div class="cs-styled-look-meta" aria-label="Curated Fashion Harmony Summary">
+          <span class="cs-swatch-strip" aria-hidden="true">${styledLook.swatches
+            .slice(0, 4)
+            .map((hex) => `<span class="cs-swatch-dot" style="background:${escapeHtml(hex)}"></span>`)
+            .join("")}</span>
+          <span class="cs-styled-look-title">${escapeHtml(FASHION_THEME_LABELS[styledLook.themeId]?.icon ?? "✨")} ${escapeHtml(styledLook.lookTitle)}</span>
+          <span class="cs-styled-harmony-pill">${styledLook.score.totalScore}%</span>
+        </div>`
+      : "";
   const fittingTrayHtml =
     fitting.slots.length > 0
       ? `<div class="cs-fitting-tray">
+          ${styledBadgeHtml}
           <div class="cs-fitting-bar">
             <button type="button" class="cs-btn-ghost sm" data-action="clear-fitting">↺ ${fitting.slots.length}</button>
             <button type="button" class="cs-btn-gacha-gold" data-action="buy-look" ${canAffordLook ? "" : "disabled"}>
@@ -248,15 +267,26 @@ export function renderCashShopDom(
         </div>`
       : `<span class="cs-runway-watermark" aria-hidden="true">↔ 360°</span>`;
 
+  const styleVibeChipsHtml = `<div class="cs-style-vibe-section">
+    <div class="cs-style-vibe-lbl">Stylist Vibe</div>
+    <div class="cs-style-vibe-grid">
+      ${STYLE_MODE_OPTIONS.map(
+        (opt) =>
+          `<button type="button" class="cs-vibe-chip${state.activeStyleMode === opt.id ? " active" : ""}" data-style-mode="${opt.id}" title="${escapeHtml(opt.hint)}">${opt.icon} ${opt.label}</button>`
+      ).join("")}
+    </div>
+  </div>`;
+
   const studioPopHtml = ui.studioMenuOpen
     ? `<div class="cs-detail-backdrop cs-studio-backdrop" data-action="close-studio-menu"></div>
-      <div class="cs-studio-popover" role="dialog" aria-label="3D Studio Camera & Preview Controls">
+      <div class="cs-studio-popover" role="dialog" aria-label="3D Studio Camera & Stylist Controls">
         <div class="cs-sheet-grabber" aria-hidden="true"><span></span></div>
         <div class="cs-hero-pop-head cs-studio-pop-head">
-          <span>3D Studio Controls</span>
+          <span>3D Studio & Stylist</span>
           <button type="button" class="cs-close-btn" data-action="close-studio-menu" aria-label="Close studio controls">✕</button>
         </div>
         <div class="cs-studio-body">
+          ${styleVibeChipsHtml}
           ${
             fitting.slots.length > 0
               ? `<button type="button" class="cs-cam-pill${ui.compareBaseLook ? " active" : ""}" data-action="toggle-compare">👁 ${ui.compareBaseLook ? "Show Styled" : "Compare Base"}</button>`
@@ -270,6 +300,7 @@ export function renderCashShopDom(
       </div>`
     : "";
 
+  const activeStyleOpt = STYLE_MODE_OPTIONS.find((o) => o.id === state.activeStyleMode) ?? STYLE_MODE_OPTIONS[0];
   const runwayHtml = `<section class="cs-runway" aria-label="Live 3D Dress-Up Studio">
     <div class="cs-runway-top">
       <div class="cs-runway-hero-pill cs-desk-only-pill">
@@ -283,9 +314,10 @@ export function renderCashShopDom(
         👗${fitting.slots.length > 0 ? ` ${fitting.slots.length}` : ""}
       </button>
       <div class="cs-runway-cam-btns">
-        <button type="button" class="cs-cam-pill style-me" data-action="style-me" title="Instant Coordinated Makeover">🎲 Style</button>
-        <button type="button" class="cs-cam-pill cs-mob-studio-trigger${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="3D Studio Controls">🎬 Studio</button>
+        <button type="button" class="cs-cam-pill style-me" data-action="style-me" title="Instant Coordinated Makeover (${escapeHtml(activeStyleOpt.label)})">🎲 Style</button>
+        <button type="button" class="cs-cam-pill cs-mob-studio-trigger${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="3D Studio & Stylist Vibe Controls">🎬 Studio</button>
         <div class="cs-desk-cam-group">
+          <button type="button" class="cs-cam-pill${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="Choose Stylist Vibe (${escapeHtml(activeStyleOpt.label)})">${activeStyleOpt.icon} Vibe</button>
           ${
             fitting.slots.length > 0
               ? `<button type="button" class="cs-cam-pill${ui.compareBaseLook ? " active" : ""}" data-action="toggle-compare" title="Compare Styled Look vs Base Equipped Look">👁 ${ui.compareBaseLook ? "Styled" : "Compare"}</button>`
@@ -916,7 +948,9 @@ export function renderCashShopDom(
   mountEl.querySelectorAll<HTMLElement>('[data-action="close-mobile-tools"]').forEach((el) => {
     el.onclick = () => actions.onToggleMobileTools(false);
   });
-  mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-studio-menu"]')?.addEventListener("click", () => actions.onToggleStudioMenu(!ui.studioMenuOpen));
+  mountEl.querySelectorAll<HTMLButtonElement>('[data-action="toggle-studio-menu"]').forEach((btn) => {
+    btn.onclick = () => actions.onToggleStudioMenu(!ui.studioMenuOpen);
+  });
   mountEl.querySelectorAll<HTMLElement>('[data-action="close-studio-menu"]').forEach((el) => {
     el.onclick = () => actions.onToggleStudioMenu(false);
   });
@@ -944,7 +978,9 @@ export function renderCashShopDom(
       actions.onSelectQuickFilter(btn.dataset.csQfilter as CashShopQuickFilter);
     };
   });
-  mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-compare"]')?.addEventListener("click", actions.onToggleCompareLook);
+  mountEl.querySelectorAll<HTMLButtonElement>('[data-action="toggle-compare"]').forEach((btn) => {
+    btn.onclick = () => actions.onToggleCompareLook();
+  });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-cs-shelf]").forEach((btn) => {
     btn.onclick = () => {
       if (newGridScroll) newGridScroll.scrollTop = 0;
@@ -993,6 +1029,12 @@ export function renderCashShopDom(
     btn.onclick = () => actions.onTryOnBanner(Number(btn.dataset.bannerTry));
   });
   mountEl.querySelector<HTMLButtonElement>('[data-action="style-me"]')?.addEventListener("click", actions.onStyleMe);
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-style-mode]").forEach((btn) => {
+    btn.onclick = () => {
+      const mode = (btn.dataset.styleMode ?? "auto") as FashionStyleModeId;
+      actions.onSelectStyleMode(mode);
+    };
+  });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-remove-slot]").forEach((btn) => {
     btn.onclick = (e) => {
       e.stopPropagation();
@@ -1001,10 +1043,18 @@ export function renderCashShopDom(
   });
   mountEl.querySelector<HTMLButtonElement>('[data-action="clear-fitting"]')?.addEventListener("click", actions.onClearFittingRoom);
   mountEl.querySelector<HTMLButtonElement>('[data-action="buy-look"]')?.addEventListener("click", actions.onBuyAndEquipLook);
-  mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-zoom"]')?.addEventListener("click", actions.onToggleCameraZoom);
-  mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-awaken"]')?.addEventListener("click", actions.onToggleAwakenedPreview);
-  mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-pose"]')?.addEventListener("click", actions.onTogglePosePreview);
-  mountEl.querySelector<HTMLButtonElement>('[data-action="reset-cam"]')?.addEventListener("click", actions.onResetCamera);
+  mountEl.querySelectorAll<HTMLButtonElement>('[data-action="toggle-zoom"]').forEach((btn) => {
+    btn.onclick = () => actions.onToggleCameraZoom();
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>('[data-action="toggle-awaken"]').forEach((btn) => {
+    btn.onclick = () => actions.onToggleAwakenedPreview();
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>('[data-action="toggle-pose"]').forEach((btn) => {
+    btn.onclick = () => actions.onTogglePosePreview();
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>('[data-action="reset-cam"]').forEach((btn) => {
+    btn.onclick = () => actions.onResetCamera();
+  });
 
   mountEl.querySelectorAll<HTMLButtonElement>("[data-wish]").forEach((btn) => {
     btn.onclick = (e) => {
