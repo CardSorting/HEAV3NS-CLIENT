@@ -17,6 +17,7 @@ import {
 } from "./strategies.ts";
 import type {
   FashionColorFamily,
+  FashionColorMood,
   FashionStyleModeId,
   FashionStylistStrategy,
   FashionThemeId,
@@ -37,8 +38,10 @@ const DEFAULT_AUTO_ROTATION: readonly Exclude<FashionStyleModeId, "auto">[] = [
 export class FashionStylistFactory {
   private readonly creators = new Map<Exclude<FashionStyleModeId, "auto">, FashionStylistCreator>();
   private readonly recentSignaturesByHero = new Map<string, string[]>();
+  private readonly recentItemHistoryByHero = new Map<string, number[][]>();
   private readonly autoCursorByHero = new Map<string, number>();
   private readonly maxHistoryPerHero = 16;
+  private readonly itemExposureWindow = 8;
 
   constructor() {
     this.registerDefaultStrategies();
@@ -75,26 +78,45 @@ export class FashionStylistFactory {
   clearHistory(heroId?: string): void {
     if (heroId) {
       this.recentSignaturesByHero.delete(heroId);
+      this.recentItemHistoryByHero.delete(heroId);
       this.autoCursorByHero.delete(heroId);
     } else {
       this.recentSignaturesByHero.clear();
+      this.recentItemHistoryByHero.clear();
       this.autoCursorByHero.clear();
     }
   }
 
-  private recordHistory(heroId: string, signature: string): void {
+  private getRecentItemCounts(heroId: string): Map<number, number> {
+    const counts = new Map<number, number>();
+    const window = this.recentItemHistoryByHero.get(heroId) ?? [];
+    for (const ids of window) {
+      for (const id of ids) {
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
+  private recordHistory(heroId: string, plan: StyledLookPlan): void {
     const list = this.recentSignaturesByHero.get(heroId) ?? [];
-    list.push(signature);
+    list.push(plan.lookSignature);
     if (list.length > this.maxHistoryPerHero) {
       list.splice(0, list.length - this.maxHistoryPerHero);
     }
     this.recentSignaturesByHero.set(heroId, list);
+
+    const itemWin = this.recentItemHistoryByHero.get(heroId) ?? [];
+    itemWin.push(plan.pieces.map((p) => p.productId));
+    if (itemWin.length > this.itemExposureWindow) {
+      itemWin.splice(0, itemWin.length - this.itemExposureWindow);
+    }
+    this.recentItemHistoryByHero.set(heroId, itemWin);
   }
 
   /**
-   * Generates a globally optimized, register-locked, 60-30-10 OKLab color-coordinated outfit.
-   * When `pinnedPieces` is non-empty, automatically routes through `anchor_remix` so every
-   * user-locked slot is preserved verbatim!
+   * Generates a globally optimized, register-locked, 60-30-10 OKLab color-coordinated outfit
+   * with sliding-window per-item exposure cooldown (eliminating accessory/piece mode collapse!).
    */
   generateStyledLook(
     pool: HeroFashionPool,
@@ -103,6 +125,7 @@ export class FashionStylistFactory {
       seed?: number;
       preferredTheme?: FashionThemeId;
       preferredColor?: FashionColorFamily;
+      preferredMood?: FashionColorMood;
       pinnedPieces?: readonly ItemStyleProfile[];
     }
   ): StyledLookPlan | null {
@@ -110,6 +133,7 @@ export class FashionStylistFactory {
     const mode = pinned.length > 0 && (!options?.mode || options.mode === "auto") ? "anchor_remix" : (options?.mode ?? "auto");
     const recentList = this.recentSignaturesByHero.get(pool.heroId) ?? [];
     const recentSet = new Set(recentList);
+    const recentItemCounts = this.getRecentItemCounts(pool.heroId);
 
     const registered = this.getRegisteredStrategies();
     let order: Exclude<FashionStyleModeId, "auto">[];
@@ -135,12 +159,14 @@ export class FashionStylistFactory {
         heroId: pool.heroId,
         seed: options?.seed !== undefined ? options.seed + i * 31 : undefined,
         recentSignatures: recentSet,
+        recentItemCounts,
         preferredTheme: options?.preferredTheme,
         preferredColor: options?.preferredColor,
+        preferredMood: options?.preferredMood,
         pinnedPieces: pinned,
       });
       if (plan && plan.productNos.length > 0) {
-        this.recordHistory(pool.heroId, plan.lookSignature);
+        this.recordHistory(pool.heroId, plan);
         return plan;
       }
     }
@@ -154,10 +180,14 @@ export class FashionStylistFactory {
         heroId: pool.heroId,
         seed: options?.seed !== undefined ? options.seed + i * 97 + 7 : undefined,
         recentSignatures: emptyRecent,
+        recentItemCounts,
+        preferredTheme: options?.preferredTheme,
+        preferredColor: options?.preferredColor,
+        preferredMood: options?.preferredMood,
         pinnedPieces: pinned,
       });
       if (plan && plan.productNos.length > 0) {
-        this.recordHistory(pool.heroId, plan.lookSignature);
+        this.recordHistory(pool.heroId, plan);
         return plan;
       }
     }

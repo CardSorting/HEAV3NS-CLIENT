@@ -1,11 +1,11 @@
 /**
- * Comprehensive Node unit tests for HEAV3NS-CLIENT's Zenith v2 Factory-Pattern Fashion Showcase Stylist:
- *   - Real-pixel `fashion_style_index.json` v2 integrity (OKLab palettes, 7 Silhouette Registers, KOG series)
- *   - Perceptual OKLab ΔE, 60-30-10 chromatic budget discipline & 7×7 Silhouette Register quarantine
+ * Comprehensive Node unit tests for HEAV3NS-CLIENT's Zenith v3 Factory-Pattern Fashion Showcase Stylist:
+ *   - Real-pixel `fashion_style_index.json` v3 integrity (K-Means OKLab palettes, 0 label-vs-Lab drift, 3D GLB geometry `bk`/`sp`)
+ *   - Perceptual OKLab ΔE, 3D Geometry Bulk Harmony (`scoreGeometryPair`), Color Mood (`scoreColorMoodMatch`), & 7×7 Silhouette Register quarantine
  *   - Open/Closed `FashionStylistFactory` (5 default strategies + custom strategy extensibility)
  *   - All 8 heroes × all 5 concrete strategies (`curated_set`, `color_harmony`, `theme_editorial`, `animated_fx`, `anchor_remix`)
- *   - Interactive Paperdoll Slot Pinning (`📌`) preserving pinned centerpiece(s) across re-rolls
- *   - Anti-repeat `"auto"` rotation, Suit-vs-Body collision safety & atomic `buyAndClaimFittingRoom()` parity
+ *   - Interactive Paperdoll Slot Pinning (`📌`), Directed Theme Focus / Color Mood steering, & Look History Backtrack (`◀` / `▶`)
+ *   - Anti-mode-collapse per-item exposure cooldown (eliminating accessory dominance across 25+ rolls)
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -17,7 +17,9 @@ import {
   circularHueDistance,
   hexToOkLab,
   oklabDeltaE,
+  scoreColorMoodMatch,
   scoreColorPair,
+  scoreGeometryPair,
   scoreRegisterPair,
   scoreThemePair,
 } from "../src/cashshop/styling/colorTheory.ts";
@@ -28,8 +30,8 @@ const CS_MANIFEST = JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "cashshop_m
 const STYLE_INDEX = JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "fashion_style_index.json"), "utf8"));
 const ALL_HEROES = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];
 
-test("fashion_style_index.json v2 indexes OKLab palettes, 7 Silhouette Registers, and KOG series across 4,800+ 3D items", () => {
-  assert.equal(STYLE_INDEX.schema_version, 2);
+test("fashion_style_index.json v3 indexes K-Means OKLab palettes, 3D GLB geometry metrics, and ZERO label-vs-OKLab drift", () => {
+  assert.equal(STYLE_INDEX.schema_version, 3);
   assert.ok(STYLE_INDEX.item_count >= 4500, `Expected >= 4500 styled items, got ${STYLE_INDEX.item_count}`);
   assert.ok(STYLE_INDEX.series_linked_count >= 4200, `Expected >= 4200 KOG series-linked items, got ${STYLE_INDEX.series_linked_count}`);
   assert.ok(STYLE_INDEX.named_series_count >= 2000, `Expected >= 2000 named-series items, got ${STYLE_INDEX.named_series_count}`);
@@ -47,7 +49,23 @@ test("fashion_style_index.json v2 indexes OKLab palettes, 7 Silhouette Registers
     assert.ok((STYLE_INDEX.register_counts?.[reg] ?? 0) >= 100, `Register '${reg}' must have >= 100 items`);
   }
 
-  // Verify iconic animated/FX pieces carry accurate OKLab triplets, registers, and namedSeries
+  // Zero label-vs-OKLab contradictions & 100% valid 3D GLB geometry metrics across the entire catalog!
+  let labelDriftCount = 0;
+  let validGeomCount = 0;
+  for (const rec of Object.values(STYLE_INDEX.items)) {
+    const [L, a, b] = rec.pl ?? [0.5, 0, 0];
+    const C = Math.hypot(a, b);
+    const isNeutralLabel = rec.c === "obsidian" || rec.c === "ivory" || rec.c === "silver";
+    if (isNeutralLabel && C > 0.085 && L >= 0.20 && L <= 0.92) labelDriftCount++;
+    if (!isNeutralLabel && C < 0.035) labelDriftCount++;
+    if ((rec.bk === 0 || rec.bk === 1 || rec.bk === 2) && typeof rec.sp === "number" && rec.sp > 0) {
+      validGeomCount++;
+    }
+  }
+  assert.equal(labelDriftCount, 0, `Expected 0 label-vs-OKLab contradictions in v3 index, found ${labelDriftCount}`);
+  assert.ok(validGeomCount >= 4500, `Expected >= 4500 items with valid 3D GLB geometry metrics, got ${validGeomCount}`);
+
+  // Verify iconic animated/FX pieces carry accurate OKLab triplets, 3D geometry metrics, registers, and namedSeries
   const cape = STYLE_INDEX.items["130646"];
   assert.ok(cape, "Officer's Cape (130646) must exist");
   assert.equal(cape.ns, "el_search_party_officer");
@@ -57,6 +75,8 @@ test("fashion_style_index.json v2 indexes OKLab palettes, 7 Silhouette Registers
   assert.equal(cape.ss, 1);
   assert.equal(cape.pl?.length, 3);
   assert.equal(cape.al?.length, 3);
+  assert.ok(cape.bk === 0 || cape.bk === 1 || cape.bk === 2);
+  assert.ok(cape.sp > 10);
 
   const sunHalo = STYLE_INDEX.items["131835"];
   assert.ok(sunHalo, "Salvatore Solace - Shade of the Sun (131835) must exist");
@@ -97,6 +117,14 @@ test("OKLab perceptual ΔE, color harmony, theme adjacency, and 7×7 Silhouette 
   assert.ok(scoreRegisterPair("regal_armor", "casual_beach") <= -30, "Armor must hard-reject swimwear");
   assert.ok(scoreRegisterPair("cyber_tech", "casual_beach") <= -28, "Cyber tech must hard-reject swimwear");
   assert.ok(scoreRegisterPair("formal_tailored", "novelty_gag") <= -40, "Formal outfits must hard-reject gag items");
+
+  // Zenith v3: 3D Geometry Bulk Harmony & Color Mood scoring
+  assert.ok(scoreGeometryPair({ bulkTier: 2 }, { bulkTier: 2 }) > 0, "Matching voluminous armor silhouette gets positive geometry bonus");
+  assert.ok(scoreGeometryPair({ bulkTier: 0 }, { bulkTier: 2 }) < 0, "Sleek vs overly bulky silhouette receives proportion penalty");
+  assert.ok(scoreColorMoodMatch(crimson, "warm") > 0, "Crimson must positively match warm mood");
+  assert.ok(scoreColorMoodMatch(crimson, "cool") < 0, "Crimson must be penalized under cool mood");
+  assert.ok(scoreColorMoodMatch(obsidian, "noir_gold") > 0, "Obsidian + gold accent must positively match noir_gold mood");
+  assert.ok(scoreColorMoodMatch(azure, "cool") > 0, "Azure must positively match cool mood");
 });
 
 test("FashionStylistFactory registers 5 default strategies and supports open/closed custom strategy overrides", () => {
@@ -267,4 +295,98 @@ test("Auto styling rotates strategies with anti-repeat memory and atomic Buy & E
   assert.equal(state.balance, balBefore - cost);
   assert.equal(state.getPinnedSlots().length, 0);
   assert.equal(state.lastStyledLook, null);
+});
+
+test("Zenith v3 Look History Backtrack (◀/▶) restores exact prior & next looks cleanly", () => {
+  const state = new CashShopState(CS_MANIFEST, createDefaultCashShopFactory(), "/staging/assets", STYLE_INDEX);
+  state.setActiveHero("elsword");
+  assert.equal(state.canStepLookHistory(-1), false);
+  assert.equal(state.canStepLookHistory(1), false);
+
+  const roll1 = state.applyRandomStyleForActiveHero(101);
+  const roll2 = state.applyRandomStyleForActiveHero(202);
+  const roll3 = state.applyRandomStyleForActiveHero(303);
+  assert.equal(roll1.ok, true);
+  assert.equal(roll2.ok, true);
+  assert.equal(roll3.ok, true);
+  assert.notEqual(roll1.plan?.lookSignature, roll2.plan?.lookSignature);
+  assert.notEqual(roll2.plan?.lookSignature, roll3.plan?.lookSignature);
+
+  assert.equal(state.getLookHistoryInfo().index, 2);
+  assert.equal(state.getLookHistoryInfo().total, 3);
+  assert.equal(state.canStepLookHistory(-1), true);
+  assert.equal(state.canStepLookHistory(1), false);
+
+  // Step backward to Roll 2
+  const back1 = state.stepLookHistory(-1);
+  assert.equal(back1.ok, true);
+  assert.equal(back1.plan?.lookSignature, roll2.plan?.lookSignature);
+  assert.deepEqual(
+    back1.summary.slots.map((s) => s.productNo).sort((a, b) => a - b),
+    roll2.summary.slots.map((s) => s.productNo).sort((a, b) => a - b)
+  );
+
+  // Step backward to Roll 1
+  const back2 = state.stepLookHistory(-1);
+  assert.equal(back2.ok, true);
+  assert.equal(back2.plan?.lookSignature, roll1.plan?.lookSignature);
+  assert.equal(state.canStepLookHistory(-1), false);
+  assert.equal(state.canStepLookHistory(1), true);
+
+  // Step forward back to Roll 2
+  const fwd1 = state.stepLookHistory(1);
+  assert.equal(fwd1.ok, true);
+  assert.equal(fwd1.plan?.lookSignature, roll2.plan?.lookSignature);
+});
+
+test("Zenith v3 Directed Theme Focus & Color Mood filters steer outfits with high harmony", () => {
+  const state = new CashShopState(CS_MANIFEST, createDefaultCashShopFactory(), "/staging/assets", STYLE_INDEX);
+  state.setActiveHero("elsword");
+
+  state.setStyleTheme("cyber");
+  const cyberRes = state.applyRandomStyleForActiveHero(77);
+  assert.equal(cyberRes.ok, true);
+  assert.ok(cyberRes.plan);
+  assert.ok(cyberRes.plan.score.totalScore >= 80, `Cyber theme focus harmony too low: ${cyberRes.plan.score.totalScore}`);
+  assert.ok(
+    cyberRes.plan.themeId === "cyber" || cyberRes.plan.pieces.some((p) => p.themes.includes("cyber")),
+    `Expected cyber-aligned outfit, got theme '${cyberRes.plan.themeId}' (${cyberRes.plan.lookTitle})`
+  );
+
+  state.setStyleTheme(null);
+  state.setColorMood("noir_gold");
+  const noirRes = state.applyRandomStyleForActiveHero(88);
+  assert.equal(noirRes.ok, true);
+  assert.ok(noirRes.plan);
+  assert.ok(noirRes.plan.score.totalScore >= 82, `Noir & Gold mood harmony too low: ${noirRes.plan.score.totalScore}`);
+});
+
+test("Zenith v3 Per-Item Exposure Cooldown eliminates accessory mode collapse on Elesis across 25 rolls", () => {
+  const state = new CashShopState(CS_MANIFEST, createDefaultCashShopFactory(), "/staging/assets", STYLE_INDEX);
+  state.setActiveHero("elesis");
+  state.setStyleMode("auto");
+
+  const backCounts = new Map();
+  let backTotal = 0;
+  for (let i = 0; i < 25; i++) {
+    const res = state.applyRandomStyleForActiveHero(100 + i * 31);
+    assert.equal(res.ok, true);
+    assert.ok(res.plan);
+    for (const p of res.plan.pieces) {
+      if (res.plan.register !== "novelty_gag") {
+        assert.notEqual(p.item.spec.name, "Mango the Macaw", "Novelty gag item must never leak onto non-novelty outfits");
+      }
+      if (p.slot === "back_acc") {
+        backTotal++;
+        backCounts.set(p.productId, (backCounts.get(p.productId) ?? 0) + 1);
+      }
+    }
+  }
+  const top3Sum = [...backCounts.values()]
+    .sort((a, b) => b - a)
+    .slice(0, 3)
+    .reduce((acc, n) => acc + n, 0);
+  const top3Pct = backTotal > 0 ? (top3Sum / backTotal) * 100 : 0;
+  assert.ok(backCounts.size >= 10, `Expected >= 10 unique back accessories on Elesis across 25 rolls, got ${backCounts.size}`);
+  assert.ok(top3Pct <= 45, `Accessory mode collapse regression: top-3 back concentration = ${top3Pct.toFixed(1)}% (must be <= 45%)`);
 });

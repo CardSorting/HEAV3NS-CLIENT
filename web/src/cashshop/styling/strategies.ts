@@ -16,6 +16,7 @@ import {
   buildOutfitSwatches,
   evaluateOutfitHarmony,
   NEUTRAL_FAMILIES,
+  scoreColorMoodMatch,
   scoreColorPair,
   scoreRegisterPair,
   scoreThemePair,
@@ -116,7 +117,7 @@ function finalizeLookPlan(
 
   const score = evaluateOutfitHarmony(finalPieces, scheme, themeId, register);
   const swatches = buildOutfitSwatches(finalPieces);
-  const themeMeta = FASHION_THEME_LABELS[themeId];
+  const themeMeta = FASHION_THEME_LABELS[themeId] ?? FASHION_THEME_LABELS.royal;
   return {
     strategyId: strategy.id,
     strategyLabel: strategy.label,
@@ -186,6 +187,9 @@ export class CuratedSetStylist implements FashionStylistStrategy {
       let weight = distinct.length * 14;
       if (anchor.namedSeries) weight += 20;
       if (distinct.some((p) => p.hasAnimation || p.hasSpecialFx)) weight += 12;
+      weight += scoreColorMoodMatch(anchor, ctx.preferredMood);
+      const anchorRecent = ctx.recentItemCounts?.get(anchor.productId) ?? 0;
+      weight -= Math.min(48, anchorRecent * 22);
       candidates.push({ key: svKey, pieces: distinct, anchor, weight });
     }
 
@@ -194,7 +198,13 @@ export class CuratedSetStylist implements FashionStylistStrategy {
       if (suit.register === "novelty_gag" && ctx.preferredTheme !== "whimsical") continue;
       if (ctx.preferredTheme && !suit.themes.includes(ctx.preferredTheme)) continue;
       if (ctx.preferredColor && suit.colorFamily !== ctx.preferredColor) continue;
-      candidates.push({ key: `suit:${suit.productId}`, pieces: [suit], anchor: suit, weight: 54 });
+      const sRecent = ctx.recentItemCounts?.get(suit.productId) ?? 0;
+      candidates.push({
+        key: `suit:${suit.productId}`,
+        pieces: [suit],
+        anchor: suit,
+        weight: 54 + scoreColorMoodMatch(suit, ctx.preferredMood) - Math.min(44, sRecent * 20),
+      });
     }
 
     if (candidates.length === 0) return null;
@@ -224,6 +234,8 @@ export class CuratedSetStylist implements FashionStylistStrategy {
         forceCrossSet: false,
         preferAnimatedOrFxSlots: FX_PREF_SLOTS,
         optionalSlotMinScore: 66,
+        recentItemCounts: ctx.recentItemCounts,
+        preferredMood: ctx.preferredMood,
       });
 
       const rawBase = cleanSeriesTitle(anchor.item.spec.name);
@@ -275,14 +287,27 @@ export class ColorHarmonyStylist implements FashionStylistStrategy {
     const filtered = anchorPool.filter((a) => {
       if (ctx.preferredColor && a.colorFamily !== ctx.preferredColor) return false;
       if (ctx.preferredTheme && !a.themes.includes(ctx.preferredTheme)) return false;
+      if (ctx.preferredMood && ctx.preferredMood !== "any" && scoreColorMoodMatch(a, ctx.preferredMood) < 0) return false;
       return true;
     });
     const usableAnchors = filtered.length > 0 ? filtered : anchorPool;
+    // Prefer fresh least-recently-used anchors
+    const rankedAnchors = [...usableAnchors].sort(
+      (a, b) =>
+        (ctx.recentItemCounts?.get(a.productId) ?? 0) * 18 -
+        (ctx.recentItemCounts?.get(b.productId) ?? 0) * 18 +
+        (rng() - 0.5) * 24
+    );
 
     let bestFallback: StyledLookPlan | null = null;
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const scheme = this.schemes[Math.floor(rng() * this.schemes.length)];
-      const anchor = usableAnchors[Math.floor(rng() * usableAnchors.length)];
+    for (let attempt = 0; attempt < Math.min(12, rankedAnchors.length); attempt++) {
+      const scheme =
+        ctx.preferredMood === "noir_gold"
+          ? "royal_contrast"
+          : ctx.preferredMood === "pastel"
+          ? "pastel_duo"
+          : this.schemes[Math.floor(rng() * this.schemes.length)];
+      const anchor = rankedAnchors[attempt];
       const themeId = ctx.preferredTheme ?? anchor.themes[0] ?? "royal";
       const register = anchor.register;
 
@@ -313,6 +338,8 @@ export class ColorHarmonyStylist implements FashionStylistStrategy {
         forceCrossSet: tops.length >= 6, // True cross-set mix whenever hero has rich wardrobe!
         preferAnimatedOrFxSlots: FX_PREF_SLOTS,
         optionalSlotMinScore: 68,
+        recentItemCounts: ctx.recentItemCounts,
+        preferredMood: ctx.preferredMood,
       });
 
       const colorFam = resolvePrimaryColorFamily(assembled, anchor.colorFamily);
@@ -364,18 +391,33 @@ export class ThemeEditorialStylist implements FashionStylistStrategy {
 
     for (let attempt = 0; attempt < 12; attempt++) {
       const themeId = themeIds[Math.floor(rng() * themeIds.length)];
-      const anchors = (pool.byTheme.get(themeId) ?? []).filter(
+      const anchorsRaw = (pool.byTheme.get(themeId) ?? []).filter(
         (m) =>
           (m.slot === "costume_top" || m.slot === "costume_suit") &&
           m.register !== "novelty_gag" &&
           (!ctx.preferredColor || m.colorFamily === ctx.preferredColor)
       );
-      if (anchors.length === 0) continue;
+      if (anchorsRaw.length === 0) continue;
+      const moodAnchors =
+        ctx.preferredMood && ctx.preferredMood !== "any"
+          ? anchorsRaw.filter((m) => scoreColorMoodMatch(m, ctx.preferredMood) >= 0)
+          : anchorsRaw;
+      const anchors = moodAnchors.length > 0 ? moodAnchors : anchorsRaw;
+      anchors.sort(
+        (a, b) =>
+          (ctx.recentItemCounts?.get(a.productId) ?? 0) * 18 -
+          (ctx.recentItemCounts?.get(b.productId) ?? 0) * 18 +
+          (rng() - 0.5) * 28
+      );
 
-      const anchor = anchors[Math.floor(rng() * anchors.length)];
+      const anchor = anchors[0];
       const register = anchor.register;
       const scheme: ColorHarmonyScheme =
-        themeId === "royal" || themeId === "gothic"
+        ctx.preferredMood === "noir_gold"
+          ? "royal_contrast"
+          : ctx.preferredMood === "pastel"
+          ? "pastel_duo"
+          : themeId === "royal" || themeId === "gothic"
           ? "royal_contrast"
           : themeId === "whimsical" || themeId === "celestial"
           ? "pastel_duo"
@@ -407,10 +449,12 @@ export class ThemeEditorialStylist implements FashionStylistStrategy {
         forceCrossSet: false,
         preferAnimatedOrFxSlots: FX_PREF_SLOTS,
         optionalSlotMinScore: 68,
+        recentItemCounts: ctx.recentItemCounts,
+        preferredMood: ctx.preferredMood,
       });
 
       const colorFam = resolvePrimaryColorFamily(assembled, anchor.colorFamily);
-      const themeMeta = FASHION_THEME_LABELS[themeId];
+      const themeMeta = FASHION_THEME_LABELS[themeId] ?? FASHION_THEME_LABELS.royal;
       const lookTitle = `${themeMeta.label} · ${COLOR_FAMILY_LABELS[colorFam]}`;
       const plan = finalizeLookPlan(
         this,
@@ -458,13 +502,15 @@ export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
 
     const ranked = [...centerpieces].sort((a, b) => {
       const rank = (p: ItemStyleProfile) =>
-        (p.selfSkinned ? 28 : 0) +
-        (p.hasAnimation ? 22 : 0) +
-        (p.hasSpecialFx ? 16 : 0) +
-        (p.subRole === "cloak_cape" || p.subRole === "wings" || p.subRole === "halo_aura" ? 14 : 0) +
-        (p.heroId === pool.heroId ? 16 : 0) +
+        (p.selfSkinned ? 24 : 0) +
+        (p.hasAnimation ? 20 : 0) +
+        (p.hasSpecialFx ? 14 : 0) +
+        (p.subRole === "cloak_cape" || p.subRole === "wings" || p.subRole === "halo_aura" ? 12 : 0) +
+        (p.heroId === pool.heroId ? 12 : 0) +
         (p.subRole === "pet_mini" ? -12 : 0) +
-        rng() * 52;
+        scoreColorMoodMatch(p, ctx.preferredMood) -
+        Math.min(54, (ctx.recentItemCounts?.get(p.productId) ?? 0) * 24) +
+        rng() * 58;
       return rank(b) - rank(a);
     });
 
@@ -521,6 +567,8 @@ export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
         forceCrossSet: false,
         preferAnimatedOrFxSlots: FX_PREF_SLOTS,
         optionalSlotMinScore: 68,
+        recentItemCounts: ctx.recentItemCounts,
+        preferredMood: ctx.preferredMood,
       });
 
       const cpShort = cleanSeriesTitle(centerpiece.item.spec.name) || centerpiece.item.spec.name;
@@ -618,6 +666,8 @@ export class AnchorRemixStylist implements FashionStylistStrategy {
         forceCrossSet: false,
         preferAnimatedOrFxSlots: FX_PREF_SLOTS,
         optionalSlotMinScore: 68,
+        recentItemCounts: ctx.recentItemCounts,
+        preferredMood: ctx.preferredMood,
       });
 
       const seedShort = cleanSeriesTitle(primarySeed.item.spec.name) || primarySeed.item.spec.name;

@@ -1,20 +1,22 @@
 /**
- * Global Multi-Slot Beam-Search Outfit Optimizer (`beamOptimizer.ts` — Zenith v2).
+ * Global Multi-Slot Beam-Search + 1-Pass Coordinate-Ascent Polish Optimizer (`beamOptimizer.ts` — Zenith v3).
  *
- * Replaces greedy 1-slot-against-anchor selection with global multi-piece optimization:
- *   - Expands structural fashion slots in natural silhouette order:
- *       Core (`Top -> Bottom` or `Suit`) -> Extremity Trim (`Gloves -> Shoes`) -> `Hair` ->
- *       Hero Focal Pair (`Weapon -> Back Acc -> Head Acc`).
- *   - Scores EVERY candidate globally against ALL already-selected pieces in each beam using
- *     OKLab ΔE, 60-30-10 chromatic budget discipline, Silhouette Register quarantine, and
- *     structural pair synergy.
- *   - Supports pinned user pieces (`seedPieces`) so `AnchorRemixStylist` builds globally optimal
- *     looks around any player-selected centerpiece(s) without ever overriding a pinned slot!
+ * Eliminates sequential beam-order bias and accessory mode collapse:
+ *   1. Beam Search expands structural fashion slots in natural silhouette order:
+ *      Core (`Top -> Bottom` or `Suit`) -> Extremity Trim (`Gloves -> Shoes`) -> `Hair` ->
+ *      Hero Focal Pair (`Weapon -> Back Acc -> Head Acc`).
+ *   2. Applies per-item exposure cooldown (`recentItemCounts`) and Color Mood steering while
+ *      enforcing OKLab ΔE, 3D GLB geometric bulk harmony, 60-30-10 chromatic discipline, and
+ *      7×7 Silhouette Register quarantine.
+ *   3. Runs a fast (< 0.4 ms) 1-Pass Coordinate-Ascent Global Polish over unpinned slots,
+ *      re-evaluating each slot against ALL 7 completed partner pieces simultaneously and swapping
+ *      strictly when global outfit harmony improves or fixes any 60-30-10 budget overflow!
  */
 import type { EquipSlotId } from "../../inventory/types.ts";
-import { scoreCandidateInEnsemble } from "./colorTheory.ts";
+import { evaluateOutfitHarmony, scoreCandidateInEnsemble } from "./colorTheory.ts";
 import type {
   ColorHarmonyScheme,
+  FashionColorMood,
   FashionThemeId,
   HeroFashionPool,
   ItemStyleProfile,
@@ -33,8 +35,10 @@ export interface BeamOptimizeOptions {
   readonly expandPerBeam?: number;
   readonly forceCrossSet?: boolean;
   readonly preferAnimatedOrFxSlots?: ReadonlySet<EquipSlotId>;
-  /** Minimum incremental score required to mount an optional accessory slot (prevents forced weak accessories). */
   readonly optionalSlotMinScore?: number;
+  readonly recentItemCounts?: ReadonlyMap<number, number>;
+  readonly preferredMood?: FashionColorMood;
+  readonly enableCoordinatePolish?: boolean;
 }
 
 const OPTIONAL_ACC_SLOTS: ReadonlySet<EquipSlotId> = new Set([
@@ -51,8 +55,90 @@ interface BeamState {
 }
 
 /**
- * Runs deterministic, fast (< 1.5 ms) Beam Search over `targetSlots`, keeping `seedPieces` locked
- * and selecting the globally most harmonious, zero-clash multi-piece ensemble.
+ * 1-Pass Coordinate-Ascent Global Polish:
+ * Evaluates each unpinned slot against the COMPLETE assembled ensemble (eliminating sequential
+ * beam-order suboptimality & repairing any 3rd-hue chromatic overflow!).
+ */
+function polishEnsembleCoordinateAscent(
+  pieces: ItemStyleProfile[],
+  lockedSlots: ReadonlySet<EquipSlotId>,
+  opts: BeamOptimizeOptions
+): ItemStyleProfile[] {
+  const current = [...pieces];
+  let bestGlobal = evaluateOutfitHarmony(current, opts.scheme, opts.targetTheme, opts.targetRegister);
+  const usedNos = new Set(current.map((p) => p.productNo));
+
+  for (let idx = 0; idx < current.length; idx++) {
+    const piece = current[idx];
+    if (lockedSlots.has(piece.slot)) continue;
+    const slotPool = opts.pool.bySlot.get(piece.slot);
+    if (!slotPool || slotPool.length <= 1) continue;
+
+    const others = current.filter((_, j) => j !== idx);
+    const preferFx = Boolean(opts.preferAnimatedOrFxSlots?.has(piece.slot));
+
+    // Pre-rank top 6 candidates against the complete `others` set
+    const ranked: { item: ItemStyleProfile; sc: number }[] = [];
+    for (const cand of slotPool) {
+      if (cand.productNo === piece.productNo || usedNos.has(cand.productNo)) continue;
+      const sc = scoreCandidateInEnsemble(
+        cand,
+        others,
+        opts.scheme,
+        opts.targetTheme,
+        opts.targetRegister,
+        {
+          forceCrossSet: opts.forceCrossSet,
+          preferAnimatedOrFx: preferFx,
+          heroId: opts.pool.heroId,
+          recentItemCounts: opts.recentItemCounts,
+          preferredMood: opts.preferredMood,
+        }
+      );
+      if (sc > -100) ranked.push({ item: cand, sc });
+    }
+    if (ranked.length === 0) continue;
+    ranked.sort((a, b) => b.sc - a.sc);
+
+    let bestCandidate: ItemStyleProfile | null = null;
+    let bestBreakdown = bestGlobal;
+    const curUses = opts.recentItemCounts?.get(piece.productId) ?? 0;
+
+    for (const { item: cand } of ranked.slice(0, 6)) {
+      const trial = [...current];
+      trial[idx] = cand;
+      const tb = evaluateOutfitHarmony(trial, opts.scheme, opts.targetTheme, opts.targetRegister);
+      const candUses = opts.recentItemCounts?.get(cand.productId) ?? 0;
+      const fixesBudget = !bestBreakdown.chromaticBudgetOk && tb.chromaticBudgetOk;
+      const improvesScore =
+        tb.chromaticBudgetOk === bestBreakdown.chromaticBudgetOk &&
+        tb.totalScore > bestBreakdown.totalScore + (candUses > curUses ? 2 : 0);
+      const freshensEqualTie =
+        tb.chromaticBudgetOk &&
+        tb.totalScore >= bestBreakdown.totalScore &&
+        curUses >= 2 &&
+        candUses === 0;
+
+      if (fixesBudget || improvesScore || freshensEqualTie) {
+        bestCandidate = cand;
+        bestBreakdown = tb;
+      }
+    }
+
+    if (bestCandidate) {
+      usedNos.delete(piece.productNo);
+      usedNos.add(bestCandidate.productNo);
+      current[idx] = bestCandidate;
+      bestGlobal = bestBreakdown;
+    }
+  }
+
+  return current;
+}
+
+/**
+ * Runs deterministic, fast (< 1.8 ms) Beam Search + Coordinate-Ascent Polish over `targetSlots`,
+ * keeping `seedPieces` locked and optimizing global harmony + anti-mode-collapse diversity.
  */
 export function optimizeOutfitWithBeamSearch(opts: BeamOptimizeOptions): ItemStyleProfile[] {
   const beamWidth = Math.max(1, Math.min(6, opts.beamWidth ?? 4));
@@ -94,17 +180,17 @@ export function optimizeOutfitWithBeamSearch(opts: BeamOptimizeOptions): ItemSty
             forceCrossSet: opts.forceCrossSet,
             preferAnimatedOrFx: preferFx,
             heroId: opts.pool.heroId,
+            recentItemCounts: opts.recentItemCounts,
+            preferredMood: opts.preferredMood,
           }
         );
         if (sc <= -100) continue;
         if (isOptional && sc < optMinScore) continue;
-        // Tiny deterministic jitter (<= 3.5 pts) keeps consecutive rolls varied within the elite harmony band
-        const jitter = opts.rng() * 3.5;
+        const jitter = opts.rng() * 5.0;
         scored.push({ item: cand, sc: sc + jitter });
       }
 
       if (scored.length === 0) {
-        // Optional accessories cleanly skip rather than forcing a jarring mismatch!
         if (isOptional) {
           const sig = beam.pieces.map((p) => p.productId).sort().join(",");
           if (!seenBeamKeys.has(sig)) {
@@ -140,5 +226,7 @@ export function optimizeOutfitWithBeamSearch(opts: BeamOptimizeOptions): ItemSty
 
   if (beams.length === 0) return [...opts.seedPieces];
   beams.sort((a, b) => b.scoreSum - a.scoreSum);
-  return beams[0].pieces;
+  const best = beams[0].pieces;
+  if (opts.enableCoordinatePolish === false) return best;
+  return polishEnsembleCoordinateAscent(best, occupiedSeedSlots, opts);
 }

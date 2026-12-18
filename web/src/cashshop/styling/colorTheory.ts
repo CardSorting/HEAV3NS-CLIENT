@@ -16,6 +16,7 @@
 import type {
   ColorHarmonyScheme,
   FashionColorFamily,
+  FashionColorMood,
   FashionTemperature,
   FashionThemeId,
   ItemStyleProfile,
@@ -276,7 +277,50 @@ export function scoreColorPair(
   return Math.min(35, base + labBonus);
 }
 
-/** Scores structural fashion pair synergy (0..12) + exact KOG series/variant bonus. */
+/** Scores real 3D GLB silhouette bulk/proportion harmony (-5..+4) between structural pairs. */
+export function scoreGeometryPair(a: ItemStyleProfile, b: ItemStyleProfile): number {
+  const diff = Math.abs((a.bulkTier ?? 1) - (b.bulkTier ?? 1));
+  if (diff === 0) return 4;
+  if (diff === 1) return 1;
+  return -5;
+}
+
+/** Scores alignment with optional user-selected Color Mood (`warm`, `cool`, `noir_gold`, `pastel`). */
+export function scoreColorMoodMatch(
+  cand: Pick<ItemStyleProfile, "colorFamily" | "temperature" | "light">,
+  mood?: FashionColorMood
+): number {
+  if (!mood || mood === "any") return 0;
+  if (mood === "warm") {
+    if (cand.temperature === "warm") return 14;
+    if (cand.temperature === "neutral") return 4;
+    return -18;
+  }
+  if (mood === "cool") {
+    if (cand.temperature === "cool") return 14;
+    if (cand.temperature === "neutral") return 4;
+    return -18;
+  }
+  if (mood === "noir_gold") {
+    if (cand.colorFamily === "obsidian" || cand.colorFamily === "gold" || cand.colorFamily === "crimson") return 15;
+    if (cand.colorFamily === "ivory" || cand.colorFamily === "silver") return 6;
+    return -18;
+  }
+  // pastel
+  if (PASTEL_FAMILIES.has(cand.colorFamily) && cand.light >= 46) return 15;
+  if (cand.colorFamily === "ivory" || cand.colorFamily === "silver") return 6;
+  return -18;
+}
+
+const DYED_NON_NATURAL_HAIR: ReadonlySet<FashionColorFamily> = new Set([
+  "emerald",
+  "azure",
+  "cobalt",
+  "violet",
+  "rose",
+]);
+
+/** Scores structural fashion pair synergy (0..12) + exact KOG series/variant & 3D geometry bonus. */
 export function scoreStructuralPair(a: ItemStyleProfile, b: ItemStyleProfile): number {
   if (a.seriesKey && b.seriesKey && a.seriesKey === b.seriesKey) {
     return a.variantKey === b.variantKey ? 12 : 8;
@@ -286,20 +330,17 @@ export function scoreStructuralPair(a: ItemStyleProfile, b: ItemStyleProfile): n
   }
 
   let s = 0;
-  // Structural sub-unit synergy:
-  // 1) Top + Bottom silhouette hemline pairing
+  const geomBonus = scoreGeometryPair(a, b);
   const slots = new Set([a.slot, b.slot]);
   if (slots.has("costume_top") && slots.has("costume_bottom")) {
-    if (a.register === b.register) s += 5;
-    if (oklabMinPaletteDistance(a, b) <= 0.22) s += 5;
-  }
-  // 2) Gloves + Shoes extremity trim pairing
-  else if (slots.has("costume_gloves") && slots.has("costume_shoes")) {
-    if (a.colorFamily === b.colorFamily || oklabMinPaletteDistance(a, b) <= 0.18) s += 8;
-    if (a.register === b.register) s += 3;
-  }
-  // 3) Weapon + Back Accessory focal hero accent pairing
-  else if (slots.has("costume_weapon") && slots.has("back_acc")) {
+    if (a.register === b.register) s += 4;
+    if (oklabMinPaletteDistance(a, b) <= 0.22) s += 4;
+    s += geomBonus;
+  } else if (slots.has("costume_gloves") && slots.has("costume_shoes")) {
+    if (a.colorFamily === b.colorFamily || oklabMinPaletteDistance(a, b) <= 0.18) s += 6;
+    if (a.register === b.register) s += 2;
+    s += Math.max(0, geomBonus);
+  } else if (slots.has("costume_weapon") && slots.has("back_acc")) {
     if (a.colorFamily === b.colorFamily || oklabMinPaletteDistance(a, b) <= 0.22) s += 6;
     if (a.register === b.register) s += 4;
   } else {
@@ -309,7 +350,7 @@ export function scoreStructuralPair(a: ItemStyleProfile, b: ItemStyleProfile): n
     if (oklabMinPaletteDistance(a, b) <= 0.18) s += 4;
     if (a.hasAnimation || a.hasSpecialFx || b.hasAnimation || b.hasSpecialFx) s += 2;
   }
-  return Math.min(12, s);
+  return Math.max(0, Math.min(12, s));
 }
 
 /** Collects distinct non-neutral chromatic fabric color families across clothing/weapon/acc (excludes natural hair). */
@@ -344,6 +385,8 @@ export function scoreCandidateInEnsemble(
     forceCrossSet?: boolean;
     preferAnimatedOrFx?: boolean;
     heroId?: string;
+    recentItemCounts?: ReadonlyMap<number, number>;
+    preferredMood?: FashionColorMood;
   }
 ): number {
   // Hard quarantine: never attach goofy mask_gag or novelty_gag onto non-novelty outfits
@@ -433,10 +476,28 @@ export function scoreCandidateInEnsemble(
     subRoleAdj = +7;
   }
 
-  const fxBonus = options?.preferAnimatedOrFx && (cand.hasAnimation || cand.hasSpecialFx) ? 11 : 0;
+  const fxBonus = options?.preferAnimatedOrFx && (cand.hasAnimation || cand.hasSpecialFx) ? 8 : 0;
   const heroBonus = options?.heroId && cand.heroId === options.heroId ? 3 : 0;
+  const moodBonus = scoreColorMoodMatch(cand, options?.preferredMood);
 
-  // Include worst-pair color floor (`minPairColor * 0.25`) so a single jarring pair can't hide behind averages!
+  // Dyed/neon hair temperature guard: prevent vivid dyed cool/warm hair from clashing with opposite-temp armor
+  let hairTempPenalty = 0;
+  if (cand.slot === "costume_hair" && DYED_NON_NATURAL_HAIR.has(cand.colorFamily) && exactSeriesPeers === 0) {
+    const bodyAnchor = assembled.find((p) => p.slot === "costume_top" || p.slot === "costume_suit");
+    if (bodyAnchor && bodyAnchor.temperature !== "neutral" && bodyAnchor.temperature !== cand.temperature) {
+      hairTempPenalty = -26;
+    }
+  }
+
+  // Anti-mode-collapse exposure decay: smoothly cools down recently overused items so 400+ accessories shine!
+  const recentUses = options?.recentItemCounts?.get(cand.productId) ?? 0;
+  const exposurePenalty =
+    recentUses > 0 && sameNamedPeers === 0 && exactSeriesPeers === 0
+      ? -Math.min(40, recentUses * 16)
+      : recentUses > 0
+      ? -Math.min(16, recentUses * 6)
+      : 0;
+
   return (
     meanColor +
     minPairColor * 0.25 +
@@ -448,7 +509,10 @@ export function scoreCandidateInEnsemble(
     seriesControl +
     subRoleAdj +
     fxBonus +
-    heroBonus
+    heroBonus +
+    moodBonus +
+    hairTempPenalty +
+    exposurePenalty
   );
 }
 

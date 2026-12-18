@@ -22,9 +22,12 @@ import {
   type CashShopState,
 } from "./cashShopState";
 import {
+  COLOR_MOOD_OPTIONS,
   FASHION_THEME_LABELS,
   STYLE_MODE_OPTIONS,
+  type FashionColorMood,
   type FashionStyleModeId,
+  type FashionThemeId,
 } from "./styling/types";
 import { bindDragScroll, bindTurntableSpin } from "../ui/touchDragScroll";
 import type {
@@ -75,6 +78,9 @@ export interface CashShopDomActions {
   onTryOnBanner: (productNo: number) => void;
   onStyleMe: () => void;
   onSelectStyleMode: (mode: FashionStyleModeId) => void;
+  onSelectStyleTheme: (theme: FashionThemeId | null) => void;
+  onSelectColorMood: (mood: FashionColorMood) => void;
+  onStepLookHistory: (delta: -1 | 1) => void;
   onToggleCompareLook: () => void;
   onJumpToPaperdollSlot: (shelf: CashShopBoutiqueShelf) => void;
   onRemoveFittingSlot: (slot: string) => void;
@@ -262,11 +268,22 @@ export function renderCashShopDom(
           <span class="cs-styled-harmony-pill">${styledLook.score.totalScore}%</span>
         </div>`
       : "";
+  const canPrevLook = state.canStepLookHistory(-1);
+  const canNextLook = state.canStepLookHistory(1);
+  const historyBtnsHtml =
+    canPrevLook || canNextLook
+      ? `<button type="button" class="cs-btn-ghost sm cs-hist-btn" data-look-step="-1" ${canPrevLook ? "" : "disabled"} title="Restore Previous Styled Look" aria-label="Previous Styled Look">◀</button>${
+          canNextLook
+            ? `<button type="button" class="cs-btn-ghost sm cs-hist-btn" data-look-step="1" title="Next Styled Look" aria-label="Next Styled Look">▶</button>`
+            : ""
+        }`
+      : "";
   const fittingTrayHtml =
     fitting.slots.length > 0
       ? `<div class="cs-fitting-tray">
           ${styledBadgeHtml}
           <div class="cs-fitting-bar">
+            ${historyBtnsHtml}
             <button type="button" class="cs-btn-ghost sm" data-action="clear-fitting">↺ ${fitting.slots.length}</button>
             <button type="button" class="cs-btn-gacha-gold" data-action="buy-look" ${canAffordLook ? "" : "disabled"}>
               ⚡ Buy Look · ${fitting.totalCost.toLocaleString()} KC
@@ -275,12 +292,37 @@ export function renderCashShopDom(
         </div>`
       : `<span class="cs-runway-watermark" aria-hidden="true">↔ 360°</span>`;
 
+  const themePickOpts: readonly { id: FashionThemeId | ""; label: string; icon: string }[] = [
+    { id: "", label: "All", icon: "✨" },
+    { id: "royal", label: "Royal", icon: "👑" },
+    { id: "celestial", label: "Celestial", icon: "☀️" },
+    { id: "gothic", label: "Gothic", icon: "🦇" },
+    { id: "cyber", label: "Cyber", icon: "⚡" },
+    { id: "street", label: "Street", icon: "🎧" },
+    { id: "oriental", label: "Oriental", icon: "🐉" },
+  ];
   const styleVibeChipsHtml = `<div class="cs-style-vibe-section">
     <div class="cs-style-vibe-lbl">Stylist Vibe</div>
     <div class="cs-style-vibe-grid">
       ${STYLE_MODE_OPTIONS.map(
         (opt) =>
           `<button type="button" class="cs-vibe-chip${state.activeStyleMode === opt.id ? " active" : ""}" data-style-mode="${opt.id}" title="${escapeHtml(opt.hint)}">${opt.icon} ${opt.label}</button>`
+      ).join("")}
+    </div>
+    <div class="cs-style-vibe-lbl">Theme Focus</div>
+    <div class="cs-style-mini-row">
+      ${themePickOpts
+        .map(
+          (th) =>
+            `<button type="button" class="cs-mini-filter-chip${(state.activeStyleTheme ?? "") === th.id ? " active" : ""}" data-style-theme="${th.id}">${th.icon} ${th.label}</button>`
+        )
+        .join("")}
+    </div>
+    <div class="cs-style-vibe-lbl">Color Mood</div>
+    <div class="cs-style-mini-row">
+      ${COLOR_MOOD_OPTIONS.map(
+        (m) =>
+          `<button type="button" class="cs-mini-filter-chip${state.activeColorMood === m.id ? " active" : ""}" data-style-mood="${m.id}">${m.icon} ${m.label}</button>`
       ).join("")}
     </div>
   </div>`;
@@ -1041,6 +1083,24 @@ export function renderCashShopDom(
     btn.onclick = () => {
       const mode = (btn.dataset.styleMode ?? "auto") as FashionStyleModeId;
       actions.onSelectStyleMode(mode);
+    };
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-style-theme]").forEach((btn) => {
+    btn.onclick = () => {
+      const raw = btn.dataset.styleTheme ?? "";
+      actions.onSelectStyleTheme(raw ? (raw as FashionThemeId) : null);
+    };
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-style-mood]").forEach((btn) => {
+    btn.onclick = () => {
+      const mood = (btn.dataset.styleMood ?? "any") as FashionColorMood;
+      actions.onSelectColorMood(mood);
+    };
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-look-step]").forEach((btn) => {
+    btn.onclick = () => {
+      const delta = Number(btn.dataset.lookStep) < 0 ? -1 : 1;
+      actions.onStepLookHistory(delta);
     };
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-remove-slot]").forEach((btn) => {

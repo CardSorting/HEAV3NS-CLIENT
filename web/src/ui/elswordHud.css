@@ -8761,6 +8761,37 @@ body.boutique-open #pvp-overlays {
   background: linear-gradient(135deg, rgba(168, 85, 247, 0.65), rgba(219, 39, 119, 0.58));
   color: #fff;
 }
+.cs-style-mini-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.cs-mini-filter-chip {
+  min-height: 32px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.cs-mini-filter-chip.active,
+.cs-mini-filter-chip:hover {
+  border-color: rgba(250, 204, 21, 0.8);
+  background: rgba(168, 85, 247, 0.52);
+  color: #fff;
+}
+.cs-hist-btn {
+  min-width: 34px !important;
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+}
 .cs-fitting-bar {
   display: flex;
   align-items: center;

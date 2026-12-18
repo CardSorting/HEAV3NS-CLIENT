@@ -9,7 +9,12 @@
 import { createDefaultCashShopFactory } from "../cashshop/cashShopFactory";
 import { renderCashShopDom, type CashShopUiState } from "../cashshop/cashShopRenderer";
 import { CashShopState } from "../cashshop/cashShopState";
-import type { FashionStyleIndex, FashionStyleModeId } from "../cashshop/styling/types";
+import type {
+  FashionColorMood,
+  FashionStyleIndex,
+  FashionStyleModeId,
+  FashionThemeId,
+} from "../cashshop/styling/types";
 import type { CashShopDeliveredBagItem, CashShopManifest } from "../cashshop/types";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
 
@@ -289,6 +294,48 @@ export class CashShopController {
           this.flashToast(msg, "ok");
         }
         this.render();
+      },
+      onSelectStyleTheme: (theme: FashionThemeId | null) => {
+        st.setStyleTheme(theme);
+        this.ui.compareBaseLook = false;
+        this.ui.studioMenuOpen = false;
+        const res = st.applyRandomStyleForActiveHero();
+        if (res.ok) {
+          this.cb.onPreview3d?.(res.summary.overlay);
+          const msg = res.plan
+            ? `✨ ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (${res.plan.themeLabel})`
+            : `🎲 Styled with ${res.styledName}!`;
+          this.flashToast(msg, "ok");
+        }
+        this.render();
+      },
+      onSelectColorMood: (mood: FashionColorMood) => {
+        st.setColorMood(mood);
+        this.ui.compareBaseLook = false;
+        this.ui.studioMenuOpen = false;
+        const res = st.applyRandomStyleForActiveHero();
+        if (res.ok) {
+          this.cb.onPreview3d?.(res.summary.overlay);
+          const msg = res.plan
+            ? `✨ ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (${res.plan.harmonyLabel})`
+            : `🎲 Styled with ${res.styledName}!`;
+          this.flashToast(msg, "ok");
+        }
+        this.render();
+      },
+      onStepLookHistory: (delta: -1 | 1) => {
+        this.ui.compareBaseLook = false;
+        const res = st.stepLookHistory(delta);
+        if (res.ok) {
+          this.cb.onPreview3d?.(res.summary.overlay);
+          if (res.plan) {
+            this.flashToast(
+              `${delta < 0 ? "◀ Restored" : "▶ Restored"} ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match`,
+              "info"
+            );
+          }
+          this.render();
+        }
       },
       onJumpToPaperdollSlot: (shelf) => {
         st.setHeroFilter("active");

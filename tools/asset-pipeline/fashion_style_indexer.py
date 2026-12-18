@@ -1,18 +1,18 @@
-"""Deterministic offline Fashion Style, Perceptual OKLab Palette, Register & Set-Family Indexer (Schema v2).
+"""Deterministic offline Fashion Style, 3-Centroid OKLab K-Means Palette, 3D GLB Geometry &
+Silhouette Register Indexer (Schema v3).
 
 Reads strictly read-only from:
   - staging/assets/cashshop_manifest.json
   - staging/assets/gear_manifest.json
-  - staging/assets/gear/*.glb (real embedded diffuse texture PNGs)
+  - staging/assets/gear/*.glb (real embedded diffuse PNGs + real 3D POSITION bounding boxes)
 
-Writes compact `staging/assets/fashion_style_index.json` (schema v2) giving the browser
-`FashionStylistFactory` + Global Beam-Search Optimizer:
-  - True perceptual OKLab `(L, a, b)` primary & secondary fabric coordinates + area ratio (`60-30-10` budget)
-  - Synchronized real-texture primary & accent hex swatches
-  - Authoritative KOG `(seriesKey, variantKey)` + named Ice Burner/Cash series links
-  - 7 strict Silhouette/Formality Registers (`regal_armor`, `formal_tailored`, `fantasy_mythic`,
-    `cyber_tech`, `street_urban`, `casual_beach`, `novelty_gag`) to eliminate cross-register & gag clashes
-  - Accessory sub-roles (`cloak_cape`, `wings`, `halo_aura`, `tail`, `pet_mini`, `eyewear`, `headpiece`, `mask_gag`)
+Writes compact `staging/assets/fashion_style_index.json` (schema v3):
+  - Deterministic 3-centroid perceptual OKLab K-Means fabric palette (`p/a/t3`, `pl/al`, `pr`)
+    with ZERO label-vs-OKLab contradiction (synchronized chromatic family & OKLab centroids)
+  - Real 3D GLB mesh proportion metrics (`bk`: 0=sleek / 1=tailored / 2=voluminous-armored,
+    `sp`: bounding-box cm span) extracted directly from GLB `POSITION` accessors
+  - 7 strict Silhouette/Formality Registers + KOG series-body register consensus + 8 sub-roles
+  - Tightened novelty/prop quarantine (`Mango the Macaw`, `Skully Joe`, `Fireworks`, `Monster Mask`, etc.)
   - Live embedded animation, self-skinned bone rig, and special-FX flags.
 """
 from __future__ import annotations
@@ -29,7 +29,6 @@ from typing import Any
 
 from PIL import Image
 
-# Canonical color family -> (temperature, fallback_hex, approx_hue)
 COLOR_FAMILY_META: dict[str, tuple[str, str, int]] = {
     "crimson": ("warm", "#c93842", 355),
     "gold": ("warm", "#d9a441", 42),
@@ -126,22 +125,23 @@ THEME_LEXICON: dict[str, re.Pattern[str]] = {
     ),
 }
 
-# Strict Silhouette / Formality Register rules (checked in priority order)
+# Tightened novelty/gag/prop quarantine (catches Mango the Macaw, Skully Joe, Fireworks, Fur Hats, Nyan Nyan, etc.)
 NOVELTY_GAG_RE = re.compile(
     r"(fresh\s*fish|\btuna\b|snowman\s*phoru|cobo'?s\s*special\s*monster\s*mask|oba\s*trock'?s\s*mask|"
     r"cat\s*on\s*my\s*head|carrot\s*on\s*a\s*stick|shark\s*tube|mini\s*palm\s*tree|mischievous\s*pumpkin|"
     r"halloween\s*pumpkin|watermelon|ski\s*helmet|polar\s*bear|rudolph|santa\s*hat|santa\s*suit|"
     r"panda\s*doll|harvest\s*moon\s*rabbit|baby\s*phoru|easter\s*bunny|\bmeringue\s*pig\b|"
-    r"\bfrog\b|\bduck\b|\bchicken\b|\bmonkey\b|\bsheep\s*tail\b|costume\s*mask|frankenstein|"
-    r"lollipop|balloon|plush|clown|jester)",
+    r"mango\s*the\s*macaw|skully\s*joe|jubilee\s*fireworks|radiant\s*fireworks|tiger\s*fur\s*hat|"
+    r"nyan\s*nyan\s*head|poru\s*head|\bfrog\b|\bduck\b|\bchicken\b|\bmonkey\b|\bsheep\s*tail\b|"
+    r"costume\s*mask|frankenstein|lollipop|balloon|plush|clown|jester)",
     re.I,
 )
 CASUAL_BEACH_RE = re.compile(
-    r"\b(beach|swim|swimwear|bikini|summer\s*casual|summer\s*beach|surf|sandal|flip-?flop|resort|sailor|marine\s*look|sun\s*hat|tube|sporty\s*beach)\b",
+    r"\b(beach|swim|swimwear|bikini|summer\s*casual|summer\s*beach|surf|sandal|flip-?flop|resort|sailor|marine\s*look|sun\s*hat|tube|sporty\s*beach|o2\s*tank|snorkel|diver)\b",
     re.I,
 )
 CYBER_TECH_RE = re.compile(
-    r"\b(nasod|cyber|mech|mecha|lightsaber|plasma|laser|arithmetic|drone|tron|android|battle\s*suit|steampunk|clockwork|evil\s*tracer|reactor|hologram|oxygen\s*mask|visor)\b",
+    r"\b(nasod|cyber|mech|mecha|lightsaber|plasma|laser|arithmetic|drone|tron|android|battle\s*suit|steampunk|clockwork|evil\s*tracer|reactor|hologram|oxygen\s*mask|visor|scouter)\b",
     re.I,
 )
 REGAL_ARMOR_RE = re.compile(
@@ -157,20 +157,19 @@ FANTASY_MYTHIC_RE = re.compile(
     re.I,
 )
 STREET_URBAN_RE = re.compile(
-    r"\b(street|casual|bad\s*guys|hoodie|denim|jeans|sneaker|idol|pop|rock|band|hip\s*hop|punk|sport|sporty|track|jersey|leather|jacket|shirt|t-shirt|shorts|glasses|sunglasses|headphone|cap|beanie|modern|urban|sweater|cardigan|blazer|vest|checkered|plaid|winter\s*sports)\b",
+    r"\b(street|casual|bad\s*guys|hoodie|denim|jeans|sneaker|idol|pop|rock|band|hip\s*hop|punk|sport|sporty|track|jersey|leather|jacket|shirt|t-shirt|shorts|glasses|sunglasses|headphone|cap|beanie|modern|urban|sweater|cardigan|blazer|vest|checkered|plaid|winter\s*sports|sweatsuit|skating)\b",
     re.I,
 )
 
-# Accessory sub-role patterns
 ACC_SUBROLE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("mask_gag", re.compile(r"monster\s*mask|oba\s*trock|pumpkin|fresh\s*fish|carrot\s*on\s*a\s*stick|cat\s*on\s*my\s*head|shark\s*tube|snowman|mini\s*palm|phoru|panda\s*doll|harvest\s*moon\s*rabbit", re.I)),
+    ("mask_gag", re.compile(r"monster\s*mask|oba\s*trock|pumpkin|fresh\s*fish|carrot\s*on\s*a\s*stick|cat\s*on\s*my\s*head|shark\s*tube|snowman|mini\s*palm|phoru|panda\s*doll|harvest\s*moon\s*rabbit|mango\s*the\s*macaw|skully\s*joe|fireworks|tiger\s*fur\s*hat|nyan\s*nyan", re.I)),
     ("pet_mini", re.compile(r"mini-?me|\bmini\b|arithmetic\s*unit|spirit|goblin|doll|fairy\s*friend", re.I)),
     ("cloak_cape", re.compile(r"\b(cape|cloak|mantle|scarf|muffler|ribbon\s*back|coat)\b", re.I)),
     ("wings", re.compile(r"\b(wing|wings|feather|booster|jetpack|thruster)\b", re.I)),
     ("halo_aura", re.compile(r"\b(halo|shade\s*of\s*the\s*sun|solace|aura|crest|emblem|seal|gloria|crown\s*of\s*light|ring\s*of)\b", re.I)),
     ("tail", re.compile(r"\b(tail)\b", re.I)),
-    ("eyewear", re.compile(r"\b(glasses|sunglasses|monocle|eyepatch|eye\s*patch|goggle|visor|blush)\b", re.I)),
-    ("headpiece", re.compile(r"\b(crown|tiara|circlet|horn|horns|headgear|headband|hat|beret|cap|ear|ears|ribbon|pin|clip)\b", re.I)),
+    ("eyewear", re.compile(r"\b(glasses|sunglasses|monocle|eyepatch|eye\s*patch|goggle|visor|blush|scouter)\b", re.I)),
+    ("headpiece", re.compile(r"\b(crown|tiara|circlet|horn|horns|headgear|headband|hat|beret|cap|ear|ears|ribbon|pin|clip|laurel|headdress)\b", re.I)),
 )
 
 MESH_SERIES_RE = re.compile(
@@ -190,8 +189,12 @@ def _srgb_to_linear(c: float) -> float:
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
-def _rgb_to_oklab(r: int, g: int, b: int) -> list[float]:
-    """Converts sRGB [0..255] to Björn Ottosson's perceptual OKLab [L (0..1), a (-0.4..0.4), b (-0.4..0.4)]."""
+def _linear_to_srgb(c: float) -> float:
+    c = max(0.0, min(1.0, c))
+    return 12.92 * c if c <= 0.0031308 else 1.055 * (c ** (1.0 / 2.4)) - 0.055
+
+
+def _rgb_to_oklab(r: int, g: int, b: int) -> tuple[float, float, float]:
     lr = _srgb_to_linear(r / 255.0)
     lg = _srgb_to_linear(g / 255.0)
     lb = _srgb_to_linear(b / 255.0)
@@ -204,7 +207,24 @@ def _rgb_to_oklab(r: int, g: int, b: int) -> list[float]:
     L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_
     a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_
     bv = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
-    return [round(L, 3), round(a, 3), round(bv, 3)]
+    return (L, a, bv)
+
+
+def _oklab_to_rgb(L: float, a: float, b: float) -> tuple[int, int, int]:
+    l_ = L + 0.3963377774 * a + 0.2158037573 * b
+    m_ = L - 0.1055613458 * a - 0.0638541728 * b
+    s_ = L - 0.0894841775 * a - 1.2914855480 * b
+    l = l_ * l_ * l_
+    m = m_ * m_ * m_
+    s = s_ * s_ * s_
+    lr = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    lg = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    lb = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    return (
+        int(round(_linear_to_srgb(lr) * 255)),
+        int(round(_linear_to_srgb(lg) * 255)),
+        int(round(_linear_to_srgb(lb) * 255)),
+    )
 
 
 def _hex_to_rgb(hex_s: str) -> tuple[int, int, int]:
@@ -212,21 +232,26 @@ def _hex_to_rgb(hex_s: str) -> tuple[int, int, int]:
     return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
 
-def _classify_hsl_color_family(h_deg: float, s: float, l: float) -> str:
-    if s < 0.14:
-        if l < 0.25:
+def _classify_oklab_color_family(L: float, a: float, b: float) -> str:
+    """Authoritative OKLab -> FashionColorFamily classifier guaranteeing 0 label-vs-OKLab contradictions!"""
+    chroma = math.hypot(a, b)
+    if chroma < 0.042:
+        if L < 0.36:
             return "obsidian"
-        if l > 0.74:
+        if L > 0.78:
             return "ivory"
         return "silver"
-    if l < 0.13:
+    if L < 0.20:
         return "obsidian"
-    if l > 0.90 and s < 0.30:
+    if L > 0.92 and chroma < 0.07:
         return "ivory"
+    r, g, bv = _oklab_to_rgb(L, a, b)
+    h, l, s = colorsys.rgb_to_hls(r / 255.0, g / 255.0, bv / 255.0)
+    h_deg = h * 360.0
     if h_deg < 14 or h_deg >= 344:
         return "rose" if (l > 0.62 and s < 0.75) else "crimson"
     if 14 <= h_deg < 36:
-        return "bronze" if (l < 0.44 or s < 0.50) else "gold"
+        return "bronze" if (l < 0.45 or s < 0.50) else "gold"
     if 36 <= h_deg < 68:
         return "bronze" if l < 0.34 else "gold"
     if 68 <= h_deg < 162:
@@ -240,8 +265,109 @@ def _classify_hsl_color_family(h_deg: float, s: float, l: float) -> str:
     return "rose"
 
 
-def _extract_glb_palette(glb_path: pathlib.Path, downweight_skin: bool, name_fam: str | None) -> dict[str, Any] | None:
-    """Extracts perceptual primary & secondary OKLab + RGB swatches from real embedded GLB diffuse PNG(s)."""
+def _compute_mesh_geometry_metrics(g: dict[str, Any], equip_pos: str) -> tuple[int, int]:
+    """Extracts exact 3D silhouette bulk tier (0=sleek, 1=tailored, 2=voluminous/armored) and cm span
+    directly from binary GLB `POSITION` accessor min/max bounds!"""
+    accs = g.get("accessors", [])
+    mn = [1e9, 1e9, 1e9]
+    mx = [-1e9, -1e9, -1e9]
+    found = False
+    for mesh in g.get("meshes", []):
+        for prim in mesh.get("primitives", []):
+            pi = prim.get("attributes", {}).get("POSITION")
+            if pi is None or pi >= len(accs):
+                continue
+            acc = accs[pi]
+            pmin = acc.get("min")
+            pmax = acc.get("max")
+            if pmin and pmax and len(pmin) == 3 and len(pmax) == 3:
+                found = True
+                for i in range(3):
+                    if pmin[i] < mn[i]:
+                        mn[i] = pmin[i]
+                    if pmax[i] > mx[i]:
+                        mx[i] = pmax[i]
+    if not found:
+        return (1, 60)
+
+    dx = max(0.0, mx[0] - mn[0])
+    dy = max(0.0, mx[1] - mn[1])
+    dz = max(0.0, mx[2] - mn[2])
+    span_cm = int(round(max(dx, dy, dz)))
+    vol_proxy = (dx * dy * dz) ** (1.0 / 3.0) if (dx > 0 and dy > 0 and dz > 0) else span_cm * 0.5
+
+    # Slot-calibrated geometric bulk thresholds (empirically scaled to Elsword cm rigs)
+    if equip_pos == "EP_DEFENCE_BODY":
+        bulk = 2 if (dy > 58 or dx > 52 or vol_proxy > 44) else (0 if (dy < 36 and vol_proxy < 32) else 1)
+    elif equip_pos == "EP_DEFENCE_LEG":
+        bulk = 2 if (dy > 62 or vol_proxy > 42) else (0 if (dy < 38 and vol_proxy < 30) else 1)
+    elif equip_pos == "EP_WEAPON_HAND":
+        bulk = 2 if span_cm > 140 else (0 if span_cm < 78 else 1)
+    elif equip_pos in ("EP_AC_BODY", "EP_AC_LEG"):
+        bulk = 2 if span_cm > 105 else (0 if span_cm < 48 else 1)
+    else:
+        bulk = 2 if vol_proxy > 42 else (0 if vol_proxy < 22 else 1)
+
+    return (bulk, min(999, max(5, span_cm)))
+
+
+def _kmeans_oklab_3(samples: list[tuple[float, float, float, float]]) -> list[tuple[float, float, float, float]]:
+    """Deterministic 3-centroid weighted K-Means in perceptual OKLab space (8 iterations).
+    Returns sorted list of `(L, a, b, total_weight)` ordered by cluster weight descending."""
+    if not samples:
+        return []
+    # Deterministic spread initialization: darkest, highest-chroma, lightest
+    by_L = sorted(samples, key=lambda x: x[0])
+    by_C = sorted(samples, key=lambda x: math.hypot(x[1], x[2]), reverse=True)
+    c0 = (by_L[0][0], by_L[0][1], by_L[0][2])
+    c1 = (by_C[0][0], by_C[0][1], by_C[0][2])
+    c2 = (by_L[-1][0], by_L[-1][1], by_L[-1][2])
+    centroids = [c0, c1, c2]
+
+    for _ in range(8):
+        sums = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+        for L, a, b, w in samples:
+            best_k = 0
+            best_d = 1e9
+            for k in range(3):
+                ck = centroids[k]
+                d = (L - ck[0]) ** 2 + (a - ck[1]) ** 2 + (b - ck[2]) ** 2
+                if d < best_d:
+                    best_d = d
+                    best_k = k
+            acc = sums[best_k]
+            acc[0] += L * w
+            acc[1] += a * w
+            acc[2] += b * w
+            acc[3] += w
+        for k in range(3):
+            wt = sums[k][3]
+            if wt > 1e-6:
+                centroids[k] = (sums[k][0] / wt, sums[k][1] / wt, sums[k][2] / wt)
+
+    # Final cluster weights
+    final_w = [0.0, 0.0, 0.0]
+    for L, a, b, w in samples:
+        best_k = 0
+        best_d = 1e9
+        for k in range(3):
+            ck = centroids[k]
+            d = (L - ck[0]) ** 2 + (a - ck[1]) ** 2 + (b - ck[2]) ** 2
+            if d < best_d:
+                best_d = d
+                best_k = k
+        final_w[best_k] += w
+
+    out = [(centroids[k][0], centroids[k][1], centroids[k][2], final_w[k]) for k in range(3) if final_w[k] > 1e-6]
+    out.sort(key=lambda x: x[3], reverse=True)
+    return out
+
+
+def _extract_glb_palette_and_geometry(
+    glb_path: pathlib.Path,
+    equip_pos: str,
+    name_fam: str | None,
+) -> dict[str, Any] | None:
     if not glb_path.is_file():
         return None
     raw = glb_path.read_bytes()
@@ -249,6 +375,8 @@ def _extract_glb_palette(glb_path: pathlib.Path, downweight_skin: bool, name_fam
         return None
     jlen = struct.unpack_from("<I", raw, 12)[0]
     g = json.loads(raw[20 : 20 + jlen].decode("utf-8"))
+    bulk_tier, span_cm = _compute_mesh_geometry_metrics(g, equip_pos)
+
     bin_off = 20 + jlen
     blen = struct.unpack_from("<I", raw, bin_off)[0]
     bdata = raw[bin_off + 8 : bin_off + 8 + blen]
@@ -257,10 +385,8 @@ def _extract_glb_palette(glb_path: pathlib.Path, downweight_skin: bool, name_fam
     if not imgs:
         return None
 
-    bin_weight: dict[int, float] = {}
-    bin_rgb: dict[int, list[float]] = {}
-    chrom_total = 0.0
-    achrom_total = 0.0
+    downweight_skin = equip_pos in SKIN_EQUIP_POS
+    samples: list[tuple[float, float, float, float]] = []
 
     for img in imgs[:3]:
         bvi = img.get("bufferView")
@@ -270,7 +396,7 @@ def _extract_glb_palette(glb_path: pathlib.Path, downweight_skin: bool, name_fam
         ib = bdata[bv.get("byteOffset", 0) : bv.get("byteOffset", 0) + bv["byteLength"]]
         try:
             im = Image.open(io.BytesIO(ib)).convert("RGBA")
-            im = im.resize((40, 40), Image.Resampling.BILINEAR)
+            im = im.resize((28, 28), Image.Resampling.BILINEAR)
             pixels = list(im.get_flattened_data())
         except Exception:
             continue
@@ -278,89 +404,69 @@ def _extract_glb_palette(glb_path: pathlib.Path, downweight_skin: bool, name_fam
         for r, g_, b, a in pixels:
             if a < 128:
                 continue
-            rf, gf, bf = r / 255.0, g_ / 255.0, b / 255.0
-            h, l, s = colorsys.rgb_to_hls(rf, gf, bf)
-            h_deg = h * 360.0
+            L, av, bv = _rgb_to_oklab(r, g_, b)
+            chroma = math.hypot(av, bv)
+            w = 1.0 + chroma * 1.6
+            if downweight_skin:
+                h, l, s = colorsys.rgb_to_hls(r / 255.0, g_ / 255.0, b / 255.0)
+                h_deg = h * 360.0
+                if (12.0 <= h_deg <= 38.0) and (0.14 <= s <= 0.56) and (0.62 <= l <= 0.90):
+                    w = 0.06
+            samples.append((L, av, bv, w))
 
-            w = 1.0
-            if downweight_skin and (12.0 <= h_deg <= 38.0) and (0.14 <= s <= 0.56) and (0.62 <= l <= 0.90):
-                w = 0.08
-
-            if s < 0.16 or l < 0.11 or (l > 0.91 and s < 0.30):
-                bk = -1 if l < 0.26 else (-3 if l > 0.72 else -2)
-                achrom_total += w
-            else:
-                bk = int(h_deg // 15.0) % 24
-                w *= 1.0 + s * 0.85
-                chrom_total += w
-
-            bin_weight[bk] = bin_weight.get(bk, 0.0) + w
-            acc = bin_rgb.get(bk)
-            if acc is None:
-                bin_rgb[bk] = [r * w, g_ * w, b * w]
-            else:
-                acc[0] += r * w
-                acc[1] += g_ * w
-                acc[2] += b * w
-
-    if not bin_weight:
+    clusters = _kmeans_oklab_3(samples)
+    if not clusters:
         return None
 
-    sorted_bins = sorted(bin_weight.items(), key=lambda kv: kv[1], reverse=True)
-    total_w = max(1e-6, chrom_total + achrom_total)
+    total_w = max(1e-6, sum(c[3] for c in clusters))
 
-    def bin_to_rgb(bk: int) -> tuple[int, int, int]:
-        wt = max(1e-6, bin_weight[bk])
-        rr, gg, bb = bin_rgb[bk]
-        return (int(round(rr / wt)), int(round(gg / wt)), int(round(bb / wt)))
-
-    top_bk = sorted_bins[0][0]
-    if top_bk < 0 and (chrom_total / total_w) >= 0.36:
-        chrom_bins = [(bk, wt) for bk, wt in sorted_bins if bk >= 0]
-        if chrom_bins:
-            top_bk = chrom_bins[0][0]
-
-    # Pick most visually distinct secondary accent bin; if an explicit name color exists in a top bin, surface it!
-    accent_bk = top_bk
+    # Choose primary cluster: if explicit name_fam matches one of the real texture clusters (wt >= 14%),
+    # promote that real OKLab cluster as primary so `colorFamily` and `primaryLab` ALWAYS agree 100%!
+    primary_idx = 0
     if name_fam:
-        for bk, wt in sorted_bins:
-            if bk == top_bk or wt < sorted_bins[0][1] * 0.08:
-                continue
-            tr, tg, tb = bin_to_rgb(bk)
-            th, tl, ts = colorsys.rgb_to_hls(tr / 255.0, tg / 255.0, tb / 255.0)
-            if _classify_hsl_color_family(th * 360.0, ts if bk >= 0 else 0.0, tl) == name_fam:
-                accent_bk = bk
+        for ci, (L, av, bv, wt) in enumerate(clusters):
+            if wt / total_w >= 0.14 and _classify_oklab_color_family(L, av, bv) == name_fam:
+                primary_idx = ci
                 break
-    if accent_bk == top_bk:
-        for bk, wt in sorted_bins[1:]:
-            if wt < sorted_bins[0][1] * 0.12:
-                break
-            if top_bk >= 0 and bk >= 0:
-                diff = abs(bk - top_bk)
-                if min(diff, 24 - diff) >= 2:
-                    accent_bk = bk
+    else:
+        # Prefer a vivid chromatic fabric cluster over dull gray shading if it covers >= 28% weight
+        c0_chroma = math.hypot(clusters[0][1], clusters[0][2])
+        if c0_chroma < 0.042 and len(clusters) >= 2:
+            for ci in range(1, len(clusters)):
+                if math.hypot(clusters[ci][1], clusters[ci][2]) >= 0.055 and clusters[ci][3] / total_w >= 0.28:
+                    primary_idx = ci
                     break
-            elif bk != top_bk:
-                accent_bk = bk
-                break
 
-    pr, pg, pb = bin_to_rgb(top_bk)
-    ar, ag, ab = bin_to_rgb(accent_bk)
-    ph, pl, ps = colorsys.rgb_to_hls(pr / 255.0, pg / 255.0, pb / 255.0)
-    ph_deg = round(ph * 360.0) if top_bk >= 0 else -1
-    c_fam = _classify_hsl_color_family(ph * 360.0, ps if top_bk >= 0 else 0.0, pl)
-    primary_ratio = round(min(0.95, max(0.35, bin_weight[top_bk] / total_w)), 2)
+    pL, pa, pb, pwt = clusters[primary_idx]
+    other_clusters = [clusters[i] for i in range(len(clusters)) if i != primary_idx]
+    if other_clusters:
+        aL, aa, ab, _ = other_clusters[0]
+    else:
+        aL, aa, ab = pL, pa, pb
+    t3_hex = ""
+    if len(other_clusters) >= 2:
+        t3_hex = _rgb_to_hex(*_oklab_to_rgb(other_clusters[1][0], other_clusters[1][1], other_clusters[1][2]))
+
+    pr, pg, pb_rgb = _oklab_to_rgb(pL, pa, pb)
+    ar, ag, ab_rgb = _oklab_to_rgb(aL, aa, ab)
+    ph, pl_hsl, ps = colorsys.rgb_to_hls(pr / 255.0, pg / 255.0, pb_rgb / 255.0)
+    # Authoritative OKLab classification guarantees ZERO label-vs-OKLab contradictions!
+    c_fam = _classify_oklab_color_family(pL, pa, pb)
+    ph_deg = round(ph * 360.0) if math.hypot(pa, pb) >= 0.042 else -1
 
     return {
-        "primaryHex": _rgb_to_hex(pr, pg, pb),
-        "accentHex": _rgb_to_hex(ar, ag, ab),
-        "primaryLab": _rgb_to_oklab(pr, pg, pb),
-        "accentLab": _rgb_to_oklab(ar, ag, ab),
-        "primaryRatio": primary_ratio,
+        "primaryHex": _rgb_to_hex(pr, pg, pb_rgb),
+        "accentHex": _rgb_to_hex(ar, ag, ab_rgb),
+        "tertiaryHex": t3_hex,
+        "primaryLab": [round(pL, 3), round(pa, 3), round(pb, 3)],
+        "accentLab": [round(aL, 3), round(aa, 3), round(ab, 3)],
+        "primaryRatio": round(min(0.95, max(0.30, pwt / total_w)), 2),
         "hue": int(ph_deg),
         "sat": int(round(ps * 100)),
-        "light": int(round(pl * 100)),
+        "light": int(round(pl_hsl * 100)),
         "colorFamily": c_fam,
+        "bulk": bulk_tier,
+        "spanCm": span_cm,
     }
 
 
@@ -444,7 +550,6 @@ def _extract_silhouette_register(name: str, themes: list[str], equip_pos: str, h
     if STREET_URBAN_RE.search(name):
         return "street_urban"
 
-    # Fallback by primary theme + slot
     t0 = themes[0] if themes else "street"
     if t0 == "cyber":
         return "cyber_tech"
@@ -476,7 +581,6 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
     items_out: dict[str, dict[str, Any]] = {}
     theme_counts: Counter[str] = Counter()
     color_counts: Counter[str] = Counter()
-    register_counts: Counter[str] = Counter()
     series_count = 0
     named_series_count = 0
 
@@ -488,40 +592,47 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
             return
         name_fam = _extract_name_color_family(name)
         rel_glb = ent.get("path", "")
-        downweight_skin = equip_pos in SKIN_EQUIP_POS
-        cache_k = f"{rel_glb}|{'sk' if downweight_skin else 'ns'}|{name_fam or ''}"
+        cache_k = f"{rel_glb}|{equip_pos}|{name_fam or ''}"
         if cache_k not in glb_palette_cache:
             glb_palette_cache[cache_k] = (
-                _extract_glb_palette(assets_dir / rel_glb, downweight_skin, name_fam) if rel_glb else None
+                _extract_glb_palette_and_geometry(assets_dir / rel_glb, equip_pos, name_fam) if rel_glb else None
             )
         pal = glb_palette_cache[cache_k]
 
         if pal is not None:
-            color_family = name_fam or pal["colorFamily"]
+            color_family = pal["colorFamily"]
             temp = COLOR_FAMILY_META[color_family][0]
             primary_hex = pal["primaryHex"]
             accent_hex = pal["accentHex"]
+            tertiary_hex = pal["tertiaryHex"]
             plab = pal["primaryLab"]
             alab = pal["accentLab"]
             pratio = pal["primaryRatio"]
             hue = pal["hue"]
             sat = pal["sat"]
             light = pal["light"]
+            bulk = pal["bulk"]
+            span_cm = pal["spanCm"]
         else:
             color_family = name_fam or "silver"
             temp, primary_hex, hue = COLOR_FAMILY_META[color_family]
             accent_hex = primary_hex
-            plab = _rgb_to_oklab(*_hex_to_rgb(primary_hex))
+            tertiary_hex = ""
+            pL, pa, pb = _rgb_to_oklab(*_hex_to_rgb(primary_hex))
+            plab = [round(pL, 3), round(pa, 3), round(pb, 3)]
             alab = plab
             pratio = 0.7
             sat = 55 if hue >= 0 else 8
             light = 52
+            bulk = 1
+            span_cm = 60
 
         stc = ent.get("slashTraceColor")
         if stc and len(stc) >= 3:
             sr, sg, sb = int(stc[0] * 255), int(stc[1] * 255), int(stc[2] * 255)
             accent_hex = _rgb_to_hex(sr, sg, sb)
-            alab = _rgb_to_oklab(sr, sg, sb)
+            sL, sa, sbv = _rgb_to_oklab(sr, sg, sb)
+            alab = [round(sL, 3), round(sa, 3), round(sbv, 3)]
 
         series_key, variant_key = _extract_mesh_series(ent.get("sourceMesh", ""), ent.get("xet", ""))
         named_series = _extract_named_series(name)
@@ -546,7 +657,11 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
             "t": temp,
             "th": themes,
             "reg": register,
+            "bk": bulk,
+            "sp": span_cm,
         }
+        if tertiary_hex:
+            rec["t3"] = tertiary_hex
         if sub_role:
             rec["sub"] = sub_role
         if series_key:
@@ -564,7 +679,6 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
 
         items_out[item_id_str] = rec
         color_counts[color_family] += 1
-        register_counts[register] += 1
         for th in themes:
             theme_counts[th] += 1
 
@@ -575,9 +689,7 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
             cid = str(comp["item_id"])
             index_item(cid, comp["name"], comp.get("equipPos", ""), False)
 
-    # Coherent KOG series register consensus: if a costume series's core body pieces (Top/Bottom)
-    # establish a clear non-gag register (e.g. casual_beach for Summer Casual), harmonize its
-    # companion Hair/Weapon/Gloves/Shoes so official KOG sets never self-conflict in register!
+    # Coherent KOG series register consensus
     series_body_regs: dict[str, Counter[str]] = {}
     for iid_str, rec in items_out.items():
         sk = rec.get("sk", "")
@@ -589,7 +701,7 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
             hero_sk = f"{ent.get('heroId', 'all')}|{sk}"
             series_body_regs.setdefault(hero_sk, Counter())[rec["reg"]] += 1
 
-    register_counts = Counter()
+    register_counts: Counter[str] = Counter()
     for iid_str, rec in items_out.items():
         sk = rec.get("sk", "")
         if sk and rec.get("reg") != "novelty_gag":
@@ -597,8 +709,7 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
             hero_sk = f"{ent.get('heroId', 'all')}|{sk}"
             body_ctr = series_body_regs.get(hero_sk)
             if body_ctr:
-                dominant_reg = body_ctr.most_common(1)[0][0]
-                rec["reg"] = dominant_reg
+                rec["reg"] = body_ctr.most_common(1)[0][0]
         register_counts[rec["reg"]] += 1
 
     for rec in items_out.values():
@@ -608,7 +719,7 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
             named_series_count += 1
 
     out = {
-        "schema_version": 2,
+        "schema_version": 3,
         "item_count": len(items_out),
         "series_linked_count": series_count,
         "named_series_count": named_series_count,
@@ -620,7 +731,7 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
     out_path = assets_dir / "fashion_style_index.json"
     out_path.write_bytes((json.dumps(out, separators=(",", ":")) + "\n").encode("utf-8"))
     print(
-        f"Wrote {out_path} v2 ({len(items_out)} styled 3D items, {series_count} KOG series-linked, "
+        f"Wrote {out_path} v3 ({len(items_out)} styled 3D items, {series_count} KOG series-linked, "
         f"{named_series_count} named-series linked, {out_path.stat().st_size // 1024} KB)"
     )
     print(f"  color_families: {dict(sorted(color_counts.items()))}")

@@ -64,15 +64,18 @@ export type FashionStyleModeId =
   | "animated_fx"
   | "anchor_remix";
 
+export type FashionColorMood = "any" | "warm" | "cool" | "noir_gold" | "pastel";
+
 export type OkLabTriplet = readonly [number, number, number];
 
-/** Compact JSON record stored per productId in `staging/assets/fashion_style_index.json` (schema v2). */
+/** Compact JSON record stored per productId in `staging/assets/fashion_style_index.json` (schema v3). */
 export interface CompactFashionStyleEntry {
   p: string; // primaryHex
   a: string; // accentHex
+  t3?: string; // tertiaryHex
   pl?: [number, number, number]; // primary OKLab [L, a, b]
   al?: [number, number, number]; // accent OKLab [L, a, b]
-  pr?: number; // primary area ratio (0.35..0.95)
+  pr?: number; // primary area ratio (0.30..0.95)
   h: number; // hue 0..359 or -1 for achromatic
   s: number; // sat 0..100
   l: number; // light 0..100
@@ -81,6 +84,8 @@ export interface CompactFashionStyleEntry {
   th: FashionThemeId[];
   reg?: SilhouetteRegister;
   sub?: AccessorySubRole;
+  bk?: number; // real 3D GLB silhouette bulk tier (0=sleek, 1=tailored, 2=voluminous/armored)
+  sp?: number; // real 3D GLB bounding-box span in cm
   sk?: string; // KOG mesh seriesKey (e.g. "cash_380", "event_07")
   vk?: string; // KOG XET variantKey (e.g. "A", "B")
   ns?: string; // Named Ice Burner / Cash series slug (e.g. "salvatore_solace")
@@ -109,6 +114,7 @@ export interface ItemStyleProfile {
   readonly item: CashShopCatalogItem;
   readonly primaryHex: string;
   readonly accentHex: string;
+  readonly tertiaryHex: string;
   readonly primaryLab: OkLabTriplet;
   readonly accentLab: OkLabTriplet;
   readonly primaryRatio: number;
@@ -120,6 +126,8 @@ export interface ItemStyleProfile {
   readonly themes: readonly FashionThemeId[];
   readonly register: SilhouetteRegister;
   readonly subRole: AccessorySubRole;
+  readonly bulkTier: 0 | 1 | 2;
+  readonly spanCm: number;
   readonly seriesKey: string;
   readonly variantKey: string;
   readonly namedSeries: string;
@@ -167,8 +175,11 @@ export interface StyleGenerationContext {
   readonly heroId: string;
   readonly seed?: number;
   readonly recentSignatures: ReadonlySet<string>;
+  /** Sliding-window per-item usage frequency for anti-mode-collapse exposure cooldown. */
+  readonly recentItemCounts?: ReadonlyMap<number, number>;
   readonly preferredTheme?: FashionThemeId;
   readonly preferredColor?: FashionColorFamily;
+  readonly preferredMood?: FashionColorMood;
   /** Optional user-pinned pieces preserved verbatim while styling remaining slots around them. */
   readonly pinnedPieces?: readonly ItemStyleProfile[];
 }
@@ -255,4 +266,16 @@ export const STYLE_MODE_OPTIONS: readonly {
   { id: "theme_editorial", label: "Theme Edit", icon: "🎭", hint: "Register-locked aesthetic tribe editorial lookbook" },
   { id: "animated_fx", label: "Animated FX", icon: "⚡", hint: "Coordinated ensemble built around live animated capes/wings/halos" },
   { id: "anchor_remix", label: "Build Around", icon: "📌", hint: "Keeps your pinned/worn centerpiece & styles every other slot around it" },
+];
+
+export const COLOR_MOOD_OPTIONS: readonly {
+  id: FashionColorMood;
+  label: string;
+  icon: string;
+}[] = [
+  { id: "any", label: "Any", icon: "🌈" },
+  { id: "warm", label: "Warm", icon: "🔥" },
+  { id: "cool", label: "Cool", icon: "❄️" },
+  { id: "noir_gold", label: "Noir & Gold", icon: "🖤" },
+  { id: "pastel", label: "Pastel", icon: "🌸" },
 ];

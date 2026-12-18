@@ -18,14 +18,16 @@ import {
   type FashionStylistFactory,
 } from "./styling/fashionStylistFactory.ts";
 import { buildHeroFashionPool } from "./styling/profileCatalog.ts";
-import type {
-  FashionColorFamily,
-  FashionStyleIndex,
-  FashionStyleModeId,
-  FashionThemeId,
-  HeroFashionPool,
-  ItemStyleProfile,
-  StyledLookPlan,
+import {
+  FASHION_THEME_LABELS,
+  type FashionColorFamily,
+  type FashionColorMood,
+  type FashionStyleIndex,
+  type FashionStyleModeId,
+  type FashionThemeId,
+  type HeroFashionPool,
+  type ItemStyleProfile,
+  type StyledLookPlan,
 } from "./styling/types.ts";
 import type {
   CashShopArchetype,
@@ -186,7 +188,11 @@ export class CashShopState {
   private fashionStyleIndex: FashionStyleIndex | null = null;
   private readonly heroFashionPools = new Map<string, HeroFashionPool>();
   private pinnedSlots = new Set<EquipSlotId>();
+  private lookHistory: StyledLookPlan[] = [];
+  private lookHistoryCursor = -1;
   public activeStyleMode: FashionStyleModeId = "auto";
+  public activeStyleTheme: FashionThemeId | null = null;
+  public activeColorMood: FashionColorMood = "any";
   public lastStyledLook: StyledLookPlan | null = null;
 
   constructor(
@@ -362,6 +368,44 @@ export class CashShopState {
     this.activeStyleMode = mode;
   }
 
+  setStyleTheme(theme: FashionThemeId | null): void {
+    this.activeStyleTheme = theme && theme in FASHION_THEME_LABELS ? theme : null;
+  }
+
+  setColorMood(mood: FashionColorMood): void {
+    this.activeColorMood = mood;
+  }
+
+  canStepLookHistory(delta: -1 | 1): boolean {
+    const next = this.lookHistoryCursor + delta;
+    return next >= 0 && next < this.lookHistory.length;
+  }
+
+  getLookHistoryInfo(): { index: number; total: number } {
+    return { index: this.lookHistoryCursor, total: this.lookHistory.length };
+  }
+
+  /** Steps backward (`-1`) or forward (`+1`) through previously generated styled outfits without losing them! */
+  stepLookHistory(delta: -1 | 1): {
+    ok: boolean;
+    plan: StyledLookPlan | null;
+    summary: FittingRoomSummary;
+  } {
+    const next = this.lookHistoryCursor + delta;
+    if (next < 0 || next >= this.lookHistory.length) {
+      return { ok: false, plan: this.lastStyledLook, summary: this.getFittingRoomSummary() };
+    }
+    this.lookHistoryCursor = next;
+    const plan = this.lookHistory[next];
+    this.fittingSlots.clear();
+    for (const pno of plan.productNos) {
+      this.toggleFittingRoomProduct(pno);
+    }
+    this.selectedProductNo = plan.productNos[0] ?? this.selectedProductNo;
+    this.lastStyledLook = plan;
+    return { ok: true, plan, summary: this.getFittingRoomSummary() };
+  }
+
   togglePinSlot(slot: EquipSlotId): boolean {
     if (!this.fittingSlots.has(slot)) {
       this.pinnedSlots.delete(slot);
@@ -408,6 +452,7 @@ export class CashShopState {
       mode?: FashionStyleModeId;
       preferredTheme?: FashionThemeId;
       preferredColor?: FashionColorFamily;
+      preferredMood?: FashionColorMood;
     }
   ): {
     ok: boolean;
@@ -417,6 +462,9 @@ export class CashShopState {
   } {
     const pool = this.getHeroFashionPool(this.activeHeroId);
     const reqMode = options?.mode ?? this.activeStyleMode;
+    const rawTheme = options?.preferredTheme ?? this.activeStyleTheme ?? undefined;
+    const reqTheme = rawTheme && rawTheme in FASHION_THEME_LABELS ? rawTheme : undefined;
+    const reqMood = options?.preferredMood ?? this.activeColorMood;
 
     const pinnedProfiles: ItemStyleProfile[] = [];
     for (const slot of this.getPinnedSlots()) {
@@ -447,8 +495,9 @@ export class CashShopState {
     const plan = this.stylistFactory.generateStyledLook(pool, {
       mode: reqMode,
       seed,
-      preferredTheme: options?.preferredTheme,
+      preferredTheme: reqTheme,
       preferredColor: options?.preferredColor,
+      preferredMood: reqMood,
       pinnedPieces: pinnedProfiles,
     });
 
@@ -464,6 +513,15 @@ export class CashShopState {
       }
       this.selectedProductNo = plan.productNos[0];
       this.lastStyledLook = plan;
+      // Push to bounded Look History stack (supports instant Prev/Next backtrack!)
+      if (this.lookHistoryCursor < this.lookHistory.length - 1) {
+        this.lookHistory.splice(this.lookHistoryCursor + 1);
+      }
+      this.lookHistory.push(plan);
+      if (this.lookHistory.length > 20) {
+        this.lookHistory.shift();
+      }
+      this.lookHistoryCursor = this.lookHistory.length - 1;
       const summary = this.getFittingRoomSummary();
       return {
         ok: summary.slots.length > 0,
@@ -494,6 +552,8 @@ export class CashShopState {
     if (normalized !== this.activeHeroId) {
       this.fittingSlots.clear();
       this.pinnedSlots.clear();
+      this.lookHistory = [];
+      this.lookHistoryCursor = -1;
       this.lastStyledLook = null;
     }
     this.activeHeroId = normalized;
