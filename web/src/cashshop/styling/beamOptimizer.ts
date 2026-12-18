@@ -38,6 +38,8 @@ export interface BeamOptimizeOptions {
   readonly optionalSlotMinScore?: number;
   readonly recentItemCounts?: ReadonlyMap<number, number>;
   readonly preferredMood?: FashionColorMood;
+  readonly spicyMode?: boolean;
+  readonly targetAllureLane?: string;
   readonly enableCoordinatePolish?: boolean;
 }
 
@@ -65,7 +67,13 @@ function polishEnsembleCoordinateAscent(
   opts: BeamOptimizeOptions
 ): ItemStyleProfile[] {
   const current = [...pieces];
-  let bestGlobal = evaluateOutfitHarmony(current, opts.scheme, opts.targetTheme, opts.targetRegister);
+  let bestGlobal = evaluateOutfitHarmony(
+    current,
+    opts.scheme,
+    opts.targetTheme,
+    opts.targetRegister,
+    opts.spicyMode
+  );
   const usedNos = new Set(current.map((p) => p.productNo));
 
   for (let idx = 0; idx < current.length; idx++) {
@@ -93,6 +101,8 @@ function polishEnsembleCoordinateAscent(
           heroId: opts.pool.heroId,
           recentItemCounts: opts.recentItemCounts,
           preferredMood: opts.preferredMood,
+          spicyMode: opts.spicyMode,
+          targetAllureLane: opts.targetAllureLane,
         }
       );
       if (sc > -100) ranked.push({ item: cand, sc });
@@ -107,15 +117,18 @@ function polishEnsembleCoordinateAscent(
     for (const { item: cand } of ranked.slice(0, 6)) {
       const trial = [...current];
       trial[idx] = cand;
-      const tb = evaluateOutfitHarmony(trial, opts.scheme, opts.targetTheme, opts.targetRegister);
+      const tb = evaluateOutfitHarmony(trial, opts.scheme, opts.targetTheme, opts.targetRegister, opts.spicyMode);
       const candUses = opts.recentItemCounts?.get(cand.productId) ?? 0;
       const fixesBudget = !bestBreakdown.chromaticBudgetOk && tb.chromaticBudgetOk;
+      const spiceGain = opts.spicyMode ? (tb.spiceAvg - bestBreakdown.spiceAvg) * 0.22 : 0;
+      const appealGain = (tb.appealAvg - bestBreakdown.appealAvg) * 0.14;
+      const effDelta = tb.totalScore - bestBreakdown.totalScore + spiceGain + appealGain;
       const improvesScore =
         tb.chromaticBudgetOk === bestBreakdown.chromaticBudgetOk &&
-        tb.totalScore > bestBreakdown.totalScore + (candUses > curUses ? 2 : 0);
+        effDelta > (candUses > curUses ? 2.2 : 0.6);
       const freshensEqualTie =
         tb.chromaticBudgetOk &&
-        tb.totalScore >= bestBreakdown.totalScore &&
+        tb.totalScore >= bestBreakdown.totalScore - 1 &&
         curUses >= 2 &&
         candUses === 0;
 
@@ -182,6 +195,8 @@ export function optimizeOutfitWithBeamSearch(opts: BeamOptimizeOptions): ItemSty
             heroId: opts.pool.heroId,
             recentItemCounts: opts.recentItemCounts,
             preferredMood: opts.preferredMood,
+            spicyMode: opts.spicyMode,
+            targetAllureLane: opts.targetAllureLane,
           }
         );
         if (sc <= -100) continue;

@@ -13,6 +13,7 @@ import {
   AnimatedFxShowcaseStylist,
   ColorHarmonyStylist,
   CuratedSetStylist,
+  SpicyAllureStylist,
   ThemeEditorialStylist,
 } from "./strategies.ts";
 import type {
@@ -23,6 +24,7 @@ import type {
   FashionThemeId,
   HeroFashionPool,
   ItemStyleProfile,
+  SpicyFocusLane,
   StyledLookPlan,
 } from "./types.ts";
 
@@ -35,13 +37,24 @@ const DEFAULT_AUTO_ROTATION: readonly Exclude<FashionStyleModeId, "auto">[] = [
   "theme_editorial",
 ];
 
+const SPICY_AUTO_ROTATION: readonly Exclude<FashionStyleModeId, "auto">[] = [
+  "spicy_allure",
+  "spicy_allure",
+  "color_harmony",
+  "spicy_allure",
+  "animated_fx",
+  "curated_set",
+];
+
 export class FashionStylistFactory {
   private readonly creators = new Map<Exclude<FashionStyleModeId, "auto">, FashionStylistCreator>();
   private readonly recentSignaturesByHero = new Map<string, string[]>();
   private readonly recentItemHistoryByHero = new Map<string, number[][]>();
+  private readonly recentSpicyLanesByHero = new Map<string, string[]>();
   private readonly autoCursorByHero = new Map<string, number>();
   private readonly maxHistoryPerHero = 16;
   private readonly itemExposureWindow = 8;
+  private readonly spicyLaneWindow = 5;
 
   constructor() {
     this.registerDefaultStrategies();
@@ -53,6 +66,7 @@ export class FashionStylistFactory {
     this.registerStrategy("theme_editorial", () => new ThemeEditorialStylist());
     this.registerStrategy("animated_fx", () => new AnimatedFxShowcaseStylist());
     this.registerStrategy("anchor_remix", () => new AnchorRemixStylist());
+    this.registerStrategy("spicy_allure", () => new SpicyAllureStylist());
   }
 
   registerStrategy(
@@ -79,10 +93,12 @@ export class FashionStylistFactory {
     if (heroId) {
       this.recentSignaturesByHero.delete(heroId);
       this.recentItemHistoryByHero.delete(heroId);
+      this.recentSpicyLanesByHero.delete(heroId);
       this.autoCursorByHero.delete(heroId);
     } else {
       this.recentSignaturesByHero.clear();
       this.recentItemHistoryByHero.clear();
+      this.recentSpicyLanesByHero.clear();
       this.autoCursorByHero.clear();
     }
   }
@@ -112,6 +128,15 @@ export class FashionStylistFactory {
       itemWin.splice(0, itemWin.length - this.itemExposureWindow);
     }
     this.recentItemHistoryByHero.set(heroId, itemWin);
+
+    if (plan.spicyLaneId) {
+      const lanes = this.recentSpicyLanesByHero.get(heroId) ?? [];
+      lanes.push(plan.spicyLaneId);
+      if (lanes.length > this.spicyLaneWindow) {
+        lanes.splice(0, lanes.length - this.spicyLaneWindow);
+      }
+      this.recentSpicyLanesByHero.set(heroId, lanes);
+    }
   }
 
   /**
@@ -126,26 +151,37 @@ export class FashionStylistFactory {
       preferredTheme?: FashionThemeId;
       preferredColor?: FashionColorFamily;
       preferredMood?: FashionColorMood;
+      spicyMode?: boolean;
+      spicyLane?: SpicyFocusLane;
       pinnedPieces?: readonly ItemStyleProfile[];
     }
   ): StyledLookPlan | null {
     const pinned = options?.pinnedPieces ?? [];
-    const mode = pinned.length > 0 && (!options?.mode || options.mode === "auto") ? "anchor_remix" : (options?.mode ?? "auto");
+    const spicyLane = options?.spicyLane ?? "all";
+    const spicyMode = Boolean(options?.spicyMode) || spicyLane !== "all";
+    const mode =
+      pinned.length > 0 && (!options?.mode || options.mode === "auto")
+        ? "anchor_remix"
+        : spicyLane !== "all" && (!options?.mode || options.mode === "auto")
+        ? "spicy_allure"
+        : (options?.mode ?? "auto");
     const recentList = this.recentSignaturesByHero.get(pool.heroId) ?? [];
     const recentSet = new Set(recentList);
     const recentItemCounts = this.getRecentItemCounts(pool.heroId);
+    const recentSpicyLanes = this.recentSpicyLanesByHero.get(pool.heroId) ?? [];
 
     const registered = this.getRegisteredStrategies();
+    const rotation = spicyMode ? SPICY_AUTO_ROTATION : DEFAULT_AUTO_ROTATION;
     let order: Exclude<FashionStyleModeId, "auto">[];
 
     if (mode !== "auto" && this.creators.has(mode)) {
-      order = [mode, ...DEFAULT_AUTO_ROTATION.filter((id) => id !== mode && this.creators.has(id))];
+      order = [mode, ...rotation.filter((id) => id !== mode && this.creators.has(id))];
     } else {
       const cursor =
         options?.seed !== undefined
-          ? Math.abs(Math.floor(options.seed)) % DEFAULT_AUTO_ROTATION.length
+          ? Math.abs(Math.floor(options.seed)) % rotation.length
           : this.autoCursorByHero.get(pool.heroId) ?? 0;
-      const rot = DEFAULT_AUTO_ROTATION.filter((id) => this.creators.has(id));
+      const rot = rotation.filter((id) => this.creators.has(id));
       const base = rot.length > 0 ? rot : registered;
       order = [...base.slice(cursor % base.length), ...base.slice(0, cursor % base.length)];
       if (options?.seed === undefined) {
@@ -163,6 +199,9 @@ export class FashionStylistFactory {
         preferredTheme: options?.preferredTheme,
         preferredColor: options?.preferredColor,
         preferredMood: options?.preferredMood,
+        spicyMode,
+        spicyLane,
+        recentSpicyLanes,
         pinnedPieces: pinned,
       });
       if (plan && plan.productNos.length > 0) {
@@ -184,6 +223,9 @@ export class FashionStylistFactory {
         preferredTheme: options?.preferredTheme,
         preferredColor: options?.preferredColor,
         preferredMood: options?.preferredMood,
+        spicyMode,
+        spicyLane,
+        recentSpicyLanes,
         pinnedPieces: pinned,
       });
       if (plan && plan.productNos.length > 0) {

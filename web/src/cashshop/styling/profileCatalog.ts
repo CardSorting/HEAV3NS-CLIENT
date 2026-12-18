@@ -12,6 +12,8 @@ import type { CashShopCatalogItem } from "../types.ts";
 import { hexToOkLab } from "./colorTheory.ts";
 import type {
   AccessorySubRole,
+  AccessoryVibe,
+  AllureArchetypeTag,
   CompactFashionStyleEntry,
   FashionColorFamily,
   FashionStyleIndex,
@@ -184,6 +186,10 @@ function inferFallbackProfile(
     hasAnimation: false,
     selfSkinned: false,
     hasSpecialFx: Boolean(item.spec.hasSpecialFx),
+    appealScore: register === "novelty_gag" ? 14 : namedSeries ? 74 : 56,
+    spiceScore: register === "novelty_gag" ? 0 : register === "casual_beach" ? 78 : 34,
+    allureTag: register === "casual_beach" ? "bikini_resort" : "",
+    accVibe: "",
   };
 }
 
@@ -199,6 +205,24 @@ function hydrateProfile(
   const accentLab = raw.al ?? hexToOkLab(raw.a);
   const register = raw.reg ?? inferFallbackRegister(item.spec.name, themes);
   const subRole = raw.sub ?? inferFallbackSubRole(item.spec.name, slot);
+  const allureTag: AllureArchetypeTag = raw.spg ?? (register === "casual_beach" ? "bikini_resort" : "");
+  const accVibe: AccessoryVibe = raw.av ?? "";
+  const appealScore =
+    typeof raw.ap === "number"
+      ? raw.ap
+      : register === "novelty_gag"
+      ? 14
+      : raw.ns
+      ? 76
+      : 58;
+  const spiceScore =
+    typeof raw.sp2 === "number"
+      ? raw.sp2
+      : register === "novelty_gag"
+      ? 0
+      : register === "casual_beach"
+      ? 78
+      : 34;
   return {
     productNo: item.spec.productNo,
     productId: item.spec.productId,
@@ -227,6 +251,10 @@ function hydrateProfile(
     hasAnimation: Boolean(raw.an),
     selfSkinned: Boolean(raw.ss),
     hasSpecialFx: Boolean(raw.fx || item.spec.hasSpecialFx),
+    appealScore,
+    spiceScore,
+    allureTag,
+    accVibe,
   };
 }
 
@@ -314,6 +342,10 @@ export function buildHeroFashionPool(
     }
   }
 
+  const spicyWearables = allWearables
+    .filter((p) => p.register !== "novelty_gag" && p.subRole !== "mask_gag" && p.spiceScore >= 58)
+    .sort((a, b) => b.spiceScore - a.spiceScore || b.appealScore - a.appealScore);
+
   return {
     heroId: normalizedHero,
     allWearables,
@@ -326,5 +358,6 @@ export function buildHeroFashionPool(
     byColor: byColorMut,
     byRegister: byRegMut,
     animatedOrFx,
+    spicyWearables,
   };
 }

@@ -14,6 +14,7 @@ import type {
   FashionStyleIndex,
   FashionStyleModeId,
   FashionThemeId,
+  SpicyFocusLane,
 } from "../cashshop/styling/types";
 import type { CashShopDeliveredBagItem, CashShopManifest } from "../cashshop/types";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
@@ -278,8 +279,42 @@ export class CashShopController {
         if (res.ok) {
           this.cb.onPreview3d?.(res.summary.overlay);
           const msg = res.plan
-            ? `✨ ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (${res.plan.strategyLabel})`
+            ? `${res.plan.spicyMode ? "🌶️" : "✨"} ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (${res.plan.strategyLabel})`
             : `🎲 Styled with ${res.styledName}!`;
+          this.flashToast(msg, "ok");
+        }
+        this.render();
+      },
+      onToggleSpicyMode: () => {
+        const enabled = st.toggleSpicyMode();
+        this.ui.compareBaseLook = false;
+        this.ui.studioMenuOpen = false;
+        if (enabled) {
+          const res = st.applyRandomStyleForActiveHero();
+          if (res.ok) {
+            this.cb.onPreview3d?.(res.summary.overlay);
+            const msg = res.plan
+              ? `🌶️ Spicy ON — ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (Allure ${res.plan.score.spiceAvg})`
+              : "🌶️ Spicy Mode ON!";
+            this.flashToast(msg, "ok");
+          } else {
+            this.flashToast("🌶️ Spicy Mode ON!", "ok");
+          }
+        } else {
+          this.flashToast("Spicy Mode OFF — restored classic runway styling.", "info");
+        }
+        this.render();
+      },
+      onSelectSpicyLane: (lane: SpicyFocusLane) => {
+        st.setSpicyLane(lane);
+        this.ui.compareBaseLook = false;
+        this.ui.studioMenuOpen = false;
+        const res = st.applyRandomStyleForActiveHero(undefined, { spicyMode: true, spicyLane: lane });
+        if (res.ok) {
+          this.cb.onPreview3d?.(res.summary.overlay);
+          const msg = res.plan
+            ? `🌶️ ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (Allure ${res.plan.score.spiceAvg})`
+            : "🌶️ Styled Spicy Lane!";
           this.flashToast(msg, "ok");
         }
         this.render();
@@ -292,7 +327,7 @@ export class CashShopController {
         if (res.ok) {
           this.cb.onPreview3d?.(res.summary.overlay);
           const msg = res.plan
-            ? `✨ ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (${res.plan.strategyLabel})`
+            ? `${res.plan.spicyMode ? "🌶️" : "✨"} ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (${res.plan.strategyLabel})`
             : `🎲 Styled with ${res.styledName}!`;
           this.flashToast(msg, "ok");
         }

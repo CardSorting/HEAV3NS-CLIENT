@@ -24,10 +24,12 @@ import {
 import {
   COLOR_MOOD_OPTIONS,
   FASHION_THEME_LABELS,
+  SPICY_LANE_OPTIONS,
   STYLE_MODE_OPTIONS,
   type FashionColorMood,
   type FashionStyleModeId,
   type FashionThemeId,
+  type SpicyFocusLane,
 } from "./styling/types";
 import { bindDragScroll, bindTurntableSpin } from "../ui/touchDragScroll";
 import type {
@@ -77,6 +79,8 @@ export interface CashShopDomActions {
   onTapProductCard: (productNo: number) => void;
   onTryOnBanner: (productNo: number) => void;
   onStyleMe: () => void;
+  onToggleSpicyMode: () => void;
+  onSelectSpicyLane: (lane: SpicyFocusLane) => void;
   onSelectStyleMode: (mode: FashionStyleModeId) => void;
   onSelectStyleTheme: (theme: FashionThemeId | null) => void;
   onSelectColorMood: (mood: FashionColorMood) => void;
@@ -263,8 +267,8 @@ export function renderCashShopDom(
             .slice(0, 4)
             .map((hex) => `<span class="cs-swatch-dot" style="background:${escapeHtml(hex)}"></span>`)
             .join("")}</span>
-          <span class="cs-styled-look-title">${escapeHtml(FASHION_THEME_LABELS[styledLook.themeId]?.icon ?? "✨")} ${escapeHtml(styledLook.lookTitle)}</span>
-          <span class="cs-styled-reg-tag">${escapeHtml(styledLook.registerLabel)}</span>
+          <span class="cs-styled-look-title">${escapeHtml(styledLook.spicyMode ? "🌶️" : FASHION_THEME_LABELS[styledLook.themeId]?.icon ?? "✨")} ${escapeHtml(styledLook.lookTitle)}</span>
+          ${styledLook.spicyMode ? `<span class="cs-styled-spicy-tag">🌶️ Spicy</span>` : `<span class="cs-styled-reg-tag">${escapeHtml(styledLook.registerLabel)}</span>`}
           <span class="cs-styled-harmony-pill">${styledLook.score.totalScore}%</span>
         </div>`
       : "";
@@ -302,7 +306,23 @@ export function renderCashShopDom(
     { id: "oriental", label: "Oriental", icon: "🐉" },
   ];
   const styleVibeChipsHtml = `<div class="cs-style-vibe-section">
-    <div class="cs-style-vibe-lbl">Stylist Vibe</div>
+    <div class="cs-style-vibe-row-head">
+      <div class="cs-style-vibe-lbl">Stylist Vibe</div>
+      <button type="button" class="cs-spicy-switch${state.spicyMode ? " active" : ""}" data-action="toggle-spicy" aria-pressed="${state.spicyMode ? "true" : "false"}" title="Toggle 7-lane Spicy Allure couture (Swim, Dark Siren, Maid, Rebel, Silk, Muse & Remix)">
+        🌶️ Spicy ${state.spicyMode ? "ON" : "OFF"}
+      </button>
+    </div>
+    ${
+      state.spicyMode
+        ? `<div class="cs-style-vibe-lbl">Spicy Allure Lane</div>
+    <div class="cs-style-mini-row">
+      ${SPICY_LANE_OPTIONS.map(
+        (lane) =>
+          `<button type="button" class="cs-mini-filter-chip${state.activeSpicyLane === lane.id ? " active" : ""}" data-spicy-lane="${lane.id}">${lane.icon} ${lane.label}</button>`
+      ).join("")}
+    </div>`
+        : ""
+    }
     <div class="cs-style-vibe-grid">
       ${STYLE_MODE_OPTIONS.map(
         (opt) =>
@@ -364,7 +384,8 @@ export function renderCashShopDom(
         👗${fitting.slots.length > 0 ? ` ${fitting.slots.length}` : ""}
       </button>
       <div class="cs-runway-cam-btns">
-        <button type="button" class="cs-cam-pill style-me" data-action="style-me" title="${pinnedSlotsCount > 0 ? `Build coordinated outfit around ${pinnedSlotsCount} pinned piece(s)` : `Instant Coordinated Makeover (${escapeHtml(activeStyleOpt.label)})`}">${pinnedSlotsCount > 0 ? `📌 Style (${pinnedSlotsCount})` : "🎲 Style"}</button>
+        <button type="button" class="cs-cam-pill style-me${state.spicyMode ? " is-spicy-armed" : ""}" data-action="style-me" title="${pinnedSlotsCount > 0 ? `Build coordinated outfit around ${pinnedSlotsCount} pinned piece(s)` : state.spicyMode ? "Instant High-Allure Spicy Makeover!" : `Instant Coordinated Makeover (${escapeHtml(activeStyleOpt.label)})`}">${pinnedSlotsCount > 0 ? `📌 Style (${pinnedSlotsCount})` : state.spicyMode ? "🌶️ Style" : "🎲 Style"}</button>
+        <button type="button" class="cs-cam-pill spicy-toggle${state.spicyMode ? " active-spicy" : ""}" data-action="toggle-spicy" aria-pressed="${state.spicyMode ? "true" : "false"}" title="Toggle Spicy Allure Mode (Sleek Swimwear, Dark Siren, Maid & Glam Couture)">🌶️ Spicy</button>
         <button type="button" class="cs-cam-pill cs-mob-studio-trigger${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="3D Studio & Stylist Vibe Controls">🎬 Studio</button>
         <div class="cs-desk-cam-group">
           <button type="button" class="cs-cam-pill${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="Choose Stylist Vibe (${escapeHtml(activeStyleOpt.label)})">${activeStyleOpt.icon} Vibe</button>
@@ -1079,6 +1100,15 @@ export function renderCashShopDom(
     btn.onclick = () => actions.onTryOnBanner(Number(btn.dataset.bannerTry));
   });
   mountEl.querySelector<HTMLButtonElement>('[data-action="style-me"]')?.addEventListener("click", actions.onStyleMe);
+  mountEl.querySelectorAll<HTMLButtonElement>('[data-action="toggle-spicy"]').forEach((btn) => {
+    btn.onclick = () => actions.onToggleSpicyMode();
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-spicy-lane]").forEach((btn) => {
+    btn.onclick = () => {
+      const lane = (btn.dataset.spicyLane ?? "all") as SpicyFocusLane;
+      actions.onSelectSpicyLane(lane);
+    };
+  });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-style-mode]").forEach((btn) => {
     btn.onclick = () => {
       const mode = (btn.dataset.styleMode ?? "auto") as FashionStyleModeId;

@@ -56,13 +56,51 @@ export type ColorHarmonyScheme =
   | "royal_contrast"
   | "pastel_duo";
 
+export type AllureArchetypeTag =
+  | ""
+  | "bikini_resort"
+  | "dark_succubus"
+  | "maid_coquette"
+  | "rebel_biker"
+  | "silk_oriental"
+  | "celestial_muse"
+  | "accent_allure";
+
+export type SpicyFocusLane =
+  | "all"
+  | "bikini_resort"
+  | "dark_succubus"
+  | "maid_coquette"
+  | "rebel_biker"
+  | "silk_oriental"
+  | "celestial_muse"
+  | "after_hours_remix";
+
+export type AccessoryVibe =
+  | ""
+  | "sunglasses_chic"
+  | "blush_beauty"
+  | "demon_wings"
+  | "angel_wings"
+  | "fairy_wings"
+  | "kemono_tail"
+  | "kemono_ears"
+  | "dragon_tail"
+  | "maid_lace"
+  | "royal_crown"
+  | "cyber_visor"
+  | "chef_novelty"
+  | "vampire_cloak"
+  | "halo_radiant";
+
 export type FashionStyleModeId =
   | "auto"
   | "curated_set"
   | "color_harmony"
   | "theme_editorial"
   | "animated_fx"
-  | "anchor_remix";
+  | "anchor_remix"
+  | "spicy_allure";
 
 export type FashionColorMood = "any" | "warm" | "cool" | "noir_gold" | "pastel";
 
@@ -92,6 +130,10 @@ export interface CompactFashionStyleEntry {
   an?: number; // 1 if GLB has live embedded .X animations
   ss?: number; // 1 if self-skinned internal bone rig
   fx?: number; // 1 if ATTACHED_MESH / ATTACHED_PARTICLE / Hyper Awakening FX
+  ap?: number; // Universal Visual Appeal Score (0..100)
+  sp2?: number; // Spicy Allure Score (0..100)
+  spg?: AllureArchetypeTag; // 6-Lane Allure Archetype Tag
+  av?: AccessoryVibe; // Strict 14-class Accessory Vibe Classifier
 }
 
 export interface FashionStyleIndex {
@@ -134,18 +176,25 @@ export interface ItemStyleProfile {
   readonly hasAnimation: boolean;
   readonly selfSkinned: boolean;
   readonly hasSpecialFx: boolean;
+  readonly appealScore: number; // 0..100
+  readonly spiceScore: number; // 0..100
+  readonly allureTag: AllureArchetypeTag;
+  readonly accVibe: AccessoryVibe;
 }
 
 export interface StyleMatchBreakdown {
   readonly totalScore: number; // 0..100
-  readonly colorScore: number; // 0..35 (OKLab + 60-30-10 discipline)
+  readonly colorScore: number; // 0..35 (OKLab + 60-30-10 discipline + value sculpting)
   readonly themeScore: number; // 0..25 (Theme cohesion)
   readonly registerScore: number; // 0..20 (Silhouette & formality register cohesion)
-  readonly pairScore: number; // 0..12 (Structural pairs & KOG series synergy)
+  readonly pairScore: number; // 0..12 (Structural pairs, 3D proportion & KOG series synergy)
   readonly completenessScore: number; // 0..8 (Full silhouette balance)
   readonly chromaticFamilyCount: number; // Distinct non-neutral fabric color families
   readonly chromaticBudgetOk: boolean; // <= 2 chromatic fabric families (true 60-30-10!)
   readonly distinctSeriesCount: number; // How many distinct KOG series were blended
+  readonly appealAvg: number; // 0..100 mean universal visual appeal
+  readonly spiceAvg: number; // 0..100 mean spicy allure score
+  readonly valueContrastScore: number; // 0..10 sculptural light/dark separation
 }
 
 export interface StyledLookPlan {
@@ -163,6 +212,8 @@ export interface StyledLookPlan {
   readonly swatches: readonly string[]; // 3..4 real hex swatches
   readonly score: StyleMatchBreakdown;
   readonly pinnedCount: number;
+  readonly spicyMode: boolean;
+  readonly spicyLaneId?: string;
   /** Ordered productNos to apply into the Fitting Room. */
   readonly productNos: readonly number[];
   /** Selected pieces by slot for direct inspection & telemetry. */
@@ -180,6 +231,12 @@ export interface StyleGenerationContext {
   readonly preferredTheme?: FashionThemeId;
   readonly preferredColor?: FashionColorFamily;
   readonly preferredMood?: FashionColorMood;
+  /** When true, engages high-allure Spicy fashion curation (6 lanes + after-hours remix). */
+  readonly spicyMode?: boolean;
+  /** Optional focused Spicy allure lane (`bikini_resort`, `dark_succubus`, `maid_coquette`, etc.). */
+  readonly spicyLane?: SpicyFocusLane;
+  /** Recently used Spicy lane IDs for automatic lane-breadth rotation across consecutive clicks. */
+  readonly recentSpicyLanes?: readonly string[];
   /** Optional user-pinned pieces preserved verbatim while styling remaining slots around them. */
   readonly pinnedPieces?: readonly ItemStyleProfile[];
 }
@@ -209,6 +266,7 @@ export interface HeroFashionPool {
   readonly byColor: ReadonlyMap<FashionColorFamily, readonly ItemStyleProfile[]>;
   readonly byRegister: ReadonlyMap<SilhouetteRegister, readonly ItemStyleProfile[]>;
   readonly animatedOrFx: readonly ItemStyleProfile[];
+  readonly spicyWearables: readonly ItemStyleProfile[];
 }
 
 export const FASHION_THEME_LABELS: Record<FashionThemeId, { label: string; icon: string }> = {
@@ -278,4 +336,19 @@ export const COLOR_MOOD_OPTIONS: readonly {
   { id: "cool", label: "Cool", icon: "❄️" },
   { id: "noir_gold", label: "Noir & Gold", icon: "🖤" },
   { id: "pastel", label: "Pastel", icon: "🌸" },
+];
+
+export const SPICY_LANE_OPTIONS: readonly {
+  id: SpicyFocusLane;
+  label: string;
+  icon: string;
+}[] = [
+  { id: "all", label: "All Spicy", icon: "🌶️" },
+  { id: "bikini_resort", label: "Swim", icon: "🏖️" },
+  { id: "dark_succubus", label: "Siren", icon: "🦇" },
+  { id: "maid_coquette", label: "Maid", icon: "🎀" },
+  { id: "rebel_biker", label: "Rebel", icon: "⚡" },
+  { id: "silk_oriental", label: "Silk", icon: "🌸" },
+  { id: "celestial_muse", label: "Muse", icon: "👑" },
+  { id: "after_hours_remix", label: "Remix", icon: "✨" },
 ];

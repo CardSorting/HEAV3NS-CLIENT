@@ -14,6 +14,7 @@
  *   - Structural pair synergy rewards for `Top+Bottom`, `Gloves+Shoes`, and `Weapon+Back Acc`.
  */
 import type {
+  AccessoryVibe,
   ColorHarmonyScheme,
   FashionColorFamily,
   FashionColorMood,
@@ -277,12 +278,199 @@ export function scoreColorPair(
   return Math.min(35, base + labBonus);
 }
 
-/** Scores real 3D GLB silhouette bulk/proportion harmony (-5..+4) between structural pairs. */
-export function scoreGeometryPair(a: ItemStyleProfile, b: ItemStyleProfile): number {
+/** Scores real 3D GLB silhouette bulk/proportion harmony (-14..+11) between structural pairs. */
+export function scoreGeometryPair(a: ItemStyleProfile, b: ItemStyleProfile, spicyMode = false): number {
+  const slots = new Set([a.slot, b.slot]);
+  // Core body proportion (Top + Bottom): sleek+sleek or sleek+tailored flatters; bulky+bulky looks boxy
+  if (slots.has("costume_top") && slots.has("costume_bottom")) {
+    const ba = a.bulkTier ?? 1;
+    const bb = b.bulkTier ?? 1;
+    if (ba === 0 && bb === 0) return spicyMode ? 11 : 6;
+    if ((ba === 0 && bb === 1) || (ba === 1 && bb === 0)) return spicyMode ? 7 : 4;
+    if ((ba === 0 && bb === 2) || (ba === 2 && bb === 0)) return spicyMode ? 5 : 3;
+    if (ba === 1 && bb === 1) return spicyMode ? 3 : 4;
+    if (ba === 2 && bb === 2) return spicyMode ? -14 : -4;
+    return spicyMode ? -4 : 1;
+  }
   const diff = Math.abs((a.bulkTier ?? 1) - (b.bulkTier ?? 1));
   if (diff === 0) return 4;
   if (diff === 1) return 1;
   return -5;
+}
+
+/**
+ * Scores sculptural OKLab Lightness separation (value contrast) & flattering hair-to-body face framing.
+ * Avoids flat muddy monotone blobs while rewarding crisp light/dark couture contrast.
+ */
+export function scoreValueSculptingPair(a: ItemStyleProfile, b: ItemStyleProfile): number {
+  if (!a.primaryLab || !b.primaryLab) return 0;
+  const dL = Math.abs(a.primaryLab[0] - b.primaryLab[0]);
+  const slots = new Set([a.slot, b.slot]);
+  if (slots.has("costume_hair") && (slots.has("costume_top") || slots.has("costume_suit"))) {
+    // Crisp face-framing contrast between hair & collar/top makes the character face pop!
+    if (dL >= 0.22 && dL <= 0.78) return 5;
+    if (dL >= 0.14) return 2;
+    return -3;
+  }
+  if (slots.has("costume_top") && slots.has("costume_bottom")) {
+    // Deliberate value sculpting at the waist prevents washed-out monochrome mush
+    if (dL >= 0.16 && dL <= 0.72) return 5;
+    if (dL >= 0.08) return 2;
+    return 0;
+  }
+  return 0;
+}
+
+/**
+ * Scores magnetic high-allure color pairings (Noir+Crimson, Noir+Rose, Noir+Gold, Ivory+Rose, Coastal Resort).
+ */
+export function scoreMagneticPalettePair(
+  a: Pick<ItemStyleProfile, "colorFamily" | "primaryLab">,
+  b: Pick<ItemStyleProfile, "colorFamily" | "primaryLab">
+): number {
+  const f1 = a.colorFamily;
+  const f2 = b.colorFamily;
+  const pair = (x: FashionColorFamily, y: FashionColorFamily) =>
+    (f1 === x && f2 === y) || (f1 === y && f2 === x);
+  if (
+    pair("obsidian", "crimson") ||
+    pair("obsidian", "rose") ||
+    pair("obsidian", "gold") ||
+    pair("ivory", "rose") ||
+    pair("ivory", "crimson") ||
+    pair("obsidian", "violet") ||
+    pair("ivory", "azure") ||
+    pair("rose", "azure")
+  ) {
+    return 8;
+  }
+  if (pair("obsidian", "ivory") || pair("ivory", "gold") || pair("crimson", "gold")) {
+    return 6;
+  }
+  return 0;
+}
+
+/**
+ * Strict 6-Lane × 14-Accessory-Vibe Compatibility Matrix (`-999` = hard quarantine!).
+ * Guarantees ZERO sci-fi Nasod Scouters on Bikinis, ZERO Chef Hats on Gothic Maids,
+ * ZERO Dragon Tails on Swimwear, and exact editorial pairing for Wings/Blush/Kitsune/Shades!
+ */
+export function scoreSpicyAccessoryVibe(
+  accVibe: AccessoryVibe,
+  lane: string,
+  spicyMode = false
+): number {
+  if (!accVibe) return 0;
+  // Chef hats, novelty sunflowers, O2 tanks are NEVER allowed in Spicy mode (and strongly penalized always)
+  if (accVibe === "chef_novelty") return spicyMode ? -999 : -40;
+  if (!spicyMode) {
+    if (accVibe === "blush_beauty") return 6;
+    return 0;
+  }
+
+  // Blush / Rose Cheek Emblem is universally flattering across EVERY alluring look!
+  if (accVibe === "blush_beauty") return 16;
+
+  // Cyber visors / Nasod Scouters are hard-quarantined from ALL alluring fashion lanes!
+  if (accVibe === "cyber_visor") {
+    return -999;
+  }
+
+  if (lane === "bikini_resort") {
+    if (accVibe === "sunglasses_chic" || accVibe === "fairy_wings") return 18;
+    if (accVibe === "angel_wings" || accVibe === "halo_radiant") return 10;
+    if (
+      accVibe === "dragon_tail" ||
+      accVibe === "vampire_cloak" ||
+      accVibe === "kemono_tail" ||
+      accVibe === "royal_crown" ||
+      accVibe === "maid_lace" ||
+      accVibe === "demon_wings"
+    ) {
+      return -999;
+    }
+    return 0;
+  }
+
+  if (lane === "dark_succubus") {
+    if (accVibe === "demon_wings" || accVibe === "vampire_cloak" || accVibe === "dragon_tail" || accVibe === "maid_lace") return 18;
+    if (accVibe === "royal_crown" || accVibe === "halo_radiant") return 10;
+    if (accVibe === "sunglasses_chic" || accVibe === "kemono_tail" || accVibe === "fairy_wings") return -999;
+    return 0;
+  }
+
+  if (lane === "maid_coquette") {
+    if (accVibe === "maid_lace" || accVibe === "fairy_wings" || accVibe === "angel_wings" || accVibe === "kemono_ears" || accVibe === "kemono_tail") return 18;
+    if (accVibe === "dragon_tail" || accVibe === "sunglasses_chic" || accVibe === "vampire_cloak") return -999;
+    return 4;
+  }
+
+  if (lane === "rebel_biker") {
+    if (accVibe === "sunglasses_chic" || accVibe === "demon_wings" || accVibe === "kemono_ears" || accVibe === "kemono_tail") return 16;
+    if (accVibe === "maid_lace" || accVibe === "royal_crown" || accVibe === "fairy_wings") return -999;
+    return 2;
+  }
+
+  if (lane === "silk_oriental") {
+    if (accVibe === "kemono_ears" || accVibe === "kemono_tail" || accVibe === "fairy_wings" || accVibe === "halo_radiant") return 18;
+    if (accVibe === "sunglasses_chic" || accVibe === "dragon_tail" || accVibe === "maid_lace") return -999;
+    return 4;
+  }
+
+  if (lane === "celestial_muse") {
+    if (accVibe === "angel_wings" || accVibe === "halo_radiant" || accVibe === "royal_crown" || accVibe === "vampire_cloak") return 18;
+    if (accVibe === "sunglasses_chic" || accVibe === "kemono_tail" || accVibe === "dragon_tail") return -999;
+    return 2;
+  }
+
+  // after_hours_remix / generic Spicy: allow glamorous wings, blush, shades, lace, kemono; still ban cyber_visor & chef_novelty
+  if (accVibe === "demon_wings" || accVibe === "angel_wings" || accVibe === "fairy_wings" || accVibe === "maid_lace" || accVibe === "sunglasses_chic") {
+    return 14;
+  }
+  return 2;
+}
+
+/**
+ * Spicy Allure register compatibility: unlocks sleek Swimwear + Street/Allure accents & Maid/Dress +
+ * Dark Siren Wings/Horns while maintaining strict quarantine against novelty gags & heavy plate armor.
+ */
+export function scoreEffectiveRegisterPair(
+  a: ItemStyleProfile,
+  b: ItemStyleProfile,
+  spicyMode = false
+): number {
+  const base = scoreRegisterPair(a.register, b.register);
+  if (!spicyMode) return base;
+  if (a.register === "novelty_gag" || b.register === "novelty_gag") return -42;
+  if (a.accVibe === "cyber_visor" || b.accVibe === "cyber_visor") return -42;
+  if (a.accVibe === "chef_novelty" || b.accVibe === "chef_novelty") return -42;
+  const regs = new Set([a.register, b.register]);
+  const hasAllureAcc =
+    a.allureTag === "accent_allure" ||
+    b.allureTag === "accent_allure" ||
+    a.accVibe === "blush_beauty" ||
+    b.accVibe === "blush_beauty" ||
+    a.subRole === "wings" ||
+    b.subRole === "wings" ||
+    a.subRole === "tail" ||
+    b.subRole === "tail" ||
+    a.subRole === "eyewear" ||
+    b.subRole === "eyewear" ||
+    a.subRole === "headpiece" ||
+    b.subRole === "headpiece";
+  if (hasAllureAcc && a.register !== "regal_armor" && b.register !== "regal_armor") {
+    return Math.max(base, 15);
+  }
+  if (regs.has("casual_beach") && (hasAllureAcc || a.slot === "costume_hair" || b.slot === "costume_hair" || a.slot === "costume_weapon" || b.slot === "costume_weapon")) {
+    return Math.max(base, 14);
+  }
+  if (regs.has("formal_tailored") && regs.has("fantasy_mythic")) {
+    return 18;
+  }
+  if (regs.has("street_urban") && (regs.has("fantasy_mythic") || regs.has("casual_beach") || regs.has("formal_tailored"))) {
+    return Math.max(base, 15);
+  }
+  return base;
 }
 
 /** Scores alignment with optional user-selected Color Mood (`warm`, `cool`, `noir_gold`, `pastel`). */
@@ -320,8 +508,8 @@ const DYED_NON_NATURAL_HAIR: ReadonlySet<FashionColorFamily> = new Set([
   "rose",
 ]);
 
-/** Scores structural fashion pair synergy (0..12) + exact KOG series/variant & 3D geometry bonus. */
-export function scoreStructuralPair(a: ItemStyleProfile, b: ItemStyleProfile): number {
+/** Scores structural fashion pair synergy (0..12) + exact KOG series/variant, 3D geometry & value sculpting. */
+export function scoreStructuralPair(a: ItemStyleProfile, b: ItemStyleProfile, spicyMode = false): number {
   if (a.seriesKey && b.seriesKey && a.seriesKey === b.seriesKey) {
     return a.variantKey === b.variantKey ? 12 : 8;
   }
@@ -330,19 +518,24 @@ export function scoreStructuralPair(a: ItemStyleProfile, b: ItemStyleProfile): n
   }
 
   let s = 0;
-  const geomBonus = scoreGeometryPair(a, b);
+  const geomBonus = scoreGeometryPair(a, b, spicyMode);
+  const sculptBonus = scoreValueSculptingPair(a, b);
   const slots = new Set([a.slot, b.slot]);
   if (slots.has("costume_top") && slots.has("costume_bottom")) {
-    if (a.register === b.register) s += 4;
-    if (oklabMinPaletteDistance(a, b) <= 0.22) s += 4;
-    s += geomBonus;
+    if (a.register === b.register || (spicyMode && scoreEffectiveRegisterPair(a, b, true) >= 14)) s += 4;
+    if (oklabMinPaletteDistance(a, b) <= 0.24) s += 3;
+    s += geomBonus + Math.round(sculptBonus * 0.6);
   } else if (slots.has("costume_gloves") && slots.has("costume_shoes")) {
     if (a.colorFamily === b.colorFamily || oklabMinPaletteDistance(a, b) <= 0.18) s += 6;
     if (a.register === b.register) s += 2;
     s += Math.max(0, geomBonus);
   } else if (slots.has("costume_weapon") && slots.has("back_acc")) {
     if (a.colorFamily === b.colorFamily || oklabMinPaletteDistance(a, b) <= 0.22) s += 6;
-    if (a.register === b.register) s += 4;
+    if (a.register === b.register || spicyMode) s += 4;
+  } else if (slots.has("costume_hair") && (slots.has("costume_top") || slots.has("costume_suit"))) {
+    s += 4 + sculptBonus;
+    const hair = a.slot === "costume_hair" ? a : b;
+    if (hair.bulkTier === 2) s += spicyMode ? 4 : 2;
   } else {
     if (a.temperature === b.temperature || a.temperature === "neutral" || b.temperature === "neutral") {
       s += 4;
@@ -387,39 +580,115 @@ export function scoreCandidateInEnsemble(
     heroId?: string;
     recentItemCounts?: ReadonlyMap<number, number>;
     preferredMood?: FashionColorMood;
+    spicyMode?: boolean;
+    targetAllureLane?: string;
   }
 ): number {
-  // Hard quarantine: never attach goofy mask_gag or novelty_gag onto non-novelty outfits
-  if (targetRegister !== "novelty_gag" && (cand.register === "novelty_gag" || cand.subRole === "mask_gag")) {
+  const spicy = Boolean(options?.spicyMode);
+  const activeLane =
+    options?.targetAllureLane ||
+    assembled.find((p) => p.slot === "costume_top" || p.slot === "costume_suit")?.allureTag ||
+    "";
+
+  // Hard quarantine: never attach goofy mask_gag, novelty_gag, or chef_novelty onto non-novelty outfits
+  if (
+    targetRegister !== "novelty_gag" &&
+    (cand.register === "novelty_gag" || cand.subRole === "mask_gag" || cand.accVibe === "chef_novelty")
+  ) {
+    return -999;
+  }
+  // In Spicy mode, strictly block goofy mini-pets, drab starter weapons/gear, and clashing accessory vibes!
+  if (spicy && (cand.subRole === "pet_mini" || cand.appealScore <= 38)) {
+    return -999;
+  }
+  const accVibeScore = scoreSpicyAccessoryVibe(cand.accVibe, activeLane, spicy);
+  if (accVibeScore <= -500) {
     return -999;
   }
 
   let regTargetScore = scoreRegisterPair(cand.register, targetRegister);
+  if (spicy && regTargetScore < 14) {
+    // Allow cross-register allure pairings (swimwear + wings/eyewear/hair, maid/dress + dark siren)
+    const isAllureAcc =
+      cand.allureTag === "accent_allure" ||
+      cand.subRole === "wings" ||
+      cand.subRole === "tail" ||
+      cand.subRole === "eyewear" ||
+      cand.subRole === "headpiece" ||
+      cand.slot === "costume_hair" ||
+      cand.slot === "costume_weapon";
+    if (isAllureAcc && cand.register !== "regal_armor" && targetRegister !== "regal_armor") {
+      regTargetScore = Math.max(regTargetScore, 15);
+    } else if (targetRegister === "casual_beach" && isAllureAcc && cand.register !== "regal_armor") {
+      regTargetScore = 14;
+    } else if (
+      (targetRegister === "formal_tailored" && cand.register === "fantasy_mythic") ||
+      (targetRegister === "fantasy_mythic" && cand.register === "formal_tailored")
+    ) {
+      regTargetScore = 18;
+    } else if (
+      (targetRegister === "street_urban" && (cand.register === "fantasy_mythic" || cand.register === "casual_beach")) ||
+      (targetRegister === "fantasy_mythic" && cand.register === "street_urban")
+    ) {
+      regTargetScore = 15;
+    }
+  }
   if (regTargetScore <= -20 && !(cand.namedSeries && assembled.some((p) => p.namedSeries === cand.namedSeries))) {
     return -999;
   }
 
   const themeScore = scoreThemePair(cand.themes, [targetTheme]);
+  // Universal Visual Appeal & Couture Prestige term (active in ALL modes so drab filler loses!)
+  const appealAdj = (cand.appealScore - 56) * 0.34;
+  // Spicy Allure term (strongly prioritizes sleek/swim/dark-siren/glam-idol silhouettes & magnetic accents)
+  let spiceAdj = 0;
+  if (spicy) {
+    spiceAdj = (cand.spiceScore - 50) * 0.68;
+    if (cand.register === "regal_armor" && !cand.allureTag) {
+      spiceAdj -= 26;
+    }
+    if (cand.slot === "costume_hair" && cand.bulkTier === 2) {
+      spiceAdj += 7; // Flowing face-framing hair elevates allure dramatically!
+    }
+    if ((cand.slot === "costume_top" || cand.slot === "costume_bottom" || cand.slot === "costume_shoes") && cand.bulkTier === 0) {
+      spiceAdj += 9; // Fitted/cropped/mini/heels silhouette bonus!
+    }
+  }
 
   if (assembled.length === 0) {
-    return regTargetScore + themeScore + (options?.preferAnimatedOrFx && (cand.hasAnimation || cand.hasSpecialFx) ? 10 : 0);
+    return (
+      regTargetScore +
+      themeScore +
+      appealAdj +
+      spiceAdj +
+      (options?.preferAnimatedOrFx && (cand.hasAnimation || cand.hasSpecialFx) ? 10 : 0)
+    );
   }
 
   let cSum = 0;
   let rSum = 0;
   let pSum = 0;
+  let magSum = 0;
+  let allureSynergy = 0;
   let exactSeriesPeers = 0;
   let sameNamedPeers = 0;
   let minPairColor = 35;
 
   for (const existing of assembled) {
     const cs = scoreColorPair(cand, existing, scheme);
-    const rs = scoreRegisterPair(cand.register, existing.register);
-    const ps = scoreStructuralPair(cand, existing);
+    const rs = scoreEffectiveRegisterPair(cand, existing, spicy);
+    const ps = scoreStructuralPair(cand, existing, spicy);
     cSum += cs;
     rSum += rs;
     pSum += ps;
     if (cs < minPairColor) minPairColor = cs;
+    if (spicy) {
+      magSum += scoreMagneticPalettePair(cand, existing);
+      if (cand.allureTag && existing.allureTag) {
+        if (cand.allureTag === existing.allureTag) allureSynergy += 6;
+        else if (cand.allureTag === "accent_allure" || existing.allureTag === "accent_allure") allureSynergy += 5;
+      }
+    }
     if (cand.seriesKey && existing.seriesKey && cand.seriesKey === existing.seriesKey) {
       exactSeriesPeers += 1;
     }
@@ -432,6 +701,7 @@ export function scoreCandidateInEnsemble(
   const meanColor = cSum / n;
   const meanReg = rSum / n;
   const meanPair = pSum / n;
+  const meanMag = spicy ? (magSum / n) + Math.min(12, allureSynergy) : 0;
 
   // Hard reject if candidate severely clashes in register with ANY worn piece (unless exact namedSeries!)
   if (meanReg < 0 && sameNamedPeers === 0) {
@@ -477,7 +747,17 @@ export function scoreCandidateInEnsemble(
   }
 
   const fxBonus = options?.preferAnimatedOrFx && (cand.hasAnimation || cand.hasSpecialFx) ? 8 : 0;
-  const heroBonus = options?.heroId && cand.heroId === options.heroId ? 3 : 0;
+  // Strongly prefer hero-native couture accessories over generic universal spam (eliminates Fennec Tail/Wyvern Wing monotony!)
+  const isAccSlot =
+    cand.slot === "back_acc" || cand.slot === "head_acc" || cand.slot === "arm_acc" || cand.slot === "ring";
+  const heroBonus =
+    options?.heroId && cand.heroId === options.heroId
+      ? isAccSlot
+        ? 12
+        : 4
+      : isAccSlot && spicy
+      ? -4
+      : 0;
   const moodBonus = scoreColorMoodMatch(cand, options?.preferredMood);
 
   // Dyed/neon hair temperature guard: prevent vivid dyed cool/warm hair from clashing with opposite-temp armor
@@ -489,13 +769,13 @@ export function scoreCandidateInEnsemble(
     }
   }
 
-  // Anti-mode-collapse exposure decay: smoothly cools down recently overused items so 400+ accessories shine!
+  // Anti-mode-collapse exposure decay: extra-strong cooldown on universal accessories so 400+ pieces shine!
   const recentUses = options?.recentItemCounts?.get(cand.productId) ?? 0;
   const exposurePenalty =
     recentUses > 0 && sameNamedPeers === 0 && exactSeriesPeers === 0
-      ? -Math.min(40, recentUses * 16)
+      ? -Math.min(58, recentUses * (isAccSlot && cand.heroId === "all" ? 26 : 18))
       : recentUses > 0
-      ? -Math.min(16, recentUses * 6)
+      ? -Math.min(18, recentUses * 7)
       : 0;
 
   return (
@@ -512,16 +792,21 @@ export function scoreCandidateInEnsemble(
     heroBonus +
     moodBonus +
     hairTempPenalty +
+    appealAdj +
+    spiceAdj +
+    meanMag +
+    accVibeScore +
     exposurePenalty
   );
 }
 
-/** Evaluates full-outfit Zenith Harmony Score (0..100) across all worn pieces. */
+/** Evaluates full-outfit Zenith v4 Harmony, Appeal & Spicy Allure Score (0..100) across all worn pieces. */
 export function evaluateOutfitHarmony(
   pieces: readonly ItemStyleProfile[],
   scheme: ColorHarmonyScheme,
   targetTheme: FashionThemeId,
-  targetRegister: SilhouetteRegister
+  targetRegister: SilhouetteRegister,
+  spicyMode = false
 ): StyleMatchBreakdown {
   if (pieces.length === 0) {
     return {
@@ -534,6 +819,9 @@ export function evaluateOutfitHarmony(
       chromaticFamilyCount: 0,
       chromaticBudgetOk: true,
       distinctSeriesCount: 0,
+      appealAvg: 0,
+      spiceAvg: 0,
+      valueContrastScore: 0,
     };
   }
 
@@ -558,6 +846,8 @@ export function evaluateOutfitHarmony(
       .filter(Boolean)
   );
   const distinctSeriesCount = seriesSet.size;
+  const appealAvg = Math.round(pieces.reduce((acc, p) => acc + p.appealScore, 0) / pieces.length);
+  const spiceAvg = Math.round(pieces.reduce((acc, p) => acc + p.spiceScore, 0) / pieces.length);
 
   if (pieces.length === 1) {
     const tScore = scoreThemePair(pieces[0].themes, [targetTheme]);
@@ -572,6 +862,9 @@ export function evaluateOutfitHarmony(
       chromaticFamilyCount,
       chromaticBudgetOk,
       distinctSeriesCount,
+      appealAvg,
+      spiceAvg,
+      valueContrastScore: 5,
     };
   }
 
@@ -579,18 +872,20 @@ export function evaluateOutfitHarmony(
   let tSum = 0;
   let rSum = 0;
   let pSum = 0;
+  let sculptSum = 0;
   let pairs = 0;
   for (let i = 0; i < pieces.length; i++) {
     for (let j = i + 1; j < pieces.length; j++) {
       cSum += scoreColorPair(pieces[i], pieces[j], scheme);
       tSum += scoreThemePair(pieces[i].themes, pieces[j].themes);
-      rSum += Math.max(0, scoreRegisterPair(pieces[i].register, pieces[j].register));
-      pSum += scoreStructuralPair(pieces[i], pieces[j]);
+      rSum += Math.max(0, scoreEffectiveRegisterPair(pieces[i], pieces[j], spicyMode));
+      pSum += scoreStructuralPair(pieces[i], pieces[j], spicyMode);
+      sculptSum += Math.max(0, scoreValueSculptingPair(pieces[i], pieces[j]));
       pairs += 1;
     }
   }
 
-  // Slight penalty in displayed score if chromatic budget exceeds 2 non-neutral fabric families
+  const valueContrastScore = Math.min(10, Math.round(sculptSum));
   const rawColor = Math.round(cSum / pairs);
   const colorScore = Math.max(0, Math.min(35, chromaticBudgetOk ? rawColor : rawColor - (chromaticFamilyCount - 2) * 5));
   const themeScore = Math.max(0, Math.min(25, Math.round(tSum / pairs)));
@@ -611,6 +906,9 @@ export function evaluateOutfitHarmony(
     chromaticFamilyCount,
     chromaticBudgetOk,
     distinctSeriesCount,
+    appealAvg,
+    spiceAvg,
+    valueContrastScore,
   };
 }
 

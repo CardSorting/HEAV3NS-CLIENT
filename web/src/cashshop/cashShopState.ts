@@ -27,6 +27,7 @@ import {
   type FashionThemeId,
   type HeroFashionPool,
   type ItemStyleProfile,
+  type SpicyFocusLane,
   type StyledLookPlan,
 } from "./styling/types.ts";
 import type {
@@ -193,6 +194,8 @@ export class CashShopState {
   public activeStyleMode: FashionStyleModeId = "auto";
   public activeStyleTheme: FashionThemeId | null = null;
   public activeColorMood: FashionColorMood = "any";
+  public spicyMode = false;
+  public activeSpicyLane: SpicyFocusLane = "all";
   public lastStyledLook: StyledLookPlan | null = null;
 
   constructor(
@@ -390,6 +393,28 @@ export class CashShopState {
     this.activeColorMood = mood;
   }
 
+  setSpicyMode(enabled: boolean): void {
+    this.spicyMode = Boolean(enabled);
+    if (!this.spicyMode) {
+      this.activeSpicyLane = "all";
+    }
+  }
+
+  toggleSpicyMode(): boolean {
+    this.spicyMode = !this.spicyMode;
+    if (!this.spicyMode) {
+      this.activeSpicyLane = "all";
+    }
+    return this.spicyMode;
+  }
+
+  setSpicyLane(lane: SpicyFocusLane): void {
+    this.activeSpicyLane = lane;
+    if (lane !== "all") {
+      this.spicyMode = true;
+    }
+  }
+
   canStepLookHistory(delta: -1 | 1): boolean {
     const next = this.lookHistoryCursor + delta;
     return next >= 0 && next < this.lookHistory.length;
@@ -467,6 +492,8 @@ export class CashShopState {
       preferredTheme?: FashionThemeId;
       preferredColor?: FashionColorFamily;
       preferredMood?: FashionColorMood;
+      spicyMode?: boolean;
+      spicyLane?: SpicyFocusLane;
     }
   ): {
     ok: boolean;
@@ -479,6 +506,8 @@ export class CashShopState {
     const rawTheme = options?.preferredTheme ?? this.activeStyleTheme ?? undefined;
     const reqTheme = rawTheme && rawTheme in FASHION_THEME_LABELS ? rawTheme : undefined;
     const reqMood = options?.preferredMood ?? this.activeColorMood;
+    const reqSpicyLane = options?.spicyLane ?? this.activeSpicyLane;
+    const reqSpicy = options?.spicyMode ?? (this.spicyMode || reqSpicyLane !== "all");
 
     const pinnedProfiles: ItemStyleProfile[] = [];
     for (const slot of this.getPinnedSlots()) {
@@ -512,6 +541,8 @@ export class CashShopState {
       preferredTheme: reqTheme,
       preferredColor: options?.preferredColor,
       preferredMood: reqMood,
+      spicyMode: reqSpicy,
+      spicyLane: reqSpicy ? reqSpicyLane : "all",
       pinnedPieces: pinnedProfiles,
     });
 
