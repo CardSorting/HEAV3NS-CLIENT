@@ -14,6 +14,7 @@
  *   - Alpha-aware `MeshDepthMaterial` for real-time WebGL2 directional shadow casting & full disposal safety
  */
 import * as THREE from "three";
+import { applyAnimeFaceNormalTransfer, ensureWeldedSmoothNormals } from "./animeFaceRig.ts";
 
 export type CharacterShaderRole = "face" | "hair" | "body" | "weapon" | "accessory";
 
@@ -54,74 +55,74 @@ export interface CharacterShaderPreset {
  */
 export const CHARACTER_SHADER_PRESETS: Record<CharacterShaderRole, CharacterShaderPreset> = {
   face: {
-    shadowFloor: 0.48, // ~0.72 sRGB — soft flattering matte anime skin shadow
-    shadowTint: [0.64, 0.52, 0.56], // warm rosy anime skin shadow
-    deepShadowBoost: 0.08,
-    celThreshold: 0.44,
-    celSoftness: 0.09,
-    subsurfaceStrength: 0.07,
+    shadowFloor: 0.54, // ~0.76 sRGB — luminous, warm, flattering modern anime portrait shading
+    shadowTint: [0.84, 0.62, 0.62], // warm coral-peach anime skin shadow (eliminates muddy gray pallor)
+    deepShadowBoost: 0.04,
+    celThreshold: 0.36,
+    celSoftness: 0.14,
+    subsurfaceStrength: 0.11,
     specPower: 64,
     specThreshold: 0.99,
-    specStrength: 0.0, // 100% pure matte — ZERO shine on face/skin
+    specStrength: 0.0, // 100% pure matte — ZERO plastic shine on face/skin
     rimPower: 6.0,
     rimStrength: 0.0, // ZERO normal-state rim on face
-    outlineWidth: 0.0085, // ~0.78px delicate anime facial contour
+    outlineWidth: 0.0072, // ~0.66px delicate warm-sepia anime facial contour
   },
   hair: {
-    shadowFloor: 0.32, // ~0.60 sRGB — deep vibrant hair lock separation
-    shadowTint: [0.42, 0.36, 0.52], // cool-plum anime shadow preserves crimson saturation
-    deepShadowBoost: 0.16,
-    celThreshold: 0.48,
-    celSoftness: 0.045,
-    subsurfaceStrength: 0.05,
+    shadowFloor: 0.34, // ~0.62 sRGB — clean vibrant hair lock separation
+    shadowTint: [0.46, 0.38, 0.54], // cool-plum anime shadow preserves saturation
+    deepShadowBoost: 0.14,
+    celThreshold: 0.46,
+    celSoftness: 0.05,
+    subsurfaceStrength: 0.06,
     specPower: 64,
     specThreshold: 0.78,
     specStrength: 0.045, // ultra-subtle flat matte cel hair band (strictly albedo-tinted)
     rimPower: 5.8,
     rimStrength: 0.03,
-    outlineWidth: 0.0145, // ~1.33px crisp spiky anime hair ink
+    outlineWidth: 0.0118, // ~1.08px refined anime hair linework
   },
   body: {
-    shadowFloor: 0.30, // ~0.58 sRGB — bold sculpted matte fabric & armor depth
-    shadowTint: [0.40, 0.42, 0.56], // cool indigo-slate anime shadow
-    deepShadowBoost: 0.18,
-    celThreshold: 0.49,
-    celSoftness: 0.04,
-    subsurfaceStrength: 0.04,
+    shadowFloor: 0.32, // ~0.60 sRGB — refined matte fabric & skin depth
+    shadowTint: [0.44, 0.44, 0.58], // cool indigo-slate anime shadow
+    deepShadowBoost: 0.16,
+    celThreshold: 0.47,
+    celSoftness: 0.048,
+    subsurfaceStrength: 0.05,
     specPower: 64,
     specThreshold: 0.99,
     specStrength: 0.0, // 100% pure matte — ZERO gloss on clothes, tunics, pants, boots, gloves
     rimPower: 6.0,
     rimStrength: 0.025,
-    outlineWidth: 0.0150, // ~1.38px signature KOG anime linework
+    outlineWidth: 0.0124, // ~1.14px refined studio anime linework
   },
   weapon: {
-    shadowFloor: 0.27, // ~0.55 sRGB — punchy blade plane contrast
+    shadowFloor: 0.28, // ~0.56 sRGB — punchy blade plane contrast
     shadowTint: [0.38, 0.44, 0.58], // cool steel shadow
-    deepShadowBoost: 0.20,
-    celThreshold: 0.48,
-    celSoftness: 0.035,
+    deepShadowBoost: 0.18,
+    celThreshold: 0.47,
+    celSoftness: 0.038,
     subsurfaceStrength: 0.0,
     specPower: 84,
     specThreshold: 0.76,
     specStrength: 0.12, // crisp hard-edged flat 2D anime steel glint (zero plastic gloss)
     rimPower: 5.4,
     rimStrength: 0.05,
-    outlineWidth: 0.0160, // ~1.46px sharp weapon silhouette ink
+    outlineWidth: 0.0138, // ~1.26px crisp weapon silhouette ink
   },
   accessory: {
-    shadowFloor: 0.31,
-    shadowTint: [0.42, 0.44, 0.58],
-    deepShadowBoost: 0.16,
-    celThreshold: 0.48,
-    celSoftness: 0.045,
-    subsurfaceStrength: 0.04,
+    shadowFloor: 0.33,
+    shadowTint: [0.44, 0.45, 0.58],
+    deepShadowBoost: 0.14,
+    celThreshold: 0.47,
+    celSoftness: 0.05,
+    subsurfaceStrength: 0.05,
     specPower: 72,
     specThreshold: 0.80,
     specStrength: 0.05, // ultra-subtle flat matte-satin accent on wings/crowns
     rimPower: 5.6,
     rimStrength: 0.04,
-    outlineWidth: 0.0125, // ~1.14px crisp accessory ink
+    outlineWidth: 0.0108, // ~0.99px crisp accessory ink
   },
 };
 
@@ -194,10 +195,13 @@ const CHARACTER_VERT = /* glsl */ `
 #include <skinning_pars_vertex>
 #include <fog_pars_vertex>
 
+attribute float aFaceFront;
+
 varying vec2 vUv;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying float vMirrorSign;
+varying float vFaceFront;
 
 vec3 safeNormalize(vec3 v) {
   return v * inversesqrt(max(dot(v, v), 1e-8));
@@ -213,6 +217,7 @@ mat3 cofactor3(mat3 m) {
 
 void main() {
   vUv = uv;
+  vFaceFront = aFaceFront;
   #include <beginnormal_vertex>
   #include <skinbase_vertex>
   #include <skinnormal_vertex>
@@ -258,11 +263,14 @@ uniform float uSpecStrength;
 uniform float uRimPower;
 uniform float uRimStrength;
 uniform float uEnableHeightAo;
+uniform float uIsFace;
+uniform vec4 uFaceEyeBounds;
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying float vMirrorSign;
+varying float vFaceFront;
 
 vec3 safeNormalize(vec3 v) {
   return v * inversesqrt(max(dot(v, v), 1e-8));
@@ -280,11 +288,9 @@ void main() {
   vec3 V = safeNormalize(cameraPosition - vWorldPos);
 
   // 1. Matte 3-tier anime cel value hierarchy photometrically matched to Ruben Village PBR (1/PI) daylight!
-  //    Keeps sunlit cloth natural & rich (~0.75 linear = 0.88 sRGB) instead of glowing self-lit white.
   float rawNdl = dot(N, L);
   float halfNdl = rawNdl * 0.5 + 0.5;
   float celPrimary = smoothstep(uCelThreshold - uCelSoftness, uCelThreshold + uCelSoftness, halfNdl);
-  // Secondary deep fold crevice shadow on far side away from the sun
   float deepShadowMask = smoothstep(-0.14, -0.52, rawNdl);
 
   // Hue-shifted shadow preserves rich anime saturation instead of turning muddy gray
@@ -292,18 +298,31 @@ void main() {
   vec3 deepShadow = baseShadow * (1.0 - uDeepShadowBoost);
   vec3 shadowColor = mix(baseShadow, deepShadow, deepShadowMask);
 
-  // Photometrically matched warm daylight lit tone (KOG CartoonNormal.bmp ratio scaled to PBR 1/PI scene!)
-  vec3 litColor = vec3(0.765, 0.750, 0.728);
+  // Photometrically matched warm golden-peach portrait lit tone on anime Face (healthy warm skin, bright clear eyes!)
+  vec3 litColor = mix(vec3(0.775, 0.760, 0.740), vec3(0.848, 0.816, 0.796), uIsFace);
   vec3 celLight = mix(shadowColor, litColor, celPrimary);
 
-  // Anti-crush graphic-novel dark-costume detail lift (Defect D-03):
-  // Prevents black/obsidian gear (e.g. Shadow Incubus coat & blade) from crushing to flat #000000
-  // while leaving light/mid-tone surfaces completely unaffected and strictly matte.
+  // Subtle live view-dependent jewel shimmer strictly inside front-facing anime eye ovals (0.0 gloss on skin!)
+  vec3 eyeLifeGlow = vec3(0.0);
+  if (uIsFace > 0.5 && vFaceFront > 0.25 && uFaceEyeBounds.w > 0.01) {
+    vec2 fUv = fract(vUv);
+    float dL = length((fUv - vec2(uFaceEyeBounds.x, uFaceEyeBounds.z)) / vec2(uFaceEyeBounds.w * 0.72, uFaceEyeBounds.w * 0.62));
+    float dR = length((fUv - vec2(uFaceEyeBounds.y, uFaceEyeBounds.z)) / vec2(uFaceEyeBounds.w * 0.72, uFaceEyeBounds.w * 0.62));
+    float eyeMask = (1.0 - smoothstep(0.62, 1.0, min(dL, dR))) * smoothstep(0.25, 0.65, vFaceFront);
+    celLight = mix(celLight, max(celLight, vec3(0.84, 0.825, 0.815)), eyeMask * 0.55);
+    float irisParallax = clamp(dot(N, V), 0.0, 1.0);
+    float lowerBand = smoothstep(uFaceEyeBounds.z - 0.02, uFaceEyeBounds.z + uFaceEyeBounds.w * 0.55, fUv.y);
+    float eyeMean = dot(albedo, vec3(0.333));
+    float jewelMask = eyeMask * lowerBand * (1.0 - smoothstep(0.55, 0.85, eyeMean)) * smoothstep(0.05, 0.18, eyeMean);
+    eyeLifeGlow = (albedo * 0.42 + vec3(0.05, 0.045, 0.04)) * jewelMask * (0.35 + 0.65 * pow(irisParallax, 2.0)) * 0.36;
+  }
+
+  // Anti-crush graphic-novel dark-costume detail lift
   float albedoLuma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
   float darkCrushMask = (1.0 - smoothstep(0.015, 0.11, albedoLuma)) * (1.0 - celPrimary * 0.65);
   vec3 darkDetailLift = vec3(0.016, 0.015, 0.024) * darkCrushMask;
 
-  // 2. Subtle warm terminator subsurface band strictly proportional to albedo (organic life without glow)
+  // 2. Subtle warm terminator subsurface band strictly proportional to albedo
   float termBand = exp(-pow((halfNdl - uCelThreshold) * 12.0, 2.0));
   vec3 sss = vec3(0.20, 0.07, 0.03) * termBand * uSubsurfaceStrength * albedo;
 
@@ -319,9 +338,7 @@ void main() {
     vec3 H = safeNormalize(L + V);
     float ndh = max(dot(N, H), 0.0);
     float specRaw = pow(ndh, uSpecPower);
-    // Hard flat 2D cel step (zero blurry plastic sheen!)
     float specStep = smoothstep(uSpecThreshold, uSpecThreshold + 0.035, specRaw);
-    // Albedo-harmonized matte tint so highlights stay flat anime-colored, never white vinyl
     vec3 specTint = mix(albedo * 1.12 + vec3(0.06), vec3(0.82, 0.81, 0.78), 0.25);
     specular = specTint * specStep * uSpecStrength * celPrimary;
   }
@@ -341,7 +358,7 @@ void main() {
   vec3 effectiveRimColor = mix(mix(albedo * 0.72 + vec3(0.22), uRimColor, 0.35), uRimColor, isBoosted);
   vec3 rim = effectiveRimColor * sharpEdge * rimGate * effectiveRimStrength * uRimBoost * awakePulse;
 
-  vec3 finalColor = albedo * celLight * hemiShade * heightAo + darkDetailLift + sss + specular + rim;
+  vec3 finalColor = albedo * celLight * hemiShade * heightAo + darkDetailLift + sss + eyeLifeGlow + specular + rim;
 
   gl_FragColor = vec4(finalColor, texel.a);
   #include <fog_fragment>
@@ -355,6 +372,7 @@ const OUTLINE_VERT = /* glsl */ `
 #include <skinning_pars_vertex>
 #include <fog_pars_vertex>
 
+attribute vec3 aSmoothNormal;
 uniform float uOutlineWidth;
 varying vec2 vUv;
 
@@ -372,7 +390,8 @@ mat3 cofactor3(mat3 m) {
 
 void main() {
   vUv = uv;
-  #include <beginnormal_vertex>
+  // Extrude along position-welded smooth normals so jawlines, chins & limbs NEVER crack open at UV seams!
+  vec3 objectNormal = dot(aSmoothNormal, aSmoothNormal) > 0.01 ? aSmoothNormal : vec3(normal);
   #include <skinbase_vertex>
   #include <skinnormal_vertex>
   #include <defaultnormal_vertex>
@@ -388,7 +407,7 @@ void main() {
   vec3 viewDir = safeNormalize(toCam);
 
   // Distance-compensated KOG BlackEdge width calibrated to 1.0x at standard 9.5m gameplay camera
-  float adaptiveWidth = uOutlineWidth * clamp(camDist / 9.5, 0.65, 1.35);
+  float adaptiveWidth = uOutlineWidth * clamp(camDist / 9.5, 0.58, 1.28);
   worldPosition.xyz += worldNormal * adaptiveWidth - viewDir * (adaptiveWidth * 0.35);
 
   vec4 mvPosition = viewMatrix * worldPosition;
@@ -404,14 +423,17 @@ const OUTLINE_FRAG = /* glsl */ `
 uniform sampler2D uMap;
 uniform float uAlphaTest;
 uniform vec3 uOutlineColor;
+uniform float uIsFaceOutline;
 
 varying vec2 vUv;
 
 void main() {
   vec4 texel = texture2D(uMap, vUv);
   if (texel.a < uAlphaTest) discard;
-  // Harmonize ink linework with darkened local texture hue (crisp studio anime ink, never harsh flat black)
-  vec3 ink = mix(uOutlineColor, texel.rgb * 0.16, 0.35);
+  // Refined studio anime ink: warm sepia-chestnut contour on Face; rich albedo-harmonized ink on Body/Hair
+  vec3 bodyInk = mix(uOutlineColor, texel.rgb * 0.28, 0.44);
+  vec3 faceInk = mix(uOutlineColor * 0.8 + vec3(0.08, 0.03, 0.02), texel.rgb * 0.44 + vec3(0.05, 0.015, 0.01), 0.68);
+  vec3 ink = mix(bodyInk, faceInk, uIsFaceOutline);
   gl_FragColor = vec4(ink, 1.0);
   #include <fog_fragment>
   #include <tonemapping_fragment>
@@ -468,6 +490,8 @@ function createSingleToonMaterial(
     uRimPower: { value: preset.rimPower },
     uRimStrength: { value: preset.rimStrength },
     uEnableHeightAo: { value: enableHeightAo ? 1.0 : 0.0 },
+    uIsFace: { value: role === "face" ? 1.0 : 0.0 },
+    uFaceEyeBounds: { value: new THREE.Vector4(0.30, 0.70, 0.56, 0.12) },
   };
 
   const toonMat = new THREE.ShaderMaterial({
@@ -481,7 +505,7 @@ function createSingleToonMaterial(
     uniforms: toonUniforms,
   });
   // Deterministic program cache key eliminates redundant WebGL shader recompilations on gear equip!
-  toonMat.customProgramCacheKey = () => "heav3ns_matte_cel_v3";
+  toonMat.customProgramCacheKey = () => "heav3ns_matte_cel_v4";
   toonMat.userData.elswordToonRole = role;
   toonMat.userData.ownsTexture = Boolean(std.map);
 
@@ -496,6 +520,7 @@ function createSingleToonMaterial(
     uAlphaTest: { value: alphaTest },
     uOutlineWidth: { value: preset.outlineWidth },
     uOutlineColor: globals.uOutlineColor,
+    uIsFaceOutline: { value: role === "face" ? 1.0 : 0.0 },
   };
 
   const outlineMat = new THREE.ShaderMaterial({
@@ -511,7 +536,7 @@ function createSingleToonMaterial(
     fog: true,
     uniforms: outlineUniforms,
   });
-  outlineMat.customProgramCacheKey = () => "heav3ns_black_edge_v3";
+  outlineMat.customProgramCacheKey = () => "heav3ns_black_edge_v4";
 
   const depthMat = new THREE.MeshDepthMaterial({
     depthPacking: THREE.RGBADepthPacking,
@@ -549,6 +574,13 @@ export function applyElswordCharacterShader(
 
   if (!mesh.geometry.attributes.normal) {
     mesh.geometry.computeVertexNormals();
+  }
+  // Pre-weld smooth normals across UV seams (crack-free jawline/limb outlines!) & apply
+  // Ellipsoidal Anime Face Normal Transfer on Face meshes (Guilty Gear / Genshin portrait shading!)
+  if (role === "face") {
+    applyAnimeFaceNormalTransfer(mesh);
+  } else {
+    ensureWeldedSmoothNormals(mesh.geometry);
   }
 
   let outlineMatResult: THREE.Material | THREE.Material[] | null = null;
@@ -626,12 +658,14 @@ export function applyElswordCharacterShader(
   return outlineMesh;
 }
 
-/** Synchronizes visibility of sibling skinned outline meshes whenever base parts toggle. */
+/** Synchronizes visibility of sibling skinned outline meshes (including multi-primitive child meshes) whenever base parts toggle. */
 export function syncLinkedOutlineVisibility(part: THREE.Object3D): void {
-  const out = part.userData?.outlineMesh as THREE.Object3D | undefined;
-  if (out) {
-    out.visible = part.visible;
-  }
+  part.traverse((child) => {
+    const out = child.userData?.outlineMesh as THREE.Object3D | undefined;
+    if (out) {
+      out.visible = part.visible;
+    }
+  });
 }
 
 /** Safely disposes a shaded mesh, its customDepthMaterial, and owned textures (preserving shared fallback). */

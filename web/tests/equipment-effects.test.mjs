@@ -15,6 +15,8 @@ import {
   selectGearAnimationClip,
   updateGlowingAttachedMesh,
 } from "../src/scene/equipmentEffects.ts";
+import { syncLinkedOutlineVisibility } from "../src/scene/characterShaders.ts";
+import { resolveDefaultBodyPartName } from "../src/scene/equipmentVisuals.ts";
 
 const ASSETS_DIR = path.resolve(import.meta.dirname, "../../staging/assets");
 const GEAR_MANIFEST_PATH = path.join(ASSETS_DIR, "gear_manifest.json");
@@ -220,4 +222,60 @@ test("GearParticleEmitter spawns, updates, and disposes cleanly for both PT_3D_P
 
   emitter.dispose();
   assert.equal(emitter.root.parent, null);
+});
+
+test("Ara Han base Hair_1 regression: resolveDefaultBodyPartName ignores Hair skeleton Bone, resolves GLTFLoader Hair_1 SkinnedMesh, and hides linked outline", () => {
+  // Mirror exact field_ara.glb hierarchy: Bone #5 named "Hair" + SkinnedMesh #81 deduplicated to "Hair_1" + sibling "Hair_1_Outline"
+  const root = new THREE.Group();
+  root.name = "Elsword_Root";
+
+  const hairBone = new THREE.Bone();
+  hairBone.name = "Hair";
+  root.add(hairBone);
+
+  const hairMesh = new THREE.SkinnedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial()
+  );
+  hairMesh.name = "Hair_1";
+  root.add(hairMesh);
+
+  const hairOutline = new THREE.SkinnedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial()
+  );
+  hairOutline.name = "Hair_1_Outline";
+  hairOutline.userData.isElswordOutline = true;
+  hairMesh.userData.outlineMesh = hairOutline;
+  root.add(hairOutline);
+
+  // Skeleton Bone "Hair" and outline sibling MUST NOT be registered as base Hair part!
+  assert.equal(resolveDefaultBodyPartName(hairBone), null, "Skeleton Bone 'Hair' must never be registered as a hideable default part");
+  assert.equal(resolveDefaultBodyPartName(hairOutline), null, "Outline shell must never be registered as a base part");
+  // Deduplicated "Hair_1" SkinnedMesh MUST map to canonical "Hair"!
+  assert.equal(resolveDefaultBodyPartName(hairMesh), "Hair", "Ara Han deduplicated SkinnedMesh 'Hair_1' must map to 'Hair'");
+
+  // Toggling base Hair_1 visibility MUST synchronize its sibling outline mesh cleanly
+  hairMesh.visible = false;
+  syncLinkedOutlineVisibility(hairMesh);
+  assert.equal(hairOutline.visible, false, "Hiding Ara Hair_1 must also hide Hair_1_Outline");
+
+  hairMesh.visible = true;
+  syncLinkedOutlineVisibility(hairMesh);
+  assert.equal(hairOutline.visible, true, "Restoring Ara Hair_1 must also restore Hair_1_Outline");
+
+  // Multi-primitive Group (e.g. Raven UpBody -> UpBody_1 + UpBody_2) must also resolve and sync child outlines
+  const upGroup = new THREE.Group();
+  upGroup.name = "UpBody";
+  const upPrim1 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  upPrim1.name = "UpBody_1";
+  const upOut1 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  upOut1.userData.isElswordOutline = true;
+  upPrim1.userData.outlineMesh = upOut1;
+  upGroup.add(upPrim1);
+  assert.equal(resolveDefaultBodyPartName(upGroup), "UpBody");
+  assert.equal(resolveDefaultBodyPartName(upPrim1), "UpBody");
+  upGroup.visible = false;
+  syncLinkedOutlineVisibility(upGroup);
+  assert.equal(upOut1.visible, false, "Hiding multi-primitive Group must hide child mesh linked outlines");
 });

@@ -15,6 +15,14 @@ import {
   getWhiteFallbackTexture,
   syncLinkedOutlineVisibility,
 } from "../src/scene/characterShaders.ts";
+import {
+  AnimeCharacterLifeRig,
+  applyAnimeFaceNormalTransfer,
+  ensureWeldedSmoothNormals,
+  HERO_FACE_PROFILES,
+  OrganicBlinkStateMachine,
+  subdivideAnimeFaceGeometry,
+} from "../src/scene/animeFaceRig.ts";
 
 test("getCharacterShaderRole classifies face, hair, body, weapon, and accessory meshes accurately", () => {
   assert.equal(getCharacterShaderRole("Face"), "face");
@@ -129,4 +137,86 @@ test("applyElswordCharacterShader binds direct shared globals, handles transpare
   assert.equal(bodyMesh.parent, null);
   assert.equal(bodyMesh.customDepthMaterial, undefined);
   assert.strictEqual(getWhiteFallbackTexture(), fallbackBefore);
+});
+
+test("AnimeFaceRig: seam-welded smooth normals, ellipsoidal face normal transfer, 8-hero profiles, and organic blink state machine", () => {
+  // 1. All 8 iconic heroes have calibrated eye UV bounds & iris art profiles
+  for (const h of ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"]) {
+    const prof = HERO_FACE_PROFILES[h];
+    assert.ok(prof, `Missing face profile for ${h}`);
+    assert.ok(prof.leftEye.uMax < prof.rightEye.uMin, `${h} left/right eyes must not overlap`);
+    assert.ok(prof.leftEye.vMin >= 0.3 && prof.leftEye.vMax <= 0.78, `${h} eye V bounds must lie in facial band`);
+  }
+
+  // 2. Welded smooth normals eliminate UV-seam normal splits on hard-edged box/head geometry
+  const box = new THREE.BoxGeometry(20, 20, 20);
+  const smoothAttr = ensureWeldedSmoothNormals(box);
+  assert.ok(smoothAttr, "aSmoothNormal attribute must be generated");
+  assert.equal(smoothAttr.count, box.getAttribute("position").count);
+  // Every welded corner normal on a cube must point cleanly along (±1/√3, ±1/√3, ±1/√3) — identical across split faces!
+  const pos = box.getAttribute("position");
+  const cornerNormals = new Map();
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i))},${Math.round(pos.getY(i))},${Math.round(pos.getZ(i))}`;
+    const v = [smoothAttr.getX(i), smoothAttr.getY(i), smoothAttr.getZ(i)];
+    assert.ok(Math.abs(Math.hypot(...v) - 1.0) < 1e-4, "Welded smooth normal must be unit-length");
+    if (cornerNormals.has(k)) {
+      const prev = cornerNormals.get(k);
+      assert.ok(Math.hypot(prev[0] - v[0], prev[1] - v[1], prev[2] - v[2]) < 1e-4, "Split UV vertices at same corner must share identical smooth normal");
+    } else {
+      cornerNormals.set(k, v);
+    }
+  }
+
+  // 3. 1-Level Position-Welded Loop Subdivision + Ellipsoidal Anime Face Normal Transfer
+  const rawFaceGeo = new THREE.BoxGeometry(30, 34, 30);
+  const rawTris = rawFaceGeo.getIndex().count / 3;
+  const subGeo = subdivideAnimeFaceGeometry(rawFaceGeo);
+  assert.equal(subGeo.getIndex().count / 3, rawTris * 4, "1-level Loop subdivision must quadruple triangle count cleanly");
+  assert.equal(subdivideAnimeFaceGeometry(subGeo), subGeo, "Subdivision must be idempotent");
+
+  const faceMesh = new THREE.Mesh(new THREE.BoxGeometry(30, 34, 30), new THREE.MeshStandardMaterial());
+  faceMesh.name = "Face";
+  assert.equal(applyAnimeFaceNormalTransfer(faceMesh), true);
+  assert.equal(applyAnimeFaceNormalTransfer(faceMesh), false, "Normal transfer must be idempotent");
+  assert.equal(faceMesh.geometry.getIndex().count / 3, rawTris * 4, "applyAnimeFaceNormalTransfer must upgrade low-poly Face mesh 4x");
+  const frontAttr = faceMesh.geometry.getAttribute("aFaceFront");
+  assert.ok(frontAttr, "Face mesh must receive aFaceFront attribute");
+  let sawFront = false;
+  let sawBack = false;
+  for (let i = 0; i < frontAttr.count; i++) {
+    const f = frontAttr.getX(i);
+    if (f > 0.9) sawFront = true;
+    if (f < 0.1) sawBack = true;
+  }
+  assert.ok(sawFront && sawBack, "aFaceFront must cleanly separate front of face (+Z) from back of skull (-Z)");
+
+  // 4. Organic Blink State Machine & ZERO Bone Drift Regression (prevents Exorcist head-spin / spine limbo!)
+  const blink = new OrganicBlinkStateMachine(42);
+  const seenPhases = new Set();
+  for (let i = 0; i < 400; i++) {
+    seenPhases.add(blink.step(0.025, true));
+  }
+  assert.ok(seenPhases.has("open") && seenPhases.has("half") && seenPhases.has("closed"), "Must cycle through all 3 natural blink phases");
+  assert.equal(blink.step(0.025, false), "open", "Combat/attack lock must force eyes cleanly open");
+
+  const rigRoot = new THREE.Group();
+  const spine = new THREE.Bone();
+  spine.name = "Bip01_Spine1";
+  const head = new THREE.Bone();
+  head.name = "Bip01_Head";
+  spine.add(head);
+  rigRoot.add(spine);
+  const lifeRig = new AnimeCharacterLifeRig();
+  lifeRig.attach(rigRoot, "rena", 4);
+  for (let i = 0; i < 600; i++) {
+    lifeRig.update(1 / 60, { allowBlink: true, allowMicroLife: true });
+  }
+  assert.equal(spine.rotation.x, 0, "AnimeCharacterLifeRig must NEVER accumulate spine rotation");
+  assert.equal(spine.rotation.y, 0, "AnimeCharacterLifeRig must NEVER accumulate spine rotation");
+  assert.equal(spine.rotation.z, 0, "AnimeCharacterLifeRig must NEVER accumulate spine rotation");
+  assert.equal(head.rotation.x, 0, "AnimeCharacterLifeRig must NEVER accumulate head rotation");
+  assert.equal(head.rotation.y, 0, "AnimeCharacterLifeRig must NEVER accumulate head rotation");
+  assert.equal(head.rotation.z, 0, "AnimeCharacterLifeRig must NEVER accumulate head rotation");
+  lifeRig.dispose();
 });

@@ -16,6 +16,8 @@ import {
   disposeShadedObjectTree,
   type ElswordShaderGlobals,
 } from "./characterShaders";
+import { AnimeCharacterLifeRig } from "./animeFaceRig";
+import { SecondarySpringPhysicsRig } from "./secondarySpringPhysics";
 import { EquipmentVisualManager, type GearManifest } from "./equipmentVisuals";
 import type { BoxVolume25D } from "../pvp/combatHitbox";
 import { EpicNpcVisualController } from "../pvp/epicNpc/epicNpcRenderer";
@@ -77,6 +79,10 @@ export class ElswordRenderer {
   public readonly skillFx: SkillFxManager;
   public readonly epicNpc: EpicNpcVisualController;
   public readonly equipmentVisuals: EquipmentVisualManager;
+  private readonly lifeRig = new AnimeCharacterLifeRig();
+  private readonly springRig = new SecondarySpringPhysicsRig();
+  private wasOnGround = true;
+  private readonly tmpSpringExtAccel = new THREE.Vector3();
   public readonly lightingRig: GraphicNovelLightingRig;
   public readonly shaderGlobals: ElswordShaderGlobals;
   public readonly telemetry = new RenderTelemetryTracker();
@@ -534,12 +540,15 @@ export class ElswordRenderer {
     const prevRotY = this.playerRoot ? this.playerRoot.rotation.y : 0;
 
     // Cleanly dispose previous hero rig, mixer, and aura mesh before mounting the newly selected hero
+    this.springRig.preMixerRestore();
     if (this.mixer) {
       this.mixer.stopAllAction();
       this.mixer.uncacheRoot(this.mixer.getRoot());
       this.mixer = null;
     }
     if (this.playerRoot) {
+      this.springRig.detach();
+      this.lifeRig.dispose();
       disposeShadedObjectTree(this.playerRoot);
       this.playerRoot = null;
     }
@@ -584,6 +593,9 @@ export class ElswordRenderer {
 
     this.scene.add(wrapper);
     this.playerRoot = wrapper;
+    this.lifeRig.attach(gltf.scene, characterId, this.maxAnisotropy);
+    this.springRig.attach(gltf.scene, characterId);
+    this.wasOnGround = true;
     this.skillFx.attachCharacterRig(gltf.scene);
     this.equipmentVisuals.attachCharacterRig(gltf.scene, profile ?? undefined);
     if (this.skillFx.loadedCount > 0) {
@@ -1021,6 +1033,7 @@ export class ElswordRenderer {
       }
     }
 
+    this.springRig.preMixerRestore();
     if (this.mixer) {
       this.mixer.update(hitstopActive ? 0 : dt);
       // Keep one-shot combat/skill KAC clip tightly synchronized to Rust state machine clip-time (respecting ANIM_START_TIME & ANIM_SPEED)
@@ -1063,6 +1076,12 @@ export class ElswordRenderer {
         this.playerRoot.rotation.y = yaw;
       }
       this.playerRoot.updateMatrixWorld(true);
+      const landedThisFrame = !this.wasOnGround && pose.on_ground;
+      this.wasOnGround = pose.on_ground;
+      this.tmpSpringExtAccel.set(0, landedThisFrame ? -24 : 0, 0);
+      this.springRig.postMixerStep(hitstopActive ? 0 : dt, this.playerRoot, {
+        externalAccel: landedThisFrame ? this.tmpSpringExtAccel : undefined,
+      });
     }
 
     // Update centralized texel-snapped shadow camera & graphic-novel shader globals (0 allocations)
@@ -1115,6 +1134,18 @@ export class ElswordRenderer {
       this.shakeTimer = 0.22;
     }
     this.equipmentVisuals.update(dt, effectiveAwakened);
+    const inHitstun = Boolean(this.hitstunClip);
+    const isCalmIdleOrShowcase =
+      this.boutiqueActive ||
+      (!this.pvpCombatActive &&
+        !pose.attack_active &&
+        !inHitstun &&
+        pose.on_ground &&
+        Math.abs(pose.vel[0]) < 10);
+    this.lifeRig.update(dt, {
+      allowBlink: !inHitstun && !pose.attack_active,
+      allowMicroLife: isCalmIdleOrShowcase,
+    });
     this.skillFx.update(
       dt,
       pose,

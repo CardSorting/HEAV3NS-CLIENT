@@ -15,14 +15,14 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import type { CharacterRuntimeProfile } from "../characters/types";
-import type { EquipSlotId, InventoryItem } from "../inventory/types";
+import type { CharacterRuntimeProfile } from "../characters/types.ts";
+import type { EquipSlotId, InventoryItem } from "../inventory/types.ts";
 import {
   applyElswordCharacterShader,
   disposeShadedObjectTree,
   syncLinkedOutlineVisibility,
   type ElswordShaderGlobals,
-} from "./characterShaders";
+} from "./characterShaders.ts";
 import {
   buildGlowingAttachedMesh,
   GearParticleEmitter,
@@ -31,7 +31,7 @@ import {
   type AttachedMeshSpec,
   type AttachedParticleSpec,
   type GlowingMeshHandle,
-} from "./equipmentEffects";
+} from "./equipmentEffects.ts";
 
 export interface GearManifestEntry {
   path: string;
@@ -109,6 +109,55 @@ interface MountedVisual {
   isDualModel: boolean;
 }
 
+const DEFAULT_PART_NAMES = new Set([
+  "Hair",
+  "Face",
+  "UpBody",
+  "LowBody",
+  "Hand",
+  "Foot",
+  "Weapon",
+  "Weapon2",
+]);
+
+const DEFAULT_PART_SUFFIX_RE = /^(Hair|Face|UpBody|LowBody|Hand|Foot|Weapon|Weapon2)_\d+$/;
+
+/**
+ * Resolves a character GLB scene node to its canonical default body/weapon part key.
+ * Critically:
+ *   - NEVER registers skeleton `Bone` nodes (Ara Han's `field_ara.glb` & `char_ara.glb` contain
+ *     Bone #5 named `"Hair"` alongside SkinnedMesh #81 named `"Hair"`, which `THREE.GLTFLoader`
+ *     deduplicates to `"Hair_1"`!).
+ *   - NEVER registers inverted-hull outline sibling meshes (`userData.isElswordOutline`).
+ *   - Matches BOTH exact names (`"Hair"`, `"UpBody"`) AND `GLTFLoader` deduplicated mesh names
+ *     (`"Hair_1"`, `"UpBody_1"`, `"UpBody_2"`, etc.) on actual Mesh / mesh-bearing Group nodes.
+ */
+export function resolveDefaultBodyPartName(obj: THREE.Object3D): string | null {
+  if ((obj as THREE.Bone).isBone) return null;
+  if (obj.userData?.isElswordOutline) return null;
+  const name = obj.name || "";
+  let canonical: string | null = null;
+  if (DEFAULT_PART_NAMES.has(name)) {
+    canonical = name;
+  } else {
+    const m = DEFAULT_PART_SUFFIX_RE.exec(name);
+    if (m) canonical = m[1];
+  }
+  if (!canonical) return null;
+
+  if ((obj as THREE.Mesh).isMesh) {
+    return canonical;
+  }
+  // Allow multi-primitive GLTF Groups (e.g. Raven's UpBody group) ONLY if they contain a real non-outline Mesh
+  let hasRealMesh = false;
+  obj.traverse((child) => {
+    if (child !== obj && (child as THREE.Mesh).isMesh && !child.userData?.isElswordOutline) {
+      hasRealMesh = true;
+    }
+  });
+  return hasRealMesh ? canonical : null;
+}
+
 export class EquipmentVisualManager {
   private readonly loader = new GLTFLoader();
   private readonly texLoader = new THREE.TextureLoader();
@@ -177,15 +226,15 @@ export class EquipmentVisualManager {
     const rootNode = gltfScene.getObjectByName("Elsword_Root") ?? gltfScene;
     this.elswordRoot = rootNode;
 
-    const defaultNames = new Set(["Hair", "Face", "UpBody", "LowBody", "Hand", "Foot", "Weapon", "Weapon2"]);
     gltfScene.traverse((obj) => {
       if ((obj as THREE.Bone).isBone) {
         this.bonesByName.set(obj.name.toLowerCase(), obj as THREE.Bone);
       }
-      if (defaultNames.has(obj.name)) {
-        const list = this.defaultParts.get(obj.name);
+      const partName = resolveDefaultBodyPartName(obj);
+      if (partName) {
+        const list = this.defaultParts.get(partName);
         if (list) list.push(obj);
-        else this.defaultParts.set(obj.name, [obj]);
+        else this.defaultParts.set(partName, [obj]);
       }
     });
 

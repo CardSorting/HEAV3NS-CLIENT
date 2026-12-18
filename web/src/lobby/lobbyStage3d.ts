@@ -16,6 +16,8 @@ import {
   disposeShadedObjectTree,
   type ElswordShaderGlobals,
 } from "../scene/characterShaders";
+import { AnimeCharacterLifeRig } from "../scene/animeFaceRig";
+import { SecondarySpringPhysicsRig } from "../scene/secondarySpringPhysics";
 import {
   computeLobbySafeRect,
   computeShowcaseCameraFraming,
@@ -43,6 +45,8 @@ export class LobbyStage3D {
   private waitAction: THREE.AnimationAction | null = null;
   private readyAction: THREE.AnimationAction | null = null;
   private readyTimer = 0;
+  private readonly lifeRig = new AnimeCharacterLifeRig();
+  private readonly springRig = new SecondarySpringPhysicsRig();
   private poseController: IdlePoseController | null = null;
 
   private baseUrl = "/staging/assets";
@@ -263,6 +267,8 @@ export class LobbyStage3D {
         castShadow: false,
       });
     }
+    this.lifeRig.attach(gltf.scene, tpl.id, 4);
+    this.springRig.attach(gltf.scene, tpl.id);
 
     // Face camera cleanly (+X forward in KOG coordinates -> rotate Y by -PI/2 so character faces +Z camera!)
     gltf.scene.rotation.y = -Math.PI / 2;
@@ -354,6 +360,9 @@ export class LobbyStage3D {
   }
 
   private clearCurrentCharacter(): void {
+    this.springRig.detach();
+    this.lifeRig.dispose();
+    this.springRig.preMixerRestore();
     if (this.mixer) {
       this.mixer.stopAllAction();
       this.mixer.uncacheRoot(this.mixer.getRoot());
@@ -370,6 +379,7 @@ export class LobbyStage3D {
 
   private update(dt: number): void {
     this.shaderGlobals.uTime.value += dt;
+    this.springRig.preMixerRestore();
     if (this.mixer) {
       this.mixer.update(dt);
       if (this.readyTimer > 0) {
@@ -386,9 +396,11 @@ export class LobbyStage3D {
         }
       }
     }
+    this.lifeRig.update(dt, { allowBlink: true, allowMicroLife: this.readyTimer <= 0 });
 
     this.yaw += (this.targetYaw - this.yaw) * Math.min(1, dt * 10);
     this.charHolder.rotation.y = this.yaw;
+    this.springRig.postMixerStep(dt, this.charHolder);
 
     const pulse = 0.55 + 0.2 * Math.sin(this.shaderGlobals.uTime.value * 2.5);
     (this.ringMesh.material as THREE.MeshBasicMaterial).opacity = pulse;
