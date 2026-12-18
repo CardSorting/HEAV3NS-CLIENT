@@ -68,13 +68,21 @@ test("CashShopState enforces K-Ching balance, cart checkout, gifting, and Factor
   const pkgItem = st.items.find((i) => i.handler.archetype === "package");
   const accItem = st.items.find((i) => i.handler.archetype === "accessory");
   assert.ok(fashionItem && pkgItem && accItem);
-  // Consumables ("usable") are strictly filtered out of the PvP Cash Shop!
+  // Consumables ("usable"), setup tickets, and Pet Care (cat 62) are strictly filtered out!
   assert.equal(
-    st.items.filter((i) => i.handler.archetype === "consumable" || i.spec.mainTab === "usable").length,
+    st.items.filter(
+      (i) =>
+        i.handler.archetype === "consumable" ||
+        i.handler.archetype === "setup" ||
+        i.spec.mainTab === "usable" ||
+        i.spec.mainTab === "setup" ||
+        i.spec.categoryNo === 62
+    ).length,
     0,
-    "CashShopState must filter out all consumable/usable items"
+    "CashShopState must filter out all consumable/usable/setup/pet-care items"
   );
   assert.equal(st.countsByArchetype.consumable, 0);
+  assert.equal(st.countsByArchetype.setup, 0);
 
   // 1. Direct Buy -> deducts K-Ching and places order in Cash Locker
   const buyRes = st.buyNow(fashionItem.spec.productNo, 2);
@@ -228,11 +236,27 @@ test("Gacha Dress-Up Boutique shelves, rarity tiers, spotlight banner, and multi
   assert.ok((buyLook.deliveredItems?.length ?? 0) >= 4);
   assert.equal(st.getFittingRoomSummary().slots.length, 0);
 
-  // 7. Streamlined 2-Pillar Navigation (Showcase / Dress-Up), Banner Carousel, FX Quick Filter & Style Me!
+  // 7. Streamlined 2-Pillar Navigation (Showcase / Dress-Up), 2-Column Grid CSS, Banner Carousel, FX Quick Filter & Style Me!
   assert.deepEqual(
     BOUTIQUE_PILLARS.map((p) => p.id),
     ["showcase", "dressup"],
     "Cash Shop must expose exactly 2 pillars: Showcase and Dress-Up"
+  );
+  const hudCss = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../src/ui/elswordHud.css"),
+    "utf8"
+  );
+  const gridRules = [...hudCss.matchAll(/\.cs-gacha-grid\s*\{[^}]*\}/g)].map((m) => m[0]);
+  assert.ok(gridRules.length >= 2, "Expected .cs-gacha-grid rules in elswordHud.css");
+  for (const rule of gridRules) {
+    assert.ok(
+      !rule.includes("repeat(3"),
+      `Cash Shop .cs-gacha-grid must NEVER use 3 columns: ${rule}`
+    );
+  }
+  assert.ok(
+    gridRules.some((r) => r.includes("repeat(2, minmax(0, 1fr))")),
+    "Cash Shop .cs-gacha-grid must use 2 columns (2 pillars)"
   );
   st.setBoutiquePillar("showcase");
   assert.ok(st.getSpotlightBanners(3).length >= 2, "Spotlight Carousel must return multiple distinct SSR sets");

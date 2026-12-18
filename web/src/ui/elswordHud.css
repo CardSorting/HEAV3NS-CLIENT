@@ -8954,7 +8954,7 @@ body.boutique-open #pvp-overlays {
   font-weight: 700;
 }
 
-/* BIGGER Full-Bleed Visual Gacha Cards (3-col Desktop / 2-col Mobile Portrait!) */
+/* BIGGER Full-Bleed Visual Gacha Cards (2-Column / 2-Pillar Layout Everywhere for Maximum Icon Clarity!) */
 .cs-drawer .cs-main-scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -8964,8 +8964,8 @@ body.boutique-open #pvp-overlays {
 }
 .cs-gacha-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 11px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
   padding: 10px 12px 6px;
 }
 .cs-gcard {
@@ -8993,7 +8993,7 @@ body.boutique-open #pvp-overlays {
 
 .cs-gcard-art {
   position: relative;
-  height: 138px;
+  height: 152px;
   padding: 10px;
   display: flex;
   align-items: center;
@@ -9019,8 +9019,8 @@ body.boutique-open #pvp-overlays {
 }
 
 .cs-gcard-icon-frame {
-  width: 116px;
-  height: 116px;
+  width: 130px;
+  height: 130px;
   border-radius: 14px;
   padding: 3px;
   background: rgba(255, 255, 255, 0.14);
@@ -9789,17 +9789,17 @@ body.boutique-open #pvp-overlays {
     flex-shrink: 0;
   }
   .cs-gacha-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 7px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
     padding: 6px 8px 4px;
   }
   .cs-gcard-art {
-    height: 98px;
-    padding: 5px;
+    height: 112px;
+    padding: 6px;
   }
   .cs-gcard-icon-frame {
-    width: 86px;
-    height: 86px;
+    width: 96px;
+    height: 96px;
   }
   .cs-action-dock {
     padding: 4px 8px;

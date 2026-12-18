@@ -177,14 +177,20 @@ export class CashShopState {
     this.manifest = manifest;
     this.baseUrl = baseUrl;
     const built = factory.createCatalog(manifest, baseUrl);
-    // Filter out all consumable ("usable") items from the PvP Cash Shop Boutique
+    // Filter out all consumable, setup ticket, and pet-care items from the PvP Fashion Cash Shop
     this.items = built.items.filter(
-      (item) => item.handler.archetype !== "consumable" && item.spec.mainTab !== "usable"
+      (item) =>
+        item.handler.archetype !== "consumable" &&
+        item.handler.archetype !== "setup" &&
+        item.spec.mainTab !== "usable" &&
+        item.spec.mainTab !== "setup" &&
+        item.spec.categoryNo !== 62
     );
     this.byProductNo = new Map(this.items.map((item) => [item.spec.productNo, item]));
     this.countsByArchetype = {
       ...built.countsByArchetype,
       consumable: 0,
+      setup: 0,
     };
     this.balance = manifest.default_kching_balance || 100_000;
     const firstHot = this.queryVisibleItems()[0] ?? this.items[0];
