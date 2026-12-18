@@ -275,7 +275,7 @@ export function renderCashShopDom(
   // Right Rail: Dedicated Multi-Slot 8-Accessory Studio Dock (ALL 8 KOG Accessory Sub-Slots Simultaneously!)
   const accessoryRailHtml = `<div class="cs-acc-rail${ui.accRailOpen ? " mob-open" : ""}" aria-label="Live 8-Slot Accessory Dock">
     <div class="cs-acc-rail-head">
-      <span class="cs-acc-rail-badge" title="Equipped Accessories (${accEquippedCount} of 8 slots)">🪽 ${accEquippedCount}/8</span>
+      <span class="cs-acc-rail-badge" title="Equipped Accessories (${accEquippedCount} of 8 slots)">💎 ${accEquippedCount}/8</span>
       ${
         accEquippedCount > 0
           ? `<button type="button" class="cs-acc-rail-clear" data-action="clear-acc" title="Remove all ${accEquippedCount} equipped accessories" aria-label="Clear all accessories">↺</button>`
@@ -446,7 +446,7 @@ export function renderCashShopDom(
         👗${fitting.slots.length - accEquippedCount > 0 ? ` ${fitting.slots.length - accEquippedCount}` : ""}
       </button>
       <button type="button" class="cs-cam-pill cs-mob-slots-trigger cs-mob-acc-trigger${ui.accRailOpen ? " active" : ""}" data-action="toggle-acc-rail" title="Toggle 8-Slot Accessory Dock">
-        🪽 ${accEquippedCount}/8
+        💎 ${accEquippedCount}/8
       </button>
       <div class="cs-runway-cam-btns">
         <button type="button" class="cs-cam-pill style-me${state.spicyMode ? " is-spicy-armed" : ""}" data-action="style-me" title="${pinnedSlotsCount > 0 ? `Build coordinated outfit around ${pinnedSlotsCount} pinned piece(s)` : state.spicyMode ? "Instant High-Allure Spicy Makeover!" : `Instant Coordinated Makeover (${escapeHtml(activeStyleOpt.label)})`}">${pinnedSlotsCount > 0 ? `📌 Style (${pinnedSlotsCount})` : state.spicyMode ? "🌶️ Style" : "🎲 Style"}</button>

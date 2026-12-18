@@ -15,8 +15,8 @@ import {
   selectGearAnimationClip,
   updateGlowingAttachedMesh,
 } from "../src/scene/equipmentEffects.ts";
-import { syncLinkedOutlineVisibility } from "../src/scene/characterShaders.ts";
-import { resolveDefaultBodyPartName } from "../src/scene/equipmentVisuals.ts";
+import { createShaderGlobals, syncLinkedOutlineVisibility } from "../src/scene/characterShaders.ts";
+import { EquipmentVisualManager, resolveDefaultBodyPartName } from "../src/scene/equipmentVisuals.ts";
 
 const ASSETS_DIR = path.resolve(import.meta.dirname, "../../staging/assets");
 const GEAR_MANIFEST_PATH = path.join(ASSETS_DIR, "gear_manifest.json");
@@ -278,4 +278,86 @@ test("Ara Han base Hair_1 regression: resolveDefaultBodyPartName ignores Hair sk
   upGroup.visible = false;
   syncLinkedOutlineVisibility(upGroup);
   assert.equal(upOut1.visible, false, "Hiding multi-primitive Group must hide child mesh linked outlines");
+});
+
+test("Atomic Double-Buffered Swap guarantees ZERO missing-asset frames during equip, rapid re-equip, and synchronous unequip", async () => {
+  const globals = createShaderGlobals();
+  const mgr = new EquipmentVisualManager(globals, 1);
+
+  // Build minimal hero scene graph with default Hair & UpBody + head/spine bones
+  const scene = new THREE.Group();
+  const root = new THREE.Group();
+  root.name = "Elsword_Root";
+  scene.add(root);
+
+  const headBone = new THREE.Bone();
+  headBone.name = "Bip01_Head";
+  root.add(headBone);
+
+  const defaultHair = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  defaultHair.name = "Hair";
+  root.add(defaultHair);
+
+  mgr.attachCharacterRig(scene);
+
+  // Inject mock manifest with 3 distinct Hair pieces
+  mgr.manifest = {
+    schema_version: 4,
+    gear_count: 3,
+    items: {
+      "101": { path: "gear/hair_a.glb", mode: "attached", attachBone: "Bip01_Head", sourceMesh: "HairA.X", heroId: "elsword", equipPos: "EP_DEFENCE_HAIR", bytes: 10 },
+      "102": { path: "gear/hair_b.glb", mode: "attached", attachBone: "Bip01_Head", sourceMesh: "HairB.X", heroId: "elsword", equipPos: "EP_DEFENCE_HAIR", bytes: 10 },
+      "103": { path: "gear/hair_c.glb", mode: "attached", attachBone: "Bip01_Head", sourceMesh: "HairC.X", heroId: "elsword", equipPos: "EP_DEFENCE_HAIR", bytes: 10 },
+    },
+  };
+
+  // Controlled deferred async fetch/parse harness to inspect live scene state mid-buffer!
+  const deferreds = new Map();
+  const makeMockGltf = (label) => {
+    const g = new THREE.Group();
+    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+    m.name = label;
+    g.add(m);
+    return { scene: g, animations: [] };
+  };
+  mgr.fetchGlb = (relPath) =>
+    new Promise((resolve) => {
+      deferreds.set(relPath, () => resolve(new ArrayBuffer(8)));
+    });
+  mgr.parseGlbOffScene = async (buf) => (buf ? makeMockGltf("ParsedMesh") : null);
+
+  const itemA = { id: "hA", productId: 101, tab: "costume", name: "Hair A", icon: "", qty: 1, desc: "", equipSlot: "costume_hair", isCashAvatar: true };
+  const itemB = { id: "hB", productId: 102, tab: "costume", name: "Hair B", icon: "", qty: 1, desc: "", equipSlot: "costume_hair", isCashAvatar: true };
+  const itemC = { id: "hC", productId: 103, tab: "costume", name: "Hair C", icon: "", qty: 1, desc: "", equipSlot: "costume_hair", isCashAvatar: true };
+
+  // 1. Equip Hair A: while Hair A is still loading, defaultHair MUST stay visible (ZERO bald frames!)
+  const pA = mgr.syncEquipped({ costume_hair: itemA });
+  assert.equal(defaultHair.visible, true, "Default Hair MUST remain visible while Hair A is still loading!");
+  deferreds.get("gear/hair_a.glb")();
+  await pA;
+  assert.equal(defaultHair.visible, false, "Default Hair hides atomically once Hair A commits");
+  assert.equal(mgr.getActiveVisualSummary().mountedSlots.Hair?.itemName, "Hair A");
+
+  // 2. Swap Hair A -> Hair B: while Hair B is in-flight, Hair A MUST remain mounted (ZERO bald gap!)
+  const pB = mgr.syncEquipped({ costume_hair: itemB });
+  assert.equal(mgr.getActiveVisualSummary().mountedSlots.Hair?.itemName, "Hair A", "Hair A MUST stay mounted while Hair B is buffering!");
+  assert.equal(defaultHair.visible, false);
+
+  // 3. Rapid superseding click Hair B -> Hair C before Hair B finishes: resolving stale Hair B MUST NOT unmount Hair A!
+  const pC = mgr.syncEquipped({ costume_hair: itemC });
+  deferreds.get("gear/hair_b.glb")();
+  await pB;
+  assert.equal(mgr.getActiveVisualSummary().mountedSlots.Hair?.itemName, "Hair A", "Stale Hair B resolution MUST NOT unmount Hair A!");
+
+  // 4. Resolve Hair C -> atomic single-frame swap directly from Hair A to Hair C!
+  deferreds.get("gear/hair_c.glb")();
+  await pC;
+  assert.equal(mgr.getActiveVisualSummary().mountedSlots.Hair?.itemName, "Hair C");
+  assert.equal(defaultHair.visible, false);
+
+  // 5. Unequip Hair C -> SYNCHRONOUS 0ms commit (no new loads!), restoring defaultHair BEFORE even awaiting!
+  const pUnequip = mgr.syncEquipped({});
+  assert.equal(mgr.getActiveVisualSummary().mountedSlots.Hair, undefined, "Unequip commits synchronously with zero buffer!");
+  assert.equal(defaultHair.visible, true, "Default Hair restores synchronously on the exact same frame as unequip!");
+  await pUnequip;
 });

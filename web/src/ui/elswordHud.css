@@ -10890,3 +10890,18 @@ body.skill-tree-open #el-fov-whisper {
   border-color: rgba(192, 132, 252, 0.9);
   box-shadow: 0 0 10px rgba(168, 85, 247, 0.35);
 }
+
+@media (max-height: 540px) {
+  .minv-slot-grid.acc-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .minv-slot-grid.acc-grid .minv-slot-tile {
+    min-height: 66px;
+    padding: 5px 4px;
+  }
+  .minv-acc-bar {
+    padding: 4px 8px;
+    margin-bottom: 6px;
+  }
+}

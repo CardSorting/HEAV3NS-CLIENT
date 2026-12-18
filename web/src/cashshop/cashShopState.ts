@@ -90,7 +90,7 @@ export const DRESSUP_SHELVES: readonly {
   { id: "gloves", icon: "🧤", label: "Gloves" },
   { id: "shoes", icon: "👢", label: "Shoes" },
   { id: "suit", icon: "🎭", label: "Suit" },
-  { id: "acc", icon: "🪽", label: "Acc" },
+  { id: "acc", icon: "💎", label: "Acc" },
 ];
 
 export const BOUTIQUE_SHELVES: readonly {
@@ -107,7 +107,7 @@ export const BOUTIQUE_SHELVES: readonly {
   { id: "gloves", icon: "🧤", label: "Gloves" },
   { id: "shoes", icon: "👢", label: "Shoes" },
   { id: "suit", icon: "🎭", label: "Suit" },
-  { id: "acc", icon: "🪽", label: "Acc" },
+  { id: "acc", icon: "💎", label: "Acc" },
   { id: "more", icon: "🎁", label: "More" },
 ];
 

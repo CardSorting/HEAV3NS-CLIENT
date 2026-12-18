@@ -151,7 +151,7 @@ export const EQUIP_SLOT_DEFS: readonly EquipSlotMeta[] = [
   { id: "head_acc", label: "Face Top", shortLabel: "Top", layer: "equip", group: "accessory", accessoryZone: "head", emptyIcon: "👑" },
   { id: "face_mid", label: "Face Mid", shortLabel: "Mid", layer: "equip", group: "accessory", accessoryZone: "head", emptyIcon: "🕶️" },
   { id: "face_bot", label: "Face Bot", shortLabel: "Bot", layer: "equip", group: "accessory", accessoryZone: "head", emptyIcon: "🎀" },
-  { id: "back_acc", label: "Top / Wings", shortLabel: "Wings", layer: "equip", group: "accessory", accessoryZone: "body", emptyIcon: "🪽" },
+  { id: "back_acc", label: "Top / Wings", shortLabel: "Wings", layer: "equip", group: "accessory", accessoryZone: "body", emptyIcon: "🦋" },
   { id: "bottom_acc", label: "Bottom / Tail", shortLabel: "Tail", layer: "equip", group: "accessory", accessoryZone: "body", emptyIcon: "🦊" },
   { id: "arm_acc", label: "Arm Acc", shortLabel: "Arm", layer: "equip", group: "accessory", accessoryZone: "combat", emptyIcon: "🛡️" },
   { id: "weapon_acc", label: "Support / Wep", shortLabel: "Supp", layer: "equip", group: "accessory", accessoryZone: "combat", emptyIcon: "🔮" },

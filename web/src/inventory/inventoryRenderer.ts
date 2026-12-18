@@ -58,7 +58,7 @@ export interface InventoryDomActions {
 const BAG_TABS: readonly { id: InventoryTab; label: string }[] = [
   { id: "all", label: "All" },
   { id: "costume", label: "Costume" },
-  { id: "accessory", label: "🪽 Acc" },
+  { id: "accessory", label: "💎 Acc" },
   { id: "equip", label: "Equip" },
   { id: "consume", label: "Consume" },
   { id: "special", label: "Special" },
@@ -206,7 +206,7 @@ export function renderInventoryDom(
     ];
     return `<div class="inv-acc-board">
       <div class="inv-acc-board-head">
-        <span class="inv-acc-meter">🪽 <b>${stats.accessoryLayerCount} / 8</b> Accessories Active</span>
+        <span class="inv-acc-meter">💎 <b>${stats.accessoryLayerCount} / 8</b> Accessories Active</span>
         ${
           stats.accessoryLayerCount > 0
             ? `<button type="button" class="inv-acc-clear-btn" data-action="clear-all-acc" title="Unequip all ${stats.accessoryLayerCount} accessories to Bag">↺ Clear All</button>`
@@ -456,7 +456,7 @@ export function renderInventoryDom(
             ✨ Costume (${stats.costumeLayerCount})
           </button>
           <button type="button" role="tab" aria-selected="${ui.gearLayer === "accessory"}" class="inv-layer-pill acc${ui.gearLayer === "accessory" ? " active" : ""}" data-gear-layer="accessory">
-            🪽 Acc (${stats.accessoryLayerCount}/8)
+            💎 Acc (${stats.accessoryLayerCount}/8)
           </button>
         </div>
         <div class="inv-gear-scroll">

@@ -14,7 +14,7 @@
  *   - Real KOG `SLASH_TRACE_COLOR` weapon trail tinting piped directly into `SlashTraceRibbon`.
  */
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { CharacterRuntimeProfile } from "../characters/types.ts";
 import { ACCESSORY_SLOT_IDS, type EquipSlotId, type InventoryItem } from "../inventory/types.ts";
 import {
@@ -166,6 +166,7 @@ export class EquipmentVisualManager {
   private baseUrl = "/staging/assets";
   private manifest: GearManifest | null = null;
   private readonly glbCache = new Map<string, ArrayBuffer>();
+  private readonly inFlightFetches = new Map<string, Promise<ArrayBuffer | null>>();
 
   private elswordRoot: THREE.Object3D | null = null;
   private activeCharacterId = "elsword";
@@ -280,15 +281,37 @@ export class EquipmentVisualManager {
     if (!relPath) return null;
     const cached = this.glbCache.get(relPath);
     if (cached) return cached;
+    const existing = this.inFlightFetches.get(relPath);
+    if (existing) return existing;
+    const req = (async () => {
+      try {
+        const resp = await fetch(`${this.baseUrl}/${relPath}`);
+        if (!resp.ok) return null;
+        const buf = await resp.arrayBuffer();
+        this.glbCache.set(relPath, buf);
+        return buf;
+      } catch {
+        return null;
+      } finally {
+        this.inFlightFetches.delete(relPath);
+      }
+    })();
+    this.inFlightFetches.set(relPath, req);
+    return req;
+  }
+
+  private async parseGlbOffScene(buf: ArrayBuffer | null): Promise<GLTF | null> {
+    if (!buf) return null;
     try {
-      const resp = await fetch(`${this.baseUrl}/${relPath}`);
-      if (!resp.ok) return null;
-      const buf = await resp.arrayBuffer();
-      this.glbCache.set(relPath, buf);
-      return buf;
+      return await this.loader.parseAsync(buf.slice(0), "");
     } catch {
       return null;
     }
+  }
+
+  private disposeParsedGltf(gltf: GLTF | null): void {
+    if (!gltf?.scene) return;
+    disposeShadedObjectTree(gltf.scene);
   }
 
   private disposeObject(obj: THREE.Object3D): void {
@@ -551,36 +574,78 @@ export class EquipmentVisualManager {
       }
     }
 
-    // Unmount removed or changed slots cleanly
+    // ATOMIC DOUBLE-BUFFERED SWAP PROTOCOL (ZERO MISSING-ASSET FRAMES!):
+    // Phase 1: Identify ONLY slots whose gearKey changed or is newly added.
+    //          NEVER unmount existing worn pieces or hide/show default parts until ALL replacement
+    //          GLBs are fetched AND parsed off-scene in parallel!
+    const toLoad = Array.from(desired.values()).filter((d) => {
+      const existing = this.mounted.get(d.slotKey);
+      return !existing || existing.gearKey !== d.gearKey;
+    });
+
+    interface ParsedSwapBundle {
+      d: DesiredMount;
+      mainGltf: GLTF | null;
+      secGltf: GLTF | null;
+      hyperGltf: GLTF | null;
+      secHyperGltf: GLTF | null;
+      fxGltfs: (GLTF | null)[];
+      pMeshGltfs: (GLTF | null)[];
+    }
+
+    let parsedItems: ParsedSwapBundle[] = [];
+    if (toLoad.length > 0) {
+      // Fetch AND parse every GLB off-scene in parallel so old pieces remain 100% visible until ready!
+      parsedItems = await Promise.all(
+        toLoad.map(async (d): Promise<ParsedSwapBundle> => {
+          const primaryPath = d.entry.heroPaths?.[this.activeCharacterId] ?? d.entry.path;
+          const [mainBuf, secBuf, hyperBuf, secHyperBuf, fxBufs, pMeshBufs] = await Promise.all([
+            this.fetchGlb(primaryPath),
+            d.entry.secondaryPath ? this.fetchGlb(d.entry.secondaryPath) : Promise.resolve(null),
+            d.entry.hyperPath ? this.fetchGlb(d.entry.hyperPath) : Promise.resolve(null),
+            d.entry.secondaryHyperPath ? this.fetchGlb(d.entry.secondaryHyperPath) : Promise.resolve(null),
+            Promise.all((d.entry.attachedMeshes ?? []).map((am) => this.fetchGlb(am.path))),
+            Promise.all(
+              (d.entry.attachedParticles ?? []).map((ap) =>
+                ap.meshPath ? this.fetchGlb(ap.meshPath) : Promise.resolve(null)
+              )
+            ),
+          ]);
+          const [mainGltf, secGltf, hyperGltf, secHyperGltf, fxGltfs, pMeshGltfs] = await Promise.all([
+            this.parseGlbOffScene(mainBuf),
+            this.parseGlbOffScene(secBuf),
+            this.parseGlbOffScene(hyperBuf),
+            this.parseGlbOffScene(secHyperBuf),
+            Promise.all(fxBufs.map((b) => this.parseGlbOffScene(b))),
+            Promise.all(pMeshBufs.map((b) => this.parseGlbOffScene(b))),
+          ]);
+          return { d, mainGltf, secGltf, hyperGltf, secHyperGltf, fxGltfs, pMeshGltfs };
+        })
+      );
+
+      // If superseded by a newer click/swap, dispose unused off-scene parses cleanly without touching the live hero!
+      if (seq !== this.syncSeq || !this.elswordRoot) {
+        for (const item of parsedItems) {
+          this.disposeParsedGltf(item.mainGltf);
+          this.disposeParsedGltf(item.secGltf);
+          this.disposeParsedGltf(item.hyperGltf);
+          this.disposeParsedGltf(item.secHyperGltf);
+          for (const g of item.fxGltfs) this.disposeParsedGltf(g);
+          for (const g of item.pMeshGltfs) this.disposeParsedGltf(g);
+        }
+        return;
+      }
+    }
+
+    // Phase 2: SYNCHRONOUS, ZERO-AWAIT SINGLE-FRAME ATOMIC COMMIT!
+    // Unmount replaced/removed slots, mount all parsed replacements, and update default part visibility
+    // in one uninterrupted synchronous block -> ZERO frames with bald heads, missing torsos, or gaps!
     for (const [slotKey, mv] of Array.from(this.mounted.entries())) {
       const want = desired.get(slotKey);
       if (!want || want.gearKey !== mv.gearKey) {
         this.unmountSlot(slotKey);
       }
     }
-
-    // Load new gear GLBs + dual-model secondary GLBs + hyper GLBs + attached FX mesh GLBs in parallel
-    const toLoad = Array.from(desired.values()).filter((d) => !this.mounted.has(d.slotKey));
-    const loadedItems = await Promise.all(
-      toLoad.map(async (d) => {
-        const primaryPath = d.entry.heroPaths?.[this.activeCharacterId] ?? d.entry.path;
-        const [mainBuf, secBuf, hyperBuf, secHyperBuf, fxBufs, pMeshBufs] = await Promise.all([
-          this.fetchGlb(primaryPath),
-          d.entry.secondaryPath ? this.fetchGlb(d.entry.secondaryPath) : Promise.resolve(null),
-          d.entry.hyperPath ? this.fetchGlb(d.entry.hyperPath) : Promise.resolve(null),
-          d.entry.secondaryHyperPath ? this.fetchGlb(d.entry.secondaryHyperPath) : Promise.resolve(null),
-          Promise.all((d.entry.attachedMeshes ?? []).map((am) => this.fetchGlb(am.path))),
-          Promise.all(
-            (d.entry.attachedParticles ?? []).map((ap) =>
-              ap.meshPath ? this.fetchGlb(ap.meshPath) : Promise.resolve(null)
-            )
-          ),
-        ]);
-        return { d, mainBuf, secBuf, hyperBuf, secHyperBuf, fxBufs, pMeshBufs };
-      })
-    );
-
-    if (seq !== this.syncSeq || !this.elswordRoot) return;
 
     const restoreHiddenForFailed = (d: DesiredMount): void => {
       if (d.slotKey === "weapon_visual") {
@@ -596,11 +661,11 @@ export class EquipmentVisualManager {
       }
     };
 
-    for (const { d, mainBuf, secBuf, hyperBuf, secHyperBuf, fxBufs, pMeshBufs } of loadedItems) {
+    for (const { d, mainGltf, secGltf, hyperGltf, secHyperGltf, fxGltfs, pMeshGltfs } of parsedItems) {
       const hasAnyPayload =
-        Boolean(mainBuf) ||
-        Boolean(secBuf) ||
-        fxBufs.some(Boolean) ||
+        Boolean(mainGltf) ||
+        Boolean(secGltf) ||
+        fxGltfs.some(Boolean) ||
         (d.entry.attachedParticles && d.entry.attachedParticles.length > 0);
       if (!hasAnyPayload) {
         restoreHiddenForFailed(d);
@@ -622,9 +687,8 @@ export class EquipmentVisualManager {
         let targetBoneName = d.entry.attachBone || "Elsword_Root";
 
         // 1. Mount primary mesh (skinned costume bound to THIS hero's skeleton, or bone-attached weapon/accessory)
-        if (mainBuf) {
-          const gltf = await this.loader.parseAsync(mainBuf.slice(0), "");
-          if (seq !== this.syncSeq || !this.elswordRoot) return;
+        if (mainGltf) {
+          const gltf = mainGltf;
 
           if (d.entry.mode === "skinned") {
             targetBoneName = "Elsword_Root";
@@ -720,9 +784,8 @@ export class EquipmentVisualManager {
         }
 
         // 1b. Mount dual-model secondary mesh (e.g. Eve Remy drone on Dummy2_Lhand, dual arm bracelets!)
-        if (secBuf) {
-          const sGltf = await this.loader.parseAsync(secBuf.slice(0), "");
-          if (seq !== this.syncSeq || !this.elswordRoot) return;
+        if (secGltf) {
+          const sGltf = secGltf;
           const secBone = this.resolveTargetBone(d.entry.secondaryAttachBone || "Dummy2_Lhand");
           const sGroup = new THREE.Group();
           sGroup.name = `EquippedSec_${d.slotKey}_${d.gearKey}`;
@@ -755,9 +818,8 @@ export class EquipmentVisualManager {
         }
 
         // 2. Mount real KOG `m_bCanHyperMode` Awakening mesh (`Hyper_Mesh_*`)
-        if (hyperBuf) {
-          const hGltf = await this.loader.parseAsync(hyperBuf.slice(0), "");
-          if (seq !== this.syncSeq || !this.elswordRoot) return;
+        if (hyperGltf) {
+          const hGltf = hyperGltf;
           const targetBone = this.resolveTargetBone(d.entry.attachBone || this.defaultWeaponBone);
           const hGroup = new THREE.Group();
           hGroup.name = `HyperEquipped_${d.slotKey}_${d.gearKey}`;
@@ -793,9 +855,8 @@ export class EquipmentVisualManager {
           hyperGroup = hGroup;
         }
 
-        if (secHyperBuf) {
-          const shGltf = await this.loader.parseAsync(secHyperBuf.slice(0), "");
-          if (seq !== this.syncSeq || !this.elswordRoot) return;
+        if (secHyperGltf) {
+          const shGltf = secHyperGltf;
           const secBone = this.resolveTargetBone(d.entry.secondaryAttachBone || "Dummy2_Lhand");
           const shGroup = new THREE.Group();
           shGroup.name = `HyperEquippedSec_${d.slotKey}_${d.gearKey}`;
@@ -834,10 +895,8 @@ export class EquipmentVisualManager {
         const amSpecs = d.entry.attachedMeshes ?? [];
         for (let i = 0; i < amSpecs.length; i++) {
           const spec = amSpecs[i];
-          const fbuf = fxBufs[i];
-          if (!fbuf) continue;
-          const fGltf = await this.loader.parseAsync(fbuf.slice(0), "");
-          if (seq !== this.syncSeq || !this.elswordRoot) return;
+          const fGltf = fxGltfs[i];
+          if (!fGltf) continue;
           const fxBone = this.resolveTargetBone(spec.bone, d.entry.attachBone);
           const handle = buildGlowingAttachedMesh(fGltf.scene, spec.layerIndex, spec.blend);
           this.attachGearAnimationMixer(fGltf.scene, fGltf.animations, mixers, animClips);
@@ -852,9 +911,8 @@ export class EquipmentVisualManager {
           const pBone = this.resolveTargetBone(spec.bone, d.entry.attachBone || "Bip01_Spine1");
           const tex = spec.texturePath ? this.texLoader.load(`${this.baseUrl}/${spec.texturePath}`) : null;
           let pMeshScene: THREE.Group | null = null;
-          if (pMeshBufs[i]) {
-            const pGltf = await this.loader.parseAsync(pMeshBufs[i]!.slice(0), "");
-            if (seq !== this.syncSeq || !this.elswordRoot) return;
+          const pGltf = pMeshGltfs[i];
+          if (pGltf) {
             pMeshScene = pGltf.scene;
             this.attachGearAnimationMixer(pGltf.scene, pGltf.animations, mixers, animClips);
           }

@@ -61,7 +61,7 @@ export const MOBILE_BAG_CATEGORIES: readonly {
 }[] = [
   { id: "all", icon: "🎒", label: "All" },
   { id: "style", icon: "✨", label: "Style" },
-  { id: "acc", icon: "🪽", label: "Acc" },
+  { id: "acc", icon: "💎", label: "Acc" },
   { id: "gear", icon: "⚔", label: "Gear" },
   { id: "items", icon: "🧪", label: "Items" },
 ];
@@ -216,13 +216,13 @@ export function renderMobileInventoryDom(
         ✨ Style (${stats.costumeLayerCount})
       </button>
       <button type="button" role="tab" aria-selected="${ui.gearLayer === "accessory"}" class="minv-layer-btn acc${ui.gearLayer === "accessory" ? " active" : ""}" data-mlayer="accessory">
-        🪽 Acc (${stats.accessoryLayerCount}/8)
+        💎 Acc (${stats.accessoryLayerCount}/8)
       </button>
     </div>
     ${
       ui.gearLayer === "accessory" && stats.accessoryLayerCount > 0
         ? `<div class="minv-acc-bar">
-            <span>🪽 ${stats.accessoryLayerCount} / 8 Equipped</span>
+            <span>💎 ${stats.accessoryLayerCount} / 8 Equipped</span>
             <button type="button" class="minv-acc-clear" data-action="clear-all-acc">↺ Clear All</button>
           </div>`
         : ""
