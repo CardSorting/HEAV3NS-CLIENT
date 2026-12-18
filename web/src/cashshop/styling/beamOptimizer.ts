@@ -12,7 +12,7 @@
  *      re-evaluating each slot against ALL 7 completed partner pieces simultaneously and swapping
  *      strictly when global outfit harmony improves or fixes any 60-30-10 budget overflow!
  */
-import type { EquipSlotId } from "../../inventory/types.ts";
+import { ACCESSORY_SLOT_IDS, type EquipSlotId } from "../../inventory/types.ts";
 import { evaluateOutfitHarmony, scoreCandidateInEnsemble } from "./colorTheory.ts";
 import type {
   ColorHarmonyScheme,
@@ -45,12 +45,7 @@ export interface BeamOptimizeOptions {
   readonly enableCoordinatePolish?: boolean;
 }
 
-const OPTIONAL_ACC_SLOTS: ReadonlySet<EquipSlotId> = new Set([
-  "back_acc",
-  "head_acc",
-  "arm_acc",
-  "ring",
-]);
+const OPTIONAL_ACC_SLOTS: ReadonlySet<EquipSlotId> = new Set(ACCESSORY_SLOT_IDS);
 
 interface BeamState {
   pieces: ItemStyleProfile[];

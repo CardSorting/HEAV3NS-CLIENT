@@ -9905,13 +9905,15 @@ body.boutique-open #pvp-overlays {
   .cs-runway-mid {
     margin: 2px 0;
   }
-  /* Paperdoll rail collapsed by default on mobile so 3D showcase has 100% unobstructed horizontal width! */
-  .cs-paperdoll-rail {
+  /* Paperdoll & Accessory rails collapsed by default on mobile so 3D showcase has 100% unobstructed horizontal width! */
+  .cs-paperdoll-rail,
+  .cs-acc-rail {
     display: none;
     gap: 6px;
     padding: 4px 6px 4px 0;
   }
-  .cs-paperdoll-rail.mob-open {
+  .cs-paperdoll-rail.mob-open,
+  .cs-acc-rail.mob-open {
     display: flex;
   }
   .cs-pd-socket {
@@ -10147,12 +10149,14 @@ body.boutique-open #pvp-overlays {
   .cs-runway-mid {
     margin: 2px 0;
   }
-  .cs-paperdoll-rail {
+  .cs-paperdoll-rail,
+  .cs-acc-rail {
     display: none;
     gap: 5px;
     padding: 3px 5px 3px 0;
   }
-  .cs-paperdoll-rail.mob-open {
+  .cs-paperdoll-rail.mob-open,
+  .cs-acc-rail.mob-open {
     display: flex;
   }
   .cs-pd-socket {
@@ -10561,4 +10565,328 @@ body.skill-tree-open #el-fov-whisper {
   border: 1px solid rgba(253, 164, 175, 0.65);
   color: #ffe4e6;
   white-space: nowrap;
+}
+
+
+/* ============================================================================
+ * 8-Slot Multi-Accessory Management UI (Cash Shop 3D Studio + Desktop/Mobile Bag)
+ * ============================================================================ */
+
+/* Cash Shop Right-Side Dedicated 8-Slot Accessory Studio Dock */
+.cs-acc-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(168, 85, 247, 0.55) transparent;
+  padding: 5px 2px 6px 6px;
+  z-index: 3;
+  flex-shrink: 0;
+}
+.cs-acc-rail::-webkit-scrollbar { width: 4px; }
+.cs-acc-rail::-webkit-scrollbar-thumb { background: rgba(168, 85, 247, 0.5); border-radius: 999px; }
+
+.cs-acc-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  flex-shrink: 0;
+}
+.cs-acc-rail-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(192, 132, 252, 0.55);
+  color: #e9d5ff;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+}
+.cs-acc-rail-clear {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  background: rgba(127, 29, 29, 0.78);
+  color: #fecaca;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.cs-acc-rail-clear:hover {
+  background: rgba(185, 28, 28, 0.92);
+  color: #fff;
+}
+
+.cs-acc-rail-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.cs-acc-socket.empty {
+  border-color: rgba(192, 132, 252, 0.34);
+  background: rgba(15, 16, 36, 0.62);
+}
+.cs-acc-socket.empty:hover {
+  border-color: rgba(216, 180, 254, 0.92);
+  color: #f3e8ff;
+}
+.cs-acc-socket.filled {
+  border-color: rgba(192, 132, 252, 0.92);
+  background: rgba(24, 16, 48, 0.88);
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.38);
+}
+.cs-acc-socket.active-slot {
+  border-color: #fde047 !important;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.45), 0 0 14px rgba(250, 204, 21, 0.45);
+}
+.cs-acc-tag {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  padding: 1px 2px;
+  border-radius: 5px;
+  background: rgba(9, 13, 28, 0.84);
+  color: #e9d5ff;
+  font-size: 8px;
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.1;
+  pointer-events: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Cash Shop Dress-Up -> Acc 8-Slot Sub-Filter Pills */
+.cs-acc-subcats .cs-sub-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-right: 11px;
+}
+.cs-sub-cnt {
+  font-style: normal;
+  font-size: 10px;
+  opacity: 0.78;
+  font-weight: 800;
+}
+.cs-sub-pill.has-worn {
+  border-color: rgba(192, 132, 252, 0.72);
+}
+.cs-sub-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 6px #4ade80;
+  flex-shrink: 0;
+}
+
+/* Desktop Item Bag 3-Layer Paperdoll & 8-Slot Anatomical Accessory Board */
+.inv-layer-switch-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.inv-layer-switch-3 .inv-layer-pill {
+  padding: 7px 6px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.inv-layer-pill.acc.active {
+  background: linear-gradient(135deg, rgba(147, 51, 234, 0.92), rgba(79, 70, 229, 0.92));
+  border-color: #d8b4fe;
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(147, 51, 234, 0.35);
+}
+
+.inv-acc-board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.inv-acc-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(88, 28, 135, 0.38), rgba(30, 41, 59, 0.72));
+  border: 1px solid rgba(192, 132, 252, 0.38);
+}
+.inv-acc-meter {
+  font-size: 12px;
+  color: #e9d5ff;
+  font-weight: 700;
+}
+.inv-acc-meter b {
+  color: #fde047;
+  font-weight: 900;
+}
+.inv-acc-clear-btn {
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  background: rgba(127, 29, 29, 0.65);
+  color: #fecaca;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.inv-acc-clear-btn:hover {
+  background: rgba(185, 28, 28, 0.85);
+  color: #fff;
+}
+
+.inv-eq-card.empty.acc-slot {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  border-style: dashed;
+  border-color: rgba(192, 132, 252, 0.32);
+  transition: border-color 0.14s, background 0.14s, transform 0.1s;
+}
+.inv-eq-card.empty.acc-slot:hover {
+  border-color: rgba(216, 180, 254, 0.85);
+  background: rgba(88, 28, 135, 0.22);
+}
+.inv-eq-card.empty.acc-slot.active-filter {
+  border-style: solid;
+  border-color: #fde047;
+  background: rgba(250, 204, 21, 0.12);
+}
+.inv-eq-card.filled.acc-slot {
+  border-color: rgba(192, 132, 252, 0.78);
+  background: linear-gradient(135deg, rgba(46, 16, 101, 0.48), rgba(15, 23, 42, 0.88));
+}
+
+.inv-acc-filter-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  scrollbar-width: thin;
+}
+.inv-acc-fchip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.inv-acc-fchip em {
+  font-style: normal;
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+.inv-acc-fchip.worn {
+  border-color: rgba(192, 132, 252, 0.65);
+  color: #e9d5ff;
+}
+.inv-acc-fchip.active {
+  background: linear-gradient(135deg, #7c3aed, #4f46e5);
+  border-color: #e9d5ff;
+  color: #fff;
+}
+
+/* Mobile Item Bag 3-Layer Switcher & 8-Slot Accessories Touch Grid */
+.minv-layer-bar-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.minv-layer-bar-3 .minv-layer-btn {
+  padding: 9px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.minv-layer-btn.acc.active {
+  background: linear-gradient(135deg, #7c3aed, #4f46e5);
+  border-color: #e9d5ff;
+  color: #fff;
+}
+.minv-acc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: rgba(88, 28, 135, 0.32);
+  border: 1px solid rgba(192, 132, 252, 0.4);
+  color: #e9d5ff;
+  font-size: 12px;
+  font-weight: 800;
+}
+.minv-acc-clear {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  background: rgba(127, 29, 29, 0.75);
+  color: #fecaca;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.minv-acc-subbar {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 8px;
+  -webkit-overflow-scrolling: touch;
+}
+.minv-acc-chip {
+  flex-shrink: 0;
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(192, 132, 252, 0.35);
+  background: rgba(15, 23, 42, 0.78);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.minv-acc-chip.active {
+  background: linear-gradient(135deg, #7c3aed, #4f46e5);
+  border-color: #e9d5ff;
+  color: #fff;
+}
+.minv-slot-tile.empty.acc {
+  border-color: rgba(192, 132, 252, 0.38);
+}
+.minv-slot-tile.filled.acc {
+  border-color: rgba(192, 132, 252, 0.9);
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.35);
 }

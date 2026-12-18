@@ -13,6 +13,7 @@
  *     multi-tone trim (e.g. obsidian+gold coat + gold+crimson blade) scores accurately.
  *   - Structural pair synergy rewards for `Top+Bottom`, `Gloves+Shoes`, and `Weapon+Back Acc`.
  */
+import { isAccessorySlot } from "../../inventory/types.ts";
 import type {
   AccessoryVibe,
   ColorHarmonyScheme,
@@ -882,8 +883,7 @@ export function scoreCandidateInEnsemble(
 
   const fxBonus = options?.preferAnimatedOrFx && (cand.hasAnimation || cand.hasSpecialFx) ? 8 : 0;
   // Strongly prefer hero-native couture accessories over generic universal spam (eliminates Fennec Tail/Wyvern Wing monotony!)
-  const isAccSlot =
-    cand.slot === "back_acc" || cand.slot === "head_acc" || cand.slot === "arm_acc" || cand.slot === "ring";
+  const isAccSlot = isAccessorySlot(cand.slot);
   const heroBonus =
     options?.heroId && cand.heroId === options.heroId
       ? isAccSlot
@@ -968,7 +968,7 @@ export function evaluateOutfitHarmony(
   if (slots.has("costume_hair") || slots.has("costume_suit")) comp += 1;
   if (slots.has("costume_gloves") || slots.has("costume_shoes") || slots.has("costume_suit")) comp += 1;
   if (slots.has("costume_weapon")) comp += 2;
-  if (slots.has("back_acc") || slots.has("head_acc") || slots.has("arm_acc") || slots.has("ring")) comp += 1;
+  if (Array.from(slots).some((s) => isAccessorySlot(s))) comp += 1;
   const completenessScore = Math.min(8, comp);
 
   const chromFams = collectChromaticFabricFamilies(pieces);

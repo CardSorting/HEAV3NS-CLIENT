@@ -11,7 +11,9 @@
 import type { CashShopDeliveredBagItem } from "../cashshop/types";
 import { defaultStatsForSlot, resolveEquipSlot } from "./slotResolver.ts";
 import {
+  ACCESSORY_SLOT_IDS,
   getSlotLayer,
+  isAccessorySlot,
   type ComputedCharacterStats,
   type ConsumeMutationResult,
   type EquipMutationResult,
@@ -269,6 +271,7 @@ export class InventoryState {
 
   getBagItems(tab: InventoryTab = this.activeTab): InventoryItem[] {
     if (tab === "all") return [...this.bagItems];
+    if (tab === "accessory") return this.bagItems.filter((it) => isAccessorySlot(it.equipSlot));
     return this.bagItems.filter((it) => it.tab === tab);
   }
 
@@ -337,12 +340,14 @@ export class InventoryState {
     let equippedCount = 0;
     let equipLayerCount = 0;
     let costumeLayerCount = 0;
+    let accessoryLayerCount = 0;
 
     for (const [slotId, item] of Object.entries(this.equipped) as [EquipSlotId, InventoryItem | undefined][]) {
       if (!item) continue;
       equippedCount += 1;
       if (getSlotLayer(slotId) === "costume") costumeLayerCount += 1;
       else equipLayerCount += 1;
+      if (isAccessorySlot(slotId)) accessoryLayerCount += 1;
       const st = item.stats;
       if (!st) continue;
       if (st.maxHp) maxHp += st.maxHp;
@@ -365,6 +370,7 @@ export class InventoryState {
       equippedCount,
       equipLayerCount,
       costumeLayerCount,
+      accessoryLayerCount,
     };
   }
 
@@ -443,6 +449,23 @@ export class InventoryState {
     };
   }
 
+  /** Atomically unequips all equipped accessory slots (up to 8) back into the Bag. */
+  unequipAllAccessories(): { count: number; stats: ComputedCharacterStats } {
+    let count = 0;
+    for (const slot of ACCESSORY_SLOT_IDS) {
+      const cur = this.equipped[slot];
+      if (!cur) continue;
+      delete this.equipped[slot];
+      this.insertIntoBag({ ...cur, qty: 1 });
+      count += 1;
+    }
+    if (this.selectedSource === "equipped" && isAccessorySlot(this.selectedEquipSlot ?? undefined)) {
+      this.selectedSource = "bag";
+      this.selectedEquipSlot = null;
+    }
+    return { count, stats: this.computeStats() };
+  }
+
   /** Uses a consumable item from Bag or QuickSlot. */
   useConsumable(itemId: string): ConsumeMutationResult {
     const item = this.getBagItem(itemId);
@@ -473,7 +496,7 @@ export class InventoryState {
       const isCashAvatar = Boolean(d.isCashAvatar);
       const slot = resolveEquipSlot(d.equipSlot, d.name, d.categoryLabel ?? "", isCashAvatar);
       const isCostumeSlot = Boolean(slot && getSlotLayer(slot) === "costume");
-      const tab: Exclude<InventoryTab, "all"> = isCostumeSlot ? "costume" : d.tab;
+      const tab: Exclude<InventoryTab, "all" | "accessory"> = isCostumeSlot ? "costume" : d.tab;
       const stats = slot ? defaultStatsForSlot(slot) : undefined;
 
       const inserted = this.insertIntoBag({

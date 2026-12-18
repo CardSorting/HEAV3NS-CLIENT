@@ -5,9 +5,10 @@
  *   - Combat Equipment (`weapon`, `top`, `bottom`, `gloves`, `shoes`)
  *   - Avatar Costumes (`costume_weapon`, `costume_hair`, `costume_top`, `costume_bottom`,
  *     `costume_gloves`, `costume_shoes`, `costume_suit`)
- *   - Accessories (`head_acc`, `back_acc`, `arm_acc`, `ring`) & Companion (`companion`)
+ *   - Authentic 8-Slot Zero-Collision Accessories (`head_acc`, `face_mid`, `face_bot`,
+ *     `back_acc`, `bottom_acc`, `arm_acc`, `weapon_acc`, `ring`) & Companion (`companion`)
  */
-import type { EquipSlotId, ItemStats } from "./types";
+import type { EquipSlotId, ItemStats } from "./types.ts";
 
 const SLOT_DEFAULT_STATS: Record<EquipSlotId, ItemStats> = {
   // Combat Equipment
@@ -16,10 +17,14 @@ const SLOT_DEFAULT_STATS: Record<EquipSlotId, ItemStats> = {
   bottom: { physDef: 195, magDef: 165, maxHp: 700 },
   gloves: { physAtk: 120, speedPct: 2, critPct: 2 },
   shoes: { physDef: 140, speedPct: 3, maxHp: 320 },
-  // Accessories & Companion
+  // Authentic 8-Slot Zero-Collision Accessories & Companion
   head_acc: { physAtk: 160, magAtk: 140, critPct: 2 },
+  face_mid: { physAtk: 150, magAtk: 150, critPct: 2 },
+  face_bot: { physDef: 110, magDef: 110, maxHp: 380, speedPct: 1 },
   back_acc: { physAtk: 240, magAtk: 200, maxHp: 500 },
+  bottom_acc: { physAtk: 170, magAtk: 170, speedPct: 3 },
   arm_acc: { physAtk: 180, physDef: 120, speedPct: 2 },
+  weapon_acc: { physAtk: 260, magAtk: 240, critPct: 2 },
   ring: { physAtk: 220, magAtk: 220, critPct: 3 },
   companion: { physAtk: 300, magAtk: 260, maxHp: 650, speedPct: 3 },
   // Avatar Costume Layer (stacks cleanly on top of Combat Equipment!)
@@ -67,7 +72,17 @@ export function resolveEquipSlot(
     return id;
   }
 
-  // Exact KOG EQIP_POSITION["EP_*"] mappings
+  // Exact KOG EQIP_POSITION["EP_*"] mappings (1:1 zero-collision 8-slot accessory routing!)
+  if (hint.includes("ep_ac_face1") || hint.includes("ep_ac_hair")) return "head_acc";
+  if (hint.includes("ep_ac_face2")) return "face_mid";
+  if (hint.includes("ep_ac_face3")) return "face_bot";
+  if (hint.includes("ep_ac_face")) return "face_mid";
+  if (hint.includes("ep_ac_body")) return "back_acc";
+  if (hint.includes("ep_ac_leg")) return "bottom_acc";
+  if (hint.includes("ep_ac_arm")) return "arm_acc";
+  if (hint.includes("ep_ac_weapon")) return "weapon_acc";
+  if (hint.includes("ep_ac_ring") || hint.includes("ep_ac_neck")) return "ring";
+
   if (hint.includes("ep_weapon")) return toGearOrCostume("weapon");
   if (hint.includes("ep_onepiece")) return "costume_suit";
   if (hint.includes("ep_defence_hair")) return "costume_hair";
@@ -75,10 +90,6 @@ export function resolveEquipSlot(
   if (hint.includes("ep_defence_leg")) return toGearOrCostume("bottom");
   if (hint.includes("ep_defence_hand")) return toGearOrCostume("gloves");
   if (hint.includes("ep_defence_foot")) return toGearOrCostume("shoes");
-  if (hint.includes("ep_ac_face") || hint.includes("ep_ac_hair")) return "head_acc";
-  if (hint.includes("ep_ac_body") || hint.includes("ep_ac_weapon") || hint.includes("ep_ac_leg")) return "back_acc";
-  if (hint.includes("ep_ac_arm")) return "arm_acc";
-  if (hint.includes("ep_ac_ring") || hint.includes("ep_ac_neck")) return "ring";
 
   // Companions (Pets & Mounts)
   if (
@@ -98,10 +109,65 @@ export function resolveEquipSlot(
   }
 
   // Accessories (checked BEFORE generic weapon/body heuristics so "Battle Guard" / "Ring" stay Accessories)
-  if (cat.includes("ring") || cat.includes("necklace") || name.includes("ring") || name.includes("necklace")) return "ring";
-  if (cat.includes("head") || cat.includes("face") || name.includes("visor") || name.includes("glasses") || name.includes("crown") || name.includes("ears") || name.includes("pin")) return "head_acc";
-  if (cat.includes("arm") || name.includes("gripper") || name.includes("bracer")) return "arm_acc";
-  if (cat.includes("back") || cat.includes("support") || name.includes("wing") || name.includes("cape") || name.includes("guard") || name.includes("add-on")) return "back_acc";
+  if (cat.includes("ring") || cat.includes("necklace") || name.includes("ring") || name.includes("necklace")) {
+    return "ring";
+  }
+  if (
+    name.includes("blush") ||
+    name.includes("bubble gum") ||
+    name.includes("scarf") ||
+    name.includes("muffler") ||
+    name.includes("veil") ||
+    name.includes("mouth") ||
+    name.includes("bandana")
+  ) {
+    return "face_bot";
+  }
+  if (
+    cat === "face" ||
+    name.includes("glasses") ||
+    name.includes("goggles") ||
+    name.includes("eyepatch") ||
+    name.includes("monocle") ||
+    name.includes("visor") ||
+    name.includes("mask")
+  ) {
+    return "face_mid";
+  }
+  if (
+    cat.includes("head") ||
+    cat.includes("face") ||
+    name.includes("crown") ||
+    name.includes("halo") ||
+    name.includes("ears") ||
+    name.includes("horn") ||
+    name.includes("pin")
+  ) {
+    return "head_acc";
+  }
+  if (
+    cat.includes("bottom acc") ||
+    name.includes("dream step") ||
+    name.includes("tail") ||
+    name.includes("footstep")
+  ) {
+    return "bottom_acc";
+  }
+  if (cat.includes("arm") || name.includes("gripper") || name.includes("bracer")) {
+    return "arm_acc";
+  }
+  if (cat.includes("support") || name.includes("claw") || name.includes("add-on")) {
+    return "weapon_acc";
+  }
+  if (
+    cat.includes("back") ||
+    name.includes("wing") ||
+    name.includes("cape") ||
+    name.includes("cloak") ||
+    name.includes("guard")
+  ) {
+    return "back_acc";
+  }
 
   // Fashion / Equipment sub-categories & names
   if (cat.includes("one-piece") || name.includes("one-piece") || name.includes("costume suit")) return "costume_suit";

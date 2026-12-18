@@ -11,19 +11,24 @@
 import type { InventoryState } from "./inventoryState.ts";
 import { formatStatsChips } from "./slotResolver.ts";
 import {
+  ACCESSORY_SLOT_DEFS,
   EQUIP_SLOT_DEFS,
   getSlotLayer,
-  type EquipLayer,
+  isAccessorySlot,
+  type AccessorySlotId,
+  type AccessoryZone,
   type EquipSlotId,
   type InventoryItem,
   type InventoryTab,
+  type PaperdollLayer,
 } from "./types.ts";
 
 export type InventoryViewMode = "grid" | "list";
 
 export interface InventoryUiState {
   portraitPane: "bag" | "gear";
-  gearLayer: EquipLayer;
+  gearLayer: PaperdollLayer;
+  accSlotFilter: AccessorySlotId | "all";
   viewMode: InventoryViewMode;
   searchQuery: string;
   sheetOpen: boolean;
@@ -34,7 +39,10 @@ export interface InventoryUiState {
 export interface InventoryDomActions {
   onSelectTab: (tab: InventoryTab) => void;
   onSelectPortraitPane: (pane: "bag" | "gear") => void;
-  onSelectGearLayer: (layer: EquipLayer) => void;
+  onSelectGearLayer: (layer: PaperdollLayer) => void;
+  onSelectAccSlotFilter: (slot: AccessorySlotId | "all") => void;
+  onTapEmptyAccSlot: (slot: AccessorySlotId) => void;
+  onClearAllAccessories: () => void;
   onSetViewMode: (mode: InventoryViewMode) => void;
   onSetSearchQuery: (query: string) => void;
   onSelectBagItem: (id: string) => void;
@@ -50,6 +58,7 @@ export interface InventoryDomActions {
 const BAG_TABS: readonly { id: InventoryTab; label: string }[] = [
   { id: "all", label: "All" },
   { id: "costume", label: "Costume" },
+  { id: "accessory", label: "🪽 Acc" },
   { id: "equip", label: "Equip" },
   { id: "consume", label: "Consume" },
   { id: "special", label: "Special" },
@@ -137,50 +146,115 @@ export function renderInventoryDom(
   const stats = state.computeStats();
   const allItems = state.getAllBagItems();
   const tabItems = state.getBagItems();
-  const visibleItems = filterBagItemsByQuery(tabItems, ui.searchQuery);
+  const accFilteredTabItems =
+    state.activeTab === "accessory" && ui.accSlotFilter !== "all"
+      ? tabItems.filter((it) => it.equipSlot === ui.accSlotFilter)
+      : tabItems;
+  const visibleItems = filterBagItemsByQuery(accFilteredTabItems, ui.searchQuery);
   const sel = state.getSelectedItem();
+
+  const renderSlotCard = (def: (typeof EQUIP_SLOT_DEFS)[number]): string => {
+    const eq = state.getEquipped(def.id);
+    const isSel = sel.source === "equipped" && sel.slot === def.id;
+    const isAcc = def.group === "accessory";
+    const isActiveFilter = isAcc && state.activeTab === "accessory" && ui.accSlotFilter === def.id;
+    if (!eq) {
+      if (isAcc) {
+        return `<button type="button" class="inv-eq-card empty acc-slot${isActiveFilter ? " active-filter" : ""}" data-empty-acc-slot="${def.id}" aria-label="${def.label}: Empty — filter bag">
+          <div class="inv-eq-ico empty" aria-hidden="true">${def.emptyIcon}</div>
+          <div class="inv-eq-meta">
+            <div class="inv-eq-slot-lbl">${def.label}</div>
+            <div class="inv-eq-item-name dim">Tap to browse</div>
+          </div>
+        </button>`;
+      }
+      return `<div class="inv-eq-card empty" data-eq-slot="${def.id}" aria-label="${def.label}: Empty">
+        <div class="inv-eq-ico empty" aria-hidden="true">${def.emptyIcon}</div>
+        <div class="inv-eq-meta">
+          <div class="inv-eq-slot-lbl">${def.label}</div>
+          <div class="inv-eq-item-name dim">Empty Slot</div>
+        </div>
+      </div>`;
+    }
+    return `<div class="inv-eq-card filled${isSel ? " selected" : ""}${eq.isCashAvatar ? " avatar" : ""}${isAcc ? " acc-slot" : ""}" data-eq-slot="${def.id}" role="button" tabindex="0" aria-pressed="${isSel}" title="${escapeHtml(eq.name)} (${def.label}) — Double-click to Unequip">
+      <div class="inv-eq-ico">
+        <img src="${eq.icon}" alt="${escapeHtml(eq.name)}" />
+      </div>
+      <div class="inv-eq-meta">
+        <div class="inv-eq-slot-lbl">${def.label}${eq.isCashAvatar ? ` <em>CASH</em>` : ""}</div>
+        <div class="inv-eq-item-name">${escapeHtml(eq.name)}</div>
+      </div>
+      <button type="button" class="inv-quick-unequip" data-unequip-slot="${def.id}" title="Unequip ${escapeHtml(eq.name)} to Bag" aria-label="Unequip ${escapeHtml(eq.name)}">✕</button>
+    </div>`;
+  };
 
   const renderSlotGroup = (group: "gear" | "accessory" | "companion" | "costume", title: string): string => {
     const defs = EQUIP_SLOT_DEFS.filter((d) => d.group === group);
     return `<div class="inv-slot-group">
       <div class="inv-group-title">${title}</div>
       <div class="inv-slot-grid">
-        ${defs
-          .map((def) => {
-            const eq = state.getEquipped(def.id);
-            const isSel = sel.source === "equipped" && sel.slot === def.id;
-            if (!eq) {
-              return `<div class="inv-eq-card empty" data-eq-slot="${def.id}" aria-label="${def.label}: Empty">
-                <div class="inv-eq-ico empty" aria-hidden="true">${def.emptyIcon}</div>
-                <div class="inv-eq-meta">
-                  <div class="inv-eq-slot-lbl">${def.label}</div>
-                  <div class="inv-eq-item-name dim">Empty Slot</div>
-                </div>
-              </div>`;
-            }
-            return `<div class="inv-eq-card filled${isSel ? " selected" : ""}${eq.isCashAvatar ? " avatar" : ""}" data-eq-slot="${def.id}" role="button" tabindex="0" aria-pressed="${isSel}" title="${escapeHtml(eq.name)} (${def.label}) — Double-click to Unequip">
-              <div class="inv-eq-ico">
-                <img src="${eq.icon}" alt="${escapeHtml(eq.name)}" />
-              </div>
-              <div class="inv-eq-meta">
-                <div class="inv-eq-slot-lbl">${def.label}${eq.isCashAvatar ? ` <em>CASH</em>` : ""}</div>
-                <div class="inv-eq-item-name">${escapeHtml(eq.name)}</div>
-              </div>
-              <button type="button" class="inv-quick-unequip" data-unequip-slot="${def.id}" title="Unequip ${escapeHtml(eq.name)} to Bag" aria-label="Unequip ${escapeHtml(eq.name)}">✕</button>
-            </div>`;
-          })
-          .join("")}
+        ${defs.map((def) => renderSlotCard(def)).join("")}
       </div>
     </div>`;
   };
 
+  const renderAccessoryBoard = (): string => {
+    const zones: readonly { id: AccessoryZone; title: string }[] = [
+      { id: "head", title: "Head & Face (3 Slots)" },
+      { id: "body", title: "Body & Aura (2 Slots)" },
+      { id: "combat", title: "Combat Ornaments (3 Slots)" },
+    ];
+    return `<div class="inv-acc-board">
+      <div class="inv-acc-board-head">
+        <span class="inv-acc-meter">🪽 <b>${stats.accessoryLayerCount} / 8</b> Accessories Active</span>
+        ${
+          stats.accessoryLayerCount > 0
+            ? `<button type="button" class="inv-acc-clear-btn" data-action="clear-all-acc" title="Unequip all ${stats.accessoryLayerCount} accessories to Bag">↺ Clear All</button>`
+            : ""
+        }
+      </div>
+      ${zones
+        .map((z) => {
+          const defs = ACCESSORY_SLOT_DEFS.filter((d) => d.accessoryZone === z.id);
+          return `<div class="inv-slot-group">
+            <div class="inv-group-title">${z.title}</div>
+            <div class="inv-slot-grid inv-acc-grid">
+              ${defs.map((def) => renderSlotCard(def)).join("")}
+            </div>
+          </div>`;
+        })
+        .join("")}
+    </div>`;
+  };
+
   const tabsHtml = BAG_TABS.map((t) => {
-    const count = t.id === "all" ? allItems.length : allItems.filter((it) => it.tab === t.id).length;
+    const count =
+      t.id === "all"
+        ? allItems.length
+        : t.id === "accessory"
+          ? allItems.filter((it) => isAccessorySlot(it.equipSlot)).length
+          : allItems.filter((it) => it.tab === t.id).length;
     const active = state.activeTab === t.id;
     return `<button type="button" role="tab" aria-selected="${active}" class="inv-tab-pill${active ? " active" : ""}" data-inv-tab="${t.id}">
       ${t.label}${count > 0 ? `<span class="inv-tab-cnt">${count}</span>` : ""}
     </button>`;
   }).join("");
+
+  const accBagFilterBarHtml =
+    state.activeTab === "accessory"
+      ? `<div class="inv-acc-filter-bar" role="tablist" aria-label="Filter accessories by sub-slot">
+          <button type="button" role="tab" aria-selected="${ui.accSlotFilter === "all"}" class="inv-acc-fchip${ui.accSlotFilter === "all" ? " active" : ""}" data-inv-acc-filter="all">All (${tabItems.length})</button>
+          ${ACCESSORY_SLOT_DEFS.map((def) => {
+            const slotId = def.id as AccessorySlotId;
+            const cnt = tabItems.filter((it) => it.equipSlot === slotId).length;
+            const worn = Boolean(state.getEquipped(slotId));
+            const active = ui.accSlotFilter === slotId;
+            return `<button type="button" role="tab" aria-selected="${active}" class="inv-acc-fchip${active ? " active" : ""}${worn ? " worn" : ""}" data-inv-acc-filter="${slotId}">
+              ${def.emptyIcon} ${def.shortLabel}${cnt > 0 ? ` <em>${cnt}</em>` : ""}
+            </button>`;
+          }).join("")}
+        </div>`
+      : "";
 
   const renderBagItemTag = (item: InventoryItem): string => {
     if (item.equipSlot) {
@@ -192,6 +266,7 @@ export function renderInventoryDom(
       all: "ITEM",
       equip: "EQUIP",
       costume: "COSTUME",
+      accessory: "ACC",
       consume: "USE",
       special: "SPEC",
       material: "MAT",
@@ -373,27 +448,32 @@ export function renderInventoryDom(
             <div><span>Crit / Spd</span><b>${stats.critPct}% / ${stats.speedPct}%</b></div>
           </div>
         </div>
-        <div class="inv-layer-switch" role="tablist" aria-label="Equipment or Costume slots">
+        <div class="inv-layer-switch inv-layer-switch-3" role="tablist" aria-label="Equipment, Costume, or Accessory slots">
           <button type="button" role="tab" aria-selected="${ui.gearLayer === "equip"}" class="inv-layer-pill${ui.gearLayer === "equip" ? " active" : ""}" data-gear-layer="equip">
-            ⚔ Equipment (${stats.equipLayerCount})
+            ⚔ Gear (${Math.max(0, stats.equipLayerCount - stats.accessoryLayerCount)})
           </button>
           <button type="button" role="tab" aria-selected="${ui.gearLayer === "costume"}" class="inv-layer-pill costume${ui.gearLayer === "costume" ? " active" : ""}" data-gear-layer="costume">
             ✨ Costume (${stats.costumeLayerCount})
+          </button>
+          <button type="button" role="tab" aria-selected="${ui.gearLayer === "accessory"}" class="inv-layer-pill acc${ui.gearLayer === "accessory" ? " active" : ""}" data-gear-layer="accessory">
+            🪽 Acc (${stats.accessoryLayerCount}/8)
           </button>
         </div>
         <div class="inv-gear-scroll">
           ${
             ui.gearLayer === "costume"
               ? renderSlotGroup("costume", "Avatar Costume Layer")
-              : `${renderSlotGroup("gear", "Combat Armor & Weapon")}
-                 ${renderSlotGroup("accessory", "Accessories")}
-                 ${renderSlotGroup("companion", "Pet & Mount")}`
+              : ui.gearLayer === "accessory"
+                ? renderAccessoryBoard()
+                : `${renderSlotGroup("gear", "Combat Armor & Weapon")}
+                   ${renderSlotGroup("companion", "Pet & Mount")}`
           }
         </div>
       </section>
 
       <section class="inv-bag-col" aria-label="Item Bag Grid">
         <div class="inv-tabs-bar" role="tablist" aria-label="Bag categories">${tabsHtml}</div>
+        ${accBagFilterBarHtml}
         <div class="inv-toolbar">
           <div class="inv-search-wrap">
             <span class="inv-search-ico" aria-hidden="true">🔍</span>
@@ -450,8 +530,18 @@ export function renderInventoryDom(
     btn.onclick = () => actions.onSelectPortraitPane((btn.dataset.pane as "bag" | "gear") ?? "bag");
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-gear-layer]").forEach((btn) => {
-    btn.onclick = () => actions.onSelectGearLayer((btn.dataset.gearLayer as EquipLayer) ?? "equip");
+    btn.onclick = () => actions.onSelectGearLayer((btn.dataset.gearLayer as PaperdollLayer) ?? "equip");
   });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-inv-acc-filter]").forEach((btn) => {
+    btn.onclick = () => {
+      if (bEl) bEl.scrollTop = 0;
+      actions.onSelectAccSlotFilter((btn.dataset.invAccFilter ?? "all") as AccessorySlotId | "all");
+    };
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-empty-acc-slot]").forEach((btn) => {
+    btn.onclick = () => actions.onTapEmptyAccSlot(btn.dataset.emptyAccSlot as AccessorySlotId);
+  });
+  mountEl.querySelector<HTMLButtonElement>('[data-action="clear-all-acc"]')?.addEventListener("click", actions.onClearAllAccessories);
   mountEl.querySelectorAll<HTMLButtonElement>("[data-view-mode]").forEach((btn) => {
     btn.onclick = () => actions.onSetViewMode((btn.dataset.viewMode as InventoryViewMode) ?? "grid");
   });

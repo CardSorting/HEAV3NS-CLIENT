@@ -10,7 +10,7 @@
  *   4. `AnimatedFxShowcaseStylist` — Flagship live animated cape/wing/tail/halo/glow weapon showcase
  *   5. `AnchorRemixStylist`        — Builds a globally optimal ensemble AROUND user-pinned pieces (`📌`)
  */
-import type { EquipSlotId } from "../../inventory/types.ts";
+import { ACCESSORY_SLOT_IDS, isAccessorySlot, type EquipSlotId } from "../../inventory/types.ts";
 import { optimizeOutfitWithBeamSearch } from "./beamOptimizer.ts";
 import {
   buildOutfitSwatches,
@@ -110,10 +110,7 @@ function finalizeLookPlan(
     "costume_gloves",
     "costume_shoes",
     "costume_weapon",
-    "back_acc",
-    "head_acc",
-    "arm_acc",
-    "ring",
+    ...ACCESSORY_SLOT_IDS,
   ];
   const finalPieces: ItemStyleProfile[] = [];
   for (const sl of orderedSlots) {
@@ -560,12 +557,7 @@ export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
         return false;
       if (ctx.preferredTheme && !item.themes.includes(ctx.preferredTheme)) return false;
       if (ctx.preferredColor && item.colorFamily !== ctx.preferredColor) return false;
-      return (
-        item.slot === "back_acc" ||
-        item.slot === "head_acc" ||
-        item.slot === "costume_weapon" ||
-        item.slot === "arm_acc"
-      );
+      return item.slot === "costume_weapon" || (isAccessorySlot(item.slot) && item.slot !== "ring");
     });
     if (centerpieces.length === 0) return null;
 

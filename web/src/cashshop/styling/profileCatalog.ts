@@ -6,7 +6,7 @@
  * named series link, aesthetic themes, and live animation/FX capabilities.
  */
 import { resolveEquipSlot } from "../../inventory/slotResolver.ts";
-import type { EquipSlotId } from "../../inventory/types.ts";
+import { isAccessorySlot, type EquipSlotId } from "../../inventory/types.ts";
 import { resolveSpecHeroId } from "../itemHandlers.ts";
 import type { CashShopCatalogItem } from "../types.ts";
 import { hexToOkLab } from "./colorTheory.ts";
@@ -109,7 +109,7 @@ function inferFallbackRegister(name: string, themes: readonly FashionThemeId[]):
 }
 
 function inferFallbackSubRole(name: string, slot: EquipSlotId): AccessorySubRole {
-  if (slot !== "head_acc" && slot !== "back_acc" && slot !== "arm_acc" && slot !== "ring") return "";
+  if (!isAccessorySlot(slot)) return "";
   if (NOVELTY_RE.test(name)) return "mask_gag";
   if (/mini-?me|\bmini\b|arithmetic\s*unit/i.test(name)) return "pet_mini";
   if (/\b(cape|cloak|mantle|scarf)\b/i.test(name)) return "cloak_cape";

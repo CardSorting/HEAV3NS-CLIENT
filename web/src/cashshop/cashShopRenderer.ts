@@ -15,6 +15,12 @@
  *       * Compact Sticky Action Dock + On-Demand Detail/Bundle/Gift Sheet
  */
 import {
+  ACCESSORY_SLOT_DEFS,
+  EQUIP_SLOT_DEFS,
+  isAccessorySlot,
+  type AccessorySlotId,
+} from "../inventory/types";
+import {
   BOUTIQUE_PILLARS,
   CASHSHOP_HERO_LABELS,
   CASHSHOP_HERO_ORDER,
@@ -51,6 +57,7 @@ export interface CashShopUiState {
   mobileToolsOpen: boolean;
   studioMenuOpen: boolean;
   paperdollOpen: boolean;
+  accRailOpen: boolean;
   bannerIndex: number;
   buyQty: number;
   giftRecipient: string;
@@ -68,8 +75,12 @@ export interface CashShopDomActions {
   onToggleMobileTools: (open: boolean) => void;
   onToggleStudioMenu: (open: boolean) => void;
   onTogglePaperdoll: (open: boolean) => void;
+  onToggleAccRail: (open: boolean) => void;
   onSelectPillar: (pillar: CashShopBoutiquePillar) => void;
   onSelectShelf: (shelf: CashShopBoutiqueShelf) => void;
+  onSelectAccSlotFilter: (slot: AccessorySlotId | "all") => void;
+  onJumpToAccessorySlot: (slot: AccessorySlotId) => void;
+  onClearFittingAccessories: () => void;
   onSelectQuickFilter: (filter: CashShopQuickFilter) => void;
   onSelectBannerIndex: (idx: number) => void;
   onSelectTab: (tab: CashShopMainTab) => void;
@@ -129,8 +140,9 @@ const PAPERDOLL_SLOTS: readonly {
   { slotId: "costume_gloves", shelf: "gloves", icon: "🧤", label: "Gloves" },
   { slotId: "costume_shoes", shelf: "shoes", icon: "👢", label: "Shoes" },
   { slotId: "costume_weapon", shelf: "weapon", icon: "⚔", label: "Weapon" },
-  { slotId: "back_acc", shelf: "acc", icon: "🪽", label: "Acc" },
 ];
+
+const SLOT_LABEL_BY_ID = new Map<string, string>(EQUIP_SLOT_DEFS.map((d) => [d.id, d.label]));
 
 function escapeHtml(s: string): string {
   return s
@@ -200,6 +212,7 @@ export function renderCashShopDom(
   const prevShelfScroll = mountEl.querySelector<HTMLElement>(".cs-shelf-rail")?.scrollLeft ?? 0;
   const prevSubCatScroll = mountEl.querySelector<HTMLElement>(".cs-subcats")?.scrollLeft ?? 0;
   const prevPaperdollScroll = mountEl.querySelector<HTMLElement>(".cs-paperdoll-rail")?.scrollTop ?? 0;
+  const prevAccRailScroll = mountEl.querySelector<HTMLElement>(".cs-acc-rail")?.scrollTop ?? 0;
   const prevHeroPopScroll = mountEl.querySelector<HTMLElement>(".cs-hero-pop-grid")?.scrollTop ?? 0;
   const prevDetailScroll = mountEl.querySelector<HTMLElement>(".cs-detail-scroll")?.scrollTop ?? 0;
   const prevToolsScroll = mountEl.querySelector<HTMLElement>(".cs-tools-body")?.scrollTop ?? 0;
@@ -231,15 +244,17 @@ export function renderCashShopDom(
   const effHero = state.getEffectiveHeroFilter();
   const effHeroName = CASHSHOP_HERO_LABELS[effHero] ?? effHero;
 
+  const accEquippedCount = state.getFittingAccessoryCount();
+  const accSlotCounts = state.getAccessorySlotCounts();
+  const accTotalCount = accSlotCounts[0]?.total ?? 0;
+
   // --- LEFT / TOP: Live 3D Fashion Studio Runway ---
-  const paperdollHtml = `<div class="cs-paperdoll-rail${ui.paperdollOpen ? " mob-open" : ""}" aria-label="Live Dress-Up Outfit Slots">
+  // Left Rail: 6 Core Costume Sockets (Hair, Top, Bottom, Gloves, Shoes, Weapon)
+  const paperdollHtml = `<div class="cs-paperdoll-rail${ui.paperdollOpen ? " mob-open" : ""}" aria-label="Live Dress-Up Costume Slots">
     ${PAPERDOLL_SLOTS.map((ps) => {
       const hit =
         fittingBySlot.get(ps.slotId) ??
-        (ps.slotId === "costume_top" ? fittingBySlot.get("costume_suit") : undefined) ??
-        (ps.slotId === "back_acc"
-          ? fittingBySlot.get("head_acc") ?? fittingBySlot.get("arm_acc") ?? fittingBySlot.get("ring")
-          : undefined);
+        (ps.slotId === "costume_top" ? fittingBySlot.get("costume_suit") : undefined);
       if (hit) {
         const pinned = state.isSlotPinned(hit.slot as import("../inventory/types").EquipSlotId);
         return `<div class="cs-pd-socket filled${pinned ? " pinned" : ""}" title="${escapeHtml(hit.name)}${pinned ? " (Pinned for Style)" : ""}">
@@ -255,6 +270,43 @@ export function renderCashShopDom(
         <span class="cs-pd-lbl">${ps.label}</span>
       </button>`;
     }).join("")}
+  </div>`;
+
+  // Right Rail: Dedicated Multi-Slot 8-Accessory Studio Dock (ALL 8 KOG Accessory Sub-Slots Simultaneously!)
+  const accessoryRailHtml = `<div class="cs-acc-rail${ui.accRailOpen ? " mob-open" : ""}" aria-label="Live 8-Slot Accessory Dock">
+    <div class="cs-acc-rail-head">
+      <span class="cs-acc-rail-badge" title="Equipped Accessories (${accEquippedCount} of 8 slots)">🪽 ${accEquippedCount}/8</span>
+      ${
+        accEquippedCount > 0
+          ? `<button type="button" class="cs-acc-rail-clear" data-action="clear-acc" title="Remove all ${accEquippedCount} equipped accessories" aria-label="Clear all accessories">↺</button>`
+          : ""
+      }
+    </div>
+    <div class="cs-acc-rail-list">
+      ${ACCESSORY_SLOT_DEFS.map((def) => {
+        const slotId = def.id as AccessorySlotId;
+        const hit = fittingBySlot.get(slotId);
+        const isActiveSlot =
+          state.activePillar === "dressup" &&
+          state.activeShelf === "acc" &&
+          state.activeAccSlotFilter === slotId;
+        if (hit) {
+          const pinned = state.isSlotPinned(slotId);
+          return `<div class="cs-pd-socket cs-acc-socket filled${pinned ? " pinned" : ""}${isActiveSlot ? " active-slot" : ""}" title="${escapeHtml(def.label)}: ${escapeHtml(hit.name)}${pinned ? " (Pinned)" : ""} — Click to swap">
+            <button type="button" class="cs-pd-jump" data-acc-jump="${slotId}">
+              <img src="${hit.iconUrl}" alt="${escapeHtml(def.label)}" />
+              <span class="cs-acc-tag">${escapeHtml(def.shortLabel)}</span>
+            </button>
+            <button type="button" class="cs-pd-pin${pinned ? " active" : ""}" data-pin-slot="${slotId}" aria-label="${pinned ? "Unpin" : "Pin"} ${escapeHtml(def.label)}" title="${pinned ? "Unpin accessory" : "Pin accessory when styling"}">📌</button>
+            <button type="button" class="cs-pd-strip" data-remove-slot="${slotId}" aria-label="Remove ${escapeHtml(def.label)}">✕</button>
+          </div>`;
+        }
+        return `<button type="button" class="cs-pd-socket cs-acc-socket empty${isActiveSlot ? " active-slot" : ""}" data-acc-jump="${slotId}" title="Browse ${escapeHtml(def.label)} Accessories">
+          <span class="cs-pd-ico">${def.emptyIcon}</span>
+          <span class="cs-pd-lbl">${escapeHtml(def.shortLabel)}</span>
+        </button>`;
+      }).join("")}
+    </div>
   </div>`;
 
   const canAffordLook = fitting.slots.length > 0 && state.balance >= fitting.totalCost;
@@ -390,8 +442,11 @@ export function renderCashShopDom(
           <div class="cs-runway-hint">↔ 360° Studio</div>
         </div>
       </div>
-      <button type="button" class="cs-cam-pill cs-mob-slots-trigger${ui.paperdollOpen ? " active" : ""}" data-action="toggle-paperdoll" title="Toggle Equipped Dress-Up Slots">
-        👗${fitting.slots.length > 0 ? ` ${fitting.slots.length}` : ""}
+      <button type="button" class="cs-cam-pill cs-mob-slots-trigger${ui.paperdollOpen ? " active" : ""}" data-action="toggle-paperdoll" title="Toggle Costume Slots">
+        👗${fitting.slots.length - accEquippedCount > 0 ? ` ${fitting.slots.length - accEquippedCount}` : ""}
+      </button>
+      <button type="button" class="cs-cam-pill cs-mob-slots-trigger cs-mob-acc-trigger${ui.accRailOpen ? " active" : ""}" data-action="toggle-acc-rail" title="Toggle 8-Slot Accessory Dock">
+        🪽 ${accEquippedCount}/8
       </button>
       <div class="cs-runway-cam-btns">
         <button type="button" class="cs-cam-pill style-me${state.spicyMode ? " is-spicy-armed" : ""}" data-action="style-me" title="${pinnedSlotsCount > 0 ? `Build coordinated outfit around ${pinnedSlotsCount} pinned piece(s)` : state.spicyMode ? "Instant High-Allure Spicy Makeover!" : `Instant Coordinated Makeover (${escapeHtml(activeStyleOpt.label)})`}">${pinnedSlotsCount > 0 ? `📌 Style (${pinnedSlotsCount})` : state.spicyMode ? "🌶️ Style" : "🎲 Style"}</button>
@@ -416,6 +471,7 @@ export function renderCashShopDom(
     <div class="cs-runway-mid">
       ${paperdollHtml}
       <div class="cs-spin-pad" data-spin-pad="1" aria-label="Drag to rotate character 360 degrees"></div>
+      ${accessoryRailHtml}
     </div>
     ${fittingTrayHtml}
   </section>`;
@@ -460,25 +516,46 @@ export function renderCashShopDom(
         </div>`
       : "";
 
-  const showSubCats =
+  const showAccSlotBar =
     state.viewMode === "browse" &&
     !state.searchQuery.trim() &&
-    state.quickFilter === "all" &&
     state.activePillar === "dressup" &&
-    state.activeShelf === "acc" &&
-    subCats.length > 1;
+    state.activeShelf === "acc";
 
-  const subCatsHtml = showSubCats
-    ? `<div class="cs-subcats">
-        <button type="button" class="cs-sub-pill${state.activeSubCategory === 0 ? " active" : ""}" data-cs-sub="0">All (${pageData.total.toLocaleString()})</button>
-        ${subCats
-          .map(
-            (sc) =>
-              `<button type="button" class="cs-sub-pill${state.activeSubCategory === sc.categoryNo ? " active" : ""}" data-cs-sub="${sc.categoryNo}">${escapeHtml(sc.label)}</button>`
-          )
-          .join("")}
+  const subCatsHtml = showAccSlotBar
+    ? `<div class="cs-subcats cs-acc-subcats" role="tablist" aria-label="Accessory Sub-Slots">
+        <button type="button" role="tab" aria-selected="${state.activeAccSlotFilter === "all"}" class="cs-sub-pill${state.activeAccSlotFilter === "all" ? " active" : ""}" data-acc-filter="all">
+          ✦ All (${accTotalCount})
+        </button>
+        ${ACCESSORY_SLOT_DEFS.map((def) => {
+          const slotId = def.id as AccessorySlotId;
+          const cnt = accSlotCounts.find((c) => c.slot === slotId)?.count ?? 0;
+          if (cnt === 0 && !fittingBySlot.has(slotId)) return "";
+          const worn = fittingBySlot.has(slotId);
+          const active = state.activeAccSlotFilter === slotId;
+          return `<button type="button" role="tab" aria-selected="${active}" class="cs-sub-pill${active ? " active" : ""}${worn ? " has-worn" : ""}" data-acc-filter="${slotId}">
+            <span>${def.emptyIcon} ${escapeHtml(def.label)}</span>
+            <em class="cs-sub-cnt">${cnt}</em>
+            ${worn ? `<span class="cs-sub-dot" aria-hidden="true"></span>` : ""}
+          </button>`;
+        }).join("")}
       </div>`
-    : "";
+    : state.viewMode === "browse" &&
+        !state.searchQuery.trim() &&
+        state.quickFilter === "all" &&
+        state.activePillar === "dressup" &&
+        subCats.length > 1 &&
+        state.activeShelf === "acc"
+      ? `<div class="cs-subcats">
+          <button type="button" class="cs-sub-pill${state.activeSubCategory === 0 ? " active" : ""}" data-cs-sub="0">All (${pageData.total.toLocaleString()})</button>
+          ${subCats
+            .map(
+              (sc) =>
+                `<button type="button" class="cs-sub-pill${state.activeSubCategory === sc.categoryNo ? " active" : ""}" data-cs-sub="${sc.categoryNo}">${escapeHtml(sc.label)}</button>`
+            )
+            .join("")}
+        </div>`
+      : "";
 
   // Flagship Gacha Spotlight Banner Carousel with Real 512×512 KOM Hero Anime Cut-In!
   const banners =
@@ -654,10 +731,15 @@ export function renderCashShopDom(
                 const isWorn = state.isProductInFittingRoom(s.productNo);
                 const wished = state.isWishlisted(s.productNo);
                 const itemHero = state.getItemHeroId(item);
+                const resolvedSlot = state.resolveCatalogItemSlot(item);
+                const displayCat =
+                  isAccessorySlot(resolvedSlot)
+                    ? (SLOT_LABEL_BY_ID.get(resolvedSlot) ?? s.categoryLabel)
+                    : s.categoryLabel;
                 const subLabel =
                   state.heroFilter === "all" && itemHero !== "all"
-                    ? `${CASHSHOP_HERO_LABELS[itemHero] ?? itemHero} · ${s.categoryLabel}`
-                    : s.categoryLabel;
+                    ? `${CASHSHOP_HERO_LABELS[itemHero] ?? itemHero} · ${displayCat}`
+                    : displayCat;
                 return `<div
                   class="cs-gcard rarity-${tier}${isSel ? " selected" : ""}${isWorn ? " worn" : ""}"
                   data-cs-product="${s.productNo}"
@@ -979,6 +1061,8 @@ export function renderCashShopDom(
   if (newSubCats) newSubCats.scrollLeft = prevSubCatScroll;
   const newPaperdoll = mountEl.querySelector<HTMLElement>(".cs-paperdoll-rail");
   if (newPaperdoll) newPaperdoll.scrollTop = prevPaperdollScroll;
+  const newAccRail = mountEl.querySelector<HTMLElement>(".cs-acc-rail");
+  if (newAccRail) newAccRail.scrollTop = prevAccRailScroll;
   const newHeroPop = mountEl.querySelector<HTMLElement>(".cs-hero-pop-grid");
   if (newHeroPop) newHeroPop.scrollTop = prevHeroPopScroll;
   const newDetailScroll = mountEl.querySelector<HTMLElement>(".cs-detail-scroll");
@@ -1006,7 +1090,7 @@ export function renderCashShopDom(
   // Bind smooth touch-to-scroll & kinetic pointer-drag-to-scroll across ALL Cash Shop menus, shelves & sheets
   mountEl
     .querySelectorAll<HTMLElement>(
-      ".cs-main-scroll, .cs-hero-pop-grid, .cs-detail-scroll, .cs-tools-body, .cs-studio-body, .cs-paperdoll-rail"
+      ".cs-main-scroll, .cs-hero-pop-grid, .cs-detail-scroll, .cs-tools-body, .cs-studio-body, .cs-paperdoll-rail, .cs-acc-rail"
     )
     .forEach((sc) => bindDragScroll(sc, "y"));
 
@@ -1036,6 +1120,20 @@ export function renderCashShopDom(
     el.onclick = () => actions.onToggleStudioMenu(false);
   });
   mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-paperdoll"]')?.addEventListener("click", () => actions.onTogglePaperdoll(!ui.paperdollOpen));
+  mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-acc-rail"]')?.addEventListener("click", () => actions.onToggleAccRail(!ui.accRailOpen));
+  mountEl.querySelector<HTMLButtonElement>('[data-action="clear-acc"]')?.addEventListener("click", () => actions.onClearFittingAccessories());
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-acc-jump]").forEach((btn) => {
+    btn.onclick = () => {
+      if (newGridScroll) newGridScroll.scrollTop = 0;
+      actions.onJumpToAccessorySlot(btn.dataset.accJump as AccessorySlotId);
+    };
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-acc-filter]").forEach((btn) => {
+    btn.onclick = () => {
+      if (newGridScroll) newGridScroll.scrollTop = 0;
+      actions.onSelectAccSlotFilter((btn.dataset.accFilter ?? "all") as AccessorySlotId | "all");
+    };
+  });
   const mobSearchEl = mountEl.querySelector<HTMLInputElement>("#cs-mob-search-input");
   mobSearchEl?.addEventListener("input", () => actions.onSearch(mobSearchEl.value));
   mountEl.querySelector<HTMLSelectElement>("#cs-mob-sort-select")?.addEventListener("change", (e) => {

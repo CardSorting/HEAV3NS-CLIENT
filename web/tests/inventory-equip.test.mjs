@@ -17,6 +17,7 @@ import {
   filterMobileBagItems,
   isMobileInventoryViewport,
 } from "../src/inventory/mobileInventoryRenderer.ts";
+import { ACCESSORY_SLOT_IDS } from "../src/inventory/types.ts";
 import { resolveEquipSlot } from "../src/inventory/slotResolver.ts";
 
 const MANIFEST_PATH = path.resolve(
@@ -41,7 +42,14 @@ test("resolveEquipSlot strictly separates Combat Equipment slots from Avatar Cos
   assert.equal(resolveEquipSlot("EP_DEFENCE_FOOT", "Costume Shoes", "Shoes", true), "costume_shoes");
   assert.equal(resolveEquipSlot("EP_ONEPIECE_FASHION", "One-Piece Suit", "One-Piece Suit", true), "costume_suit");
 
-  // Accessories & Companions stay in their dedicated slots (including KOG typo EP_AC_NECKLESS)
+  // Authentic 8-Slot Zero-Collision Accessories & Companions (including KOG typo EP_AC_NECKLESS)
+  assert.equal(resolveEquipSlot("EP_AC_FACE1", "Archangel Crown", "Head", false), "head_acc");
+  assert.equal(resolveEquipSlot("EP_AC_FACE2", "Vampire Costume Mask", "Face", false), "face_mid");
+  assert.equal(resolveEquipSlot("EP_AC_FACE3", "Blush", "Face", false), "face_bot");
+  assert.equal(resolveEquipSlot("EP_AC_BODY", "Archangel's Wing", "Back", false), "back_acc");
+  assert.equal(resolveEquipSlot("EP_AC_LEG", "Dream Step - Clover", "Bottom Acc", false), "bottom_acc");
+  assert.equal(resolveEquipSlot("EP_AC_ARM", "Evil Dominator", "Arm", false), "arm_acc");
+  assert.equal(resolveEquipSlot("EP_AC_WEAPON", "Ancient Wyvern's Claw", "Support", false), "weapon_acc");
   assert.equal(resolveEquipSlot("EP_AC_RING", "Ring of Bravery", "Ring", false), "ring");
   assert.equal(resolveEquipSlot("EP_AC_NECKLESS", "Magic Necklace", "Necklace", false), "ring");
   assert.equal(resolveEquipSlot(undefined, "Life Crystal (Pocket Phoru)", "Pets", false), "companion");
@@ -152,4 +160,96 @@ test("mobile Item Bag dynamically selects viewport mode and consolidates 7 tabs 
   assert.equal(style.length + gear.length + items.length, all.length);
   assert.ok(gear.every((i) => i.tab === "equip"));
   assert.ok(items.every((i) => ["consume", "special", "material", "quest"].includes(i.tab)));
+});
+
+test("Authentic 8-Slot Multi-Accessory Management equips all 8 sub-slots simultaneously with ZERO collisions in CashShop & Bag", () => {
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  const shop = new CashShopState(manifest, createDefaultCashShopFactory(), "/staging/assets");
+  shop.setActiveHero("rena");
+  shop.setHeroFilter("active");
+
+  // 1. Verify all 8 accessory sub-slots have live indexed catalog items & clean sub-slot filtering
+  const slotCounts = shop.getAccessorySlotCounts();
+  assert.equal(slotCounts.length, 8);
+  const populatedSlots = slotCounts.filter((c) => c.count > 0);
+  assert.ok(
+    populatedSlots.length >= 7,
+    `Expected >= 7 populated accessory sub-slots for Rena, got ${populatedSlots.length}`
+  );
+
+  // 2. Try on one real accessory in EVERY populated sub-slot simultaneously -> ZERO mutual displacement!
+  const wornProductNos = [];
+  for (const { slot } of populatedSlots) {
+    shop.setAccessorySlotFilter(slot);
+    const visible = shop.queryVisibleItems();
+    assert.ok(visible.length > 0, `Expected visible accessories for sub-slot ${slot}`);
+    for (const cand of visible.slice(0, 10)) {
+      assert.equal(
+        shop.resolveCatalogItemSlot(cand),
+        slot,
+        `Sub-slot filter ${slot} leaked mismatched item ${cand.spec.name}`
+      );
+    }
+    const wearable = visible.find((it) => it.spec.has3dMesh && shop.isItemCompatibleWithActiveHero(it));
+    if (wearable) {
+      const res = shop.toggleFittingRoomProduct(wearable.spec.productNo);
+      assert.equal(res.ok, true);
+      assert.equal(res.action, "added");
+      wornProductNos.push({ slot, productNo: wearable.spec.productNo });
+    }
+  }
+  assert.ok(wornProductNos.length >= 6, `Expected >= 6 simultaneous 3D accessory slots worn, got ${wornProductNos.length}`);
+  assert.equal(shop.getFittingAccessoryCount(), wornProductNos.length);
+
+  // 3. Equipping a Costume Hair/Top alongside all worn accessories preserves ALL accessories, and clearFittingAccessories strips ONLY accessories!
+  shop.setBoutiqueShelf("hair");
+  const hairItem = shop.queryVisibleItems().find((it) => it.spec.has3dMesh && shop.isItemCompatibleWithActiveHero(it));
+  assert.ok(hairItem);
+  shop.toggleFittingRoomProduct(hairItem.spec.productNo);
+  assert.equal(shop.getFittingAccessoryCount(), wornProductNos.length);
+
+  const afterClearAcc = shop.clearFittingAccessories();
+  assert.equal(shop.getFittingAccessoryCount(), 0);
+  assert.ok(
+    afterClearAcc.slots.some((s) => s.slot === "costume_hair"),
+    "clearFittingAccessories must preserve worn Costume pieces!"
+  );
+
+  // 4. Item Bag simultaneously equips ALL 8 accessory sub-slots cleanly & unequipAllAccessories returns all 8 to Bag!
+  const inv = new InventoryState();
+  inv.setActiveHero("rena");
+  const delivered = ACCESSORY_SLOT_IDS.map((slot, idx) => ({
+    id: `acc_test_${slot}_${idx}`,
+    productId: 990000 + idx,
+    tab: "equip",
+    name: `Test ${slot} Accessory`,
+    icon: "/staging/assets/ui/icon_eq_ring.png",
+    qty: 1,
+    desc: `Multi-slot accessory for ${slot}`,
+    equipSlot: slot,
+    isCashAvatar: false,
+    heroId: "all",
+  }));
+  const added = inv.addDeliveredItems(delivered);
+  assert.equal(added.length, 8);
+  // Bag 'accessory' tab filters cleanly to accessory items
+  assert.ok(inv.getBagItems("accessory").length >= 8);
+  assert.ok(filterMobileBagItems(inv.getAllBagItems(), "acc").length >= 8);
+
+  for (const item of added) {
+    const eq = inv.equipItem(item.id);
+    assert.equal(eq.ok, true);
+    assert.equal(eq.slot, item.equipSlot);
+  }
+  const fullStats = inv.computeStats();
+  assert.equal(fullStats.accessoryLayerCount, 8, "All 8 accessory slots must be equipped simultaneously!");
+  for (const slot of ACCESSORY_SLOT_IDS) {
+    assert.ok(inv.getEquipped(slot), `Slot ${slot} must remain equipped with zero collisions!`);
+  }
+
+  const cleared = inv.unequipAllAccessories();
+  assert.equal(cleared.count, 8);
+  assert.equal(cleared.stats.accessoryLayerCount, 0);
+  assert.ok(inv.getEquipped("weapon"), "unequipAllAccessories must preserve combat Weapon!");
+  assert.ok(inv.getEquipped("costume_hair"), "unequipAllAccessories must preserve Costume Hair!");
 });

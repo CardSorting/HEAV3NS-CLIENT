@@ -16,7 +16,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { CharacterRuntimeProfile } from "../characters/types.ts";
-import type { EquipSlotId, InventoryItem } from "../inventory/types.ts";
+import { ACCESSORY_SLOT_IDS, type EquipSlotId, type InventoryItem } from "../inventory/types.ts";
 import {
   applyElswordCharacterShader,
   disposeShadedObjectTree,
@@ -537,9 +537,8 @@ export class EquipmentVisualManager {
       hiddenDefaults.add("Hair");
     }
 
-    // Accessories (all equipped 3D accessories & particle-only accessories render simultaneously!)
-    const accSlots: readonly EquipSlotId[] = ["head_acc", "back_acc", "arm_acc", "ring"];
-    for (const accSlot of accSlots) {
+    // Accessories (all 8 equipped 3D accessory slots & particle-only accessories render simultaneously!)
+    for (const accSlot of ACCESSORY_SLOT_IDS) {
       const accItem = effective[accSlot];
       const accGear = this.resolveGearKey(accItem);
       if (accItem && accGear) {

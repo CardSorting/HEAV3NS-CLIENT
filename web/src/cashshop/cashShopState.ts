@@ -10,7 +10,15 @@
  *   - Fast pagination (24 large visual gacha cards/page), Shopping Cart, Wishlist, Direct Buy, Gifting, and Cash Locker
  */
 import { resolveEquipSlot } from "../inventory/slotResolver.ts";
-import { EQUIP_SLOT_DEFS, getSlotLayer, type EquipSlotId, type InventoryItem } from "../inventory/types.ts";
+import {
+  ACCESSORY_SLOT_IDS,
+  EQUIP_SLOT_DEFS,
+  getSlotLayer,
+  isAccessorySlot,
+  type AccessorySlotId,
+  type EquipSlotId,
+  type InventoryItem,
+} from "../inventory/types.ts";
 import type { CashShopItemFactory } from "./cashShopFactory.ts";
 import { resolveSpecHeroId } from "./itemHandlers.ts";
 import {
@@ -171,6 +179,7 @@ export class CashShopState {
   public heroFilter: CashShopHeroFilter = "active";
   public activeTab: CashShopMainTab = "hot";
   public activeSubCategory = 0; // 0 = All subcategories in active tab
+  public activeAccSlotFilter: AccessorySlotId | "all" = "all";
   public activePillar: CashShopBoutiquePillar = "showcase";
   public activeShelf: CashShopBoutiqueShelf = "featured";
   public quickFilter: CashShopQuickFilter = "all";
@@ -331,11 +340,13 @@ export class CashShopState {
       this.activeShelf = "featured";
       this.activeTab = "hot";
       this.activeSubCategory = 0;
+      this.activeAccSlotFilter = "all";
     } else if (pillar === "dressup") {
       if (this.activeShelf === "featured" || this.activeShelf === "more") {
         this.activeShelf = "sets";
         this.activeTab = "package";
         this.activeSubCategory = 0;
+        this.activeAccSlotFilter = "all";
       }
     }
     const visible = this.queryVisibleItems();
@@ -362,7 +373,7 @@ export class CashShopState {
       case "suit":
         return slots.has("costume_suit");
       case "acc":
-        return slots.has("head_acc") || slots.has("back_acc") || slots.has("arm_acc") || slots.has("ring");
+        return ACCESSORY_SLOT_IDS.some((id) => slots.has(id));
       case "sets":
         return (
           Array.from(slots.values()).some((e) => Boolean(e.sourcePackageNo)) ||
@@ -679,7 +690,11 @@ export class CashShopState {
       case "more":
         this.activeTab = "summon";
         this.activeSubCategory = 0;
+        this.activeAccSlotFilter = "all";
         break;
+    }
+    if (shelf !== "acc") {
+      this.activeAccSlotFilter = "all";
     }
     const visible = this.queryVisibleItems();
     if (visible.length > 0 && !visible.some((i) => i.spec.productNo === this.selectedProductNo)) {
@@ -719,6 +734,76 @@ export class CashShopState {
       return item.spec.mainTab !== "fashion";
     }
     return false;
+  }
+
+  /** Resolves any catalog item to its canonical zero-collision EquipSlotId. */
+  resolveCatalogItemSlot(item: CashShopCatalogItem): EquipSlotId | undefined {
+    const s = item.spec;
+    return resolveEquipSlot(
+      s.equipPos || undefined,
+      s.name,
+      s.categoryLabel,
+      s.mainTab === "fashion"
+    );
+  }
+
+  /** Filters the Accessory shelf to a specific one of the 8 authentic KOG accessory sub-slots (or "all"). */
+  setAccessorySlotFilter(slot: AccessorySlotId | "all"): void {
+    this.activePillar = "dressup";
+    this.activeShelf = "acc";
+    this.activeTab = "accessory";
+    this.activeSubCategory = 0;
+    this.activeAccSlotFilter = slot;
+    this.quickFilter = "all";
+    this.viewMode = "browse";
+    this.page = 1;
+    const visible = this.queryVisibleItems();
+    if (visible.length > 0 && !visible.some((i) => i.spec.productNo === this.selectedProductNo)) {
+      this.selectedProductNo = visible[0].spec.productNo;
+    }
+  }
+
+  /** Jumps directly from a Studio Accessory Dock socket into that exact accessory sub-slot shelf. */
+  jumpToAccessorySlot(slot: AccessorySlotId): void {
+    this.heroFilter = "active";
+    this.searchQuery = "";
+    this.setAccessorySlotFilter(slot);
+  }
+
+  /** Returns live counts per accessory sub-slot (8 slots) for the currently selected hero filter. */
+  getAccessorySlotCounts(): { slot: AccessorySlotId; count: number; total: number }[] {
+    const counts = new Map<AccessorySlotId, number>(ACCESSORY_SLOT_IDS.map((s) => [s, 0]));
+    let total = 0;
+    for (const item of this.items) {
+      if (!this.matchesHeroFilter(item)) continue;
+      if (item.spec.mainTab !== "accessory") continue;
+      total += 1;
+      const resolved = this.resolveCatalogItemSlot(item);
+      if (isAccessorySlot(resolved)) {
+        counts.set(resolved, (counts.get(resolved) ?? 0) + 1);
+      }
+    }
+    return ACCESSORY_SLOT_IDS.map((slot) => ({
+      slot,
+      count: counts.get(slot) ?? 0,
+      total,
+    }));
+  }
+
+  getFittingAccessoryCount(): number {
+    let cnt = 0;
+    for (const slot of ACCESSORY_SLOT_IDS) {
+      if (this.fittingSlots.has(slot)) cnt += 1;
+    }
+    return cnt;
+  }
+
+  clearFittingAccessories(): FittingRoomSummary {
+    for (const slot of ACCESSORY_SLOT_IDS) {
+      this.fittingSlots.delete(slot);
+      this.pinnedSlots.delete(slot);
+    }
+    return this.getFittingRoomSummary();
   }
 
   getSubCategoriesForTab(tab: CashShopMainTab = this.activeTab): { categoryNo: number; label: string }[] {
@@ -766,6 +851,9 @@ export class CashShopState {
       }
       const matchesTab = this.activeTab === "hot" ? s.isHot : s.mainTab === this.activeTab;
       if (!matchesTab) return false;
+      if (this.activeTab === "accessory" && this.activeAccSlotFilter !== "all") {
+        if (this.resolveCatalogItemSlot(item) !== this.activeAccSlotFilter) return false;
+      }
       if (this.activeSubCategory > 0 && s.categoryNo !== this.activeSubCategory) return false;
       return true;
     });

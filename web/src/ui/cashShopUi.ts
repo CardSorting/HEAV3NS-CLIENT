@@ -18,7 +18,7 @@ import type {
   SpicyHeatLevel,
 } from "../cashshop/styling/types";
 import type { CashShopDeliveredBagItem, CashShopManifest } from "../cashshop/types";
-import type { EquipSlotId, InventoryItem } from "../inventory/types";
+import type { AccessorySlotId, EquipSlotId, InventoryItem } from "../inventory/types";
 
 export interface CashShopCallbacks {
   onDeliverToBag: (items: CashShopDeliveredBagItem[]) => void;
@@ -51,6 +51,7 @@ export class CashShopController {
     mobileToolsOpen: false,
     studioMenuOpen: false,
     paperdollOpen: false,
+    accRailOpen: false,
     bannerIndex: 0,
     buyQty: 1,
     giftRecipient: "",
@@ -166,12 +167,26 @@ export class CashShopController {
       },
       onToggleStudioMenu: (open) => {
         this.ui.studioMenuOpen = open;
-        if (open) this.ui.paperdollOpen = false;
+        if (open) {
+          this.ui.paperdollOpen = false;
+          this.ui.accRailOpen = false;
+        }
         this.render();
       },
       onTogglePaperdoll: (open) => {
         this.ui.paperdollOpen = open;
-        if (open) this.ui.studioMenuOpen = false;
+        if (open) {
+          this.ui.studioMenuOpen = false;
+          this.ui.accRailOpen = false;
+        }
+        this.render();
+      },
+      onToggleAccRail: (open) => {
+        this.ui.accRailOpen = open;
+        if (open) {
+          this.ui.studioMenuOpen = false;
+          this.ui.paperdollOpen = false;
+        }
         this.render();
       },
       onSelectPillar: (pillar) => {
@@ -184,6 +199,25 @@ export class CashShopController {
         st.setBoutiqueShelf(shelf);
         this.ui.buyQty = 1;
         this.ui.detailSheetOpen = false;
+        this.render();
+      },
+      onSelectAccSlotFilter: (slot: AccessorySlotId | "all") => {
+        st.setAccessorySlotFilter(slot);
+        this.ui.buyQty = 1;
+        this.ui.detailSheetOpen = false;
+        this.render();
+      },
+      onJumpToAccessorySlot: (slot: AccessorySlotId) => {
+        st.jumpToAccessorySlot(slot);
+        this.ui.buyQty = 1;
+        this.ui.detailSheetOpen = false;
+        this.ui.accRailOpen = false;
+        this.render();
+      },
+      onClearFittingAccessories: () => {
+        const summary = st.clearFittingAccessories();
+        this.cb.onPreview3d?.(summary.overlay);
+        this.flashToast("Cleared all equipped accessories in 3D Studio.", "info");
         this.render();
       },
       onSelectQuickFilter: (filter) => {
