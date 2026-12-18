@@ -177,9 +177,26 @@ export function renderCashShopDom(
 ): void {
   const prevGridScroll = mountEl.querySelector<HTMLElement>(".cs-main-scroll")?.scrollTop ?? 0;
   const prevShelfScroll = mountEl.querySelector<HTMLElement>(".cs-shelf-rail")?.scrollLeft ?? 0;
+  const prevSubCatScroll = mountEl.querySelector<HTMLElement>(".cs-subcats")?.scrollLeft ?? 0;
+  const prevPaperdollScroll = mountEl.querySelector<HTMLElement>(".cs-paperdoll-rail")?.scrollTop ?? 0;
+  const prevHeroPopScroll = mountEl.querySelector<HTMLElement>(".cs-hero-pop-grid")?.scrollTop ?? 0;
+  const prevDetailScroll = mountEl.querySelector<HTMLElement>(".cs-detail-scroll")?.scrollTop ?? 0;
+  const prevToolsScroll = mountEl.querySelector<HTMLElement>(".cs-tools-body")?.scrollTop ?? 0;
+  const prevStudioScroll = mountEl.querySelector<HTMLElement>(".cs-studio-body")?.scrollTop ?? 0;
   const prevSearchEl = mountEl.querySelector<HTMLInputElement>("#cs-search-input");
-  const searchWasFocused = Boolean(prevSearchEl && document.activeElement === prevSearchEl);
-  const searchSelStart = prevSearchEl?.selectionStart ?? null;
+  const prevMobSearchEl = mountEl.querySelector<HTMLInputElement>("#cs-mob-search-input");
+  const activeSearchId =
+    document.activeElement === prevSearchEl
+      ? "cs-search-input"
+      : document.activeElement === prevMobSearchEl
+        ? "cs-mob-search-input"
+        : null;
+  const searchSelStart =
+    activeSearchId === "cs-search-input"
+      ? (prevSearchEl?.selectionStart ?? null)
+      : activeSearchId === "cs-mob-search-input"
+        ? (prevMobSearchEl?.selectionStart ?? null)
+        : null;
 
   const cartCount = state.getCartCount();
   const unclaimedCount = state.getUnclaimedLockerCount();
@@ -231,16 +248,23 @@ export function renderCashShopDom(
       : `<span class="cs-runway-watermark" aria-hidden="true">↔ 360°</span>`;
 
   const studioPopHtml = ui.studioMenuOpen
-    ? `<div class="cs-studio-popover" role="menu" aria-label="3D Studio Camera & Preview Controls">
-        ${
-          fitting.slots.length > 0
-            ? `<button type="button" class="cs-cam-pill${ui.compareBaseLook ? " active" : ""}" data-action="toggle-compare">👁 ${ui.compareBaseLook ? "Show Styled" : "Compare Base"}</button>`
-            : ""
-        }
-        <button type="button" class="cs-cam-pill${ui.awakenedPreview ? " active-fire" : ""}" data-action="toggle-awaken">🔥 Awaken ${ui.awakenedPreview ? "ON" : "OFF"}</button>
-        <button type="button" class="cs-cam-pill${ui.posePreview === "action" ? " active" : ""}" data-action="toggle-pose">🎭 ${ui.posePreview === "action" ? "Idle Pose" : "Action Pose"}</button>
-        <button type="button" class="cs-cam-pill${ui.cameraZoom === "closeup" ? " active" : ""}" data-action="toggle-zoom">${ui.cameraZoom === "closeup" ? "🧍 Full Body" : "🔍 Close-Up"}</button>
-        <button type="button" class="cs-cam-pill" data-action="reset-cam">↺ Reset Angle</button>
+    ? `<div class="cs-detail-backdrop cs-studio-backdrop" data-action="close-studio-menu"></div>
+      <div class="cs-studio-popover" role="dialog" aria-label="3D Studio Camera & Preview Controls">
+        <div class="cs-hero-pop-head cs-studio-pop-head">
+          <span>3D Studio Controls</span>
+          <button type="button" class="cs-close-btn" data-action="close-studio-menu" aria-label="Close studio controls">✕</button>
+        </div>
+        <div class="cs-studio-body">
+          ${
+            fitting.slots.length > 0
+              ? `<button type="button" class="cs-cam-pill${ui.compareBaseLook ? " active" : ""}" data-action="toggle-compare">👁 ${ui.compareBaseLook ? "Show Styled" : "Compare Base"}</button>`
+              : ""
+          }
+          <button type="button" class="cs-cam-pill${ui.awakenedPreview ? " active-fire" : ""}" data-action="toggle-awaken">🔥 Awaken ${ui.awakenedPreview ? "ON" : "OFF"}</button>
+          <button type="button" class="cs-cam-pill${ui.posePreview === "action" ? " active" : ""}" data-action="toggle-pose">🎭 ${ui.posePreview === "action" ? "Idle Pose" : "Action Pose"}</button>
+          <button type="button" class="cs-cam-pill${ui.cameraZoom === "closeup" ? " active" : ""}" data-action="toggle-zoom">${ui.cameraZoom === "closeup" ? "🧍 Full Body" : "🔍 Close-Up"}</button>
+          <button type="button" class="cs-cam-pill" data-action="reset-cam">↺ Reset Angle</button>
+        </div>
       </div>`
     : "";
 
@@ -258,7 +282,7 @@ export function renderCashShopDom(
       </button>
       <div class="cs-runway-cam-btns">
         <button type="button" class="cs-cam-pill style-me" data-action="style-me" title="Instant Coordinated Makeover">🎲 Style</button>
-        <button type="button" class="cs-cam-pill cs-mob-studio-trigger${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="3D Studio Controls">🎬 ▾</button>
+        <button type="button" class="cs-cam-pill cs-mob-studio-trigger${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="3D Studio Controls">🎬 Studio</button>
         <div class="cs-desk-cam-group">
           ${
             fitting.slots.length > 0
@@ -273,7 +297,6 @@ export function renderCashShopDom(
           <button type="button" class="cs-cam-pill" data-action="reset-cam" title="Reset 3D Angle">↺</button>
         </div>
       </div>
-      ${studioPopHtml}
     </div>
     <div class="cs-runway-mid">
       ${paperdollHtml}
@@ -795,7 +818,6 @@ export function renderCashShopDom(
       </header>
 
       ${pillarBarHtml}
-      ${dressupShelfHtml}
 
       ${
         state.viewMode === "browse"
@@ -821,26 +843,64 @@ export function renderCashShopDom(
       ${quickFilterHtml}
       ${toastHtml}
 
-      <div class="cs-main-scroll">${mainContentHtml}</div>
+      <div class="cs-main-scroll">${dressupShelfHtml}${mainContentHtml}</div>
       ${actionDockHtml}
-      ${heroPickerHtml}
-      ${mobileToolsSheetHtml}
-      ${detailSheetHtml}
     </aside>
+    ${studioPopHtml}
+    ${heroPickerHtml}
+    ${mobileToolsSheetHtml}
+    ${detailSheetHtml}
   </div>`;
 
-  // Preserve scroll & search caret synchronously
+  // Preserve scroll positions & search caret synchronously across all scrollable menus/popovers
   const newGridScroll = mountEl.querySelector<HTMLElement>(".cs-main-scroll");
   if (newGridScroll) newGridScroll.scrollTop = prevGridScroll;
   const newShelfRail = mountEl.querySelector<HTMLElement>(".cs-shelf-rail");
   if (newShelfRail) newShelfRail.scrollLeft = prevShelfScroll;
+  const newSubCats = mountEl.querySelector<HTMLElement>(".cs-subcats");
+  if (newSubCats) newSubCats.scrollLeft = prevSubCatScroll;
+  const newPaperdoll = mountEl.querySelector<HTMLElement>(".cs-paperdoll-rail");
+  if (newPaperdoll) newPaperdoll.scrollTop = prevPaperdollScroll;
+  const newHeroPop = mountEl.querySelector<HTMLElement>(".cs-hero-pop-grid");
+  if (newHeroPop) newHeroPop.scrollTop = prevHeroPopScroll;
+  const newDetailScroll = mountEl.querySelector<HTMLElement>(".cs-detail-scroll");
+  if (newDetailScroll) newDetailScroll.scrollTop = prevDetailScroll;
+  const newToolsScroll = mountEl.querySelector<HTMLElement>(".cs-tools-body");
+  if (newToolsScroll) newToolsScroll.scrollTop = prevToolsScroll;
+  const newStudioScroll = mountEl.querySelector<HTMLElement>(".cs-studio-body");
+  if (newStudioScroll) newStudioScroll.scrollTop = prevStudioScroll;
+
   const newSearchEl = mountEl.querySelector<HTMLInputElement>("#cs-search-input");
-  if (searchWasFocused && newSearchEl) {
-    newSearchEl.focus();
+  const newMobSearchEl = mountEl.querySelector<HTMLInputElement>("#cs-mob-search-input");
+  const focusTarget =
+    activeSearchId === "cs-search-input"
+      ? newSearchEl
+      : activeSearchId === "cs-mob-search-input"
+        ? newMobSearchEl
+        : null;
+  if (focusTarget) {
+    focusTarget.focus();
     if (searchSelStart !== null) {
-      newSearchEl.setSelectionRange(searchSelStart, searchSelStart);
+      focusTarget.setSelectionRange(searchSelStart, searchSelStart);
     }
   }
+
+  // Enable smooth horizontal mouse-wheel scrolling on horizontal menu strips (Dress-Up shelves, quick filters, sub-categories)
+  mountEl
+    .querySelectorAll<HTMLElement>(".cs-shelf-rail, .cs-qfilter-bar, .cs-subcats")
+    .forEach((rail) => {
+      rail.addEventListener(
+        "wheel",
+        (e) => {
+          if (rail.scrollWidth <= rail.clientWidth) return;
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            rail.scrollLeft += e.deltaY;
+            e.preventDefault();
+          }
+        },
+        { passive: false }
+      );
+    });
 
   // Bind 360° Interactive Turntable Drag on the Live 3D Fitting Runway
   const spinPad = mountEl.querySelector<HTMLElement>('[data-spin-pad="1"]');
@@ -881,6 +941,9 @@ export function renderCashShopDom(
     el.onclick = () => actions.onToggleMobileTools(false);
   });
   mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-studio-menu"]')?.addEventListener("click", () => actions.onToggleStudioMenu(!ui.studioMenuOpen));
+  mountEl.querySelectorAll<HTMLElement>('[data-action="close-studio-menu"]').forEach((el) => {
+    el.onclick = () => actions.onToggleStudioMenu(false);
+  });
   mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-paperdoll"]')?.addEventListener("click", () => actions.onTogglePaperdoll(!ui.paperdollOpen));
   const mobSearchEl = mountEl.querySelector<HTMLInputElement>("#cs-mob-search-input");
   mobSearchEl?.addEventListener("input", () => actions.onSearch(mobSearchEl.value));

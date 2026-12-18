@@ -135,4 +135,31 @@ test("Modern Mobile Lobby & Cash Shop CSS invariants prevent portrait stacking o
 
   // Cash Shop fitting-empty overlay banner must remain hidden so feet are never covered
   assert.match(hudCss, /\.cs-fitting-empty\s*\{\s*display:\s*none;\s*\}/);
+
+  // Every Cash Shop menu, popover, and shelf must be explicitly scrollable with touch-action & max-height clamping
+  for (const selector of [
+    ".cs-hero-pop-grid",
+    ".cs-detail-scroll",
+    ".cs-tools-body",
+    ".cs-studio-body",
+    ".cs-paperdoll-rail",
+  ]) {
+    const idx = hudCss.indexOf(`${selector} {`);
+    assert.ok(idx !== -1, `Missing CSS rule for ${selector}`);
+    const block = hudCss.slice(idx, hudCss.indexOf("}", idx));
+    assert.ok(block.includes("overflow-y: auto"), `${selector} must enable overflow-y: auto`);
+    assert.ok(block.includes("touch-action: pan-y"), `${selector} must enable touch-action: pan-y`);
+  }
+  for (const sheetSel of [".cs-hero-popover", ".cs-tools-popover", ".cs-detail-sheet", ".cs-studio-popover"]) {
+    const idx = hudCss.indexOf(`${sheetSel} {`);
+    assert.ok(idx !== -1, `Missing CSS rule for ${sheetSel}`);
+    const block = hudCss.slice(idx, hudCss.indexOf("}", idx));
+    assert.ok(block.includes("position: fixed"), `${sheetSel} must use position: fixed to prevent window/drawer clipping`);
+    assert.ok(block.includes("max-height:"), `${sheetSel} must clamp max-height to viewport`);
+  }
+  const shelfIdx = hudCss.indexOf(".cs-shelf-rail {");
+  assert.ok(shelfIdx !== -1);
+  const shelfBlock = hudCss.slice(shelfIdx, hudCss.indexOf("}", shelfIdx));
+  assert.ok(shelfBlock.includes("overflow-x: auto"), ".cs-shelf-rail must enable horizontal scrolling");
+  assert.ok(shelfBlock.includes("touch-action: pan-x"), ".cs-shelf-rail must enable touch-action: pan-x");
 });

@@ -114,8 +114,8 @@ export function computeLobbySafeRect(
 export function computeBoutiqueFallbackSafeRect(w: number, h: number): ShowcaseSafeRect {
   const cls = classifyShowcaseViewport(w, h);
   if (cls === "mobile-portrait") {
-    const runwayH = Math.round(h * 0.43);
-    const topBarH = 38;
+    const runwayH = Math.round(h * 0.38);
+    const topBarH = 44;
     return {
       x: 10,
       y: topBarH,
@@ -124,8 +124,8 @@ export function computeBoutiqueFallbackSafeRect(w: number, h: number): ShowcaseS
     };
   }
   if (cls === "mobile-landscape") {
-    const runwayW = Math.round(w * 0.46);
-    const topBarH = 34;
+    const runwayW = Math.round(w * 0.44);
+    const topBarH = 42;
     return {
       x: 10,
       y: topBarH,

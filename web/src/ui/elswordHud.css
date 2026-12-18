@@ -8502,12 +8502,18 @@ body.boutique-open #pvp-overlays {
   gap: 6px;
   max-height: 100%;
   overflow-y: auto;
-  scrollbar-width: none;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.5) transparent;
   padding: 5px 6px 5px 0;
   z-index: 3;
   flex-shrink: 0;
 }
-.cs-paperdoll-rail::-webkit-scrollbar { display: none; }
+.cs-paperdoll-rail::-webkit-scrollbar { width: 4px; }
+.cs-paperdoll-rail::-webkit-scrollbar-thumb { background: rgba(251, 191, 36, 0.45); border-radius: 999px; }
 .cs-pd-socket {
   position: relative;
   width: 50px;
@@ -8720,16 +8726,25 @@ body.boutique-open #pvp-overlays {
   box-shadow: 0 4px 14px rgba(245, 158, 11, 0.36);
 }
 
-/* Iconic Dress-Up Body Slot Grid (All 9 Slots Visible Simultaneously — Zero Clipped Horizontal Scroll!) */
+/* Iconic Dress-Up Body Slot Rail (Always Horizontally Scrollable — Zero Clipped Labels!) */
 .cs-shelf-rail {
-  display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  display: flex;
+  align-items: center;
   gap: 5px;
   padding: 7px 12px;
   background: rgba(15, 23, 42, 0.72);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.45) transparent;
   flex-shrink: 0;
 }
+.cs-shelf-rail::-webkit-scrollbar { height: 4px; }
+.cs-shelf-rail::-webkit-scrollbar-thumb { background: rgba(251, 191, 36, 0.45); border-radius: 999px; }
 .cs-shelf-btn {
   position: relative;
   display: flex;
@@ -8737,8 +8752,10 @@ body.boutique-open #pvp-overlays {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  padding: 5px 3px;
+  padding: 5px 6px;
+  min-width: 58px;
   min-height: 44px;
+  flex: 1 0 auto;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(30, 41, 59, 0.58);
@@ -8747,7 +8764,6 @@ body.boutique-open #pvp-overlays {
   font-weight: 800;
   cursor: pointer;
   white-space: nowrap;
-  min-width: 0;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 .cs-shelf-ico {
@@ -8785,10 +8801,16 @@ body.boutique-open #pvp-overlays {
   background: rgba(9, 13, 24, 0.55);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   overflow-x: auto;
-  scrollbar-width: none;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.4) transparent;
   flex-shrink: 0;
 }
-.cs-qfilter-bar::-webkit-scrollbar { display: none; }
+.cs-qfilter-bar::-webkit-scrollbar { height: 4px; }
+.cs-qfilter-bar::-webkit-scrollbar-thumb { background: rgba(251, 191, 36, 0.4); border-radius: 999px; }
 .cs-qchip {
   height: 28px;
   padding: 0 11px;
@@ -8976,11 +8998,38 @@ body.boutique-open #pvp-overlays {
 
 /* BIGGER Full-Bleed Visual Gacha Cards (2-Column / 2-Pillar Layout Everywhere for Maximum Icon Clarity!) */
 .cs-drawer .cs-main-scroll {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  padding-bottom: 12px;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.55) rgba(15, 23, 42, 0.35);
+  padding: 0 0 12px;
+}
+.cs-drawer .cs-main-scroll::-webkit-scrollbar,
+.cs-hero-pop-grid::-webkit-scrollbar,
+.cs-detail-scroll::-webkit-scrollbar,
+.cs-tools-body::-webkit-scrollbar,
+.cs-studio-body::-webkit-scrollbar {
+  width: 5px;
+}
+.cs-drawer .cs-main-scroll::-webkit-scrollbar-thumb,
+.cs-hero-pop-grid::-webkit-scrollbar-thumb,
+.cs-detail-scroll::-webkit-scrollbar-thumb,
+.cs-tools-body::-webkit-scrollbar-thumb,
+.cs-studio-body::-webkit-scrollbar-thumb {
+  background: rgba(251, 191, 36, 0.52);
+  border-radius: 999px;
+}
+.cs-drawer .cs-main-scroll::-webkit-scrollbar-track,
+.cs-hero-pop-grid::-webkit-scrollbar-track,
+.cs-detail-scroll::-webkit-scrollbar-track,
+.cs-tools-body::-webkit-scrollbar-track,
+.cs-studio-body::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.35);
 }
 .cs-gacha-grid {
   display: grid;
@@ -9283,26 +9332,30 @@ body.boutique-open #pvp-overlays {
   cursor: not-allowed;
 }
 
-/* Hero Portrait Gallery Popover (2x5 Grid — Zero Clipped Heroes!) */
+/* Full-Viewport Modal Popovers (Direct Children of .cs-boutique-stage — Zero Ancestor Clipping!) */
 .cs-detail-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
   background: rgba(2, 6, 23, 0.72);
-  z-index: 20;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  pointer-events: auto;
+  z-index: 50;
 }
 .cs-hero-popover {
-  position: absolute;
+  position: fixed;
   top: 56px;
-  left: 12px;
-  right: 12px;
-  max-height: calc(100% - 76px);
+  right: 16px;
+  width: min(560px, calc(50vw - 24px));
+  max-height: calc(100dvh - 76px);
   display: flex;
   flex-direction: column;
   border-radius: 16px;
   background: rgba(11, 16, 30, 0.98);
   border: 1.5px solid rgba(250, 204, 21, 0.62);
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.78);
-  z-index: 22;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.82);
+  pointer-events: auto;
+  z-index: 55;
   overflow: hidden;
 }
 .cs-hero-pop-head {
@@ -9314,13 +9367,23 @@ body.boutique-open #pvp-overlays {
   font-size: 13px;
   font-weight: 900;
   color: #fef08a;
+  flex-shrink: 0;
 }
 .cs-hero-pop-grid {
+  flex: 1 1 auto;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
   gap: 8px;
   padding: 12px;
   overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.55) rgba(15, 23, 42, 0.35);
 }
 .cs-hero-tile {
   position: relative;
@@ -9380,26 +9443,28 @@ body.boutique-open #pvp-overlays {
 
 /* On-Demand Detail / Package Contents / Gift Sheet */
 .cs-detail-sheet {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  max-height: 78%;
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: min(560px, calc(50vw - 24px));
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
   border-radius: 16px;
   background: rgba(11, 16, 30, 0.98);
   border: 1.5px solid rgba(250, 204, 21, 0.55);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
-  z-index: 21;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.82);
+  pointer-events: auto;
+  z-index: 55;
   overflow: hidden;
 }
 .cs-detail-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 10px 14px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
 }
 .cs-detail-ico {
   width: 64px;
@@ -9415,7 +9480,15 @@ body.boutique-open #pvp-overlays {
   min-width: 0;
 }
 .cs-detail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.55) rgba(15, 23, 42, 0.35);
   padding: 12px 14px 16px;
   display: flex;
   flex-direction: column;
@@ -9459,33 +9532,70 @@ body.boutique-open #pvp-overlays {
   flex-wrap: wrap;
 }
 .cs-studio-popover {
-  position: absolute;
-  top: 44px;
-  right: 8px;
+  position: fixed;
+  top: 52px;
+  left: 16px;
+  width: min(300px, calc(100vw - 32px));
+  max-height: calc(100dvh - 72px);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border-radius: 12px;
-  background: rgba(9, 13, 24, 0.96);
-  border: 1.5px solid rgba(250, 204, 21, 0.55);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72);
-  z-index: 25;
+  border-radius: 16px;
+  background: rgba(9, 13, 24, 0.98);
+  border: 1.5px solid rgba(250, 204, 21, 0.62);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.82);
+  overflow: hidden;
+  z-index: 55;
   pointer-events: auto;
 }
+.cs-studio-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.55) rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+.cs-studio-body .cs-cam-pill {
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 800;
+  border-radius: 11px;
+}
 .cs-tools-popover {
-  position: absolute;
-  top: 44px;
-  left: 10px;
-  right: 10px;
-  border-radius: 14px;
+  position: fixed;
+  top: 56px;
+  right: 16px;
+  width: min(520px, calc(50vw - 24px));
+  max-height: calc(100dvh - 76px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
   background: rgba(11, 16, 30, 0.98);
   border: 1.5px solid rgba(250, 204, 21, 0.62);
-  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.78);
-  z-index: 24;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.82);
+  pointer-events: auto;
+  z-index: 55;
   overflow: hidden;
 }
 .cs-tools-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.55) rgba(15, 23, 42, 0.35);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -9534,21 +9644,92 @@ body.boutique-open #pvp-overlays {
   color: #fef08a;
 }
 
-/* --- Mobile Portrait (< 760px portrait): Zero 3D Showcase Overlap + Ultra-Compressed Drawer --- */
+/* --- ALL Mobile Viewports (<= 959px): Full-Viewport Unclipped Scrollable Menu Sheets & 44px Touch Targets --- */
+@media (max-width: 959px) {
+  .cs-hero-popover,
+  .cs-tools-popover,
+  .cs-detail-sheet,
+  .cs-studio-popover {
+    position: fixed;
+    top: auto;
+    left: 50%;
+    right: auto;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    width: min(540px, calc(100vw - 16px));
+    max-height: calc(100dvh - 20px);
+    border-radius: 18px;
+  }
+  .cs-hero-pop-head,
+  .cs-detail-head {
+    padding: 10px 14px;
+    font-size: 13.5px;
+  }
+  .cs-hero-pop-head .cs-close-btn,
+  .cs-detail-head .cs-close-btn {
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
+  }
+  .cs-hero-pop-grid {
+    padding: 12px;
+    gap: 10px;
+  }
+  .cs-hero-tile {
+    min-height: 98px;
+    padding: 10px 6px;
+  }
+  .cs-tools-row input,
+  .cs-tools-row select {
+    height: 44px;
+    font-size: 13.5px;
+  }
+  .cs-tools-chips .cs-qchip {
+    height: 38px;
+    padding: 0 14px;
+    font-size: 12.5px;
+  }
+  .cs-tools-nav-btns .cs-btn-ghost.sm {
+    min-height: 44px;
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  .cs-detail-scroll .cs-mini-step {
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
+  }
+  .cs-detail-scroll .cs-btn-gacha-gold {
+    min-height: 46px;
+    font-size: 13.5px;
+  }
+  .cs-gift-row input,
+  .cs-gift-row .cs-btn-ghost.sm {
+    min-height: 42px;
+    font-size: 13px;
+  }
+  .cs-gcard-wish {
+    width: 36px;
+    height: 36px;
+    font-size: 17px;
+  }
+}
+
+/* --- Mobile Portrait (< 760px portrait): Generous 40-46px Touch Targets + Zero 3D Showcase Overlap --- */
 @media (max-width: 759px) and (orientation: portrait) {
   .cs-boutique-stage {
     flex-direction: column;
   }
   .cs-runway {
     position: relative;
-    flex: 0 0 43dvh;
+    flex: 0 0 38dvh;
     width: 100%;
-    padding: calc(4px + env(safe-area-inset-top, 0px)) 8px 4px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 8px 4px;
     background: linear-gradient(180deg, rgba(6, 10, 22, 0.18) 0%, transparent 32%, rgba(6, 10, 22, 0.36) 100%);
   }
   .cs-runway-top {
     position: relative;
-    gap: 5px;
+    gap: 6px;
   }
   .cs-desk-cam-group,
   .cs-desk-only-pill {
@@ -9559,9 +9740,14 @@ body.boutique-open #pvp-overlays {
     display: inline-flex;
   }
   .cs-cam-pill {
-    padding: 3px 8px;
-    font-size: 10px;
-    min-height: 26px;
+    padding: 6px 12px;
+    font-size: 12px;
+    min-height: 38px;
+    border-radius: 11px;
+  }
+  .cs-mob-slots-trigger {
+    min-width: 40px;
+    justify-content: center;
   }
   .cs-runway-mid {
     margin: 2px 0;
@@ -9569,57 +9755,70 @@ body.boutique-open #pvp-overlays {
   /* Paperdoll rail collapsed by default on mobile so 3D showcase has 100% unobstructed horizontal width! */
   .cs-paperdoll-rail {
     display: none;
-    gap: 4px;
-    padding: 2px 4px 2px 0;
+    gap: 6px;
+    padding: 4px 6px 4px 0;
   }
   .cs-paperdoll-rail.mob-open {
     display: flex;
   }
   .cs-pd-socket {
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
   }
-  .cs-pd-ico { font-size: 12px; }
+  .cs-pd-ico { font-size: 16px; }
   .cs-pd-lbl { display: none; }
   .cs-pd-jump img {
-    width: 26px;
-    height: 26px;
-    border-radius: 6px;
+    width: 34px;
+    height: 34px;
+    border-radius: 7px;
+  }
+  .cs-pd-strip {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
   }
   .cs-drawer {
-    flex: 1 1 57dvh;
+    flex: 1 1 62dvh;
     width: 100%;
+    height: auto;
+    max-height: 62dvh;
+    min-height: 0;
     border-left: none;
     border-top: 1.5px solid rgba(250, 204, 21, 0.52);
-    border-radius: 16px 16px 0 0;
+    border-radius: 18px 18px 0 0;
     box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.65);
     padding-top: 0;
   }
-  /* Ultra-Compressed Single-Row Mobile Header (36px!) */
+  /* Comfortable Touch-First Single-Row Mobile Header (46px) */
   .cs-header {
-    padding: 4px 8px;
-    min-height: 36px;
-    gap: 5px;
+    padding: 5px 10px;
+    min-height: 46px;
+    gap: 6px;
   }
   .cs-hero-select-btn {
-    padding: 2px 7px 2px 3px;
-    font-size: 11px;
-    min-height: 28px;
+    padding: 3px 10px 3px 4px;
+    font-size: 12.5px;
+    min-height: 38px;
   }
   .cs-hero-select-btn img {
-    width: 22px;
-    height: 22px;
-  }
-  .cs-wallet-pill {
-    padding: 2px 4px 2px 7px;
-    font-size: 10.5px;
-    min-height: 26px;
-  }
-  .cs-close-btn {
     width: 28px;
     height: 28px;
-    font-size: 12.5px;
+  }
+  .cs-wallet-pill {
+    padding: 3px 6px 3px 9px;
+    font-size: 12px;
+    min-height: 36px;
+  }
+  .cs-topup-btn {
+    width: 26px;
+    height: 26px;
+    font-size: 14px;
+  }
+  .cs-close-btn {
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
   }
   .cs-brand-text,
   .cs-desk-only,
@@ -9631,59 +9830,267 @@ body.boutique-open #pvp-overlays {
   .cs-mob-tools-btn {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
-    padding: 3px 7px;
-    min-height: 28px;
-    font-size: 11.5px;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 11px;
+    min-width: 40px;
+    min-height: 40px;
+    font-size: 14px;
   }
-  /* Ultra-Slim Consolidated 2-Pillar Bar (30px!) */
+  /* Big 42px 2-Pillar Navigation Tabs */
   .cs-pillar-bar {
-    gap: 5px;
-    padding: 3px 8px;
+    gap: 6px;
+    padding: 5px 10px;
   }
   .cs-pillar-btn {
-    min-height: 28px;
-    font-size: 10.5px;
-    padding: 2px 6px;
-    gap: 4px;
-    border-radius: 8px;
+    min-height: 42px;
+    font-size: 13px;
+    padding: 4px 10px;
+    gap: 6px;
+    border-radius: 10px;
   }
   .cs-pillar-ico {
-    font-size: 12px;
+    font-size: 15px;
   }
-  /* Single-Row Compact Dress-Up Slot Strip */
+  /* Horizontally Scrollable 38px Dress-Up Slot Strip inside .cs-main-scroll */
   .cs-shelf-rail {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 3px 8px;
+    gap: 6px;
+    padding: 7px 10px 6px;
     overflow-x: auto;
-    scrollbar-width: none;
+    overflow-y: hidden;
+    touch-action: pan-x;
+    scrollbar-width: thin;
   }
-  .cs-shelf-rail::-webkit-scrollbar { display: none; }
   .cs-shelf-btn {
     flex-direction: row;
-    min-height: 28px;
-    padding: 2px 8px;
-    gap: 4px;
-    font-size: 10px;
-    flex-shrink: 0;
+    min-width: auto;
+    min-height: 38px;
+    padding: 0 12px;
+    gap: 6px;
+    font-size: 12px;
+    border-radius: 10px;
+    flex: 0 0 auto;
   }
   .cs-shelf-ico {
-    font-size: 12px;
+    font-size: 15px;
   }
-  /* Compact Spotlight Banner + Big 2-Column Showcase Cards */
+  /* Spotlight Banner + Big 2-Column Showcase Cards */
   .cs-gacha-banner {
-    margin: 5px 8px 2px;
-    padding: 7px 9px;
+    margin: 7px 10px 3px;
+    padding: 9px 10px;
+    gap: 10px;
+    border-radius: 13px;
+  }
+  .cs-banner-art {
+    width: 72px;
+    height: 72px;
+    border-radius: 11px;
+  }
+  .cs-banner-kicker { font-size: 9.5px; margin-bottom: 2px; }
+  .cs-banner-title {
+    font-size: 13px;
+    margin-bottom: 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cs-banner-acts { gap: 6px; }
+  .cs-btn-try-sm,
+  .cs-banner-acts .cs-btn-gacha-gold.sm {
+    min-height: 36px;
+    padding: 5px 11px;
+    font-size: 11.5px;
+  }
+  .cs-banner-dots { margin-top: 6px; gap: 8px; }
+  .cs-bdot { height: 7px; }
+  .cs-gacha-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+    padding: 8px 10px 6px;
+  }
+  .cs-gcard-art {
+    height: 124px;
+    padding: 7px;
+  }
+  .cs-gcard-icon-frame {
+    width: 106px;
+    height: 106px;
+  }
+  .cs-gcard-name {
+    font-size: 12px;
+    min-height: 28px;
+  }
+  .cs-fitting-tray {
+    padding: 6px 8px;
+  }
+  .cs-fitting-tray .cs-btn-gacha-gold {
+    min-height: 40px;
+    font-size: 12px;
+    padding: 6px 12px;
+  }
+  .cs-fitting-tray .cs-btn-ghost.sm {
+    min-height: 40px;
+    font-size: 12px;
+    padding: 6px 10px;
+  }
+  .cs-action-dock {
+    padding: 7px 10px calc(8px + env(safe-area-inset-bottom, 0px));
     gap: 8px;
+  }
+  .cs-dock-item img {
+    width: 40px;
+    height: 40px;
+  }
+  .cs-dock-sub {
+    display: none;
+  }
+  .cs-action-dock .cs-btn-ghost.sm {
+    min-width: 42px;
+    min-height: 42px;
+    font-size: 14px;
+    padding: 0 10px;
+  }
+  .cs-action-dock .cs-btn-gacha-gold {
+    min-height: 44px;
+    padding: 6px 14px;
+    font-size: 13px;
+  }
+}
+
+/* --- Compact Mobile Landscape (<= 959px & short height <= 540px): Big 38-42px Touch Targets + 44/56 Split --- */
+@media (max-width: 959px) and (max-height: 540px) {
+  .cs-hero-pop-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .cs-runway {
+    position: relative;
+    flex: 1 1 44%;
+    padding: 6px 8px;
+  }
+  .cs-runway-top {
+    position: relative;
+    gap: 6px;
+  }
+  .cs-desk-cam-group,
+  .cs-desk-only-pill {
+    display: none !important;
+  }
+  .cs-mob-studio-trigger,
+  .cs-mob-slots-trigger {
+    display: inline-flex;
+  }
+  .cs-cam-pill {
+    padding: 5px 10px;
+    font-size: 11.5px;
+    min-height: 36px;
+    border-radius: 10px;
+  }
+  .cs-mob-slots-trigger {
+    min-width: 38px;
+    justify-content: center;
+  }
+  .cs-runway-mid {
+    margin: 2px 0;
+  }
+  .cs-paperdoll-rail {
+    display: none;
+    gap: 5px;
+    padding: 3px 5px 3px 0;
+  }
+  .cs-paperdoll-rail.mob-open {
+    display: flex;
+  }
+  .cs-pd-socket {
+    width: 38px;
+    height: 38px;
+    border-radius: 9px;
+  }
+  .cs-pd-ico { font-size: 15px; }
+  .cs-pd-lbl { display: none; }
+  .cs-pd-jump img { width: 30px; height: 30px; }
+  .cs-drawer {
+    width: 56vw;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+  }
+  .cs-header {
+    padding: 4px 10px;
+    min-height: 44px;
+    gap: 6px;
+  }
+  .cs-hero-select-btn {
+    padding: 3px 9px 3px 4px;
+    font-size: 11.5px;
+    min-height: 36px;
+  }
+  .cs-hero-select-btn img { width: 24px; height: 24px; }
+  .cs-wallet-pill {
+    padding: 2px 5px 2px 8px;
+    font-size: 11.5px;
+    min-height: 34px;
+  }
+  .cs-close-btn { width: 38px; height: 38px; font-size: 15px; }
+  .cs-brand-text,
+  .cs-desk-only,
+  .cs-desk-only-bar,
+  .cs-qfilter-bar,
+  .cs-subcats {
+    display: none !important;
+  }
+  .cs-mob-tools-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 10px;
+    min-width: 38px;
+    min-height: 38px;
+    font-size: 13px;
+  }
+  .cs-pillar-bar {
+    padding: 4px 10px;
+    gap: 6px;
+  }
+  .cs-pillar-btn {
+    min-height: 38px;
+    font-size: 12px;
+    padding: 3px 8px;
+  }
+  .cs-shelf-rail {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 10px 5px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    touch-action: pan-x;
+    scrollbar-width: thin;
+  }
+  .cs-shelf-btn {
+    flex-direction: row;
+    min-width: auto;
+    min-height: 36px;
+    padding: 0 11px;
+    gap: 5px;
+    font-size: 11.5px;
+    border-radius: 9px;
+    flex: 0 0 auto;
+  }
+  .cs-gacha-banner {
+    margin: 5px 10px 2px;
+    padding: 7px 9px;
+    gap: 9px;
     border-radius: 12px;
   }
   .cs-banner-art {
-    width: 64px;
-    height: 64px;
+    width: 62px;
+    height: 62px;
     border-radius: 10px;
   }
+  .cs-banner-ssr { font-size: 8px; bottom: -5px; padding: 1px 6px; }
   .cs-banner-kicker { font-size: 9px; margin-bottom: 1px; }
   .cs-banner-title {
     font-size: 12px;
@@ -9692,236 +10099,68 @@ body.boutique-open #pvp-overlays {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .cs-banner-acts { gap: 5px; }
+  .cs-banner-acts { gap: 6px; }
   .cs-btn-try-sm,
   .cs-banner-acts .cs-btn-gacha-gold.sm {
-    min-height: 26px;
-    padding: 3px 8px;
-    font-size: 10.5px;
+    min-height: 34px;
+    padding: 4px 10px;
+    font-size: 11px;
   }
   .cs-banner-dots { margin-top: 5px; }
   .cs-gacha-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
-    padding: 6px 8px 4px;
+    padding: 6px 10px 6px;
   }
   .cs-gcard-art {
-    height: 118px;
+    height: 112px;
     padding: 6px;
   }
   .cs-gcard-icon-frame {
-    width: 102px;
-    height: 102px;
+    width: 96px;
+    height: 96px;
   }
   .cs-gcard-name {
-    font-size: 11px;
-    min-height: 26px;
-  }
-  .cs-fitting-tray {
-    padding: 4px 7px;
-  }
-  .cs-fitting-tray .cs-btn-gacha-gold {
-    min-height: 30px;
-    font-size: 10.5px;
-    padding: 4px 10px;
-  }
-  .cs-fitting-tray .cs-btn-ghost.sm {
-    min-height: 30px;
-    font-size: 10.5px;
-    padding: 4px 8px;
-  }
-  .cs-action-dock {
-    padding: 5px 8px calc(5px + env(safe-area-inset-bottom, 0px));
-  }
-  .cs-dock-item img {
-    width: 34px;
-    height: 34px;
-  }
-  .cs-dock-sub {
-    display: none;
-  }
-}
-
-/* --- Compact Mobile Landscape (<= 959px & short height <= 540px): Zero Overlap 46/54 Split --- */
-@media (max-width: 959px) and (max-height: 540px) {
-  .cs-runway {
-    position: relative;
-    flex: 1 1 46%;
-    padding: 4px 6px;
-  }
-  .cs-runway-top {
-    position: relative;
-    gap: 4px;
-  }
-  .cs-desk-cam-group,
-  .cs-desk-only-pill {
-    display: none !important;
-  }
-  .cs-mob-studio-trigger,
-  .cs-mob-slots-trigger {
-    display: inline-flex;
-  }
-  .cs-cam-pill {
-    padding: 2px 7px;
-    font-size: 9.5px;
-    min-height: 24px;
-  }
-  .cs-runway-mid {
-    margin: 2px 0;
-  }
-  .cs-paperdoll-rail {
-    display: none;
-    gap: 3px;
-    padding: 2px 4px 2px 0;
-  }
-  .cs-paperdoll-rail.mob-open {
-    display: flex;
-  }
-  .cs-pd-socket {
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-  }
-  .cs-pd-ico { font-size: 11px; }
-  .cs-pd-lbl { display: none; }
-  .cs-pd-jump img { width: 24px; height: 24px; }
-  .cs-drawer {
-    width: 54vw;
-    min-width: 0;
-  }
-  .cs-header {
-    padding: 3px 8px;
-    min-height: 32px;
-  }
-  .cs-hero-select-btn {
-    padding: 2px 6px 2px 3px;
-    font-size: 10px;
-    min-height: 24px;
-  }
-  .cs-hero-select-btn img { width: 19px; height: 19px; }
-  .cs-wallet-pill {
-    padding: 1px 4px 1px 6px;
-    font-size: 10px;
-    min-height: 24px;
-  }
-  .cs-close-btn { width: 24px; height: 24px; font-size: 11.5px; }
-  .cs-brand-text,
-  .cs-desk-only,
-  .cs-desk-only-bar,
-  .cs-qfilter-bar,
-  .cs-subcats {
-    display: none !important;
-  }
-  .cs-mob-tools-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 2px 6px;
-    min-height: 24px;
-    font-size: 10.5px;
-  }
-  .cs-pillar-bar {
-    padding: 3px 8px;
-    gap: 4px;
-  }
-  .cs-pillar-btn {
-    min-height: 26px;
-    font-size: 10px;
-    padding: 2px 4px;
-  }
-  .cs-shelf-rail {
-    display: flex;
-    align-items: center;
-    gap: 3px;
-    padding: 3px 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .cs-shelf-rail::-webkit-scrollbar { display: none; }
-  .cs-shelf-btn {
-    flex-direction: row;
-    min-height: 24px;
-    padding: 2px 6px;
-    gap: 3px;
-    font-size: 9.5px;
-    flex-shrink: 0;
-  }
-  /* Sleek Compressed Banner on Mobile Landscape so 2-Col Cards Show Prominently Above Fold */
-  .cs-gacha-banner {
-    margin: 4px 8px 2px;
-    padding: 6px 8px;
-    gap: 8px;
-    border-radius: 11px;
-  }
-  .cs-banner-art {
-    width: 56px;
-    height: 56px;
-    border-radius: 9px;
-  }
-  .cs-banner-ssr { font-size: 7.5px; bottom: -5px; padding: 1px 5px; }
-  .cs-banner-kicker { font-size: 8.5px; margin-bottom: 1px; }
-  .cs-banner-title {
     font-size: 11.5px;
-    margin-bottom: 4px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .cs-banner-acts { gap: 5px; }
-  .cs-btn-try-sm,
-  .cs-banner-acts .cs-btn-gacha-gold.sm {
-    min-height: 24px;
-    padding: 2px 7px;
-    font-size: 9.5px;
-  }
-  .cs-banner-dots { margin-top: 4px; }
-  .cs-gacha-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px;
-    padding: 5px 8px 4px;
-  }
-  .cs-gcard-art {
-    height: 104px;
-    padding: 5px;
-  }
-  .cs-gcard-icon-frame {
-    width: 90px;
-    height: 90px;
-  }
-  .cs-gcard-name {
-    font-size: 10.5px;
-    min-height: 24px;
+    min-height: 26px;
   }
   .cs-action-dock {
-    padding: 4px 8px;
+    padding: 5px 10px;
+    gap: 6px;
   }
   .cs-dock-item img {
-    width: 30px;
-    height: 30px;
+    width: 36px;
+    height: 36px;
   }
   .cs-dock-sub { display: none; }
+  .cs-action-dock .cs-btn-ghost.sm {
+    min-width: 38px;
+    min-height: 38px;
+    font-size: 13px;
+    padding: 0 9px;
+  }
   .cs-action-dock .cs-btn-gacha-gold {
-    min-height: 32px;
-    padding: 4px 10px;
-    font-size: 11px;
+    min-height: 40px;
+    padding: 5px 12px;
+    font-size: 12px;
   }
   .cs-fitting-tray {
-    padding: 3px 6px;
+    padding: 5px 7px;
   }
   .cs-fitting-bar {
-    gap: 5px;
+    gap: 6px;
   }
   .cs-fitting-tray .cs-btn-gacha-gold {
-    font-size: 9.5px;
-    padding: 4px 8px;
-    min-height: 28px;
+    font-size: 11px;
+    padding: 5px 10px;
+    min-height: 38px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .cs-fitting-tray .cs-btn-ghost.sm {
-    font-size: 9.5px;
-    padding: 3px 7px;
-    min-height: 28px;
+    font-size: 11px;
+    padding: 5px 9px;
+    min-height: 38px;
   }
 }
