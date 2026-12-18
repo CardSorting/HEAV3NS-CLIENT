@@ -68,9 +68,17 @@ async function bootstrap(): Promise<void> {
 
   let inLobby = true;
   let modalBlocked = false;
+  let portraitLocked = touchControls.isPortraitLocked();
   const syncCombatBlock = () => {
-    input.setCombatBlocked(inLobby || modalBlocked);
+    input.setCombatBlocked(inLobby || modalBlocked || portraitLocked);
   };
+  touchControls.setPortraitLockHandler((locked) => {
+    portraitLocked = locked;
+    if (locked) {
+      posePickerRef?.close();
+    }
+    syncCombatBlock();
+  });
   syncCombatBlock();
 
   const hud = new ElswordHud({

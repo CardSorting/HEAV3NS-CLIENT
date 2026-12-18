@@ -24,6 +24,7 @@ import {
   evaluateDragScrollStep,
   stepScrollInertia,
 } from "../src/ui/touchDragScroll.ts";
+import { isMobilePortraitLocked } from "../src/input/touchControls.ts";
 
 const VIEWPORTS = [
   { name: "Narrow Portrait 360x740", w: 360, h: 740, expectClass: "mobile-portrait" },
@@ -141,6 +142,18 @@ test("Modern Mobile Lobby & Cash Shop CSS invariants prevent portrait stacking o
   // Cash Shop fitting-empty overlay banner must remain hidden so feet are never covered
   assert.match(hudCss, /\.cs-fitting-empty\s*\{\s*display:\s*none;\s*\}/);
 
+  // Strict Desktop vs Mobile Skill Bar mutual exclusion: never render #el-hotbar and #el-mobile-controls simultaneously!
+  assert.match(
+    hudCss,
+    /body\.mobile-ui\s+#el-hotbar\s*\{\s*display:\s*none\s*!important;\s*\}/,
+    "Desktop #el-hotbar must be hidden whenever body.mobile-ui is active"
+  );
+  assert.match(
+    hudCss,
+    /#el-mobile-controls\s*\{[^}]*display:\s*none;/,
+    "#el-mobile-controls must be hidden by default on Desktop"
+  );
+
   // Every Cash Shop menu, popover, and shelf must be explicitly scrollable with touch-action & max-height clamping
   for (const selector of [
     ".cs-hero-pop-grid",
@@ -199,4 +212,32 @@ test("Touch/Pointer drag-to-scroll math enforces natural drag direction, tap thr
   assert.ok(totalGlide > 120 && totalGlide < 400, `Expected smooth glide distance, got ${totalGlide}`);
   assert.equal(v, 0);
   assert.ok(steps < 120, "Inertia must converge cleanly to zero");
+});
+
+test("Mobile Landscape-Only Lock strictly blocks portrait play with zero bypasses", () => {
+  // Portrait mobile/tablet viewports MUST lock
+  assert.equal(isMobilePortraitLocked(390, 844, true), true);
+  assert.equal(isMobilePortraitLocked(430, 932, true), true);
+  assert.equal(isMobilePortraitLocked(768, 1024, true), true);
+
+  // Landscape mobile/tablet & Desktop viewports MUST unlock
+  assert.equal(isMobilePortraitLocked(844, 390, true), false);
+  assert.equal(isMobilePortraitLocked(915, 412, true), false);
+  assert.equal(isMobilePortraitLocked(1024, 768, true), false);
+  assert.equal(isMobilePortraitLocked(1440, 860, false), false);
+  assert.equal(isMobilePortraitLocked(1440, 860, true), false);
+
+  const indexHtml = fs.readFileSync(path.resolve(import.meta.dirname, "../index.html"), "utf8");
+  const hudCss = fs.readFileSync(path.resolve(import.meta.dirname, "../src/ui/elswordHud.css"), "utf8");
+  const manifest = JSON.parse(
+    fs.readFileSync(path.resolve(import.meta.dirname, "../public/manifest.webmanifest"), "utf8")
+  );
+
+  // Zero portrait bypass button or allow-portrait loophole
+  assert.ok(!indexHtml.includes("btn-dismiss-rotate"), "Portrait bypass button must not exist in index.html");
+  assert.ok(!hudCss.includes("allow-portrait"), "allow-portrait CSS bypass must not exist");
+  assert.ok(!hudCss.includes("body.lobby-mode #el-rotate-hint"), "Lobby must not hide portrait lock gate");
+  assert.ok(!hudCss.includes("body.boutique-open #el-rotate-hint"), "Boutique must not hide portrait lock gate");
+  assert.match(hudCss, /body\.portrait-locked\s+#el-rotate-hint\s*\{[^}]*display:\s*flex\s*!important;/);
+  assert.equal(manifest.orientation, "landscape", "Web App Manifest must declare landscape orientation");
 });

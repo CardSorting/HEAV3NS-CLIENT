@@ -10,6 +10,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="theme-color" content="#0d1320" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="data:," />
     <title>Elsword — HEAV3NS-CLIENT (Mobile-First Browser-Native)</title>
   </head>
@@ -406,13 +407,13 @@
       </div>
     </div>
 
-    <!-- PORTRAIT ORIENTATION RECOMMENDATION BANNER (Dismissible) -->
-    <div id="el-rotate-hint" role="dialog" aria-label="Landscape Recommended">
+    <!-- STRICT MOBILE LANDSCAPE-ONLY LOCK GATE (Zero Portrait Bypass) -->
+    <div id="el-rotate-hint" role="alertdialog" aria-modal="true" aria-label="Landscape Orientation Required">
       <div class="rot-card">
-        <div class="rot-ico">📱↻</div>
-        <div class="rot-title">Rotate to Landscape for 2.5D Combat</div>
-        <div class="rot-sub">Elsword's 2.5D side-scroller &amp; desktop-mapped thumb controls work best horizontally.</div>
-        <button id="btn-dismiss-rotate" class="el-btn" type="button">Play in Portrait Anyway</button>
+        <div class="rot-ico" aria-hidden="true">📱↻</div>
+        <div class="rot-title">Rotate Device to Landscape</div>
+        <div class="rot-sub">HEAV3NS is locked to landscape orientation on mobile. Turn your device sideways to play.</div>
+        <button id="btn-lock-landscape" class="el-btn" type="button">⛶ Enter Landscape Fullscreen</button>
       </div>
     </div>
 

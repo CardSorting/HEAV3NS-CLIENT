@@ -1,0 +1,9 @@
+{
+  "name": "HEAV3NS-CLIENT — Elsword 2.5D Browser Client",
+  "short_name": "HEAV3NS",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#060a14",
+  "theme_color": "#0d1320"
+}

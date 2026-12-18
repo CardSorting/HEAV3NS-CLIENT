@@ -58,6 +58,19 @@ export function evaluateJoystickVector(dx: number, dy: number, maxRadius = 42): 
   return { knobX, knobY, nx, ny, dir, sprint, jumpZone, downZone };
 }
 
+/**
+ * Pure orientation guard (Node-testable, zero DOM dependencies):
+ * Locks gameplay on mobile/touch viewports whenever height > width (portrait).
+ */
+export function isMobilePortraitLocked(
+  viewportWidth: number,
+  viewportHeight: number,
+  isMobileUi: boolean
+): boolean {
+  if (!isMobileUi) return false;
+  return viewportHeight > viewportWidth;
+}
+
 function vibrateTap(ms = 10): void {
   try {
     if (typeof navigator !== "undefined" && "vibrate" in navigator) {
@@ -91,7 +104,9 @@ export class MobileTouchControls {
   private menuOpen = false;
   private mapPopoverOpen = false;
   private combatActionsEnabled = true;
+  private portraitLocked = false;
   private onOpenWindow?: (winId: string) => void;
+  private onPortraitLockChanged?: (locked: boolean) => void;
 
   constructor(input: InputController, opts?: { onOpenWindow?: (winId: string) => void }) {
     this.input = input;
@@ -116,13 +131,23 @@ export class MobileTouchControls {
     this.bindJoystick();
     this.bindActionButtons();
     this.bindMobileDrawerAndPopovers();
-    this.bindPortraitDismiss();
+    this.bindLandscapeLockButton();
     this.syncLayoutMode();
     window.addEventListener("resize", () => this.syncLayoutMode());
+    window.addEventListener("orientationchange", () => this.syncLayoutMode());
   }
 
   setWindowOpener(fn: (winId: string) => void): void {
     this.onOpenWindow = fn;
+  }
+
+  setPortraitLockHandler(fn: (locked: boolean) => void): void {
+    this.onPortraitLockChanged = fn;
+    fn(this.portraitLocked);
+  }
+
+  isPortraitLocked(): boolean {
+    return this.portraitLocked;
   }
 
   setMenuDrawerOpen(open: boolean): void {
@@ -185,15 +210,28 @@ export class MobileTouchControls {
     });
   }
 
-  /** Automatically enables mobile-first touch layout on coarse pointers or viewports <= 1024px. */
+  /** Automatically enables mobile-first touch layout on coarse pointers or viewports <= 1024px and locks portrait out. */
   syncLayoutMode(): void {
     const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
     const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
     const enableMobile = this.forceTouchMode || coarse || compact;
+    const nextPortraitLocked = isMobilePortraitLocked(window.innerWidth, window.innerHeight, enableMobile);
+
     document.body.classList.toggle("mobile-ui", enableMobile);
     document.body.classList.toggle("force-touch", this.forceTouchMode);
-    if (!enableMobile) {
+    document.body.classList.toggle("portrait-locked", nextPortraitLocked);
+
+    if (!enableMobile || nextPortraitLocked) {
       this.setMenuDrawerOpen(false);
+    }
+    if (nextPortraitLocked) {
+      this.activeJoyPointer = null;
+      this.jumpLatched = false;
+      this.input.setVirtualMove(0, false);
+    }
+    if (nextPortraitLocked !== this.portraitLocked) {
+      this.portraitLocked = nextPortraitLocked;
+      this.onPortraitLockChanged?.(nextPortraitLocked);
     }
 
     const toggleBtn = document.getElementById("btn-toggle-touch");
@@ -213,9 +251,29 @@ export class MobileTouchControls {
     return this.forceTouchMode;
   }
 
-  private bindPortraitDismiss(): void {
-    document.getElementById("btn-dismiss-rotate")?.addEventListener("click", () => {
-      document.body.classList.add("allow-portrait");
+  private async tryLockLandscapeOrientation(): Promise<void> {
+    try {
+      const root = document.documentElement;
+      if (root.requestFullscreen && !document.fullscreenElement) {
+        await root.requestFullscreen();
+      }
+    } catch {
+      // Browsers without Fullscreen API (e.g. iOS Safari) require physical device rotation
+    }
+    try {
+      const orient = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      if (orient?.lock) {
+        await orient.lock("landscape");
+      }
+    } catch {
+      // Orientation lock unsupported outside fullscreen/PWA; blocking overlay remains active until rotated
+    }
+    this.syncLayoutMode();
+  }
+
+  private bindLandscapeLockButton(): void {
+    document.getElementById("btn-lock-landscape")?.addEventListener("click", () => {
+      void this.tryLockLandscapeOrientation();
     });
   }
 
