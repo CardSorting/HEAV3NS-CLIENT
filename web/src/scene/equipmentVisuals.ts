@@ -52,6 +52,10 @@ export interface GearManifestEntry {
   attachedParticles?: AttachedParticleSpec[];
   slashTraceColor?: [number, number, number];
   slashTraceTipColor?: [number, number, number];
+  /** Actual body zones covered by skinned submeshes (e.g. Bear Onepiece covers Hair+Hand+Foot only, NOT UpBody/LowBody!). */
+  coveredParts?: string[];
+  /** Per-hero KOG `m_FrameOffset<Hero>X/Y/Z` (cm in D3DX LH) for universal attached accessories. */
+  frameOffsets?: Record<string, [number, number, number]>;
 }
 
 export interface GearManifest {
@@ -347,9 +351,18 @@ export class EquipmentVisualManager {
       hiddenDefaults.add("Weapon2");
     }
 
-    // One-Piece Costume Suit overrides UpBody + LowBody + Hand + Foot
+    // One-Piece Costume Suit: honor exact geometry-derived `coveredParts` so partial suits
+    // (e.g. Polar Bear hood+paws+feet) keep torso/legs visible while full hooded suits (e.g. Rudolph)
+    // cleanly hide default Hair without clipping!
     const suitItem = effective.costume_suit;
     const suitGear = this.resolveGearKey(suitItem);
+    const suitCovered = new Set<string>(
+      suitItem && suitGear
+        ? suitGear.entry.coveredParts && suitGear.entry.coveredParts.length > 0
+          ? suitGear.entry.coveredParts
+          : ["UpBody", "LowBody", "Hand", "Foot"]
+        : []
+    );
     if (suitItem && suitGear) {
       desired.set("suit_visual", {
         slotKey: "suit_visual",
@@ -357,46 +370,51 @@ export class EquipmentVisualManager {
         gearKey: suitGear.key,
         entry: suitGear.entry,
       });
-      hiddenDefaults.add("UpBody");
-      hiddenDefaults.add("LowBody");
-      hiddenDefaults.add("Hand");
-      hiddenDefaults.add("Foot");
-    } else {
-      const bodySlots: readonly [EquipSlotId, EquipSlotId | null, string][] = [
-        ["costume_top", "top", "UpBody"],
-        ["costume_bottom", "bottom", "LowBody"],
-        ["costume_gloves", "gloves", "Hand"],
-        ["costume_shoes", "shoes", "Foot"],
-      ];
-      for (const [cosSlot, eqSlot, defName] of bodySlots) {
-        const cosItem = effective[cosSlot];
-        const eqItem = eqSlot ? effective[eqSlot] : undefined;
-        const cosGear = this.resolveGearKey(cosItem);
-        const eqGear = this.resolveGearKey(eqItem);
-        if (cosItem && cosGear) {
-          desired.set(defName, {
-            slotKey: defName,
-            item: cosItem,
-            gearKey: cosGear.key,
-            entry: cosGear.entry,
-          });
-          hiddenDefaults.add(defName);
-        } else if (eqItem && eqGear) {
-          desired.set(defName, {
-            slotKey: defName,
-            item: eqItem,
-            gearKey: eqGear.key,
-            entry: eqGear.entry,
-          });
-          hiddenDefaults.add(defName);
-        }
+      for (const part of suitCovered) {
+        hiddenDefaults.add(part);
       }
     }
 
-    // Hair (Costume Hair slot)
+    const bodySlots: readonly [EquipSlotId, EquipSlotId | null, string][] = [
+      ["costume_top", "top", "UpBody"],
+      ["costume_bottom", "bottom", "LowBody"],
+      ["costume_gloves", "gloves", "Hand"],
+      ["costume_shoes", "shoes", "Foot"],
+    ];
+    for (const [cosSlot, eqSlot, defName] of bodySlots) {
+      if (suitCovered.has(defName)) continue;
+      const cosItem = effective[cosSlot];
+      const eqItem = eqSlot ? effective[eqSlot] : undefined;
+      const cosGear = this.resolveGearKey(cosItem);
+      const eqGear = this.resolveGearKey(eqItem);
+      if (cosItem && cosGear) {
+        desired.set(defName, {
+          slotKey: defName,
+          item: cosItem,
+          gearKey: cosGear.key,
+          entry: cosGear.entry,
+        });
+        hiddenDefaults.add(defName);
+        if (cosGear.entry.coveredParts) {
+          for (const extraPart of cosGear.entry.coveredParts) {
+            hiddenDefaults.add(extraPart);
+          }
+        }
+      } else if (eqItem && eqGear) {
+        desired.set(defName, {
+          slotKey: defName,
+          item: eqItem,
+          gearKey: eqGear.key,
+          entry: eqGear.entry,
+        });
+        hiddenDefaults.add(defName);
+      }
+    }
+
+    // Hair (Costume Hair slot — skipped when a full-hooded Suit already covers Hair)
     const hairItem = effective.costume_hair;
     const hairGear = this.resolveGearKey(hairItem);
-    if (hairItem && hairGear) {
+    if (hairItem && hairGear && !suitCovered.has("Hair")) {
       desired.set("Hair", {
         slotKey: "Hair",
         item: hairItem,
@@ -519,6 +537,10 @@ export class EquipmentVisualManager {
             targetBoneName = targetBone.name;
             const group = new THREE.Group();
             group.name = `Equipped_${d.slotKey}_${d.gearKey}`;
+            const heroOff = d.entry.frameOffsets?.[this.activeCharacterId];
+            if (heroOff) {
+              group.position.set(heroOff[0], heroOff[1], -heroOff[2]);
+            }
             const attachedMeshes: THREE.Mesh[] = [];
             gltf.scene.traverse((obj) => {
               const m = obj as THREE.Mesh;

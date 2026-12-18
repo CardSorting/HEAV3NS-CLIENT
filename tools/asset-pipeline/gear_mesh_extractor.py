@@ -112,8 +112,17 @@ def _make_xet_tex_loader(
     if not xet_map:
         return kom.read_bytes
 
+    xet_stem_map: dict[str, str] = {}
+    for src_k, dst_v in xet_map.items():
+        stem = pathlib.Path(src_k.replace("\\", "/")).stem.lower()
+        if stem and stem not in xet_stem_map:
+            xet_stem_map[stem] = dst_v
+
     def load_tex(tex_name: str) -> bytes | None:
         remapped = xet_map.get(tex_name.lower())
+        if not remapped:
+            stem = pathlib.Path(tex_name.replace("\\", "/")).stem.lower()
+            remapped = xet_stem_map.get(stem)
         if remapped:
             data = kom.read_bytes(remapped)
             if data is not None:
@@ -121,6 +130,71 @@ def _make_xet_tex_loader(
         return kom.read_bytes(tex_name)
 
     return load_tex
+
+
+def _infer_covered_body_parts(xmeshes: list[XMesh], equip_pos: str) -> list[str]:
+    """Deterministically infers which default body zones (`Hair`, `UpBody`, `LowBody`, `Hand`, `Foot`)
+    a skinned costume `.X` actually covers from its textured skinned submesh names and bone weights."""
+    sk_xms = [xm for xm in xmeshes if xm.skin_weights and any(m.texture for m in xm.materials)]
+    if not sk_xms:
+        return []
+
+    is_multi_part = equip_pos == "EP_ONEPIECE_FASHION" or len(sk_xms) > 1
+    # Also detect full-body suits authored under EP_DEFENCE_BODY (e.g. Upbody490 Animal Suit!)
+    if not is_multi_part:
+        tex_names = " ".join((m.texture or "").lower() for xm in sk_xms for m in xm.materials)
+        if "head" in tex_names and "foot" in tex_names and "hand" in tex_names:
+            is_multi_part = True
+
+    if not is_multi_part:
+        single_map = {
+            "EP_DEFENCE_HAIR": ["Hair"],
+            "EP_DEFENCE_BODY": ["UpBody"],
+            "EP_DEFENCE_LEG": ["LowBody"],
+            "EP_DEFENCE_HAND": ["Hand"],
+            "EP_DEFENCE_FOOT": ["Foot"],
+        }
+        return single_map.get(equip_pos, [])
+
+    covered: set[str] = set()
+    for xm in sk_xms:
+        nm = f"{xm.name} {xm.frame_name}".lower()
+        tex_blob = " ".join((m.texture or "").lower() for m in xm.materials)
+        bone_names = {sw.bone_name.lower() for sw in xm.skin_weights if sw.indices}
+
+        # Explicit submesh name or texture tag match
+        matched_by_name = False
+        if "hair" in nm or "_head" in nm or "head490" in tex_blob:
+            covered.add("Hair")
+            matched_by_name = True
+        if "upbody" in nm or "bodya" in tex_blob or "bodyb" in tex_blob:
+            covered.add("UpBody")
+            matched_by_name = True
+        if "lowbody" in nm or nm.strip() == "low" or "lowbody" in tex_blob or "bodyb" in tex_blob:
+            covered.add("LowBody")
+            matched_by_name = True
+        if "hand" in nm or "hand490" in tex_blob:
+            covered.add("Hand")
+            matched_by_name = True
+        if "foot" in nm or "foot490" in tex_blob:
+            covered.add("Foot")
+            matched_by_name = True
+
+        # Fallback to bone-zone inspection for generic Object01..06 full-body meshes
+        if not matched_by_name:
+            if any("head" in b or "ponytail" in b for b in bone_names):
+                covered.add("Hair")
+            if any("spine" in b or "clavicle" in b or "upperarm" in b for b in bone_names):
+                covered.add("UpBody")
+            if any("pelvis" in b or "thigh" in b or "calf" in b for b in bone_names):
+                covered.add("LowBody")
+            if any("hand" in b or "forearm" in b or "finger" in b for b in bone_names):
+                covered.add("Hand")
+            if any("foot" in b or "toe" in b for b in bone_names):
+                covered.add("Foot")
+
+    order = ["Hair", "UpBody", "LowBody", "Hand", "Foot"]
+    return [p for p in order if p in covered]
 
 
 def _has_semitransparent_texture(
@@ -159,7 +233,12 @@ def export_modular_skinned_gear_glb(
     tex_loader: Callable[[str], bytes | None],
     alpha_blend: bool = False,
 ) -> bytes | None:
-    """Exports a single skinned .X costume/armor part bound to the 68-bone KSM skeleton at cm scale."""
+    """Exports a skinned .X costume/armor/one-piece part bound to the hero's exact KSM skeleton at cm scale.
+
+    CRITICAL: Each skinned `XMesh` submesh receives its OWN glTF `skin` (with its own private
+    `SkinWeights.matrixOffset` inverseBindMatrices) referencing the SAME shared KSM `joint_nodes`.
+    This eliminates multi-submesh IBM overwrite explosions (e.g. Captain Rudolph Upbody580, Upbody490)!
+    """
     gb = _GlbBuilder()
 
     bone_node_base = 0
@@ -187,54 +266,59 @@ def export_modular_skinned_gear_glb(
             node["children"] = [bone_node_base + ci for ci in ch]
         gb.nodes.append(node)
 
-    part_ibms: list[list[float]] = [
-        [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
-        for _ in ksm.bones
-    ]
-    prims: list[dict[str, Any]] = []
+    mesh_node_indices: list[int] = []
+    sub_counter = 0
     for xm in xmeshes:
         if not xm.skin_weights:
             continue
         if not any(m.texture for m in xm.materials):
             continue
+        sub_ibms: list[list[float]] = [
+            [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+            for _ in ksm.bones
+        ]
         for sw in xm.skin_weights:
             j = bone_name_to_joint.get(sw.bone_name.lower())
             if j is not None:
-                part_ibms[j] = d3dx_mat_to_gltf_col_major(sw.matrix_offset)
-        prims.extend(
-            _mesh_to_primitives(
-                gb,
-                xm,
-                tex_loader,
-                bake_world=False,
-                alpha_blend=alpha_blend,
-                bone_name_to_joint=bone_name_to_joint,
-                scale_factor=1.0,
-            )
+                sub_ibms[j] = d3dx_mat_to_gltf_col_major(sw.matrix_offset)
+        sub_prims = _mesh_to_primitives(
+            gb,
+            xm,
+            tex_loader,
+            bake_world=False,
+            alpha_blend=alpha_blend,
+            bone_name_to_joint=bone_name_to_joint,
+            scale_factor=1.0,
+            opaque_abits0=True,
         )
+        if not sub_prims:
+            continue
 
-    if not prims:
+        sub_label = f"{part_name}_{xm.name or sub_counter}" if sub_counter > 0 else part_name
+        sub_counter += 1
+        ibm_bytes = bytearray()
+        for m in sub_ibms:
+            ibm_bytes.extend(struct.pack("<16f", *m))
+        ibm_acc = gb.add_accessor(bytes(ibm_bytes), 5126, len(sub_ibms), "MAT4")
+        skin_idx = len(gb.skins)
+        gb.skins.append(
+            {
+                "name": f"{sub_label}_Skin",
+                "inverseBindMatrices": ibm_acc,
+                "joints": joint_nodes,
+                "skeleton": bone_node_base,
+            }
+        )
+        midx = len(gb.meshes)
+        gb.meshes.append({"name": sub_label, "primitives": sub_prims})
+        mesh_node_idx = len(gb.nodes)
+        gb.nodes.append({"name": sub_label, "mesh": midx, "skin": skin_idx})
+        mesh_node_indices.append(mesh_node_idx)
+
+    if not mesh_node_indices:
         return None
 
-    ibm_bytes = bytearray()
-    for m in part_ibms:
-        ibm_bytes.extend(struct.pack("<16f", *m))
-    ibm_acc = gb.add_accessor(bytes(ibm_bytes), 5126, len(part_ibms), "MAT4")
-    skin_idx = len(gb.skins)
-    gb.skins.append(
-        {
-            "name": f"{part_name}_Skin",
-            "inverseBindMatrices": ibm_acc,
-            "joints": joint_nodes,
-            "skeleton": bone_node_base,
-        }
-    )
-    midx = len(gb.meshes)
-    gb.meshes.append({"name": part_name, "primitives": prims})
-    mesh_node_idx = len(gb.nodes)
-    gb.nodes.append({"name": part_name, "mesh": midx, "skin": skin_idx})
-
-    scene_nodes = [bone_node_base + ri for ri in root_bones] + [mesh_node_idx]
+    scene_nodes = [bone_node_base + ri for ri in root_bones] + mesh_node_indices
     return gb.finish_glb(scene_nodes)
 
 
@@ -243,6 +327,7 @@ def export_modular_attached_gear_glb(
     xmeshes: list[XMesh],
     tex_loader: Callable[[str], bytes | None],
     alpha_blend: bool = False,
+    opaque_abits0: bool = False,
 ) -> bytes | None:
     """Exports a rigid bone-attached weapon/accessory/effect .X/.Y mesh at cm scale."""
     gb = _GlbBuilder()
@@ -258,6 +343,7 @@ def export_modular_attached_gear_glb(
                 bake_world=True,
                 alpha_blend=alpha_blend,
                 scale_factor=1.0,
+                opaque_abits0=opaque_abits0,
             )
         )
     if not prims:
@@ -495,6 +581,19 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
             if len(nums) >= 3:
                 slash_tip_color = [round(nums[0] / 255.0, 4), round(nums[1] / 255.0, 4), round(nums[2] / 255.0, 4)]
 
+        # Parse per-hero accessory bone offsets (`m_FrameOffsetElswordX`, `m_FrameOffsetAishaY`, etc.)
+        frame_offsets: dict[str, list[float]] = {}
+        for om in re.finditer(
+            r"m_FrameOffset(Elsword|Aisha|Rena|Raven|Eve|Chung|Ara|Elesis)([XYZ])\s*=\s*([-+]?\d*\.?\d+)",
+            blk,
+        ):
+            oh = om.group(1).lower()
+            axis = {"X": 0, "Y": 1, "Z": 2}[om.group(2)]
+            val = float(om.group(3))
+            if abs(val) > 1e-4:
+                vec = frame_offsets.setdefault(oh, [0.0, 0.0, 0.0])
+                vec[axis] = round(val, 3)
+
         out[iid] = {
             "model_name": m0,
             "model_name1": m1,
@@ -510,6 +609,7 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
             "attached_particles": attached_particles,
             "slash_trace_color": slash_color,
             "slash_trace_tip_color": slash_tip_color,
+            "frame_offsets": frame_offsets,
         }
     return out
 
@@ -572,7 +672,7 @@ def extract_gear_meshes(
 
     lock = threading.Lock()
     entries: dict[str, dict[str, Any]] = {}
-    mesh_cache: dict[str, tuple[str, str, int, str]] = {}
+    mesh_cache: dict[str, tuple[str, str, int, str, list[str]]] = {}
     mesh_inflight: dict[str, threading.Event] = {}
     fx_mesh_cache: dict[str, str] = {}
     ptex_cache: dict[str, str] = {}
@@ -654,10 +754,11 @@ def extract_gear_meshes(
         xet_name: str,
         xet_map: dict[str, str],
         prefix: str = "gear",
-    ) -> tuple[str, str, int, str]:
+        equip_pos: str = "",
+    ) -> tuple[str, str, int, str, list[str]]:
         if not model_name:
-            return ("", "attached", 0, "")
-        cache_key = f"{prefix}|{hero_id}|{model_name.lower()}|{use_type}|{xet_name.lower()}"
+            return ("", "attached", 0, "", [])
+        cache_key = f"{prefix}|{hero_id}|{model_name.lower()}|{use_type}|{xet_name.lower()}|{equip_pos}"
         while True:
             with lock:
                 if cache_key in mesh_cache:
@@ -669,7 +770,7 @@ def extract_gear_meshes(
                     break
             ev.wait()
 
-        result = ("", "attached", 0, "")
+        result: tuple[str, str, int, str, list[str]] = ("", "attached", 0, "", [])
         try:
             raw = kom.read_bytes(model_name)
             if raw and raw.startswith(b"xof "):
@@ -680,23 +781,30 @@ def extract_gear_meshes(
                 if xmeshes:
                     tex_loader = _make_xet_tex_loader(kom, xet_map)
                     has_skin = any(xm.skin_weights and any(m.texture for m in xm.materials) for xm in xmeshes)
-                    semi_alpha = _has_semitransparent_texture(xmeshes, tex_loader)
                     target_ksm = ksm_by_hero.get(hero_id)
+                    covered_parts: list[str] = []
                     if use_type == "UT_SKIN" and has_skin and target_ksm is not None:
+                        covered_parts = _infer_covered_body_parts(xmeshes, equip_pos)
                         glb = export_modular_skinned_gear_glb(
-                            target_ksm, f"{prefix}_{hero_id}", xmeshes, tex_loader, alpha_blend=semi_alpha
+                            target_ksm, f"{prefix}_{hero_id}", xmeshes, tex_loader, alpha_blend=False
                         )
                         mode = "skinned"
                     else:
+                        is_weapon = equip_pos == "EP_WEAPON_HAND"
+                        semi_alpha = False if is_weapon else _has_semitransparent_texture(xmeshes, tex_loader)
                         glb = export_modular_attached_gear_glb(
-                            f"{prefix}_{hero_id}", xmeshes, tex_loader, alpha_blend=semi_alpha
+                            f"{prefix}_{hero_id}",
+                            xmeshes,
+                            tex_loader,
+                            alpha_blend=semi_alpha,
+                            opaque_abits0=is_weapon,
                         )
                         mode = "attached"
                     if glb and glb[:4] == b"glTF" and len(glb) > 64:
                         h12 = hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:12]
                         fname = f"{prefix}_{hero_id}_{h12}.glb"
                         (gear_dir / fname).write_bytes(glb)
-                        result = (f"gear/{fname}", mode, len(glb), _sha256_bytes(glb))
+                        result = (f"gear/{fname}", mode, len(glb), _sha256_bytes(glb), covered_parts)
         finally:
             with lock:
                 mesh_cache[cache_key] = result
@@ -719,14 +827,14 @@ def extract_gear_meshes(
         xet_map = get_xet_map(xet_name)
 
         # 1. Export primary gear GLB bound to this hero's exact KSM skeleton (if skinned)
-        rel_path, mode, byte_len, digest = export_single_mesh(
-            hero_id, model_name, use_type, xet_name, xet_map, prefix="gear"
+        rel_path, mode, byte_len, digest, covered_parts = export_single_mesh(
+            hero_id, model_name, use_type, xet_name, xet_map, prefix="gear", equip_pos=equip_pos
         )
 
         # 1b. Export dual-model secondary GLB (e.g. Eve Moby+Remy drones, dual arm bracelets!)
         sec_path = ""
         if model_name1:
-            s_path, _, _, _ = export_single_mesh(
+            s_path, _, _, _, _ = export_single_mesh(
                 hero_id, model_name1, "UT_ATTACH_NORMAL", xet_name, xet_map, prefix="gear2"
             )
             sec_path = s_path
@@ -750,12 +858,12 @@ def extract_gear_meshes(
         hyper_rel = ""
         sec_hyper_rel = ""
         if info.get("can_hyper") and model_name:
-            h_path, _, _, _ = export_single_mesh(
+            h_path, _, _, _, _ = export_single_mesh(
                 hero_id, f"Hyper_{model_name}", "UT_ATTACH_NORMAL", xet_name, xet_map, prefix="hyper"
             )
             hyper_rel = h_path
             if model_name1:
-                sh_path, _, _, _ = export_single_mesh(
+                sh_path, _, _, _, _ = export_single_mesh(
                     hero_id, f"Hyper_{model_name1}", "UT_ATTACH_NORMAL", xet_name, xet_map, prefix="hyper2"
                 )
                 sec_hyper_rel = sh_path
@@ -824,6 +932,10 @@ def extract_gear_meshes(
             entry["attachedMeshes"] = exported_fx_meshes
         if exported_particles:
             entry["attachedParticles"] = exported_particles
+        if covered_parts:
+            entry["coveredParts"] = covered_parts
+        if info.get("frame_offsets"):
+            entry["frameOffsets"] = info["frame_offsets"]
         if info.get("slash_trace_color"):
             entry["slashTraceColor"] = info["slash_trace_color"]
         if info.get("slash_trace_tip_color"):

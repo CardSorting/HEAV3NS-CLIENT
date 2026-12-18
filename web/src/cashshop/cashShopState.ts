@@ -27,6 +27,7 @@ import type {
   CashShopMainTab,
   CashShopManifest,
   CashShopPurchaseResult,
+  CashShopQuickFilter,
   CashShopRarityTier,
   CashShopSortMode,
   CashShopViewMode,
@@ -157,6 +158,7 @@ export class CashShopState {
   public activeSubCategory = 0; // 0 = All subcategories in active tab
   public activePillar: CashShopBoutiquePillar = "showcase";
   public activeShelf: CashShopBoutiqueShelf = "featured";
+  public quickFilter: CashShopQuickFilter = "all";
   public searchQuery = "";
   public sortMode: CashShopSortMode = "featured";
   public viewMode: CashShopViewMode = "browse";
@@ -247,9 +249,24 @@ export class CashShopState {
     return this.getSpotlightBanners(1)[0] ?? null;
   }
 
+  setQuickFilter(filter: CashShopQuickFilter): void {
+    this.quickFilter = filter;
+    this.page = 1;
+    this.viewMode = "browse";
+    const visible = this.queryVisibleItems();
+    if (visible.length > 0 && !visible.some((i) => i.spec.productNo === this.selectedProductNo)) {
+      this.selectedProductNo = visible[0].spec.productNo;
+    }
+  }
+
+  getWishlistCount(): number {
+    return this.wishlist.size;
+  }
+
   /** Switches one of the 4 crystal-clear Gacha Boutique pillars (Showcase / Dress-Up / FX & Glow / Items). */
   setBoutiquePillar(pillar: CashShopBoutiquePillar): void {
     this.activePillar = pillar;
+    this.quickFilter = "all";
     this.viewMode = "browse";
     this.page = 1;
     if (pillar === "showcase") {
@@ -482,6 +499,13 @@ export class CashShopState {
     let list = this.items.filter((item) => {
       if (!this.matchesHeroFilter(item)) return false;
       const s = item.spec;
+      if (this.quickFilter === "wishlist") {
+        if (!this.wishlist.has(s.productNo)) return false;
+      } else if (this.quickFilter === "ssr") {
+        if (this.getItemRarityTier(item) !== "ssr") return false;
+      } else if (this.quickFilter === "fx") {
+        if (!s.hasSpecialFx) return false;
+      }
       if (q) {
         const heroLbl = (CASHSHOP_HERO_LABELS[this.getItemHeroId(item)] ?? "").toLowerCase();
         return (
@@ -490,6 +514,9 @@ export class CashShopState {
           s.description.toLowerCase().includes(q) ||
           heroLbl.includes(q)
         );
+      }
+      if (this.quickFilter === "wishlist") {
+        return true;
       }
       if (this.activePillar === "fx") {
         return Boolean(s.hasSpecialFx);

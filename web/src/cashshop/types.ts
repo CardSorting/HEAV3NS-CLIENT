@@ -29,6 +29,8 @@ export type CashShopBoutiqueShelf =
 
 export type CashShopRarityTier = "ssr" | "sr" | "r" | "n";
 
+export type CashShopQuickFilter = "all" | "ssr" | "fx" | "wishlist";
+
 export interface CashShopFittingSlotEntry {
   slot: string;
   slotLabel: string;

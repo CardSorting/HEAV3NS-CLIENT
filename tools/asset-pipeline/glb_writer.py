@@ -124,12 +124,38 @@ def transform_point_row(p: tuple[float, float, float], m: tuple[float, ...]) -> 
     )
 
 
+def mat3_det_row(m: tuple[float, ...]) -> float:
+    """Determinant of the upper-left 3x3 linear part of a row-major 4x4 matrix."""
+    return (
+        m[0] * (m[5] * m[10] - m[6] * m[9])
+        - m[1] * (m[4] * m[10] - m[6] * m[8])
+        + m[2] * (m[4] * m[9] - m[5] * m[8])
+    )
+
+
 def transform_normal_row(n: tuple[float, float, float], m: tuple[float, ...]) -> tuple[float, float, float]:
+    """Transforms a normal by the cofactor (inverse-transpose) of upper 3x3 so mirrored/scaled matrices keep outward normals."""
     x, y, z = n
-    nx = x * m[0] + y * m[4] + z * m[8]
-    ny = x * m[1] + y * m[5] + z * m[9]
-    nz = x * m[2] + y * m[6] + z * m[10]
+    # Cofactor matrix of upper 3x3 of row-major M (for v_row * M, n_row' = n_row * adj(M)^T = n_row * cof(M))
+    c00 = m[5] * m[10] - m[6] * m[9]
+    c01 = -(m[4] * m[10] - m[6] * m[8])
+    c02 = m[4] * m[9] - m[5] * m[8]
+    c10 = -(m[1] * m[10] - m[2] * m[9])
+    c11 = m[0] * m[10] - m[2] * m[8]
+    c12 = -(m[0] * m[9] - m[1] * m[8])
+    c20 = m[1] * m[6] - m[2] * m[5]
+    c21 = -(m[0] * m[6] - m[2] * m[4])
+    c22 = m[0] * m[5] - m[1] * m[4]
+    nx = x * c00 + y * c10 + z * c20
+    ny = x * c01 + y * c11 + z * c21
+    nz = x * c02 + y * c12 + z * c22
     l = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if l <= 1e-8:
+        # Degenerate fallback to direct linear transform
+        nx = x * m[0] + y * m[4] + z * m[8]
+        ny = x * m[1] + y * m[5] + z * m[9]
+        nz = x * m[2] + y * m[6] + z * m[10]
+        l = math.sqrt(nx * nx + ny * ny + nz * nz)
     return (nx / l, ny / l, nz / l) if l > 1e-8 else (0.0, 1.0, 0.0)
 
 
@@ -188,24 +214,58 @@ class _GlbBuilder:
         self.accessors.append(acc)
         return idx
 
-    def add_png_texture(self, key: str, raw_tex_bytes: bytes | None, premultiply_alpha: bool = False) -> int | None:
+    def add_png_texture(
+        self,
+        key: str,
+        raw_tex_bytes: bytes | None,
+        premultiply_alpha: bool = False,
+        opaque_abits0: bool = False,
+    ) -> int | None:
         if not raw_tex_bytes:
             return None
-        lk = f"{key.lower()}:{'pm' if premultiply_alpha else 'std'}"
+        lk = f"{key.lower()}:{'pm' if premultiply_alpha else 'std'}:{'op0' if opaque_abits0 else 'raw'}"
         if lk in self._tex_cache:
             return self._tex_cache[lk]
         try:
+            is_tga_32_abits0 = (
+                key.lower().endswith(".tga")
+                and len(raw_tex_bytes) >= 18
+                and raw_tex_bytes[16] == 32
+                and (raw_tex_bytes[17] & 0x0F) == 0
+            )
             img = Image.open(io.BytesIO(raw_tex_bytes))
             if img.mode not in ("RGB", "RGBA"):
                 img = img.convert("RGBA")
-            # Fix legacy 32-bit TGAs with uninitialized all-zero alpha channel (e.g. Military Knife)
+            # Fix legacy 32-bit TGAs with uninitialized or gloss-mask alpha (e.g. Eve Hair/Lowbody570,
+            # Military Knife, Event_Weapon07) where alpha=0 hides 80-95% of painted UV artwork!
             if img.mode == "RGBA":
                 ext = img.getextrema()
-                if ext[3][1] == 0 and (ext[0][1] > 0 or ext[1][1] > 0 or ext[2][1] > 0):
-                    img.putalpha(255)
+                has_rgb = ext[0][1] > 0 or ext[1][1] > 0 or ext[2][1] > 0
+                strip_alpha = False
+                if ext[3][1] == 0 and has_rgb:
+                    strip_alpha = True
+                elif is_tga_32_abits0 and has_rgb and ext[3][0] < 255:
+                    if opaque_abits0:
+                        strip_alpha = True
+                    else:
+                        hist = img.getchannel("A").histogram()
+                        tot = max(1, img.size[0] * img.size[1])
+                        p_semi = sum(hist[1:255]) / tot
+                        p_low = sum(hist[:32]) / tot
+                        if p_low > 0.01:
+                            px_flat = list(img.get_flattened_data())
+                            low_rgbs = [(r, g, b) for r, g, b, a in px_flat if a < 32]
+                            nonblk = sum(1 for r, g, b in low_rgbs if (r > 24 or g > 24 or b > 24))
+                            uniq_low = len(set(low_rgbs[:: max(1, len(low_rgbs) // 256)]))
+                            if (p_semi < 0.01 and nonblk > len(low_rgbs) * 0.5) or (
+                                nonblk > len(low_rgbs) * 0.85 and uniq_low >= 50
+                            ):
+                                strip_alpha = True
+                if strip_alpha:
+                    img = img.convert("RGB")
             if premultiply_alpha:
                 img = img.convert("RGBA")
-                px = list(img.getdata())
+                px = list(img.get_flattened_data())
                 img.putdata([((r * a) // 255, (g * a) // 255, (b * a) // 255, a) for r, g, b, a in px])
             buf = io.BytesIO()
             img.save(buf, format="PNG", optimize=True)
@@ -296,11 +356,13 @@ def _mesh_to_primitives(
     bone_name_to_joint: dict[str, int] | None = None,
     scale_factor: float = 1.0,
     premultiply_alpha: bool = False,
+    opaque_abits0: bool = False,
 ) -> list[dict]:
     if not xmesh.positions or not xmesh.faces:
         return []
 
     nv = len(xmesh.positions)
+    is_mirrored = bake_world and mat3_det_row(xmesh.world_matrix) < -1e-6
     # Build per-vertex skin weights (top 4 weights normalized) if skinned
     v_joints: list[tuple[int, int, int, int]] | None = None
     v_weights: list[tuple[float, float, float, float]] | None = None
@@ -331,15 +393,19 @@ def _mesh_to_primitives(
     # Group triangles by material index
     by_mat: dict[int, list[tuple[int, int, int, int, int, int]]] = {}
     has_nf = len(xmesh.normal_faces) == len(xmesh.faces) and len(xmesh.normals) > 0
+    single_broadcast_mi = xmesh.face_materials[0] if len(xmesh.face_materials) == 1 else 0
     for fi, face in enumerate(xmesh.faces):
         if len(face) < 3:
             continue
-        mi = xmesh.face_materials[fi] if fi < len(xmesh.face_materials) else 0
+        mi = xmesh.face_materials[fi] if fi < len(xmesh.face_materials) else single_broadcast_mi
         nf = xmesh.normal_faces[fi] if has_nf and len(xmesh.normal_faces[fi]) == len(face) else face
         bucket = by_mat.setdefault(mi, [])
-        # Fan triangulation + LH->RH winding flip (0, k+1, k)
+        # Fan triangulation + LH->RH winding flip (0, k+1, k); reverse back if baked mirror matrix (det < 0)
         for k in range(1, len(face) - 1):
-            bucket.append((face[0], face[k + 1], face[k], nf[0], nf[k + 1], nf[k]))
+            if is_mirrored:
+                bucket.append((face[0], face[k], face[k + 1], nf[0], nf[k], nf[k + 1]))
+            else:
+                bucket.append((face[0], face[k + 1], face[k], nf[0], nf[k + 1], nf[k]))
 
     primitives: list[dict] = []
     for mi, tris in sorted(by_mat.items()):
@@ -411,15 +477,22 @@ def _mesh_to_primitives(
         diffuse = (1.0, 1.0, 1.0, 1.0)
         mname = f"{xmesh.name}_m{mi}"
         tex_name = xmat.texture if (xmat is not None and xmat.texture) else None
+        used_fallback_tex = False
         if tex_name is None:
             # Inherit primary mesh texture if an auxiliary face slot omitted its texture filename
             fallback_mat = next((m for m in xmesh.materials if m.texture), None)
             if fallback_mat is not None:
                 tex_name = fallback_mat.texture
-        if xmat is not None:
+                used_fallback_tex = True
+        if xmat is not None and not used_fallback_tex:
             diffuse = xmat.diffuse
         if tex_name:
-            tex_idx = gb.add_png_texture(tex_name, tex_loader(tex_name), premultiply_alpha=premultiply_alpha)
+            tex_idx = gb.add_png_texture(
+                tex_name,
+                tex_loader(tex_name),
+                premultiply_alpha=premultiply_alpha,
+                opaque_abits0=opaque_abits0,
+            )
             mname = tex_name
         mat_idx = gb.add_material(mname, diffuse, tex_idx, alpha_blend=alpha_blend)
         primitives.append({"attributes": attrs, "indices": idx_acc, "material": mat_idx})

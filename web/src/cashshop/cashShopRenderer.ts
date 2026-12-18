@@ -24,8 +24,10 @@ import {
 import type {
   CashShopBoutiquePillar,
   CashShopBoutiqueShelf,
+  CashShopCatalogItem,
   CashShopHeroFilter,
   CashShopMainTab,
+  CashShopQuickFilter,
   CashShopSortMode,
   CashShopViewMode,
 } from "./types";
@@ -33,6 +35,8 @@ import type {
 export interface CashShopUiState {
   detailSheetOpen: boolean;
   heroPickerOpen: boolean;
+  mobileToolsOpen: boolean;
+  studioMenuOpen: boolean;
   bannerIndex: number;
   buyQty: number;
   giftRecipient: string;
@@ -41,13 +45,17 @@ export interface CashShopUiState {
   cameraZoom: "full" | "closeup";
   awakenedPreview: boolean;
   posePreview: "idle" | "action";
+  compareBaseLook: boolean;
 }
 
 export interface CashShopDomActions {
   onSelectHeroFilter: (filter: CashShopHeroFilter) => void;
   onToggleHeroPicker: (open: boolean) => void;
+  onToggleMobileTools: (open: boolean) => void;
+  onToggleStudioMenu: (open: boolean) => void;
   onSelectPillar: (pillar: CashShopBoutiquePillar) => void;
   onSelectShelf: (shelf: CashShopBoutiqueShelf) => void;
+  onSelectQuickFilter: (filter: CashShopQuickFilter) => void;
   onSelectBannerIndex: (idx: number) => void;
   onSelectTab: (tab: CashShopMainTab) => void;
   onSelectSubCategory: (catNo: number) => void;
@@ -58,6 +66,7 @@ export interface CashShopDomActions {
   onTapProductCard: (productNo: number) => void;
   onTryOnBanner: (productNo: number) => void;
   onStyleMe: () => void;
+  onToggleCompareLook: () => void;
   onJumpToPaperdollSlot: (shelf: CashShopBoutiqueShelf) => void;
   onRemoveFittingSlot: (slot: string) => void;
   onClearFittingRoom: () => void;
@@ -109,10 +118,45 @@ function escapeHtml(s: string): string {
 }
 
 function rarityBadgeText(tier: "ssr" | "sr" | "r" | "n"): string {
-  if (tier === "ssr") return "SSR";
-  if (tier === "sr") return "SR";
-  if (tier === "r") return "R";
+  if (tier === "ssr") return "SSR ★★★★★";
+  if (tier === "sr") return "SR ★★★★";
+  if (tier === "r") return "R ★★★";
   return "N";
+}
+
+/** Builds a 2×2 real-piece Lookbook Mosaic for Costume Packages (Hair/Top/Bottom/Weapon) instead of generic gift boxes! */
+function renderCardArtHtml(item: CashShopCatalogItem, baseUrl: string): string {
+  const s = item.spec;
+  if (s.packageItems.length >= 2) {
+    const priorityOrder = [
+      "EP_DEFENCE_HAIR",
+      "EP_DEFENCE_BODY",
+      "EP_DEFENCE_LEG",
+      "EP_WEAPON_HAND",
+      "EP_ONEPIECE_FASHION",
+      "EP_DEFENCE_HAND",
+      "EP_DEFENCE_FOOT",
+    ];
+    const withIcons = s.packageItems.filter((c) => Boolean(c.icon));
+    const ordered = [...withIcons].sort((a, b) => {
+      const ia = priorityOrder.indexOf(a.equipPos ?? "");
+      const ib = priorityOrder.indexOf(b.equipPos ?? "");
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    const tiles = ordered.slice(0, 4);
+    if (tiles.length >= 2) {
+      return `<div class="cs-gcard-icon-frame mosaic">
+        ${tiles
+          .map(
+            (c) => `<img src="${baseUrl}/${c.icon}" alt="${escapeHtml(c.name)}" loading="lazy" />`
+          )
+          .join("")}
+      </div>`;
+    }
+  }
+  return `<div class="cs-gcard-icon-frame">
+    <img src="${item.iconUrl}" alt="${escapeHtml(s.name)}" loading="lazy" />
+  </div>`;
 }
 
 function heroAvatarUrl(baseUrl: string, heroId: string): string {
@@ -186,6 +230,20 @@ export function renderCashShopDom(
           <span>✨ Tap any costume or weapon to style live · Drag hero to spin 360°</span>
         </div>`;
 
+  const studioPopHtml = ui.studioMenuOpen
+    ? `<div class="cs-studio-popover" role="menu" aria-label="3D Studio Camera & Preview Controls">
+        ${
+          fitting.slots.length > 0
+            ? `<button type="button" class="cs-cam-pill${ui.compareBaseLook ? " active" : ""}" data-action="toggle-compare">👁 ${ui.compareBaseLook ? "Show Styled" : "Compare Base"}</button>`
+            : ""
+        }
+        <button type="button" class="cs-cam-pill${ui.awakenedPreview ? " active-fire" : ""}" data-action="toggle-awaken">🔥 Awaken ${ui.awakenedPreview ? "ON" : "OFF"}</button>
+        <button type="button" class="cs-cam-pill${ui.posePreview === "action" ? " active" : ""}" data-action="toggle-pose">🎭 ${ui.posePreview === "action" ? "Idle Pose" : "Action Pose"}</button>
+        <button type="button" class="cs-cam-pill${ui.cameraZoom === "closeup" ? " active" : ""}" data-action="toggle-zoom">${ui.cameraZoom === "closeup" ? "🧍 Full Body" : "🔍 Close-Up"}</button>
+        <button type="button" class="cs-cam-pill" data-action="reset-cam">↺ Reset Angle</button>
+      </div>`
+    : "";
+
   const runwayHtml = `<section class="cs-runway" aria-label="Live 3D Dress-Up Studio">
     <div class="cs-runway-top">
       <div class="cs-runway-hero-pill">
@@ -197,13 +255,22 @@ export function renderCashShopDom(
       </div>
       <div class="cs-runway-cam-btns">
         <button type="button" class="cs-cam-pill style-me" data-action="style-me" title="Instant Coordinated Makeover">🎲 Style Me</button>
-        <button type="button" class="cs-cam-pill${ui.awakenedPreview ? " active-fire" : ""}" data-action="toggle-awaken" title="Preview Awakening Hyper Mesh & Glow">🔥 Awaken</button>
-        <button type="button" class="cs-cam-pill${ui.posePreview === "action" ? " active" : ""}" data-action="toggle-pose" title="Toggle Idle / Weapon Action Pose">🎭 Pose</button>
-        <button type="button" class="cs-cam-pill${ui.cameraZoom === "closeup" ? " active" : ""}" data-action="toggle-zoom" title="Toggle Close-Up / Full Body">
-          ${ui.cameraZoom === "closeup" ? "🧍 Full" : "🔍 Zoom"}
-        </button>
-        <button type="button" class="cs-cam-pill" data-action="reset-cam" title="Reset 3D Angle">↺</button>
+        <button type="button" class="cs-cam-pill cs-mob-studio-trigger${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="3D Studio Controls">🎬 Studio ▾</button>
+        <div class="cs-desk-cam-group">
+          ${
+            fitting.slots.length > 0
+              ? `<button type="button" class="cs-cam-pill${ui.compareBaseLook ? " active" : ""}" data-action="toggle-compare" title="Compare Styled Look vs Base Equipped Look">👁 ${ui.compareBaseLook ? "Styled" : "Compare"}</button>`
+              : ""
+          }
+          <button type="button" class="cs-cam-pill${ui.awakenedPreview ? " active-fire" : ""}" data-action="toggle-awaken" title="Preview Awakening Hyper Mesh & Glow">🔥 Awaken</button>
+          <button type="button" class="cs-cam-pill${ui.posePreview === "action" ? " active" : ""}" data-action="toggle-pose" title="Toggle Idle / Weapon Action Pose">🎭 Pose</button>
+          <button type="button" class="cs-cam-pill${ui.cameraZoom === "closeup" ? " active" : ""}" data-action="toggle-zoom" title="Toggle Close-Up / Full Body">
+            ${ui.cameraZoom === "closeup" ? "🧍 Full" : "🔍 Zoom"}
+          </button>
+          <button type="button" class="cs-cam-pill" data-action="reset-cam" title="Reset 3D Angle">↺</button>
+        </div>
       </div>
+      ${studioPopHtml}
     </div>
     <div class="cs-runway-mid">
       ${paperdollHtml}
@@ -241,9 +308,21 @@ export function renderCashShopDom(
         </div>`
       : "";
 
+  const wishCount = state.getWishlistCount();
+  const quickFilterHtml =
+    state.viewMode === "browse" && !state.searchQuery.trim()
+      ? `<div class="cs-qfilter-bar" role="group" aria-label="Quick Rarity & Wishlist Filters">
+          <button type="button" class="cs-qchip${state.quickFilter === "all" ? " active" : ""}" data-cs-qfilter="all">All</button>
+          <button type="button" class="cs-qchip ssr${state.quickFilter === "ssr" ? " active" : ""}" data-cs-qfilter="ssr">★ SSR Only</button>
+          <button type="button" class="cs-qchip fx${state.quickFilter === "fx" ? " active" : ""}" data-cs-qfilter="fx">✦ FX Glow</button>
+          <button type="button" class="cs-qchip wish${state.quickFilter === "wishlist" ? " active" : ""}" data-cs-qfilter="wishlist">♥ Wishlist${wishCount > 0 ? ` (${wishCount})` : ""}</button>
+        </div>`
+      : "";
+
   const showSubCats =
     state.viewMode === "browse" &&
     !state.searchQuery.trim() &&
+    state.quickFilter === "all" &&
     ((state.activePillar === "dressup" && state.activeShelf === "acc") || state.activePillar === "items") &&
     subCats.length > 1;
 
@@ -291,8 +370,16 @@ export function renderCashShopDom(
             : "";
         return `<div class="cs-gacha-banner">
           <img class="cs-banner-cutin" src="${heroCutinUrl(state.baseUrl, bHero)}" alt="" aria-hidden="true" />
-          <div class="cs-banner-art">
-            <img src="${bannerItem.iconUrl}" alt="${escapeHtml(bs.name)}" />
+          <div class="cs-banner-art${bs.packageItems.length >= 2 ? " mosaic" : ""}">
+            ${
+              bs.packageItems.length >= 2
+                ? bs.packageItems
+                    .filter((c) => Boolean(c.icon))
+                    .slice(0, 4)
+                    .map((c) => `<img src="${state.baseUrl}/${c.icon}" alt="${escapeHtml(c.name)}" />`)
+                    .join("")
+                : `<img src="${bannerItem.iconUrl}" alt="${escapeHtml(bs.name)}" />`
+            }
             <span class="cs-banner-ssr">SSR ★★★★★</span>
           </div>
           <div class="cs-banner-info">
@@ -436,9 +523,7 @@ export function renderCashShopDom(
                   tabindex="0"
                 >
                   <div class="cs-gcard-art">
-                    <div class="cs-gcard-icon-frame">
-                      <img src="${item.iconUrl}" alt="${escapeHtml(s.name)}" loading="lazy" />
-                    </div>
+                    ${renderCardArtHtml(item, state.baseUrl)}
                     <span class="cs-gcard-tier tier-${tier}">${rarityBadgeText(tier)}</span>
                     ${
                       isWorn
@@ -633,6 +718,48 @@ export function renderCashShopDom(
           <em>▾</em>
         </button>`;
 
+  const activeToolsBadge =
+    cartCount + unclaimedCount + (state.searchQuery.trim() ? 1 : 0) + (state.quickFilter !== "all" ? 1 : 0);
+
+  // --- CONSOLIDATED MOBILE TOOLS SHEET (Search, Sort, Rarity/Wishlist Filters, Cart & Cash Locker) ---
+  const mobileToolsSheetHtml = ui.mobileToolsOpen
+    ? `<div class="cs-detail-backdrop" data-action="close-mobile-tools"></div>
+      <div class="cs-tools-popover" role="dialog" aria-label="Boutique Filter, Search & Bag Tools">
+        <div class="cs-hero-pop-head">
+          <span>Search, Filter &amp; Orders</span>
+          <button type="button" class="cs-close-btn" data-action="close-mobile-tools" aria-label="Close tools">✕</button>
+        </div>
+        <div class="cs-tools-body">
+          <div class="cs-tools-row">
+            <input
+              id="cs-mob-search-input"
+              type="search"
+              placeholder="Search ${escapeHtml(effHeroName)} costumes, sets, wings..."
+              value="${escapeHtml(state.searchQuery)}"
+              aria-label="Search Boutique items"
+            />
+            <select id="cs-mob-sort-select" aria-label="Sort Boutique items">
+              <option value="featured"${state.sortMode === "featured" ? " selected" : ""}>Featured</option>
+              <option value="price_asc"${state.sortMode === "price_asc" ? " selected" : ""}>Price ↑</option>
+              <option value="price_desc"${state.sortMode === "price_desc" ? " selected" : ""}>Price ↓</option>
+              <option value="name"${state.sortMode === "name" ? " selected" : ""}>A–Z</option>
+            </select>
+          </div>
+          <div class="cs-tools-chips">
+            <button type="button" class="cs-qchip${state.quickFilter === "all" ? " active" : ""}" data-cs-qfilter="all">All</button>
+            <button type="button" class="cs-qchip ssr${state.quickFilter === "ssr" ? " active" : ""}" data-cs-qfilter="ssr">★ SSR Only</button>
+            <button type="button" class="cs-qchip fx${state.quickFilter === "fx" ? " active" : ""}" data-cs-qfilter="fx">✦ FX Glow</button>
+            <button type="button" class="cs-qchip wish${state.quickFilter === "wishlist" ? " active" : ""}" data-cs-qfilter="wishlist">♥ Wishlist${wishCount > 0 ? ` (${wishCount})` : ""}</button>
+          </div>
+          <div class="cs-tools-nav-btns">
+            <button type="button" class="cs-btn-ghost sm${state.viewMode === "cart" ? " active" : ""}" data-cs-view="cart">🛒 Cart (${cartCount})</button>
+            <button type="button" class="cs-btn-ghost sm${state.viewMode === "locker" ? " active" : ""}" data-cs-view="locker">📦 Cash Locker (${unclaimedCount})</button>
+            <button type="button" class="cs-btn-ghost sm" data-action="open-bag">🎒 Item Bag</button>
+          </div>
+        </div>
+      </div>`
+    : "";
+
   mountEl.innerHTML = `<div class="cs-boutique-stage">
     ${runwayHtml}
     <aside class="cs-drawer" aria-label="Elrios Gacha Fashion Boutique">
@@ -650,10 +777,13 @@ export function renderCashShopDom(
             <b id="cs-balance-val">${state.balance.toLocaleString()}</b>
             <button type="button" class="cs-topup-btn" data-action="topup" title="Recharge +10,000 KC">+</button>
           </div>
-          <button type="button" class="cs-head-pill${state.viewMode === "cart" ? " active" : ""}" data-cs-view="cart" title="Shopping Cart">
+          <button type="button" class="cs-head-pill cs-mob-tools-btn${ui.mobileToolsOpen || state.searchQuery.trim() || state.quickFilter !== "all" ? " active" : ""}" data-action="open-mobile-tools" title="Search, Filter, Cart & Locker">
+            🔍${activeToolsBadge > 0 ? ` <span>${activeToolsBadge}</span>` : ""}
+          </button>
+          <button type="button" class="cs-head-pill cs-desk-only${state.viewMode === "cart" ? " active" : ""}" data-cs-view="cart" title="Shopping Cart">
             🛒 <span id="cs-cart-count">${cartCount}</span>
           </button>
-          <button type="button" class="cs-head-pill${state.viewMode === "locker" ? " active" : ""}" data-cs-view="locker" title="Cash Locker">
+          <button type="button" class="cs-head-pill cs-desk-only${state.viewMode === "locker" ? " active" : ""}" data-cs-view="locker" title="Cash Locker">
             📦 <span id="cs-locker-count">${unclaimedCount}</span>
           </button>
           <button type="button" class="cs-close-btn" data-action="close" aria-label="Close Boutique">✕</button>
@@ -665,7 +795,7 @@ export function renderCashShopDom(
 
       ${
         state.viewMode === "browse"
-          ? `<div class="cs-search-bar">
+          ? `<div class="cs-search-bar cs-desk-only-bar">
               <input
                 id="cs-search-input"
                 type="search"
@@ -684,11 +814,13 @@ export function renderCashShopDom(
       }
 
       ${subCatsHtml}
+      ${quickFilterHtml}
       ${toastHtml}
 
       <div class="cs-main-scroll">${mainContentHtml}</div>
       ${actionDockHtml}
       ${heroPickerHtml}
+      ${mobileToolsSheetHtml}
       ${detailSheetHtml}
     </aside>
   </div>`;
@@ -740,6 +872,16 @@ export function renderCashShopDom(
   mountEl.querySelectorAll<HTMLElement>('[data-action="close-hero-picker"]').forEach((el) => {
     el.onclick = () => actions.onToggleHeroPicker(false);
   });
+  mountEl.querySelector<HTMLButtonElement>('[data-action="open-mobile-tools"]')?.addEventListener("click", () => actions.onToggleMobileTools(!ui.mobileToolsOpen));
+  mountEl.querySelectorAll<HTMLElement>('[data-action="close-mobile-tools"]').forEach((el) => {
+    el.onclick = () => actions.onToggleMobileTools(false);
+  });
+  mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-studio-menu"]')?.addEventListener("click", () => actions.onToggleStudioMenu(!ui.studioMenuOpen));
+  const mobSearchEl = mountEl.querySelector<HTMLInputElement>("#cs-mob-search-input");
+  mobSearchEl?.addEventListener("input", () => actions.onSearch(mobSearchEl.value));
+  mountEl.querySelector<HTMLSelectElement>("#cs-mob-sort-select")?.addEventListener("change", (e) => {
+    actions.onSort((e.target as HTMLSelectElement).value as CashShopSortMode);
+  });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-cs-hero]").forEach((btn) => {
     btn.onclick = () => {
       if (newGridScroll) newGridScroll.scrollTop = 0;
@@ -752,6 +894,13 @@ export function renderCashShopDom(
       actions.onSelectPillar(btn.dataset.csPillar as CashShopBoutiquePillar);
     };
   });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-cs-qfilter]").forEach((btn) => {
+    btn.onclick = () => {
+      if (newGridScroll) newGridScroll.scrollTop = 0;
+      actions.onSelectQuickFilter(btn.dataset.csQfilter as CashShopQuickFilter);
+    };
+  });
+  mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-compare"]')?.addEventListener("click", actions.onToggleCompareLook);
   mountEl.querySelectorAll<HTMLButtonElement>("[data-cs-shelf]").forEach((btn) => {
     btn.onclick = () => {
       if (newGridScroll) newGridScroll.scrollTop = 0;

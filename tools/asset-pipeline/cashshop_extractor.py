@@ -32,9 +32,9 @@ CATEGORY_META: dict[int, tuple[str, str]] = {
     16: ("fashion", "Shoes"),
     17: ("fashion", "One-Piece Suit"),
     21: ("accessory", "Support"),
-    22: ("accessory", "Head"),
-    23: ("accessory", "Face"),
-    24: ("accessory", "Back"),
+    22: ("accessory", "Head & Face"),
+    23: ("accessory", "Back & Top"),
+    24: ("accessory", "Bottom & Tail"),
     25: ("accessory", "Arm"),
     26: ("accessory", "Ring"),
     27: ("accessory", "Necklace"),
@@ -514,7 +514,17 @@ def extract_cashshop_catalog_and_icons(
         }
 
         if is_wearable_cat:
-            dedup_key = (cat_no, p["product_id"] if cat_no != 51 else p["product_no"])
+            if cat_no == 51:
+                dedup_key = (cat_no, hero_id, display_name.lower(), tuple(sorted(pkg_items)))
+            else:
+                dedup_key = (
+                    cat_no,
+                    hero_id,
+                    display_name.lower(),
+                    shop_img.lower(),
+                    meta.get("model_name", "").lower(),
+                    meta.get("xet_name", "").lower(),
+                )
             prev = best_by_cat_pid.get(dedup_key)
             if prev is None or cand["score"] > prev["score"] or (
                 cand["score"] == prev["score"] and cand["sale_price"] < prev["sale_price"]
@@ -802,6 +812,19 @@ def extract_cashshop_catalog_and_icons(
             continue
         cat_no = cand["category_no"]
         main_tab, sub_label = CATEGORY_META[cat_no]
+        if main_tab == "accessory":
+            ep_label_map = {
+                "EP_AC_BODY": "Back",
+                "EP_AC_FACE1": "Head",
+                "EP_AC_FACE2": "Face",
+                "EP_AC_FACE3": "Face",
+                "EP_AC_LEG": "Bottom Acc",
+                "EP_AC_ARM": "Arm",
+                "EP_AC_RING": "Ring",
+                "EP_AC_NECKLESS": "Necklace",
+                "EP_AC_WEAPON": "Support",
+            }
+            sub_label = ep_label_map.get(cand["equip_pos"], sub_label)
 
         pkg_details: list[dict[str, Any]] = []
         if cand.get("prebuilt_pkg_components"):

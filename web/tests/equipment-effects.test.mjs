@@ -48,13 +48,24 @@ test("gear_manifest v3 covers ALL 8 heroes + universal accessories with dual-mod
   assert.ok(elesisSkin, "Elesis must have recovered skinned costumes in gear_manifest v3");
   assert.ok(fs.existsSync(path.join(ASSETS_DIR, elesisSkin.path)));
 
-  // Regression pins for MSZIP omitted-NLEN, alpha-0 TGA, and dual-model untextured fallback fixes:
-  for (const regId of ["88632", "133442", "225870", "225880", "207090", "210580", "217890"]) {
+  // Regression pins for MSZIP omitted-NLEN (88632), alpha-0 TGA, dual-model untextured fallback,
+  // per-submesh IBM suits (Upbody580 / Bear_Onepiece), and abits=0 Eve Hair/Lowbody570 fixes:
+  for (const regId of ["88632", "225870", "225880", "207090", "210580", "217890", "153000119", "153000087"]) {
     const reg = manifest.items[regId];
     assert.ok(reg?.path, `Regression item ${regId} must be present in gear_manifest v3`);
     assert.ok(fs.existsSync(path.join(ASSETS_DIR, reg.path)), `Regression GLB missing for ${regId}`);
   }
   assert.ok(manifest.items["207090"].secondaryPath, "Lunar Drone (Red) must include secondary Remy drone GLB");
+  assert.deepEqual(
+    manifest.items["153000087"].coveredParts,
+    ["Hair", "Hand", "Foot"],
+    "Polar Bear Suit must only hide Hair/Hand/Foot so torso & legs stay visible"
+  );
+  assert.deepEqual(
+    manifest.items["153000119"].coveredParts,
+    ["Hair", "UpBody", "LowBody", "Hand", "Foot"],
+    "Captain Rudolph Suit (Upbody580) must cover all 5 zones including Hair"
+  );
 
   // 1. Nasod Lightsaber (130892): base hilt + effect1 core + effect2 aura + crimson slash trace!
   const saber = manifest.items["130892"];

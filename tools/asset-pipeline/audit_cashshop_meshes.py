@@ -57,12 +57,79 @@ def _infer_mesh_hero(src_mesh: str) -> str | None:
     return None
 
 
+def _mul_col(a: list[float], b: list[float]) -> list[float]:
+    out = [0.0] * 16
+    for c in range(4):
+        for r in range(4):
+            out[c * 4 + r] = (
+                a[0 * 4 + r] * b[c * 4 + 0]
+                + a[1 * 4 + r] * b[c * 4 + 1]
+                + a[2 * 4 + r] * b[c * 4 + 2]
+                + a[3 * 4 + r] * b[c * 4 + 3]
+            )
+    return out
+
+
+def _eval_col_pt(m: list[float], p: tuple[float, float, float]) -> tuple[float, float, float]:
+    x, y, z = p
+    return (
+        m[0] * x + m[4] * y + m[8] * z + m[12],
+        m[1] * x + m[5] * y + m[9] * z + m[13],
+        m[2] * x + m[6] * y + m[10] * z + m[14],
+    )
+
+
+def _compute_hero_bone_worlds(g: dict) -> dict[str, list[float]]:
+    nodes = g.get("nodes", [])
+    parent_of: dict[int, int] = {}
+    for pi, n in enumerate(nodes):
+        for ci in n.get("children", []):
+            parent_of[ci] = pi
+
+    def local_mat(ni: int) -> list[float]:
+        n = nodes[ni]
+        if "matrix" in n:
+            return list(n["matrix"])
+        tx, ty, tz = n.get("translation", [0.0, 0.0, 0.0])
+        qx, qy, qz, qw = n.get("rotation", [0.0, 0.0, 0.0, 1.0])
+        sx, sy, sz = n.get("scale", [1.0, 1.0, 1.0])
+        x2, y2, z2 = qx + qx, qy + qy, qz + qz
+        xx, xy, xz = qx * x2, qx * y2, qx * z2
+        yy, yz, zz = qy * y2, qy * z2, qz * z2
+        wx, wy, wz = qw * x2, qw * y2, qw * z2
+        return [
+            (1.0 - (yy + zz)) * sx, (xy + wz) * sx, (xz - wy) * sx, 0.0,
+            (xy - wz) * sy, (1.0 - (xx + zz)) * sy, (yz + wx) * sy, 0.0,
+            (xz + wy) * sz, (yz - wx) * sz, (1.0 - (xx + yy)) * sz, 0.0,
+            tx, ty, tz, 1.0,
+        ]
+
+    world_cache: dict[int, list[float]] = {}
+
+    def world_mat(ni: int) -> list[float]:
+        if ni in world_cache:
+            return world_cache[ni]
+        lm = local_mat(ni)
+        pi = parent_of.get(ni)
+        if pi is not None and nodes[pi].get("name") != "Elsword_Root":
+            wm = _mul_col(world_mat(pi), lm)
+        else:
+            wm = lm
+        world_cache[ni] = wm
+        return wm
+
+    bm: dict[str, list[float]] = {}
+    for ji in g["skins"][0]["joints"]:
+        bm[nodes[ji].get("name", "").lower()] = world_mat(ji)
+    return bm
+
+
 def run_audit(assets: pathlib.Path) -> int:
     cs = json.loads((assets / "cashshop_manifest.json").read_text(encoding="utf-8"))
     gm = json.loads((assets / "gear_manifest.json").read_text(encoding="utf-8"))
 
-    # Load exact bone & node tables from all 8 live `field_<hero>.glb` rigs
-    hero_bones: dict[str, tuple[set[str], set[str], int]] = {}
+    # Load exact bone, node, and rest-world matrix tables from all 8 live `field_<hero>.glb` rigs
+    hero_bones: dict[str, tuple[set[str], set[str], int, dict[str, list[float]]]] = {}
     for hero in ALL_HEROES:
         raw = (assets / "lobby" / f"field_{hero}.glb").read_bytes()
         jlen = struct.unpack_from("<I", raw, 12)[0]
@@ -71,7 +138,8 @@ def run_audit(assets: pathlib.Path) -> int:
         skins = g.get("skins", [])
         bone_names = {nodes[ji].get("name", "").lower() for ji in skins[0]["joints"]}
         all_node_names = {n.get("name", "").lower() for n in nodes}
-        hero_bones[hero] = (bone_names, all_node_names, len(skins[0]["joints"]))
+        bone_worlds = _compute_hero_bone_worlds(g)
+        hero_bones[hero] = (bone_names, all_node_names, len(skins[0]["joints"]), bone_worlds)
 
     defects: Counter[str] = Counter()
     samples: dict[str, list] = {}
@@ -202,6 +270,17 @@ def run_audit(assets: pathlib.Path) -> int:
                     rec("tiny_texture", (rel_path, w, h))
                 if im.getchannel("A").getextrema()[1] == 0:
                     rec("fully_transparent_texture", (rel_path, w, h))
+                elif expect_skinned:
+                    # Guarantee ZERO skinned costumes suffer abits=0 garbage-alpha UV deletion!
+                    hist_a = im.getchannel("A").histogram()
+                    tot_px = max(1, w * h)
+                    low_a_frac = sum(hist_a[:32]) / tot_px
+                    semi_a_frac = sum(hist_a[1:255]) / tot_px
+                    if low_a_frac > 0.10 and semi_a_frac < 0.01:
+                        px_s = list(im.get_flattened_data())
+                        low_nonblk = sum(1 for r, g_, b, a in px_s if a < 32 and (r > 24 or g_ > 24 or b > 24))
+                        if low_nonblk > tot_px * 0.05:
+                            rec("skinned_garbage_alpha_eating_uv", (rel_path, round(low_a_frac, 3)))
             except Exception as exc:
                 rec("corrupt_png_in_glb", (rel_path, str(exc)))
 
@@ -209,30 +288,52 @@ def run_audit(assets: pathlib.Path) -> int:
             if "baseColorTexture" not in mat.get("pbrMetallicRoughness", {}):
                 rec("untextured_material", (rel_path, mi))
 
-        skin_joints = g["skins"][0]["joints"] if g.get("skins") else []
+        skins = g.get("skins", [])
+        skin_joints = skins[0]["joints"] if skins else []
         joint_count = len(skin_joints)
-        # Verify inverseBindMatrices contain zero NaN/Inf floats
-        for sk in g.get("skins", []):
+        # Verify ALL skins (including per-submesh skins) have finite IBMs and exact bone-name parity
+        skin_mats_by_skin: list[list[list[float]]] = []
+        live_bone_worlds = hero_bones[hero_id][3] if (expect_skinned and hero_id in hero_bones) else {}
+        for sk_i, sk in enumerate(skins):
             ibm_ai = sk.get("inverseBindMatrices")
+            sk_joints = sk.get("joints", [])
+            if expect_skinned and hero_id in hero_bones:
+                live_bones, _, expected_jc, _ = hero_bones[hero_id]
+                if len(sk_joints) != expected_jc:
+                    rec("skeleton_joint_count_mismatch", (rel_path, hero_id, len(sk_joints), expected_jc))
+                glb_bone_names = {nodes[ji].get("name", "").lower() for ji in sk_joints}
+                unmatched = glb_bone_names - live_bones
+                if unmatched:
+                    rec("unmatched_skin_bone_names", (rel_path, hero_id, sorted(unmatched)[:5]))
+            smats: list[list[float]] = []
             if ibm_ai is not None:
                 iacc = accs[ibm_ai]
                 ibv = bvs[iacc["bufferView"]]
                 ioff = ibv.get("byteOffset", 0) + iacc.get("byteOffset", 0)
                 ifloats = struct.unpack_from(f"<{iacc['count'] * 16}f", bin_data, ioff)
                 if any(not math.isfinite(f) for f in ifloats):
-                    rec("nan_inf_ibm", rel_path)
-        if expect_skinned and hero_id in hero_bones:
-            live_bones, _, expected_jc = hero_bones[hero_id]
-            if joint_count != expected_jc:
-                rec("skeleton_joint_count_mismatch", (rel_path, hero_id, joint_count, expected_jc))
-            glb_bone_names = {nodes[ji].get("name", "").lower() for ji in skin_joints}
-            unmatched = glb_bone_names - live_bones
-            if unmatched:
-                rec("unmatched_skin_bone_names", (rel_path, hero_id, sorted(unmatched)[:5]))
+                    rec("nan_inf_ibm", (rel_path, sk_i))
+                elif live_bone_worlds:
+                    for j_idx, jnode in enumerate(sk_joints):
+                        bname = nodes[jnode].get("name", "").lower()
+                        ibm = list(ifloats[j_idx * 16 : (j_idx + 1) * 16])
+                        wm = live_bone_worlds.get(bname)
+                        smats.append(_mul_col(wm, ibm) if wm is not None else ibm)
+            skin_mats_by_skin.append(smats)
+
+        # Map each mesh index to its node's skin index so multi-submesh skinned GLBs evaluate each submesh with its OWN skin!
+        mesh_to_skin: dict[int, int] = {}
+        for n in nodes:
+            if "mesh" in n and "skin" in n:
+                mesh_to_skin[n["mesh"]] = n["skin"]
 
         total_verts = 0
         total_tris = 0
-        for mesh in g.get("meshes", []):
+        dmin = [1e30, 1e30, 1e30]
+        dmax = [-1e30, -1e30, -1e30]
+        for mesh_i, mesh in enumerate(g.get("meshes", [])):
+            sk_for_mesh = mesh_to_skin.get(mesh_i, 0)
+            smats_for_mesh = skin_mats_by_skin[sk_for_mesh] if sk_for_mesh < len(skin_mats_by_skin) else []
             for prim in mesh.get("primitives", []):
                 attrs = prim.get("attributes", {})
                 pos_ai = attrs.get("POSITION")
@@ -288,6 +389,7 @@ def run_audit(assets: pathlib.Path) -> int:
                         jbv, wbv = bvs[jacc["bufferView"]], bvs[wacc["bufferView"]]
                         joff = jbv.get("byteOffset", 0) + jacc.get("byteOffset", 0)
                         woff = wbv.get("byteOffset", 0) + wacc.get("byteOffset", 0)
+                        poff = bvs[pacc["bufferView"]].get("byteOffset", 0) + pacc.get("byteOffset", 0)
                         jfmt = "<4H" if jacc["componentType"] == 5123 else "<4B"
                         jstep = 8 if jacc["componentType"] == 5123 else 4
                         zero_w = 0
@@ -301,10 +403,31 @@ def run_audit(assets: pathlib.Path) -> int:
                             ws = w0 + w1 + w2 + w3
                             if not math.isfinite(ws) or ws < 0.01:
                                 zero_w += 1
+                            elif smats_for_mesh:
+                                px, py, pz = struct.unpack_from("<3f", bin_data, poff + vi * 12)
+                                dx = dy = dz = 0.0
+                                for jj, ww in ((j0, w0), (j1, w1), (j2, w2), (j3, w3)):
+                                    if ww > 1e-6:
+                                        tx, ty, tz = _eval_col_pt(smats_for_mesh[jj], (px, py, pz))
+                                        dx += tx * ww
+                                        dy += ty * ww
+                                        dz += tz * ww
+                                if dx < dmin[0]: dmin[0] = dx
+                                if dy < dmin[1]: dmin[1] = dy
+                                if dz < dmin[2]: dmin[2] = dz
+                                if dx > dmax[0]: dmax[0] = dx
+                                if dy > dmax[1]: dmax[1] = dy
+                                if dz > dmax[2]: dmax[2] = dz
                         if oob:
                             rec("oob_joint_index", (rel_path, joint_count))
                         if zero_w > 0:
                             rec("zero_weight_collapsed_verts", (rel_path, zero_w, vcnt))
+        if expect_skinned and dmax[1] > -1e20:
+            dspan = max(dmax[0] - dmin[0], dmax[1] - dmin[1], dmax[2] - dmin[2])
+            if dmin[1] < -40.0 or dmax[1] > 260.0:
+                rec("exploded_skinned_deformed_y", (rel_path, hero_id, round(dmin[1], 1), round(dmax[1], 1)))
+            if dspan > 340.0:
+                rec("exploded_skinned_deformed_span", (rel_path, hero_id, round(dspan, 1)))
         if total_verts == 0 or total_tris == 0:
             rec("empty_glb_geometry", (rel_path, total_verts, total_tris))
 

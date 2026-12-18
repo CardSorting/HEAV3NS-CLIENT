@@ -38,6 +38,8 @@ export class CashShopController {
   private ui: CashShopUiState = {
     detailSheetOpen: false,
     heroPickerOpen: false,
+    mobileToolsOpen: false,
+    studioMenuOpen: false,
     bannerIndex: 0,
     buyQty: 1,
     giftRecipient: "",
@@ -46,6 +48,7 @@ export class CashShopController {
     cameraZoom: "full",
     awakenedPreview: false,
     posePreview: "idle",
+    compareBaseLook: false,
   };
 
   constructor(mountEl: HTMLElement, cb: CashShopCallbacks) {
@@ -81,7 +84,10 @@ export class CashShopController {
     this.ui.cameraZoom = "full";
     this.ui.awakenedPreview = false;
     this.ui.posePreview = "idle";
+    this.ui.compareBaseLook = false;
     this.ui.heroPickerOpen = false;
+    this.ui.mobileToolsOpen = false;
+    this.ui.studioMenuOpen = false;
     this.cb.onAwakenPreview?.(false);
     this.cb.onPosePreview?.("idle");
     if (this.state) {
@@ -120,6 +126,22 @@ export class CashShopController {
       },
       onToggleHeroPicker: (open) => {
         this.ui.heroPickerOpen = open;
+        if (open) {
+          this.ui.mobileToolsOpen = false;
+          this.ui.studioMenuOpen = false;
+        }
+        this.render();
+      },
+      onToggleMobileTools: (open) => {
+        this.ui.mobileToolsOpen = open;
+        if (open) {
+          this.ui.heroPickerOpen = false;
+          this.ui.detailSheetOpen = false;
+        }
+        this.render();
+      },
+      onToggleStudioMenu: (open) => {
+        this.ui.studioMenuOpen = open;
         this.render();
       },
       onSelectPillar: (pillar) => {
@@ -132,6 +154,22 @@ export class CashShopController {
         st.setBoutiqueShelf(shelf);
         this.ui.buyQty = 1;
         this.ui.detailSheetOpen = false;
+        this.render();
+      },
+      onSelectQuickFilter: (filter) => {
+        st.setQuickFilter(filter);
+        this.ui.detailSheetOpen = false;
+        this.render();
+      },
+      onToggleCompareLook: () => {
+        this.ui.compareBaseLook = !this.ui.compareBaseLook;
+        if (this.ui.compareBaseLook) {
+          this.cb.onPreview3d?.(null);
+          this.flashToast("Comparing Base Equipped Look — tap again to restore styled outfit.", "info");
+        } else {
+          this.cb.onPreview3d?.(st.getFittingRoomSummary().overlay);
+          this.flashToast("Restored Styled Fitting Room Look.", "ok");
+        }
         this.render();
       },
       onSelectBannerIndex: (idx) => {
@@ -165,6 +203,7 @@ export class CashShopController {
         st.viewMode = view;
         this.ui.detailSheetOpen = false;
         this.ui.heroPickerOpen = false;
+        this.ui.mobileToolsOpen = false;
         this.render();
       },
       onTapProductCard: (productNo) => {
@@ -172,6 +211,7 @@ export class CashShopController {
         this.ui.buyQty = 1;
         const item = st.getItem(productNo);
         if (item && st.isItemCompatibleWithActiveHero(item) && item.spec.has3dMesh) {
+          this.ui.compareBaseLook = false;
           const res = st.toggleFittingRoomProduct(productNo);
           if (res.ok) {
             this.cb.onPreview3d?.(res.summary.overlay);
@@ -205,6 +245,7 @@ export class CashShopController {
         this.render();
       },
       onStyleMe: () => {
+        this.ui.compareBaseLook = false;
         const res = st.applyRandomStyleForActiveHero();
         if (res.ok) {
           this.cb.onPreview3d?.(res.summary.overlay);
@@ -251,11 +292,13 @@ export class CashShopController {
       },
       onToggleCameraZoom: () => {
         this.ui.cameraZoom = this.ui.cameraZoom === "full" ? "closeup" : "full";
+        this.ui.studioMenuOpen = false;
         this.cb.onCameraZoom?.(this.ui.cameraZoom);
         this.render();
       },
       onToggleAwakenedPreview: () => {
         this.ui.awakenedPreview = !this.ui.awakenedPreview;
+        this.ui.studioMenuOpen = false;
         this.cb.onAwakenPreview?.(this.ui.awakenedPreview);
         this.flashToast(
           this.ui.awakenedPreview
@@ -267,11 +310,13 @@ export class CashShopController {
       },
       onTogglePosePreview: () => {
         this.ui.posePreview = this.ui.posePreview === "idle" ? "action" : "idle";
+        this.ui.studioMenuOpen = false;
         this.cb.onPosePreview?.(this.ui.posePreview);
         this.render();
       },
       onResetCamera: () => {
         this.ui.cameraZoom = "full";
+        this.ui.studioMenuOpen = false;
         this.cb.onResetCamera?.();
         this.render();
       },

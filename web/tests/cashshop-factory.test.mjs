@@ -234,4 +234,52 @@ test("Gacha Dress-Up Boutique shelves, rarity tiers, spotlight banner, and multi
   assert.equal(styled.ok, true);
   assert.ok(styled.summary.slots.length >= 4);
   assert.equal(st.hasFittingInShelf("sets"), true);
+
+  // 8. Quick Rarity & Wishlist Filter Chips + Accurate Back Accessory Labels
+  st.setBoutiquePillar("dressup");
+  st.setBoutiqueShelf("acc");
+  const backAccs = st.queryVisibleItems().filter((i) => i.spec.equipPos === "EP_AC_BODY");
+  assert.ok(backAccs.length > 0, "Aisha should have Back accessories");
+  assert.ok(
+    backAccs.every((i) => i.spec.categoryLabel === "Back"),
+    "All EP_AC_BODY wing/cape accessories must be labeled 'Back', never 'Face'"
+  );
+
+  st.setQuickFilter("ssr");
+  assert.ok(st.queryVisibleItems().every((i) => st.getItemRarityTier(i) === "ssr"));
+
+  const wishTarget = backAccs[0];
+  st.toggleWishlist(wishTarget.spec.productNo);
+  assert.equal(st.getWishlistCount(), 1);
+  st.setQuickFilter("wishlist");
+  assert.deepEqual(
+    st.queryVisibleItems().map((i) => i.spec.productNo),
+    [wishTarget.spec.productNo]
+  );
+
+  // 9. Geometry-Derived coveredParts Invariants in gear_manifest.json (Bear Onepiece vs Captain Rudolph)
+  const gearManifest = JSON.parse(
+    fs.readFileSync(
+      path.resolve(import.meta.dirname, "../../staging/assets/gear_manifest.json"),
+      "utf8"
+    )
+  );
+  const bearEntry = Object.values(gearManifest.items).find((e) =>
+    String(e.sourceMesh || "").toLowerCase().includes("arme_int_event_bear_onepiece")
+  );
+  assert.ok(bearEntry, "Aisha Bear Onepiece must exist in gear_manifest");
+  assert.deepEqual(
+    bearEntry.coveredParts,
+    ["Hair", "Hand", "Foot"],
+    "Polar Bear Suit only has Hair/Hand/Foot meshes so default torso & legs MUST stay visible"
+  );
+  const rudolphEntry = Object.values(gearManifest.items).find((e) =>
+    String(e.sourceMesh || "").toLowerCase().includes("arme_cash_upbody580")
+  );
+  assert.ok(rudolphEntry, "Aisha Captain Rudolph (Upbody580) must exist in gear_manifest");
+  assert.deepEqual(
+    rudolphEntry.coveredParts,
+    ["Hair", "UpBody", "LowBody", "Hand", "Foot"],
+    "Captain Rudolph full hooded suit must cover all 5 body zones including Hair"
+  );
 });
