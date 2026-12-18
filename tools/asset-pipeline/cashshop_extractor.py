@@ -249,6 +249,7 @@ def _parse_item_lua_full(lua_path: pathlib.Path) -> dict[int, dict[str, Any]]:
     grade_re = re.compile(r'm_ItemGrade\s*=\s*ITEM_GRADE\["([^"]+)"\]')
     mod_re = re.compile(r'm_ModelName\s*=\s*"([^"]+)"')
     mod1_re = re.compile(r'm_ModelName1\s*=\s*"([^"]+)"')
+    hero_mod_re = re.compile(r'(ELSWORD|AISHA|RENA|RAVEN|EVE|CHUNG|ARA|ELESIS)_MODEL_NAME\s*=\s*"([^"]+)"')
     use_re = re.compile(r'm_UseType\s*=\s*USE_TYPE\["([^"]+)"\]')
     att_re = re.compile(r'm_AttachFrameName\s*=\s*"([^"]+)"')
     xet_re = re.compile(r'm_TextureChangeXETName\s*=\s*"([^"]+)"')
@@ -282,6 +283,12 @@ def _parse_item_lua_full(lua_path: pathlib.Path) -> dict[int, dict[str, Any]]:
         xet = xm.group(1).strip() if xm else ""
         if xet == "0":
             xet = ""
+        hero_models: dict[str, str] = {}
+        for hm_m in hero_mod_re.finditer(blk):
+            h_key = hm_m.group(1).lower()
+            h_val = hm_m.group(2).strip()
+            if h_val and h_val != "0":
+                hero_models[h_key] = h_val
 
         out[iid] = {
             "name": nm.group(1).strip() if nm else "",
@@ -292,6 +299,7 @@ def _parse_item_lua_full(lua_path: pathlib.Path) -> dict[int, dict[str, Any]]:
             "grade": gm.group(1).strip() if gm else "IG_NORMAL",
             "model_name": m0,
             "model_name1": m1,
+            "hero_models": hero_models,
             "use_type": usm.group(1).strip() if usm else "",
             "attach_bone": am.group(1).strip() if am else "",
             "xet_name": xet,
@@ -350,6 +358,9 @@ def _item_has_kom_visual(kom: KomIndex, meta: dict[str, Any] | None) -> bool:
     m0 = meta.get("model_name", "")
     if m0 and kom.get_entry(m0) is not None:
         return True
+    for hm in (meta.get("hero_models") or {}).values():
+        if hm and kom.get_entry(hm) is not None:
+            return True
     return bool(meta.get("has_attached_fx"))
 
 

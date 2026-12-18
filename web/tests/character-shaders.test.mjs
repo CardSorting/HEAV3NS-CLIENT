@@ -100,7 +100,30 @@ test("applyElswordCharacterShader binds direct shared globals, handles transpare
   assert.equal(fxMesh.castShadow, false);
   assert.equal(fxMesh.material.depthWrite, false);
 
-  // 3. Disposal cleans customDepthMaterial and parent link without breaking shared white fallback
+  // 3. Explicit RepeatWrapping & mirrored negative-scale outline culling flip (fixes Archangel's Wing / Fox Tail!)
+  const clampTex = new THREE.DataTexture(new Uint8Array([255, 128, 64, 255]), 1, 1, THREE.RGBAFormat);
+  clampTex.wrapS = THREE.ClampToEdgeWrapping;
+  clampTex.wrapT = THREE.ClampToEdgeWrapping;
+  const mirroredGroup = new THREE.Group();
+  mirroredGroup.scale.set(1, 1, -1);
+  const mirroredWing = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ map: clampTex })
+  );
+  mirroredWing.name = "Wing_Mirrored";
+  mirroredGroup.add(mirroredWing);
+  const mirroredOutline = applyElswordCharacterShader(mirroredWing, globals, "back_acc Archangel Wing", 4);
+  assert.ok(mirroredOutline, "mirrored wing should receive an outline mesh");
+  assert.equal(clampTex.wrapS, THREE.RepeatWrapping, "shader must force RepeatWrapping on wrapS");
+  assert.equal(clampTex.wrapT, THREE.RepeatWrapping, "shader must force RepeatWrapping on wrapT");
+  assert.equal(
+    mirroredOutline.material.side,
+    THREE.FrontSide,
+    "negative-determinant mirrored mesh must flip outline culling to FrontSide so ink stays behind silhouette"
+  );
+  disposeShadedObjectTree(mirroredGroup);
+
+  // 4. Disposal cleans customDepthMaterial and parent link without breaking shared white fallback
   const fallbackBefore = getWhiteFallbackTexture();
   disposeShadedObjectTree(bodyMesh);
   assert.equal(bodyMesh.parent, null);

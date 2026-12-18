@@ -57,6 +57,10 @@ export interface GearManifestEntry {
   coveredParts?: string[];
   /** Per-hero KOG `m_FrameOffset<Hero>X/Y/Z` (cm in D3DX LH) for universal attached accessories. */
   frameOffsets?: Record<string, [number, number, number]>;
+  /** Per-hero tailored GLBs (`ELSWORD_MODEL_NAME` .. `ELESIS_MODEL_NAME`, e.g. Modern Glasses, Leg Holster). */
+  heroPaths?: Record<string, string>;
+  /** Per-hero KOG `<HERO>_ITEM_SCALE_ROTATE` (`[sx, sy, sz, rxDeg, ryDeg, rzDeg]`) for universal accessories. */
+  heroScaleRotates?: Record<string, [number, number, number, number, number, number]>;
   /** True when the extracted GLB(s) carry live KOG DirectX `.X` AnimationSet clips. */
   hasAnimation?: boolean;
   /** Exported glTF animation clip names on primary/secondary/hyper/FX GLBs. */
@@ -307,6 +311,25 @@ export class EquipmentVisualManager {
     }
   }
 
+  private applyHeroAttachmentTransform(group: THREE.Object3D, entry: GearManifestEntry): void {
+    const heroOff = entry.frameOffsets?.[this.activeCharacterId];
+    if (heroOff) {
+      group.position.set(heroOff[0], heroOff[1], -heroOff[2]);
+    }
+    const sr = entry.heroScaleRotates?.[this.activeCharacterId];
+    if (sr) {
+      const [sx, sy, sz, rx, ry, rz] = sr;
+      group.scale.set(
+        Number.isFinite(sx) && Math.abs(sx) > 1e-3 ? sx : 1,
+        Number.isFinite(sy) && Math.abs(sy) > 1e-3 ? sy : 1,
+        Number.isFinite(sz) && Math.abs(sz) > 1e-3 ? sz : 1
+      );
+      const degToRad = Math.PI / 180;
+      // Convert D3DX LH Euler (rx, ry, rz) to Three.js RH (+rx, -ry, -rz)
+      group.rotation.set(rx * degToRad, -ry * degToRad, -rz * degToRad, "YXZ");
+    }
+  }
+
   private resolveTargetBone(boneName: string, fallbackBone?: string): THREE.Object3D {
     if (boneName) {
       const hit = this.bonesByName.get(boneName.toLowerCase());
@@ -419,7 +442,8 @@ export class EquipmentVisualManager {
       ["costume_shoes", "shoes", "Foot"],
     ];
     for (const [cosSlot, eqSlot, defName] of bodySlots) {
-      if (suitCovered.has(defName)) continue;
+      // Skip if already covered by One-Piece Suit OR by a full-body EP_DEFENCE_BODY suit (e.g. Luto's Illusion)!
+      if (suitCovered.has(defName) || hiddenDefaults.has(defName)) continue;
       const cosItem = effective[cosSlot];
       const eqItem = eqSlot ? effective[eqSlot] : undefined;
       const cosGear = this.resolveGearKey(cosItem);
@@ -448,10 +472,10 @@ export class EquipmentVisualManager {
       }
     }
 
-    // Hair (Costume Hair slot — skipped when a full-hooded Suit already covers Hair)
+    // Hair (Costume Hair slot — skipped when a full-hooded Suit or full-body costume already covers Hair)
     const hairItem = effective.costume_hair;
     const hairGear = this.resolveGearKey(hairItem);
-    if (hairItem && hairGear && !suitCovered.has("Hair")) {
+    if (hairItem && hairGear && !suitCovered.has("Hair") && !hiddenDefaults.has("Hair")) {
       desired.set("Hair", {
         slotKey: "Hair",
         item: hairItem,
@@ -488,8 +512,9 @@ export class EquipmentVisualManager {
     const toLoad = Array.from(desired.values()).filter((d) => !this.mounted.has(d.slotKey));
     const loadedItems = await Promise.all(
       toLoad.map(async (d) => {
+        const primaryPath = d.entry.heroPaths?.[this.activeCharacterId] ?? d.entry.path;
         const [mainBuf, secBuf, hyperBuf, secHyperBuf, fxBufs, pMeshBufs] = await Promise.all([
-          this.fetchGlb(d.entry.path),
+          this.fetchGlb(primaryPath),
           d.entry.secondaryPath ? this.fetchGlb(d.entry.secondaryPath) : Promise.resolve(null),
           d.entry.hyperPath ? this.fetchGlb(d.entry.hyperPath) : Promise.resolve(null),
           d.entry.secondaryHyperPath ? this.fetchGlb(d.entry.secondaryHyperPath) : Promise.resolve(null),
@@ -506,6 +531,20 @@ export class EquipmentVisualManager {
 
     if (seq !== this.syncSeq || !this.elswordRoot) return;
 
+    const restoreHiddenForFailed = (d: DesiredMount): void => {
+      if (d.slotKey === "weapon_visual") {
+        hiddenDefaults.delete("Weapon");
+        hiddenDefaults.delete("Weapon2");
+      } else if (d.slotKey === "suit_visual") {
+        for (const p of suitCovered) hiddenDefaults.delete(p);
+      } else {
+        hiddenDefaults.delete(d.slotKey);
+        if (d.entry.coveredParts) {
+          for (const extra of d.entry.coveredParts) hiddenDefaults.delete(extra);
+        }
+      }
+    };
+
     for (const { d, mainBuf, secBuf, hyperBuf, secHyperBuf, fxBufs, pMeshBufs } of loadedItems) {
       const hasAnyPayload =
         Boolean(mainBuf) ||
@@ -513,12 +552,7 @@ export class EquipmentVisualManager {
         fxBufs.some(Boolean) ||
         (d.entry.attachedParticles && d.entry.attachedParticles.length > 0);
       if (!hasAnyPayload) {
-        if (d.slotKey === "weapon_visual") {
-          hiddenDefaults.delete("Weapon");
-          hiddenDefaults.delete("Weapon2");
-        } else {
-          hiddenDefaults.delete(d.slotKey);
-        }
+        restoreHiddenForFailed(d);
         continue;
       }
 
@@ -544,14 +578,21 @@ export class EquipmentVisualManager {
           if (d.entry.mode === "skinned") {
             targetBoneName = "Elsword_Root";
             const skinnedMeshes: THREE.SkinnedMesh[] = [];
+            const fallbackRigidMeshes: THREE.Mesh[] = [];
             gltf.scene.traverse((obj) => {
               if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
                 skinnedMeshes.push(obj as THREE.SkinnedMesh);
+              } else if ((obj as THREE.Mesh).isMesh) {
+                fallbackRigidMeshes.push(obj as THREE.Mesh);
               }
             });
+            const fallbackBone =
+              this.bonesByName.get("bip01_spine1") ??
+              this.bonesByName.get("bip01_pelvis") ??
+              (this.bonesByName.values().next().value as THREE.Bone | undefined);
             for (const sm of skinnedMeshes) {
               const mappedBones = sm.skeleton.bones.map(
-                (b) => this.bonesByName.get(b.name.toLowerCase()) ?? b
+                (b) => this.bonesByName.get(b.name.toLowerCase()) ?? fallbackBone ?? b
               );
               const inverses = sm.skeleton.boneInverses.map((m) => m.clone());
               const rebound = new THREE.Skeleton(mappedBones, inverses);
@@ -572,15 +613,32 @@ export class EquipmentVisualManager {
               mountedObjects.push(sm);
               if (outline) mountedObjects.push(outline);
             }
+            if (skinnedMeshes.length === 0 && fallbackRigidMeshes.length > 0) {
+              const attachB = this.resolveTargetBone(
+                d.slotKey === "Hair" ? "Bip01_Head" : "Bip01_Spine1"
+              );
+              const rGroup = new THREE.Group();
+              rGroup.name = `EquippedFallback_${d.slotKey}_${d.gearKey}`;
+              for (const rm of fallbackRigidMeshes) {
+                rm.frustumCulled = false;
+                totalVerts += rm.geometry.attributes.position?.count ?? 0;
+                applyElswordCharacterShader(
+                  rm,
+                  this.shaderGlobals,
+                  `${d.slotKey} ${d.item.name}`,
+                  this.maxAnisotropy
+                );
+              }
+              rGroup.add(gltf.scene);
+              attachB.add(rGroup);
+              mountedObjects.push(rGroup);
+            }
           } else {
             const targetBone = this.resolveTargetBone(d.entry.attachBone || this.defaultWeaponBone);
             targetBoneName = targetBone.name;
             const group = new THREE.Group();
             group.name = `Equipped_${d.slotKey}_${d.gearKey}`;
-            const heroOff = d.entry.frameOffsets?.[this.activeCharacterId];
-            if (heroOff) {
-              group.position.set(heroOff[0], heroOff[1], -heroOff[2]);
-            }
+            this.applyHeroAttachmentTransform(group, d.entry);
             const attachedMeshes: THREE.Mesh[] = [];
             gltf.scene.traverse((obj) => {
               const m = obj as THREE.Mesh;
@@ -593,6 +651,9 @@ export class EquipmentVisualManager {
                 attachedMeshes.push(m);
               }
             });
+            group.add(gltf.scene);
+            targetBone.add(group);
+            group.updateMatrixWorld(true);
             for (const m of attachedMeshes) {
               applyElswordCharacterShader(
                 m,
@@ -602,8 +663,6 @@ export class EquipmentVisualManager {
               );
             }
             this.attachGearAnimationMixer(gltf.scene, gltf.animations, mixers, animClips);
-            group.add(gltf.scene);
-            targetBone.add(group);
             mountedObjects.push(group);
             normalGroup = group;
           }
@@ -628,6 +687,9 @@ export class EquipmentVisualManager {
               secMeshes.push(m);
             }
           });
+          sGroup.add(sGltf.scene);
+          secBone.add(sGroup);
+          sGroup.updateMatrixWorld(true);
           for (const m of secMeshes) {
             applyElswordCharacterShader(
               m,
@@ -637,8 +699,6 @@ export class EquipmentVisualManager {
             );
           }
           this.attachGearAnimationMixer(sGltf.scene, sGltf.animations, mixers, animClips);
-          sGroup.add(sGltf.scene);
-          secBone.add(sGroup);
           mountedObjects.push(sGroup);
           secondaryNormalGroup = sGroup;
         }
@@ -650,6 +710,7 @@ export class EquipmentVisualManager {
           const targetBone = this.resolveTargetBone(d.entry.attachBone || this.defaultWeaponBone);
           const hGroup = new THREE.Group();
           hGroup.name = `HyperEquipped_${d.slotKey}_${d.gearKey}`;
+          this.applyHeroAttachmentTransform(hGroup, d.entry);
           const hMeshes: THREE.Mesh[] = [];
           hGltf.scene.traverse((obj) => {
             const m = obj as THREE.Mesh;
@@ -661,6 +722,9 @@ export class EquipmentVisualManager {
               hMeshes.push(m);
             }
           });
+          hGroup.add(hGltf.scene);
+          targetBone.add(hGroup);
+          hGroup.updateMatrixWorld(true);
           for (const m of hMeshes) {
             applyElswordCharacterShader(
               m,
@@ -670,12 +734,10 @@ export class EquipmentVisualManager {
             );
           }
           this.attachGearAnimationMixer(hGltf.scene, hGltf.animations, mixers, animClips);
-          hGroup.add(hGltf.scene);
           hGroup.visible = this.isAwakened;
           if (normalGroup) {
             normalGroup.visible = !this.isAwakened;
           }
-          targetBone.add(hGroup);
           mountedObjects.push(hGroup);
           hyperGroup = hGroup;
         }
@@ -697,6 +759,9 @@ export class EquipmentVisualManager {
               shMeshes.push(m);
             }
           });
+          shGroup.add(shGltf.scene);
+          secBone.add(shGroup);
+          shGroup.updateMatrixWorld(true);
           for (const m of shMeshes) {
             applyElswordCharacterShader(
               m,
@@ -706,12 +771,10 @@ export class EquipmentVisualManager {
             );
           }
           this.attachGearAnimationMixer(shGltf.scene, shGltf.animations, mixers, animClips);
-          shGroup.add(shGltf.scene);
           shGroup.visible = this.isAwakened;
           if (secondaryNormalGroup) {
             secondaryNormalGroup.visible = !this.isAwakened;
           }
-          secBone.add(shGroup);
           mountedObjects.push(shGroup);
           secondaryHyperGroup = shGroup;
         }
@@ -772,8 +835,11 @@ export class EquipmentVisualManager {
             slashTraceColor: d.entry.slashTraceColor ?? null,
             isDualModel: Boolean(secondaryNormalGroup),
           });
+        } else {
+          restoreHiddenForFailed(d);
         }
       } catch (err) {
+        restoreHiddenForFailed(d);
         console.warn(`[GEAR] Failed to mount 3D gear ${d.entry.path}:`, err);
       }
     }

@@ -361,6 +361,24 @@ class _GlbBuilder:
         return bytes(out)
 
 
+def _xmesh_has_valid_uv_span(xmesh: XMesh, threshold: float = 0.008) -> bool:
+    if not xmesh.uvs:
+        return False
+    us = [u for u, _ in xmesh.uvs]
+    vs = [v for _, v in xmesh.uvs]
+    return (max(us) - min(us)) >= threshold or (max(vs) - min(vs)) >= threshold
+
+
+def _is_helper_collision_mesh(name: str) -> bool:
+    low = (name or "").strip().lower()
+    return (
+        low.startswith("collision_sphere")
+        or low.startswith("attack_line")
+        or low.startswith("attack_sphere")
+        or low.startswith("dummy_")
+    )
+
+
 def _mesh_to_primitives(
     gb: _GlbBuilder,
     xmesh: XMesh,
@@ -373,12 +391,54 @@ def _mesh_to_primitives(
     opaque_abits0: bool = False,
     auto_alpha_mode: bool = False,
     allow_auto_blend: bool = True,
+    skip_zero_uv: bool = False,
 ) -> list[dict]:
     if not xmesh.positions or not xmesh.faces:
+        return []
+    if _is_helper_collision_mesh(xmesh.name) or _is_helper_collision_mesh(xmesh.frame_name):
+        return []
+    if skip_zero_uv and not _xmesh_has_valid_uv_span(xmesh):
         return []
 
     nv = len(xmesh.positions)
     is_mirrored = bake_world and mat3_det_row(xmesh.world_matrix) < -1e-6
+    # Auto-detect inside-out winding on mirrored skinned / unbaked .X meshes (e.g. Hair30/50/90, Upbody580)
+    # where 3ds Max exported negative-det vertex indices against outward vertex normals!
+    if not bake_world and xmesh.normals and len(xmesh.faces) >= 4:
+        has_nf_chk = len(xmesh.normal_faces) == len(xmesh.faces)
+        inv_cnt = 0
+        chk_cnt = 0
+        step_f = max(1, len(xmesh.faces) // 48)
+        for fi in range(0, len(xmesh.faces), step_f):
+            face = xmesh.faces[fi]
+            if len(face) < 3:
+                continue
+            nf = xmesh.normal_faces[fi] if has_nf_chk and len(xmesh.normal_faces[fi]) == len(face) else face
+            i0, i1, i2 = face[0], face[2], face[1]  # Default LH->RH winding
+            n0i, n1i, n2i = nf[0], nf[2], nf[1]
+            if max(i0, i1, i2) >= nv or max(n0i, n1i, n2i) >= len(xmesh.normals):
+                continue
+            p0 = xmesh.positions[i0]
+            p1 = xmesh.positions[i1]
+            p2 = xmesh.positions[i2]
+            # Convert to RH (x, y, -z)
+            e1 = (p1[0] - p0[0], p1[1] - p0[1], -(p1[2] - p0[2]))
+            e2 = (p2[0] - p0[0], p2[1] - p0[1], -(p2[2] - p0[2]))
+            cx = e1[1] * e2[2] - e1[2] * e2[1]
+            cy = e1[2] * e2[0] - e1[0] * e2[2]
+            cz = e1[0] * e2[1] - e1[1] * e2[0]
+            if cx * cx + cy * cy + cz * cz < 1e-10:
+                continue
+            rn0, rn1, rn2 = xmesh.normals[n0i], xmesh.normals[n1i], xmesh.normals[n2i]
+            anx = rn0[0] + rn1[0] + rn2[0]
+            any_ = rn0[1] + rn1[1] + rn2[1]
+            anz = -(rn0[2] + rn1[2] + rn2[2])
+            dot = cx * anx + cy * any_ + cz * anz
+            chk_cnt += 1
+            if dot < -1e-5:
+                inv_cnt += 1
+        if chk_cnt >= 8 and (inv_cnt / chk_cnt) > 0.68:
+            is_mirrored = True
     # Build per-vertex skin weights (top 4 weights normalized) if skinned
     v_joints: list[tuple[int, int, int, int]] | None = None
     v_weights: list[tuple[float, float, float, float]] | None = None
@@ -1382,6 +1442,13 @@ def export_modular_animated_gear_glb(
     frame_priority: dict[str, int] = {}
     skinned_pending: list[tuple[str, XMesh]] = []
     exported_mesh_count = [0]
+    has_valid_uv_sibling = any(
+        any(mat.texture for mat in xm.materials)
+        and not _is_helper_collision_mesh(xm.name)
+        and not _is_helper_collision_mesh(xm.frame_name)
+        and _xmesh_has_valid_uv_span(xm)
+        for xm in xscene.all_meshes()
+    )
 
     def register_frame(name: str, nidx: int, prio: int) -> None:
         if not name:
@@ -1427,6 +1494,7 @@ def export_modular_animated_gear_glb(
                             opaque_abits0=opaque_abits0,
                             auto_alpha_mode=auto_alpha_mode,
                             allow_auto_blend=allow_auto_blend,
+                            skip_zero_uv=has_valid_uv_sibling,
                         )
                     )
         if rigid_prims:
@@ -1465,6 +1533,7 @@ def export_modular_animated_gear_glb(
                 opaque_abits0=opaque_abits0,
                 auto_alpha_mode=auto_alpha_mode,
                 allow_auto_blend=allow_auto_blend,
+                skip_zero_uv=has_valid_uv_sibling,
             )
             if prims:
                 midx = len(gb.meshes)

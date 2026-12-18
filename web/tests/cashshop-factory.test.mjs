@@ -319,4 +319,38 @@ test("Gacha Dress-Up Boutique shelves, rarity tiers, spotlight banner, and multi
     ["Hair", "UpBody", "LowBody", "Hand", "Foot"],
     "Captain Rudolph full hooded suit must cover all 5 body zones including Hair"
   );
+
+  // 10. 100%-3D Boutique Invariant + Per-Hero Tailored Meshes (`heroPaths`) + KOG Scale/Rotate (`heroScaleRotates`)
+  const non3dLeaks = st.items.filter((it) =>
+    it.spec.categoryNo === 51
+      ? !(it.spec.packageItems?.some((c) => c.has3dMesh))
+      : !it.spec.has3dMesh
+  );
+  assert.equal(
+    non3dLeaks.length,
+    0,
+    `CashShopState must expose ZERO empty non-3D items (found ${non3dLeaks.length})`
+  );
+
+  const modernGlasses = gearManifest.items["209050"];
+  assert.ok(modernGlasses, "Modern Glasses (209050) must be recovered in gear_manifest.json");
+  assert.ok(
+    Object.keys(modernGlasses.heroPaths || {}).length >= 6,
+    "Modern Glasses must carry per-hero tailored GLBs in heroPaths"
+  );
+
+  const legHolster = gearManifest.items["211310"];
+  assert.ok(legHolster, "Leg Holster (211310) must be recovered in gear_manifest.json");
+  assert.ok(
+    Object.keys(legHolster.heroPaths || {}).length >= 6,
+    "Leg Holster must carry per-hero tailored GLBs in heroPaths"
+  );
+
+  const srItems = Object.values(gearManifest.items).filter(
+    (e) => e.heroScaleRotates && Object.keys(e.heroScaleRotates).length > 0
+  );
+  assert.ok(
+    srItems.length >= 100,
+    `Expected >= 100 universal accessories with KOG <HERO>_ITEM_SCALE_ROTATE transforms, got ${srItems.length}`
+  );
 });

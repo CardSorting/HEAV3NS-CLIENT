@@ -207,21 +207,35 @@ export class CashShopState {
     this.fashionStyleIndex = styleIndex;
     this.stylistFactory = stylistFactory;
     const built = factory.createCatalog(manifest, baseUrl);
-    // Filter out all consumable, setup ticket, and pet-care items from the PvP Fashion Cash Shop
-    this.items = built.items.filter(
-      (item) =>
-        item.handler.archetype !== "consumable" &&
-        item.handler.archetype !== "setup" &&
-        item.spec.mainTab !== "usable" &&
-        item.spec.mainTab !== "setup" &&
-        item.spec.categoryNo !== 62
-    );
+    // Filter strictly to verified 3D wearable Fashion, Accessories & Costume Packages (zero empty non-3D Try-On items!)
+    this.items = built.items.filter((item) => {
+      if (
+        item.handler.archetype === "consumable" ||
+        item.handler.archetype === "setup" ||
+        item.spec.mainTab === "usable" ||
+        item.spec.mainTab === "setup" ||
+        item.spec.categoryNo === 62
+      ) {
+        return false;
+      }
+      if (item.spec.categoryNo === 51) {
+        return Boolean(item.spec.packageItems?.some((c) => c.has3dMesh));
+      }
+      return Boolean(item.spec.has3dMesh);
+    });
     this.byProductNo = new Map(this.items.map((item) => [item.spec.productNo, item]));
-    this.countsByArchetype = {
-      ...built.countsByArchetype,
+    const filteredCounts: Record<CashShopArchetype, number> = {
+      costume: 0,
+      accessory: 0,
       consumable: 0,
       setup: 0,
+      package: 0,
+      summon: 0,
     };
+    for (const it of this.items) {
+      filteredCounts[it.handler.archetype] += 1;
+    }
+    this.countsByArchetype = filteredCounts;
     this.balance = manifest.default_kching_balance || 100_000;
     const firstHot = this.queryVisibleItems()[0] ?? this.items[0];
     this.selectedProductNo = firstHot ? firstHot.spec.productNo : 0;
@@ -767,9 +781,15 @@ export class CashShopState {
     if (arch !== "costume" && arch !== "accessory" && arch !== "package") return null;
 
     const delivered = item.handler.buildClaimDeliveries(item.spec, 1, this.baseUrl);
+    const pkgMeshIds =
+      item.spec.categoryNo === 51 && item.spec.packageItems
+        ? new Set(item.spec.packageItems.filter((c) => c.has3dMesh).map((c) => c.item_id))
+        : null;
     const preview: Partial<Record<EquipSlotId, InventoryItem>> = {};
     let count = 0;
     for (const d of delivered) {
+      // Skip non-3D bonus items bundled inside costume packages (e.g. EXP Boost Medals) during 3D Try-On
+      if (pkgMeshIds && d.productId !== undefined && !pkgMeshIds.has(d.productId)) continue;
       const slot = resolveEquipSlot(d.equipSlot, d.name, d.categoryLabel ?? "", Boolean(d.isCashAvatar));
       if (!slot) continue;
       const isCostumeSlot = getSlotLayer(slot) === "costume";

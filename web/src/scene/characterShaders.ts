@@ -197,9 +197,18 @@ const CHARACTER_VERT = /* glsl */ `
 varying vec2 vUv;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
+varying float vMirrorSign;
 
 vec3 safeNormalize(vec3 v) {
   return v * inversesqrt(max(dot(v, v), 1e-8));
+}
+
+mat3 cofactor3(mat3 m) {
+  return mat3(
+    cross(m[1], m[2]),
+    cross(m[2], m[0]),
+    cross(m[0], m[1])
+  );
 }
 
 void main() {
@@ -213,7 +222,10 @@ void main() {
 
   vec4 worldPosition = modelMatrix * vec4(transformed, 1.0);
   vWorldPos = worldPosition.xyz;
-  vWorldNormal = safeNormalize(mat3(modelMatrix) * objectNormal);
+  mat3 m3 = mat3(modelMatrix);
+  float detSign = determinant(m3) < 0.0 ? -1.0 : 1.0;
+  vMirrorSign = detSign;
+  vWorldNormal = safeNormalize(cofactor3(m3) * objectNormal * detSign);
 
   vec4 mvPosition = viewMatrix * worldPosition;
   gl_Position = projectionMatrix * mvPosition;
@@ -250,6 +262,7 @@ uniform float uEnableHeightAo;
 varying vec2 vUv;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
+varying float vMirrorSign;
 
 vec3 safeNormalize(vec3 v) {
   return v * inversesqrt(max(dot(v, v), 1e-8));
@@ -261,7 +274,8 @@ void main() {
 
   vec3 albedo = texel.rgb * uBaseColor;
   vec3 N = safeNormalize(vWorldNormal);
-  if (!gl_FrontFacing) N = -N;
+  bool isFront = vMirrorSign > 0.0 ? gl_FrontFacing : !gl_FrontFacing;
+  if (!isFront) N = -N;
   vec3 L = safeNormalize(uSunDir);
   vec3 V = safeNormalize(cameraPosition - vWorldPos);
 
@@ -348,6 +362,14 @@ vec3 safeNormalize(vec3 v) {
   return v * inversesqrt(max(dot(v, v), 1e-8));
 }
 
+mat3 cofactor3(mat3 m) {
+  return mat3(
+    cross(m[1], m[2]),
+    cross(m[2], m[0]),
+    cross(m[0], m[1])
+  );
+}
+
 void main() {
   vUv = uv;
   #include <beginnormal_vertex>
@@ -358,7 +380,9 @@ void main() {
   #include <skinning_vertex>
 
   vec4 worldPosition = modelMatrix * vec4(transformed, 1.0);
-  vec3 worldNormal = safeNormalize(mat3(modelMatrix) * objectNormal);
+  mat3 m3 = mat3(modelMatrix);
+  float detSign = determinant(m3) < 0.0 ? -1.0 : 1.0;
+  vec3 worldNormal = safeNormalize(cofactor3(m3) * objectNormal * detSign);
   vec3 toCam = cameraPosition - worldPosition.xyz;
   float camDist = length(toCam);
   vec3 viewDir = safeNormalize(toCam);
@@ -400,7 +424,8 @@ function createSingleToonMaterial(
   role: CharacterShaderRole,
   globals: ElswordShaderGlobals,
   maxAnisotropy: number,
-  enableHeightAo: boolean
+  enableHeightAo: boolean,
+  isMirroredWorld = false
 ): {
   toonMat: THREE.ShaderMaterial;
   outlineMat: THREE.ShaderMaterial | null;
@@ -409,6 +434,9 @@ function createSingleToonMaterial(
   const std = srcMat as THREE.MeshStandardMaterial;
   const map = std.map ?? getWhiteFallbackTexture();
   if (std.map) {
+    // Explicitly guarantee RepeatWrapping so all 569+ KOG meshes with UVs outside [0,1] wrap cleanly!
+    std.map.wrapS = THREE.RepeatWrapping;
+    std.map.wrapT = THREE.RepeatWrapping;
     std.map.anisotropy = Math.min(8, maxAnisotropy);
     std.map.needsUpdate = true;
   }
@@ -453,7 +481,7 @@ function createSingleToonMaterial(
     uniforms: toonUniforms,
   });
   // Deterministic program cache key eliminates redundant WebGL shader recompilations on gear equip!
-  toonMat.customProgramCacheKey = () => "heav3ns_matte_cel_v2";
+  toonMat.customProgramCacheKey = () => "heav3ns_matte_cel_v3";
   toonMat.userData.elswordToonRole = role;
   toonMat.userData.ownsTexture = Boolean(std.map);
 
@@ -474,7 +502,8 @@ function createSingleToonMaterial(
     name: `${srcMat.name || role}_ElswordOutline`,
     vertexShader: OUTLINE_VERT,
     fragmentShader: OUTLINE_FRAG,
-    side: THREE.BackSide,
+    // Mirrored frames (negative determinant) invert WebGL winding; flip outline culling so it stays behind!
+    side: isMirroredWorld ? THREE.FrontSide : THREE.BackSide,
     depthWrite: true,
     polygonOffset: true,
     polygonOffsetFactor: 1.5,
@@ -482,7 +511,7 @@ function createSingleToonMaterial(
     fog: true,
     uniforms: outlineUniforms,
   });
-  outlineMat.customProgramCacheKey = () => "heav3ns_black_edge_v2";
+  outlineMat.customProgramCacheKey = () => "heav3ns_black_edge_v3";
 
   const depthMat = new THREE.MeshDepthMaterial({
     depthPacking: THREE.RGBADepthPacking,
@@ -525,12 +554,15 @@ export function applyElswordCharacterShader(
   let outlineMatResult: THREE.Material | THREE.Material[] | null = null;
   let castsRealShadow = false;
 
+  mesh.updateWorldMatrix(true, false);
+  const isMirroredWorld = mesh.matrixWorld.determinant() < -1e-6;
+
   if (Array.isArray(mesh.material)) {
     const newMats: THREE.ShaderMaterial[] = [];
     const outMats: THREE.ShaderMaterial[] = [];
     let firstDepth: THREE.MeshDepthMaterial | null = null;
     for (const m of mesh.material) {
-      const built = createSingleToonMaterial(m, role, globals, maxAnisotropy, enableHeightAo);
+      const built = createSingleToonMaterial(m, role, globals, maxAnisotropy, enableHeightAo, isMirroredWorld);
       newMats.push(built.toonMat);
       if (built.outlineMat) outMats.push(built.outlineMat);
       if (!firstDepth && built.depthMat) firstDepth = built.depthMat;
@@ -544,7 +576,7 @@ export function applyElswordCharacterShader(
       castsRealShadow = true;
     }
   } else if (mesh.material) {
-    const built = createSingleToonMaterial(mesh.material, role, globals, maxAnisotropy, enableHeightAo);
+    const built = createSingleToonMaterial(mesh.material, role, globals, maxAnisotropy, enableHeightAo, isMirroredWorld);
     mesh.material = built.toonMat;
     outlineMatResult = built.outlineMat;
     if (built.depthMat && allowCastShadow) {

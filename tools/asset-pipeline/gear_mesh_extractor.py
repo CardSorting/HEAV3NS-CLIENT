@@ -28,7 +28,9 @@ from PIL import Image
 from directx_x import XMesh, parse_directx_scene, parse_directx_x
 from glb_writer import (
     _GlbBuilder,
+    _is_helper_collision_mesh,
     _mesh_to_primitives,
+    _xmesh_has_valid_uv_span,
     d3dx_mat_to_gltf_col_major,
     export_modular_animated_gear_glb,
     has_real_scene_motion,
@@ -133,6 +135,15 @@ def _make_xet_tex_loader(
             data = kom.read_bytes(remapped)
             if data is not None:
                 return data
+            # KOG typo fallback (e.g. `Mesh_Arme_Cash_UpbodyC70.tga` -> `Mesh_Arme_Cash_Upbody70a.tga`)
+            m_typo = re.match(r"^(.*?)([A-Za-z])(\d+)(\.[A-Za-z0-9]+)$", remapped)
+            if m_typo:
+                prefix, _letter, digits, ext = m_typo.groups()
+                for alt_suf in ("a", "b", "c", ""):
+                    alt_name = f"{prefix}{digits}{alt_suf}{ext}"
+                    alt_data = kom.read_bytes(alt_name)
+                    if alt_data is not None:
+                        return alt_data
         return kom.read_bytes(tex_name)
 
     return load_tex
@@ -342,6 +353,13 @@ def export_modular_attached_gear_glb(
     """Exports a rigid bone-attached weapon/accessory/effect .X/.Y mesh at cm scale."""
     gb = _GlbBuilder()
     prims: list[dict[str, Any]] = []
+    has_valid_uv_sibling = any(
+        any(m.texture for m in xm.materials)
+        and not _is_helper_collision_mesh(xm.name)
+        and not _is_helper_collision_mesh(xm.frame_name)
+        and _xmesh_has_valid_uv_span(xm)
+        for xm in xmeshes
+    )
     for xm in xmeshes:
         if not any(m.texture for m in xm.materials):
             continue
@@ -356,6 +374,7 @@ def export_modular_attached_gear_glb(
                 opaque_abits0=opaque_abits0,
                 auto_alpha_mode=auto_alpha_mode,
                 allow_auto_blend=allow_auto_blend,
+                skip_zero_uv=has_valid_uv_sibling,
             )
         )
     if not prims:
@@ -507,6 +526,9 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
     id_re = re.compile(r"m_ItemID\s*=\s*(\d+)")
     mod_re = re.compile(r'm_ModelName\s*=\s*"([^"]+)"')
     mod1_re = re.compile(r'm_ModelName1\s*=\s*"([^"]+)"')
+    hero_mod_re = re.compile(r'(ELSWORD|AISHA|RENA|RAVEN|EVE|CHUNG|ARA|ELESIS)_MODEL_NAME\s*=\s*"([^"]+)"')
+    hero_xet_re = re.compile(r'(ELSWORD|AISHA|RENA|RAVEN|EVE|CHUNG|ARA|ELESIS)_XET_NAME\s*=\s*"([^"]+)"')
+    hero_sr_re = re.compile(r'(ELSWORD|AISHA|RENA|RAVEN|EVE|CHUNG|ARA|ELESIS)_ITEM_SCALE_ROTATE\s*=\s*"([^"]+)"')
     use_re = re.compile(r'm_UseType\s*=\s*USE_TYPE\["([^"]+)"\]')
     att_re = re.compile(r'm_AttachFrameName\s*=\s*"([^"]+)"')
     att1_re = re.compile(r'm_AttachFrameName1\s*=\s*"([^"]+)"')
@@ -576,7 +598,46 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
                         }
                     )
 
-        if not m0 and not attached_meshes and not attached_particles:
+        hero_models: dict[str, str] = {}
+        for hm_m in hero_mod_re.finditer(blk):
+            hk = hm_m.group(1).lower()
+            hv = hm_m.group(2).strip()
+            if hv and hv != "0":
+                hero_models[hk] = hv
+
+        hero_xets: dict[str, str] = {}
+        for hx_m in hero_xet_re.finditer(blk):
+            hk = hx_m.group(1).lower()
+            hv = hx_m.group(2).strip()
+            if hv and hv != "0":
+                hero_xets[hk] = hv
+
+        hero_scale_rotates: dict[str, list[float]] = {}
+        for sr_m in hero_sr_re.finditer(blk):
+            hk = sr_m.group(1).lower()
+            spec_str = sr_m.group(2)
+            vals = {"SX": 1.0, "SY": 1.0, "SZ": 1.0, "RX": 0.0, "RY": 0.0, "RZ": 0.0}
+            for kv in re.finditer(r"(SX|SY|SZ|RX|RY|RZ)\s*:\s*([-+]?\d*\.?\d+)", spec_str, re.I):
+                vals[kv.group(1).upper()] = float(kv.group(2))
+            vec = [
+                round(vals["SX"], 4),
+                round(vals["SY"], 4),
+                round(vals["SZ"], 4),
+                round(vals["RX"], 3),
+                round(vals["RY"], 3),
+                round(vals["RZ"], 3),
+            ]
+            if (
+                abs(vec[0] - 1.0) > 1e-3
+                or abs(vec[1] - 1.0) > 1e-3
+                or abs(vec[2] - 1.0) > 1e-3
+                or abs(vec[3]) > 1e-2
+                or abs(vec[4]) > 1e-2
+                or abs(vec[5]) > 1e-2
+            ):
+                hero_scale_rotates[hk] = vec
+
+        if not m0 and not hero_models and not attached_meshes and not attached_particles:
             continue
 
         slash_color: list[float] | None = None
@@ -609,6 +670,9 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
         out[iid] = {
             "model_name": m0,
             "model_name1": m1,
+            "hero_models": hero_models,
+            "hero_xets": hero_xets,
+            "hero_scale_rotates": hero_scale_rotates,
             "use_type": um.group(1).strip() if um else "UT_ATTACH_NORMAL",
             "attach_bone": attach0,
             "attach_bone1": attach1,
@@ -882,6 +946,34 @@ def extract_gear_meshes(
         )
         all_anim_clips: list[str] = list(anim_clips)
 
+        # 1a. Export per-hero tailored meshes (`ELSWORD_MODEL_NAME` .. `ELESIS_MODEL_NAME`, e.g. Modern Glasses, Leg Holster!)
+        hero_paths: dict[str, str] = {}
+        hero_models_map: dict[str, str] = info.get("hero_models") or {}
+        hero_xets_map: dict[str, str] = info.get("hero_xets") or {}
+        if hero_models_map:
+            for hk in ("elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"):
+                hm_name = hero_models_map.get(hk, "")
+                if not hm_name:
+                    continue
+                hx_name = hero_xets_map.get(hk, xet_name)
+                hx_map = get_xet_map(hx_name) if hx_name else xet_map
+                hp_rel, hp_mode, hp_len, hp_sha, hp_cov, hp_clips, hp_self_sk = export_single_mesh(
+                    hk, hm_name, use_type, hx_name, hx_map, prefix="gear", equip_pos=equip_pos
+                )
+                if hp_rel:
+                    hero_paths[hk] = hp_rel
+                    for c in hp_clips:
+                        if c not in all_anim_clips:
+                            all_anim_clips.append(c)
+                    is_self_skinned = is_self_skinned or hp_self_sk
+                    if not rel_path:
+                        rel_path = hp_rel
+                        mode = hp_mode
+                        byte_len = hp_len
+                        digest = hp_sha
+                        covered_parts = hp_cov
+                        model_name = hm_name
+
         # 1b. Export dual-model secondary GLB (e.g. Eve Moby+Remy drones, dual arm bracelets!)
         sec_path = ""
         if model_name1:
@@ -1003,6 +1095,10 @@ def extract_gear_meshes(
             entry["coveredParts"] = covered_parts
         if info.get("frame_offsets"):
             entry["frameOffsets"] = info["frame_offsets"]
+        if hero_paths:
+            entry["heroPaths"] = hero_paths
+        if info.get("hero_scale_rotates"):
+            entry["heroScaleRotates"] = info["hero_scale_rotates"]
         if info.get("slash_trace_color"):
             entry["slashTraceColor"] = info["slash_trace_color"]
         if info.get("slash_trace_tip_color"):
@@ -1027,6 +1123,7 @@ def extract_gear_meshes(
         for ent in entries.values()
         for p in (
             [ent.get("path", ""), ent.get("secondaryPath", ""), ent.get("hyperPath", ""), ent.get("secondaryHyperPath", "")]
+            + list((ent.get("heroPaths") or {}).values())
             + [am["path"] for am in ent.get("attachedMeshes", [])]
             + [ap.get("texturePath", "") for ap in ent.get("attachedParticles", [])]
             + [ap.get("meshPath", "") for ap in ent.get("attachedParticles", [])]

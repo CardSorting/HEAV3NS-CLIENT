@@ -393,6 +393,11 @@ def run_audit(assets: pathlib.Path) -> int:
                     ufloats = struct.unpack_from(f"<{uacc['count'] * 2}f", bin_data, uoff)
                     if any(not math.isfinite(f) for f in ufloats):
                         rec("nan_inf_uv", rel_path)
+                    elif uacc["count"] >= 3:
+                        us = ufloats[0::2]
+                        vs = ufloats[1::2]
+                        if (max(us) - min(us)) < 0.005 and (max(vs) - min(vs)) < 0.005:
+                            rec("degenerate_zero_area_uv_prim", (rel_path, uacc["count"]))
                 n_ai = attrs.get("NORMAL")
                 if n_ai is not None:
                     nacc = accs[n_ai]
@@ -401,6 +406,38 @@ def run_audit(assets: pathlib.Path) -> int:
                     nfloats = struct.unpack_from(f"<{nacc['count'] * 3}f", bin_data, noff)
                     if any(not math.isfinite(f) for f in nfloats):
                         rec("nan_inf_normal", rel_path)
+                    elif "indices" in prim and not is_fx_mesh:
+                        iacc_w = accs[prim["indices"]]
+                        ibv_w = bvs[iacc_w["bufferView"]]
+                        ioff_w = ibv_w.get("byteOffset", 0) + iacc_w.get("byteOffset", 0)
+                        poff_w = bvs[pacc["bufferView"]].get("byteOffset", 0) + pacc.get("byteOffset", 0)
+                        ifmt_w = "<H" if iacc_w["componentType"] == 5123 else "<I"
+                        istep_w = 2 if iacc_w["componentType"] == 5123 else 4
+                        ntris_w = iacc_w["count"] // 3
+                        tstep_w = max(1, ntris_w // 24)
+                        inv_t = 0
+                        chk_t = 0
+                        for ti in range(0, ntris_w, tstep_w):
+                            i0 = struct.unpack_from(ifmt_w, bin_data, ioff_w + (ti * 3) * istep_w)[0]
+                            i1 = struct.unpack_from(ifmt_w, bin_data, ioff_w + (ti * 3 + 1) * istep_w)[0]
+                            i2 = struct.unpack_from(ifmt_w, bin_data, ioff_w + (ti * 3 + 2) * istep_w)[0]
+                            p0 = struct.unpack_from("<3f", bin_data, poff_w + i0 * 12)
+                            p1 = struct.unpack_from("<3f", bin_data, poff_w + i1 * 12)
+                            p2 = struct.unpack_from("<3f", bin_data, poff_w + i2 * 12)
+                            e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
+                            e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
+                            cx = e1[1] * e2[2] - e1[2] * e2[1]
+                            cy = e1[2] * e2[0] - e1[0] * e2[2]
+                            cz = e1[0] * e2[1] - e1[1] * e2[0]
+                            if cx * cx + cy * cy + cz * cz > 1e-10:
+                                anx = nfloats[i0 * 3] + nfloats[i1 * 3] + nfloats[i2 * 3]
+                                any_ = nfloats[i0 * 3 + 1] + nfloats[i1 * 3 + 1] + nfloats[i2 * 3 + 1]
+                                anz = nfloats[i0 * 3 + 2] + nfloats[i1 * 3 + 2] + nfloats[i2 * 3 + 2]
+                                chk_t += 1
+                                if (cx * anx + cy * any_ + cz * anz) < -1e-4:
+                                    inv_t += 1
+                        if chk_t >= 10 and (inv_t / chk_t) > 0.68:
+                            rec("inside_out_inverted_winding", (rel_path, round(inv_t / chk_t, 2)))
                 mesh_is_skinned = expect_skinned or (mesh_i in mesh_to_skin)
                 if mesh_is_skinned:
                     sk_j_count = len(skins[sk_for_mesh]["joints"]) if sk_for_mesh < len(skins) else joint_count
@@ -513,6 +550,10 @@ def run_audit(assets: pathlib.Path) -> int:
         if ent.get("path"):
             audit_glb(ent["path"], hid, ent["mode"] == "skinned", is_fx_mesh=False)
             item_paths.append(ent["path"])
+        for h_key, h_rel in (ent.get("heroPaths") or {}).items():
+            if h_rel:
+                audit_glb(h_rel, h_key, ent["mode"] == "skinned", is_fx_mesh=False)
+                item_paths.append(h_rel)
         if ent.get("secondaryPath"):
             audit_glb(ent["secondaryPath"], hid, False, is_fx_mesh=False)
             item_paths.append(ent["secondaryPath"])
