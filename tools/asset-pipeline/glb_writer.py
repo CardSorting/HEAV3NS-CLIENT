@@ -1059,6 +1059,204 @@ def export_skinned_character_glb(
     return gb.finish_glb([root_idx])
 
 
+def _prune_vec3_track(
+    times: list[float],
+    vals: list[tuple[float, float, float]],
+    eps: float = 0.05,
+) -> tuple[list[float], list[tuple[float, float, float]]]:
+    """Losslessly collapses constant and linearly-interpolatable interior VEC3 keyframes within `eps`."""
+    n = len(vals)
+    if n <= 2:
+        return times, vals
+    v0 = vals[0]
+    if all(
+        abs(v[0] - v0[0]) < eps and abs(v[1] - v0[1]) < eps and abs(v[2] - v0[2]) < eps
+        for v in vals[1:]
+    ):
+        return [times[0], times[-1]], [v0, v0]
+    out_t = [times[0]]
+    out_v = [vals[0]]
+    for i in range(1, n - 1):
+        t0, a = out_t[-1], out_v[-1]
+        t1, b = times[i], vals[i]
+        t2, c = times[i + 1], vals[i + 1]
+        u = (t1 - t0) / max(1e-6, t2 - t0)
+        ix = a[0] + (c[0] - a[0]) * u
+        iy = a[1] + (c[1] - a[1]) * u
+        iz = a[2] + (c[2] - a[2]) * u
+        if max(abs(b[0] - ix), abs(b[1] - iy), abs(b[2] - iz)) > eps:
+            out_t.append(t1)
+            out_v.append(b)
+    out_t.append(times[-1])
+    out_v.append(vals[-1])
+    return out_t, out_v
+
+
+def _prune_quat_track(
+    times: list[float],
+    quats: list[tuple[float, float, float, float]],
+    eps_deg: float = 0.25,
+) -> tuple[list[float], list[tuple[float, float, float, float]]]:
+    """Losslessly collapses constant and SLERP-interpolatable interior quaternion keyframes within `eps_deg`."""
+    n = len(quats)
+    if n <= 2:
+        return times, quats
+    q0 = quats[0]
+    if all(
+        2.0 * math.degrees(math.acos(min(1.0, abs(q[0]*q0[0] + q[1]*q0[1] + q[2]*q0[2] + q[3]*q0[3])))) < eps_deg
+        for q in quats[1:]
+    ):
+        return [times[0], times[-1]], [q0, q0]
+    out_t = [times[0]]
+    out_q = [quats[0]]
+    for i in range(1, n - 1):
+        t0, a = out_t[-1], out_q[-1]
+        t1, b = times[i], quats[i]
+        t2, c = times[i + 1], quats[i + 1]
+        u = (t1 - t0) / max(1e-6, t2 - t0)
+        interp = _quat_slerp(a, c, u)
+        dot = abs(b[0]*interp[0] + b[1]*interp[1] + b[2]*interp[2] + b[3]*interp[3])
+        if 2.0 * math.degrees(math.acos(min(1.0, dot))) > eps_deg:
+            out_t.append(t1)
+            out_q.append(b)
+    out_t.append(times[-1])
+    out_q.append(quats[-1])
+    return out_t, out_q
+
+
+def export_pose_pack_glb(
+    ksm: KsmFile,
+    clips: list,
+    strip_root_xz_clips: set[str] | None = None,
+    loop_close_clips: set[str] | None = None,
+    scale_factor: float = 0.01,
+) -> bytes:
+    """Exports a lightweight Animation-Only glTF 2.0 GLB (0 meshes, 0 textures, 0 skins) whose
+    node names match `field_<hero>.glb` and `lobby_<hero>.glb` 1:1 with epsilon keyframe pruning."""
+    gb = _GlbBuilder()
+    root_idx = len(gb.nodes)
+    gb.nodes.append({"name": "Elsword_Root", "scale": [scale_factor, scale_factor, scale_factor], "children": []})
+
+    bone_node_base = len(gb.nodes)
+    children_by_bone: dict[int, list[int]] = {}
+    root_bones: list[int] = []
+    bip01_bone_idx = -1
+    pelvis_bone_idx = -1
+    for b in ksm.bones:
+        bl = (b.name or "").lower()
+        if bl == "bip01":
+            bip01_bone_idx = b.index
+        elif bl == "bip01_pelvis":
+            pelvis_bone_idx = b.index
+        if 0 <= b.parent_index < len(ksm.bones):
+            children_by_bone.setdefault(b.parent_index, []).append(b.index)
+        else:
+            root_bones.append(b.index)
+
+    for b in ksm.bones:
+        safe_bname = b.name if b.name else f"Bone_Unnamed_{b.index}"
+        node: dict = {"name": safe_bname}
+        ch = children_by_bone.get(b.index)
+        if ch:
+            node["children"] = [bone_node_base + ci for ci in ch]
+        gb.nodes.append(node)
+    gb.nodes[root_idx]["children"].extend([bone_node_base + ri for ri in root_bones])
+
+    strip_set = strip_root_xz_clips or set()
+    loop_close_set = loop_close_clips or set()
+    time_acc_cache: dict[bytes, int] = {}
+
+    def _get_time_acc(times: list[float]) -> int:
+        raw_t = struct.pack(f"<{len(times)}f", *times)
+        cached = time_acc_cache.get(raw_t)
+        if cached is not None:
+            return cached
+        acc_idx = gb.add_accessor(raw_t, 5126, len(times), "SCALAR", min_vals=[min(times)], max_vals=[max(times)])
+        time_acc_cache[raw_t] = acc_idx
+        return acc_idx
+
+    for clip in clips:
+        tps = clip.ticks_per_second if clip.ticks_per_second > 0 else 4800.0
+        channels: list[dict] = []
+        samplers: list[dict] = []
+        strip_this = clip.name in strip_set
+        close_this = clip.name in loop_close_set
+
+        for trk in clip.tracks:
+            if not (0 <= trk.bone_index < len(ksm.bones)):
+                continue
+            target_node = bone_node_base + trk.bone_index
+            bone_name = ksm.bones[trk.bone_index].name
+            is_nub = bone_name.endswith("Nub")
+
+            if trk.trans_keys:
+                times = [t / tps for t, _ in trk.trans_keys]
+                lock_xz = strip_this and (trk.bone_index == bip01_bone_idx or trk.bone_index == pelvis_bone_idx)
+                t0_x = trk.trans_keys[0][1][0]
+                t0_z = -trk.trans_keys[0][1][2]
+                t_vals = [
+                    (t0_x, ty, t0_z) if lock_xz else (tx, ty, -tz)
+                    for _, (tx, ty, tz) in trk.trans_keys
+                ]
+                if close_this:
+                    t_vals = _close_loop_translations(t_vals)
+                times, t_vals = _prune_vec3_track(times, t_vals, eps=0.05)
+                t_acc = _get_time_acc(times)
+                v_b = bytearray()
+                for vx, vy, vz in t_vals:
+                    v_b.extend(struct.pack("<3f", vx, vy, vz))
+                v_acc = gb.add_accessor(bytes(v_b), 5126, len(times), "VEC3")
+                s_idx = len(samplers)
+                samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "translation"}})
+
+            if trk.rot_keys:
+                times = [t / tps for t, _ in trk.rot_keys]
+                g_quats = [d3dx_quat_to_gltf(q) for _, q in trk.rot_keys]
+                if close_this:
+                    g_quats = _close_loop_quaternions(g_quats, is_nub=is_nub)
+                else:
+                    for i in range(1, len(g_quats)):
+                        prev_q = g_quats[i - 1]
+                        gq = g_quats[i]
+                        if prev_q[0]*gq[0] + prev_q[1]*gq[1] + prev_q[2]*gq[2] + prev_q[3]*gq[3] < 0.0:
+                            g_quats[i] = (-gq[0], -gq[1], -gq[2], -gq[3])
+                times, g_quats = _prune_quat_track(times, g_quats, eps_deg=0.25)
+                # Re-ensure shortest-arc continuity after interior pruning
+                for i in range(1, len(g_quats)):
+                    prev_q = g_quats[i - 1]
+                    gq = g_quats[i]
+                    if prev_q[0]*gq[0] + prev_q[1]*gq[1] + prev_q[2]*gq[2] + prev_q[3]*gq[3] < 0.0:
+                        g_quats[i] = (-gq[0], -gq[1], -gq[2], -gq[3])
+                t_acc = _get_time_acc(times)
+                v_b = bytearray()
+                for gq in g_quats:
+                    v_b.extend(struct.pack("<4f", *gq))
+                v_acc = gb.add_accessor(bytes(v_b), 5126, len(times), "VEC4")
+                s_idx = len(samplers)
+                samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "rotation"}})
+
+            if trk.scale_keys:
+                s_vals = [v for _, v in trk.scale_keys]
+                if not all(abs(v[0] - 1.0) < 1e-4 and abs(v[1] - 1.0) < 1e-4 and abs(v[2] - 1.0) < 1e-4 for v in s_vals):
+                    times = [t / tps for t, _ in trk.scale_keys]
+                    times, s_vals = _prune_vec3_track(times, s_vals, eps=0.003)
+                    t_acc = _get_time_acc(times)
+                    v_b = bytearray()
+                    for sx, sy, sz in s_vals:
+                        v_b.extend(struct.pack("<3f", sx, sy, sz))
+                    v_acc = gb.add_accessor(bytes(v_b), 5126, len(times), "VEC3")
+                    s_idx = len(samplers)
+                    samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+                    channels.append({"sampler": s_idx, "target": {"node": target_node, "path": "scale"}})
+
+        if channels:
+            gb.animations.append({"name": clip.name, "channels": channels, "samplers": samplers})
+
+    return gb.finish_glb([root_idx])
+
+
 _HIDDEN_FX_FRAME_TOKENS = ("attack_line", "trace_start", "trace_end", "collision", "hitbox")
 
 

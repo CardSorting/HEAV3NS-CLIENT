@@ -235,6 +235,10 @@
         <img src="/staging/assets/ui/menu_shop.png" alt="Shop" />
         <span class="k">M Shop</span>
       </button>
+      <button class="el-menu-btn" id="menu-pose" title="Hero &amp; Class Idle Poses &amp; Emotes (B)">
+        <span class="el-touch-ico">🎭</span>
+        <span class="k">B Pose</span>
+      </button>
       <button class="el-menu-btn" id="menu-server" data-win="win-server" title="Community / Production Server (O)">
         <img src="/staging/assets/ui/menu_community.png" alt="Server" />
         <span class="k">O Net</span>
@@ -305,6 +309,11 @@
           <img src="/staging/assets/ui/menu_shop.png" alt="Cash Shop" />
           <span class="mdc-name">Cash Shop</span>
           <span class="mdc-key">M</span>
+        </button>
+        <button class="mob-drawer-card" type="button" id="mob-btn-pose">
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🎭</span>
+          <span class="mdc-name">Poses</span>
+          <span class="mdc-key">B</span>
         </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-server">
           <img src="/staging/assets/ui/menu_community.png" alt="Server" />
@@ -471,6 +480,9 @@
     <div id="win-shop" class="el-window cs-window" role="dialog" aria-modal="true" aria-label="Cash Shop">
       <div id="cashshop-mount" class="cs-mount"></div>
     </div>
+
+    <!-- FLOATING PANEL: Swappable Hero & Class Idle Pose Picker (B / Studio Pose) -->
+    <div id="pose-picker-mount" class="pp-mount"></div>
 
     <!-- FLOATING WINDOW: Community & Production Server Connection (O / N) -->
     <div id="win-server" class="el-window el-win-server" role="dialog" aria-modal="true" aria-label="Production Rust Server">

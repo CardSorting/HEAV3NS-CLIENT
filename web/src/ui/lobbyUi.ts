@@ -9,6 +9,7 @@ import { renderLobbyChrome, type LobbyCreateMobileTab } from "../lobby/lobbyRend
 import { LobbyState } from "../lobby/lobbyState";
 import { LobbyStage3D } from "../lobby/lobbyStage3d";
 import type { LobbyManifest, LobbyScreenMode, SavedLobbyCharacter } from "../lobby/types";
+import type { IdlePoseController } from "../poses/idlePoseController";
 
 export interface LobbyCallbacks {
   onEnterWorld: (char: SavedLobbyCharacter) => void | Promise<void>;
@@ -24,6 +25,7 @@ export class LobbyController {
   private baseUrl = "/staging/assets";
   public state: LobbyState | null = null;
   private stage: LobbyStage3D | null = null;
+  private poseController: IdlePoseController | null = null;
   private bgImgEl: HTMLImageElement | null = null;
   private chromeEl: HTMLElement | null = null;
   private serverStatus: "disconnected" | "connecting" | "online" = "disconnected";
@@ -61,6 +63,9 @@ export class LobbyController {
     const canvas = this.rootEl.querySelector<HTMLCanvasElement>("#lobby-stage-canvas");
     if (canvas) {
       this.stage = new LobbyStage3D(canvas, baseUrl);
+      if (this.poseController) {
+        this.stage.setPoseController(this.poseController);
+      }
     }
 
     window.addEventListener("resize", () => {
@@ -72,6 +77,11 @@ export class LobbyController {
     // Open in Character Select Screen by default (with 1-click Create Character Lobby)
     this.openScreen("select");
     return manifest;
+  }
+
+  public setPoseController(ctrl: IdlePoseController): void {
+    this.poseController = ctrl;
+    this.stage?.setPoseController(ctrl);
   }
 
   public setServerStatus(status: "disconnected" | "connecting" | "online"): void {

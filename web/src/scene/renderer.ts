@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { CharacterRuntimeProfile } from "../characters/types";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
+import type { IdlePoseController } from "../poses/idlePoseController";
 import type { LineSegmentInput, PlayerPose } from "../wasm/coreBridge";
 import {
   applyElswordCharacterShader,
@@ -108,6 +109,9 @@ export class ElswordRenderer {
   private hitstunClip: string | null = null;
   private hitstunSeq = -1;
   private lastPlayedHitstunSeq = -1;
+  private poseController: IdlePoseController | null = null;
+  private lastPoseSeq = -1;
+  private pvpCombatActive = false;
   private lineMapGroup: THREE.Group | null = null;
 
   private camPos = new THREE.Vector3();
@@ -115,6 +119,9 @@ export class ElswordRenderer {
   private prevCamNormal = { x: 0, z: 1 };
   private readonly tmpTargetCam = new THREE.Vector3();
   private readonly tmpTargetLook = new THREE.Vector3();
+  private readonly tmpProjFoot = new THREE.Vector3();
+  private readonly tmpProjChest = new THREE.Vector3();
+  private readonly tmpProjHead = new THREE.Vector3();
   private camInit = false;
   private shakeAmp = 0;
   private shakeTimer = 0;
@@ -560,11 +567,18 @@ export class ElswordRenderer {
     this.mixer = new THREE.AnimationMixer(gltf.scene);
     this.actions.clear();
     this.clipNames = [];
+    this.lastPoseSeq = -1;
     for (const clip of gltf.animations) {
       const act = this.mixer.clipAction(clip);
       act.setLoop(THREE.LoopRepeat, Infinity);
       this.actions.set(clip.name, act);
       this.clipNames.push(clip.name);
+    }
+    if (this.poseController) {
+      const cachedPoseClips = this.poseController.getLoadedClipsForHero(this.activeCharacterId);
+      if (cachedPoseClips.length > 0) {
+        this.registerExternalClips(this.activeCharacterId, cachedPoseClips);
+      }
     }
     const idleClip = this.actions.has("Wait") ? "Wait" : (this.actions.has("Wait2") ? "Wait2" : this.clipNames[0] ?? "");
     if (idleClip) {
@@ -692,6 +706,38 @@ export class ElswordRenderer {
     this.applyBoxToWire(this.hitboxWireMeshes.npcHit, boxes.npcHitbox);
   }
 
+  public attachPoseController(ctrl: IdlePoseController): void {
+    this.poseController = ctrl;
+    this.lastPoseSeq = -1;
+    ctrl.onClipsReady((heroId, clips) => {
+      this.registerExternalClips(heroId, clips);
+    });
+    const existing = ctrl.getLoadedClipsForHero(this.activeCharacterId);
+    if (existing.length > 0) {
+      this.registerExternalClips(this.activeCharacterId, existing);
+    }
+  }
+
+  public registerExternalClips(heroId: string, clips: readonly THREE.AnimationClip[]): void {
+    if (!this.mixer || heroId.trim().toLowerCase() !== this.activeCharacterId.trim().toLowerCase()) {
+      return;
+    }
+    for (const clip of clips) {
+      if (!clip.name || this.actions.has(clip.name)) continue;
+      const act = this.mixer.clipAction(clip);
+      act.setLoop(THREE.LoopRepeat, Infinity);
+      this.actions.set(clip.name, act);
+      this.clipNames.push(clip.name);
+    }
+  }
+
+  public setPvpCombatMode(active: boolean): void {
+    this.pvpCombatActive = active;
+    if (active) {
+      this.equipmentVisuals.setWeaponPoseHidden(false);
+    }
+  }
+
   forceClipPreview(name: string | null): void {
     this.overrideClip = name;
     if (name) {
@@ -706,6 +752,55 @@ export class ElswordRenderer {
     if (!clip) {
       this.lastPlayedHitstunSeq = -1;
     }
+  }
+
+  /**
+   * Projects the active 3D hero's foot/chest/head into exact viewport CSS pixels (automatically
+   * accounting for Cash Shop Boutique `setViewOffset` camera framing and zoom).
+   */
+  public getPlayerScreenAnchor(): {
+    x: number;
+    y: number;
+    headY: number;
+    footY: number;
+    charHeightPx: number;
+    radiusPx: number;
+    visible: boolean;
+  } {
+    if (!this.playerRoot) {
+      return { x: 0, y: 0, headY: 0, footY: 0, charHeightPx: 0, radiusPx: 120, visible: false };
+    }
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return { x: 0, y: 0, headY: 0, footY: 0, charHeightPx: 0, radiusPx: 120, visible: false };
+    }
+    const p = this.playerRoot.position;
+    this.tmpProjFoot.set(p.x, p.y, p.z).project(this.camera);
+    this.tmpProjChest.set(p.x, p.y + 0.92, p.z).project(this.camera);
+    this.tmpProjHead.set(p.x, p.y + 1.68, p.z).project(this.camera);
+
+    const visible = this.tmpProjChest.z >= -1 && this.tmpProjChest.z <= 1;
+    const x = rect.left + (this.tmpProjChest.x * 0.5 + 0.5) * rect.width;
+    const y = rect.top + (-this.tmpProjChest.y * 0.5 + 0.5) * rect.height;
+    const footY = rect.top + (-this.tmpProjFoot.y * 0.5 + 0.5) * rect.height;
+    const headY = rect.top + (-this.tmpProjHead.y * 0.5 + 0.5) * rect.height;
+    const charHeightPx = Math.max(84, Math.abs(footY - headY));
+    const isCompact = rect.width <= 760 || rect.height <= 540;
+    const minR = isCompact ? 86 : 114;
+    const maxR = isCompact ? 132 : 168;
+    const radiusPx = Math.max(minR, Math.min(maxR, charHeightPx * 0.58));
+
+    return { x, y, headY, footY, charHeightPx, radiusPx, visible };
+  }
+
+  /** Accurate screen-space silhouette hit test for clicking/tapping directly on the 3D hero. */
+  public hitTestPlayerAtClientPoint(clientX: number, clientY: number): boolean {
+    const a = this.getPlayerScreenAnchor();
+    if (!a.visible) return false;
+    const halfW = Math.max(48, a.charHeightPx * 0.36);
+    const topY = Math.min(a.headY, a.footY) - 24;
+    const botY = Math.max(a.headY, a.footY) + 16;
+    return clientX >= a.x - halfW && clientX <= a.x + halfW && clientY >= topY && clientY <= botY;
   }
 
   /** Diagnostic snapshot of live skeletal playback for automated idle/motion verification. */
@@ -741,7 +836,14 @@ export class ElswordRenderer {
     return null;
   }
 
-  playClip(name: string, loop = true, forceRestart = false, startTime = 0, timeScale = 1.0): void {
+  playClip(
+    name: string,
+    loop = true,
+    forceRestart = false,
+    startTime = 0,
+    timeScale = 1.0,
+    customFade?: number
+  ): void {
     const resolved = this.resolveClipName(name, loop);
     if (!resolved) return;
     if (!forceRestart && this.activeClip === resolved) {
@@ -779,7 +881,7 @@ export class ElswordRenderer {
         next.time = Math.min(startTime, next.getClip().duration);
       }
     }
-    const fade = loop ? 0.08 : 0.025;
+    const fade = customFade !== undefined ? customFade : loop ? 0.08 : 0.025;
     if (prev && prev !== next) {
       if (!loop && prev.loop === THREE.LoopOnce) {
         // Snap cleanly from one combat/skill clip to the next at full 1.0 weight with zero blend lag
@@ -802,7 +904,9 @@ export class ElswordRenderer {
     const wz = -pose.pos[2] * this.worldScale; // LH -> RH
     const yaw = compute25DCharacterYaw(pose.tangent, pose.is_right);
 
+    let poseHandledClip = false;
     if (this.hitstunClip) {
+      this.equipmentVisuals.setWeaponPoseHidden(false);
       const resolvedHit = this.resolveClipName(this.hitstunClip, false) ?? this.resolveClipName("DamageSmallFront", false);
       if (resolvedHit) {
         const freshHit = this.hitstunSeq !== this.lastPlayedHitstunSeq || this.activeClip !== resolvedHit;
@@ -812,23 +916,55 @@ export class ElswordRenderer {
         }
       }
     } else {
-      const rawDesired = this.overrideClip ?? pose.anim_clip;
-      const desiredClip = this.resolveClipName(rawDesired, Boolean(this.overrideClip) || pose.anim_loop);
-      if (desiredClip) {
-        if (this.overrideClip) {
-          this.playClip(desiredClip, true, false);
-        } else if (!pose.anim_loop) {
-          const restarted = pose.action_seq !== this.activeActionSeq || desiredClip !== this.activeClip;
-          if (restarted) {
-            this.activeActionSeq = pose.action_seq;
-            this.playClip(desiredClip, false, true, pose.anim_time, pose.anim_speed || 1.0);
-            if (!pose.in_hitstun) {
-              this.skillFx.onActionStart(pose, wx, wy, wz, yaw);
-              this.onActionStarted?.(desiredClip);
+      // Swappable Hero & Class Idle Pose / Emote / 3D Studio Pose State Machine
+      if (this.poseController && !this.overrideClip) {
+        const isIdleWasm =
+          pose.on_ground &&
+          !pose.in_hitstun &&
+          Math.abs(pose.vel[0]) < 5 &&
+          (pose.anim_clip === "Wait" || pose.anim_clip === "Wait2" || pose.anim_clip === "Idle");
+        const curAct = this.actions.get(this.activeClip);
+        const activeFinished = Boolean(
+          curAct &&
+            curAct.loop === THREE.LoopOnce &&
+            curAct.getClip().duration > 0 &&
+            curAct.time >= curAct.getClip().duration - 0.02
+        );
+        const dir = this.poseController.tick(dt, {
+          mode: this.pvpCombatActive ? "pvp" : this.boutiqueActive ? "studio" : "village",
+          isPlayerIdleGrounded: isIdleWasm,
+          activeClipFinished: activeFinished,
+        });
+        this.equipmentVisuals.setWeaponPoseHidden(dir.hideWeapon);
+        if (dir.clipName && this.actions.has(dir.clipName)) {
+          poseHandledClip = true;
+          const forceRestart = dir.seq !== this.lastPoseSeq || (!dir.loop && this.activeClip !== dir.clipName);
+          this.lastPoseSeq = dir.seq;
+          this.playClip(dir.clipName, dir.loop, forceRestart, 0, 1.0, dir.fadeSecs);
+        }
+      } else {
+        this.equipmentVisuals.setWeaponPoseHidden(false);
+      }
+
+      if (!poseHandledClip) {
+        const rawDesired = this.overrideClip ?? pose.anim_clip;
+        const desiredClip = this.resolveClipName(rawDesired, Boolean(this.overrideClip) || pose.anim_loop);
+        if (desiredClip) {
+          if (this.overrideClip) {
+            this.playClip(desiredClip, true, false);
+          } else if (!pose.anim_loop) {
+            const restarted = pose.action_seq !== this.activeActionSeq || desiredClip !== this.activeClip;
+            if (restarted) {
+              this.activeActionSeq = pose.action_seq;
+              this.playClip(desiredClip, false, true, pose.anim_time, pose.anim_speed || 1.0);
+              if (!pose.in_hitstun) {
+                this.skillFx.onActionStart(pose, wx, wy, wz, yaw);
+                this.onActionStarted?.(desiredClip);
+              }
             }
+          } else {
+            this.playClip(desiredClip, true, false, 0, 1.0);
           }
-        } else {
-          this.playClip(desiredClip, true, false, 0, 1.0);
         }
       }
     }
@@ -836,7 +972,7 @@ export class ElswordRenderer {
     if (this.mixer) {
       this.mixer.update(hitstopActive ? 0 : dt);
       // Keep one-shot combat/skill KAC clip tightly synchronized to Rust state machine clip-time (respecting ANIM_START_TIME & ANIM_SPEED)
-      if (!hitstopActive && !this.hitstunClip && !this.overrideClip && !pose.anim_loop && this.activeClip === pose.anim_clip) {
+      if (!hitstopActive && !this.hitstunClip && !this.overrideClip && !poseHandledClip && !pose.anim_loop && this.activeClip === pose.anim_clip) {
         const act = this.actions.get(this.activeClip);
         if (act) {
           act.timeScale = pose.anim_speed || 1.0;

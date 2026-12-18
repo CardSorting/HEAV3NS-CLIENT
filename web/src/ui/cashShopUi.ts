@@ -30,6 +30,8 @@ export interface CashShopCallbacks {
   onCameraZoom?: (zoom: "full" | "closeup") => void;
   onAwakenPreview?: (awakened: boolean) => void;
   onPosePreview?: (pose: "idle" | "action") => void;
+  onOpenPosePicker?: () => void;
+  onClosePosePicker?: () => void;
   onResetCamera?: () => void;
   onLog: (msg: string) => void;
   onOpenBag: () => void;
@@ -109,6 +111,7 @@ export class CashShopController {
     this.ui.paperdollOpen = false;
     this.cb.onAwakenPreview?.(false);
     this.cb.onPosePreview?.("idle");
+    this.cb.onClosePosePicker?.();
     if (this.state) {
       const had = this.state.getFittingRoomSummary().slots.length > 0;
       this.state.clearFittingRoom();
@@ -404,9 +407,13 @@ export class CashShopController {
         this.render();
       },
       onTogglePosePreview: () => {
-        this.ui.posePreview = this.ui.posePreview === "idle" ? "action" : "idle";
         this.ui.studioMenuOpen = false;
-        this.cb.onPosePreview?.(this.ui.posePreview);
+        if (this.cb.onOpenPosePicker) {
+          this.cb.onOpenPosePicker();
+        } else {
+          this.ui.posePreview = this.ui.posePreview === "idle" ? "action" : "idle";
+          this.cb.onPosePreview?.(this.ui.posePreview);
+        }
         this.render();
       },
       onResetCamera: () => {

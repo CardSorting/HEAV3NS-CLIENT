@@ -18,6 +18,7 @@ import type { CharacterRuntimeProfile } from "./characters/types";
 import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
 import { ProductionWsTransport } from "./net/wsTransport";
+import { IdlePoseController } from "./poses/idlePoseController";
 import {
   combatFrameData,
   enrichWasmSkillProfileWithFrameData,
@@ -37,6 +38,7 @@ import { CashShopController } from "./ui/cashShopUi";
 import { ElswordHud } from "./ui/elswordHud";
 import { InventoryController } from "./ui/inventoryUi";
 import { LobbyController } from "./ui/lobbyUi";
+import { PosePickerUi } from "./ui/posePickerUi";
 import { PvpArenaController } from "./ui/pvpUi";
 import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
 import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
@@ -58,7 +60,11 @@ const inpChat = $<HTMLInputElement>("inp-chat");
 async function bootstrap(): Promise<void> {
   const input = new InputController();
   const touchControls = new MobileTouchControls(input);
-  const renderer = new ElswordRenderer($<HTMLCanvasElement>("viewport"), 0.01);
+  const viewportEl = $<HTMLCanvasElement>("viewport");
+  const renderer = new ElswordRenderer(viewportEl, 0.01);
+  const poseController = new IdlePoseController();
+  renderer.attachPoseController(poseController);
+  let posePickerRef: PosePickerUi | null = null;
 
   let inLobby = true;
   let modalBlocked = false;
@@ -88,6 +94,8 @@ async function bootstrap(): Promise<void> {
       document.body.classList.toggle("boutique-open", shopOpen);
       if (!shopOpen) {
         cashShopRef?.clearPreview3d();
+        posePickerRef?.close();
+        poseController.clearStudioPreview();
       }
       syncCombatBlock();
     },
@@ -334,9 +342,11 @@ async function bootstrap(): Promise<void> {
         await pvpArenaRef.returnToVillage();
       }
 
-      // Switch per-hero wardrobe & Cash Shop active hero filter before mounting the 3D rig
+      // Switch per-hero wardrobe, Cash Shop hero filter, and Hero/Class Idle Pose catalog before mounting the 3D rig
       const heroEquipped = inventory.setActiveHero(profile.id);
       cashShopRef?.setActiveHero(profile.id);
+      poseController.setActiveHeroAndClass(profile.id, char.secondClassId);
+      posePickerRef?.close();
 
       // Strictly await world + selected hero's 3D field GLB & root-motion BEFORE closing Lobby!
       const [, heroClips, heroMeta] = await Promise.all([
@@ -385,21 +395,26 @@ async function bootstrap(): Promise<void> {
   });
 
   document.getElementById("menu-lobby")?.addEventListener("click", () => {
+    posePickerRef?.close();
     hud.closeWindows();
     lobby.openScreen("select");
   });
   document.getElementById("mob-btn-lobby")?.addEventListener("click", () => {
     touchControls.setMenuDrawerOpen(false);
+    posePickerRef?.close();
     hud.closeWindows();
     lobby.openScreen("select");
   });
 
+  lobby.setPoseController(poseController);
   const lobbyManifestPromise = lobby.load("/staging/assets");
+  const poseManifestPromise = poseController.loadManifest("/staging/assets");
 
-  const [core, manifest, lobbyManifest] = await Promise.all([
+  const [core, manifest, lobbyManifest, poseManifest] = await Promise.all([
     WasmCoreBridge.load("/wasm/elsword_client_core.wasm"),
     loadVerifiedManifest("/staging/assets"),
     lobbyManifestPromise,
+    poseManifestPromise,
     combatFrameData.loadFromUrl("/staging/assets/combat_framedata_manifest.json"),
   ]);
   coreRef = core;
@@ -424,6 +439,91 @@ async function bootstrap(): Promise<void> {
   activeCombatMeta = await loadHeroCombatMeta(initialProfile);
 
   const initialEquipped = inventory.setActiveHero(initialProfile.id);
+  poseController.setActiveHeroAndClass(initialProfile.id, initialSelected?.secondClassId);
+  const posePicker = new PosePickerUi($<HTMLDivElement>("pose-picker-mount"), poseController, {
+    onLog(msg) {
+      hud.appendChat(msg, "system");
+    },
+    getAnchor() {
+      return renderer.getPlayerScreenAnchor();
+    },
+  });
+  posePickerRef = posePicker;
+  document.getElementById("menu-pose")?.addEventListener("click", () => {
+    if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+    const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
+    posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
+  });
+  document.getElementById("mob-btn-pose")?.addEventListener("click", () => {
+    touchControls.setMenuDrawerOpen(false);
+    if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+    const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
+    posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
+  });
+  window.addEventListener("keydown", (e) => {
+    if (inLobby) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if ((e.key === "b" || e.key === "B") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+      const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
+      posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
+    }
+  });
+
+  // Direct Click / Tap on the 3D Hero (in Village or Cash Shop 3D Runway) toggles the Semicircular Pose Wheel!
+  // Uses strict pointerdown->pointerup tap discrimination (<=10px travel, <=420ms) so 360° turntable spin drags never misfire.
+  let charTapDown: { id: number; x: number; y: number; t: number } | null = null;
+  const isCharacterTapSurface = (target: EventTarget | null): boolean => {
+    const el = target as HTMLElement | null;
+    if (!el) return false;
+    if (el === viewportEl || el.closest("#viewport")) return true;
+    if (el.closest('[data-spin-pad="1"]')) return true;
+    return false;
+  };
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (inLobby) return;
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+      if (!isCharacterTapSurface(e.target)) {
+        charTapDown = null;
+        return;
+      }
+      if (!renderer.hitTestPlayerAtClientPoint(e.clientX, e.clientY)) {
+        charTapDown = null;
+        return;
+      }
+      charTapDown = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+    },
+    true
+  );
+  window.addEventListener(
+    "pointerup",
+    (e) => {
+      const down = charTapDown;
+      if (!down || down.id !== e.pointerId) return;
+      charTapDown = null;
+      if (inLobby || pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+      const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      const elapsed = performance.now() - down.t;
+      if (dist > 10 || elapsed > 420) return;
+      if (!renderer.hitTestPlayerAtClientPoint(e.clientX, e.clientY)) return;
+      const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
+      posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
+    },
+    true
+  );
+  window.addEventListener(
+    "pointercancel",
+    (e) => {
+      if (charTapDown && charTapDown.id === e.pointerId) {
+        charTapDown = null;
+      }
+    },
+    true
+  );
   const [worldMeshes, clipNames, fxManifest] = await Promise.all([
     renderer.loadWorldGlb(worldBuf),
     renderer.switchPlayableCharacter(initialProfile, initialSelected?.secondClassId),
@@ -487,6 +587,13 @@ async function bootstrap(): Promise<void> {
     },
     onPosePreview(mode) {
       renderer.forceClipPreview(mode === "action" ? "ComboZ1" : null);
+    },
+    onOpenPosePicker() {
+      posePicker.toggle("studio", renderer.getPlayerScreenAnchor());
+    },
+    onClosePosePicker() {
+      posePicker.close();
+      poseController.clearStudioPreview();
     },
     onResetCamera() {
       renderer.resetBoutiqueCamera();
@@ -607,6 +714,8 @@ async function bootstrap(): Promise<void> {
         setStageHeaderLabels(stage.name, stage.name.split(" ")[0] ?? "Arena");
 
         // Spawn Official Epic PvP Hero NPC on Solo Queue / Arena Match at Blue Team spawn!
+        posePicker.close();
+        renderer.setPvpCombatMode(true);
         activeEpicBrain = null;
         playerHitstunSecs = 0;
         arenaHitstopSecs = 0;
@@ -642,6 +751,7 @@ async function bootstrap(): Promise<void> {
         }
       },
       async onReturnToVillage() {
+        renderer.setPvpCombatMode(false);
         activeEpicBrain = null;
         playerHitstunSecs = 0;
         arenaHitstopSecs = 0;
@@ -730,7 +840,10 @@ async function bootstrap(): Promise<void> {
     }
     hud.toggleWindow(winId);
   };
-  input.onCloseWindows = () => hud.closeWindows();
+  input.onCloseWindows = () => {
+    posePicker.close();
+    hud.closeWindows();
+  };
 
   $<HTMLButtonElement>("btn-connect").onclick = () => {
     net.connectAndLogin(inpUser.value.trim(), inpPass.value);
@@ -742,6 +855,20 @@ async function bootstrap(): Promise<void> {
     net.connectUdpTunnel();
   };
   const submitChat = () => {
+    const rawMsg = inpChat.value.trim();
+    if (rawMsg.startsWith("/")) {
+      void poseController.triggerSlashCommand(rawMsg, "village").then((matched) => {
+        if (matched) {
+          hud.appendChat(`[POSE] Executed ${rawMsg}`, "system");
+          inpChat.value = "";
+        } else if (net.sendChat(rawMsg)) {
+          inpChat.value = "";
+        } else {
+          hud.appendChat(`[POSE] Unknown emote '${rawMsg}'. Try /sit, /stand, /hello, /laugh, /angry, /cry, /no, /bow, /dance.`, "system");
+        }
+      });
+      return;
+    }
     if (net.sendChat(inpChat.value)) {
       inpChat.value = "";
     } else {
@@ -767,6 +894,7 @@ async function bootstrap(): Promise<void> {
     skillTreeCount: stManifest.skill_count,
     cashShopCount: csManifest.product_count,
     pvpStageCount: pvpManifest?.stage_count ?? 0,
+    poseCount: poseManifest?.total_poses ?? 0,
     lobbyCharacterCount: lobbyManifest.character_count,
     getPose: () => pose,
     getPlayerHp: () => hud.getPlayerHp(),
@@ -805,6 +933,8 @@ async function bootstrap(): Promise<void> {
     pvpArena,
     inventory,
     lobby,
+    poseController,
+    posePicker,
     characterFactory,
     classFactory,
     classSkillFactory,
@@ -1053,6 +1183,14 @@ async function bootstrap(): Promise<void> {
     }
 
     renderer.update(pose, dt, inHitstop);
+    if (posePicker.isVisible()) {
+      const studioOpen = document.body.classList.contains("boutique-open");
+      if (!studioOpen && (Math.abs(pose.vel[0]) > 15 || !pose.on_ground || !pose.anim_loop)) {
+        posePicker.close();
+      } else {
+        posePicker.syncAnchor(renderer.getPlayerScreenAnchor());
+      }
+    }
     skillAudio.update(pose);
     hud.update(pose, dt);
     touchControls.update(pose);

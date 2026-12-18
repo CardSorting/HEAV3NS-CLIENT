@@ -131,6 +131,9 @@ export class EquipmentVisualManager {
   private syncSeq = 0;
   private isAwakened = false;
   private fxElapsed = 0;
+  private weaponPoseHidden = false;
+  private lastDefaultWeaponVisible = true;
+  private lastDefaultWeapon2Visible = true;
 
   constructor(shaderGlobals: ElswordShaderGlobals, maxAnisotropy = 4) {
     this.shaderGlobals = shaderGlobals;
@@ -844,10 +847,48 @@ export class EquipmentVisualManager {
       }
     }
 
+    this.lastDefaultWeaponVisible = !hiddenDefaults.has("Weapon");
+    this.lastDefaultWeapon2Visible = !hiddenDefaults.has("Weapon2");
     for (const partName of ["Hair", "UpBody", "LowBody", "Hand", "Foot", "Weapon", "Weapon2"]) {
-      this.setDefaultPartVisible(partName, !hiddenDefaults.has(partName));
+      const wantVis =
+        this.weaponPoseHidden && (partName === "Weapon" || partName === "Weapon2")
+          ? false
+          : !hiddenDefaults.has(partName);
+      this.setDefaultPartVisible(partName, wantVis);
     }
+    this.applyWeaponPoseVisibility();
     this.elswordRoot.updateMatrixWorld(true);
+  }
+
+  /** Temporarily hides equipped/default weapon meshes during seated/emote/dance poses without mutating Inventory. */
+  public setWeaponPoseHidden(hidden: boolean): void {
+    if (this.weaponPoseHidden === hidden) return;
+    this.weaponPoseHidden = hidden;
+    this.setDefaultPartVisible("Weapon", hidden ? false : this.lastDefaultWeaponVisible);
+    this.setDefaultPartVisible("Weapon2", hidden ? false : this.lastDefaultWeapon2Visible);
+    this.applyWeaponPoseVisibility();
+  }
+
+  private applyWeaponPoseVisibility(): void {
+    const wep = this.mounted.get("weapon_visual");
+    if (!wep) return;
+    if (this.weaponPoseHidden) {
+      for (const obj of wep.objects) obj.visible = false;
+      for (const gh of wep.glowHandles) gh.group.visible = false;
+      for (const em of wep.particleEmitters) em.root.visible = false;
+    } else {
+      for (const obj of wep.objects) {
+        if (obj === wep.hyperGroup || obj === wep.secondaryHyperGroup) {
+          obj.visible = this.isAwakened;
+        } else if (obj === wep.normalGroup || obj === wep.secondaryNormalGroup) {
+          obj.visible = !(this.isAwakened && (wep.hyperGroup || wep.secondaryHyperGroup));
+        } else {
+          obj.visible = true;
+        }
+      }
+      for (const gh of wep.glowHandles) gh.group.visible = true;
+      for (const em of wep.particleEmitters) em.root.visible = true;
+    }
   }
 
   /**
@@ -861,13 +902,14 @@ export class EquipmentVisualManager {
 
     for (const mv of this.mounted.values()) {
       if (hyperChanged) {
+        const suppressWep = this.weaponPoseHidden && mv.slotKey === "weapon_visual";
         if (mv.hyperGroup && mv.normalGroup) {
-          mv.hyperGroup.visible = awakened;
-          mv.normalGroup.visible = !awakened;
+          mv.hyperGroup.visible = suppressWep ? false : awakened;
+          mv.normalGroup.visible = suppressWep ? false : !awakened;
         }
         if (mv.secondaryHyperGroup && mv.secondaryNormalGroup) {
-          mv.secondaryHyperGroup.visible = awakened;
-          mv.secondaryNormalGroup.visible = !awakened;
+          mv.secondaryHyperGroup.visible = suppressWep ? false : awakened;
+          mv.secondaryNormalGroup.visible = suppressWep ? false : !awakened;
         }
       }
       for (let i = 0; i < mv.mixers.length; i++) {

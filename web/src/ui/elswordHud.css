@@ -10357,3 +10357,157 @@ body.boutique-open #pvp-overlays {
     min-height: 38px;
   }
 }
+
+
+/* ============================================================================
+ * Character-Anchored Weightless Floating Pose Halo (`PosePickerUi`)
+ * Pure sheer large icons orbiting overhead — zero heavy boxes, zero blur smears
+ * ============================================================================ */
+.pp-mount {
+  position: fixed;
+  inset: 0;
+  z-index: 4250;
+  pointer-events: none;
+  display: none;
+  opacity: 1;
+  transition: opacity 0.18s ease;
+}
+.pp-mount.open {
+  display: block;
+}
+.pp-mount.is-closing {
+  opacity: 0;
+}
+.pp-mount.is-auditioning .pp-orb:not(:hover) {
+  opacity: 0.34;
+}
+.pp-mount.is-auditioning .pp-wing-btn:not(:hover) {
+  opacity: 0.28;
+}
+.pp-radial-stage {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+@keyframes ppOrbBloom {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+  72% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+.pp-orb {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: radial-gradient(circle, rgba(10, 14, 24, 0.1) 0%, rgba(10, 14, 24, 0.03) 72%, transparent 100%);
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  animation: ppOrbBloom 0.18s cubic-bezier(0.22, 1.24, 0.36, 1) both;
+  animation-delay: calc(var(--pp-orb-i, 0) * 18ms);
+  transition:
+    transform 0.13s ease,
+    opacity 0.2s ease,
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    background 0.14s ease;
+}
+.pp-orb:hover {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1.2);
+  border-color: rgba(254, 240, 138, 0.56);
+  background: radial-gradient(circle, rgba(254, 240, 138, 0.18) 0%, rgba(15, 20, 36, 0.14) 70%, transparent 100%);
+  box-shadow: 0 0 18px rgba(254, 240, 138, 0.28);
+}
+.pp-orb:active,
+.pp-orb.is-triggered {
+  transform: translate(-50%, -50%) scale(1.26);
+  border-color: rgba(254, 240, 138, 0.85);
+  box-shadow: 0 0 24px rgba(253, 224, 71, 0.5);
+}
+.pp-orb.is-equipped {
+  border-color: rgba(254, 240, 138, 0.32);
+}
+.pp-orb.is-active {
+  border-color: rgba(254, 240, 138, 0.65);
+  background: radial-gradient(circle, rgba(254, 240, 138, 0.2) 0%, rgba(254, 240, 138, 0.04) 72%, transparent 100%);
+  box-shadow: 0 0 20px rgba(253, 224, 71, 0.34);
+}
+.pp-orb.is-loading {
+  opacity: 0.45;
+}
+.pp-orb-ico {
+  font-size: 36px;
+  line-height: 1;
+  filter: drop-shadow(0 2px 7px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 2px rgba(0, 0, 0, 0.55));
+}
+.pp-wing-btn {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+  transition: transform 0.12s ease, opacity 0.2s ease, color 0.12s ease;
+}
+.pp-wing-btn:hover {
+  opacity: 1;
+  color: #fef08a;
+  transform: translate(-50%, -50%) scale(1.22);
+}
+.pp-wing-btn:active {
+  transform: translate(-50%, -50%) scale(0.92);
+}
+.pp-wing-btn.is-gold {
+  font-size: 21px;
+  color: rgba(254, 240, 138, 0.84);
+  filter: drop-shadow(0 2px 7px rgba(0, 0, 0, 0.8));
+}
+
+@media (max-width: 760px) {
+  .pp-orb {
+    width: 56px;
+    height: 56px;
+  }
+  .pp-orb-ico {
+    font-size: 32px;
+  }
+  .pp-wing-btn {
+    width: 38px;
+    height: 38px;
+    font-size: 25px;
+  }
+}

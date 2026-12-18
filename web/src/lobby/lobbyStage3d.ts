@@ -8,6 +8,7 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { IdlePoseController } from "../poses/idlePoseController";
 import {
   applyElswordCharacterShader,
   createContactShadowMesh,
@@ -42,6 +43,7 @@ export class LobbyStage3D {
   private waitAction: THREE.AnimationAction | null = null;
   private readyAction: THREE.AnimationAction | null = null;
   private readyTimer = 0;
+  private poseController: IdlePoseController | null = null;
 
   private baseUrl = "/staging/assets";
   private framingMode: "create" | "select" = "select";
@@ -124,6 +126,10 @@ export class LobbyStage3D {
 
     this.bindPointerTurntable();
     this.resize();
+  }
+
+  public setPoseController(ctrl: IdlePoseController): void {
+    this.poseController = ctrl;
   }
 
   public setAccentColor(hex: string): void {
@@ -288,6 +294,27 @@ export class LobbyStage3D {
       this.playReadyAction();
     } else if (this.waitAction) {
       this.waitAction.reset().play();
+    }
+
+    // Lazily upgrade Lobby turntable wait pose to the player's saved custom idle or authentic class stance!
+    if (this.poseController) {
+      const activeClassId = tpl.secondClasses?.[0]?.id ?? undefined;
+      const lobbyPose = this.poseController.getLobbyShowcasePose(tpl.id, activeClassId);
+      if (lobbyPose && lobbyPose.pack !== "builtin") {
+        void this.poseController.ensurePackLoaded(tpl.id, lobbyPose.pack).then((clips) => {
+          if (seq !== this.loadSeq || !this.mixer) return;
+          const hit = clips.find((c) => c.name === lobbyPose.clipName);
+          if (!hit) return;
+          const nextWait = this.mixer.clipAction(hit);
+          nextWait.setLoop(THREE.LoopRepeat, Infinity);
+          nextWait.clampWhenFinished = false;
+          if (this.readyTimer <= 0 && this.waitAction && this.waitAction !== nextWait) {
+            this.waitAction.fadeOut(0.2);
+            nextWait.reset().setEffectiveWeight(1.0).fadeIn(0.2).play();
+          }
+          this.waitAction = nextWait;
+        });
+      }
     }
   }
 
