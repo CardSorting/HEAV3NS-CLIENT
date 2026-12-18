@@ -7,19 +7,26 @@ Authoritative engineering documentation, binary format specifications, architect
 
 | Question / Task | Go Directly To |
 |---|---|
-| *What rules govern documentation, evidence classification, and `docs:check`?* | [Documentation Guide](DOCS_GUIDE.md) · [`bin/docs-check.mjs`](../bin/docs-check.mjs) · [`bin/docs-roll.mjs`](../bin/docs-roll.mjs) |
+| *What rules govern architecture, standards, security, and documentation?* | [Constitution](CONSTITUTION.md) · [Codebase Standards](CODEBASE_STANDARDS.md) · [Documentation Guide](DOCS_GUIDE.md) · [`AGENTS.md`](../AGENTS.md) |
 | *How do the Rust WASM core, Python asset pipeline, and Three.js web client fit together?* | [Architecture](ARCHITECTURE.md) · [Project Map](PROJECT_MAP.md) · [Glossary](GLOSSARY.md) |
 | *Which doc must be updated when editing a Rust, Python, or TypeScript module?* | [Code-to-Doc Map](CODE_TO_DOC_MAP.md) · [Test Matrix](TEST_MATRIX.md) |
-| *How do I build WASM, stage offline assets, run tests, and start local dev?* | [Getting Started](GETTING_STARTED.md) · [`PB-001`](playbooks/PB-001-local-build-wasm-and-asset-staging.md) · [`PB-002`](playbooks/PB-002-verification-gates-and-docs-governance.md) |
-| *Where are KOG binary formats (`KOM`, `KSM`, `KAC`) and mirrored Rust provenance specified?* | [KAC Specification](KAC_SPECIFICATION.md) · [Evidence Ledger](EVIDENCE_LEDGER.md) · [Provenance](PROVENANCE.md) |
+| *How do I build WASM, stage offline assets, run CI gates, and release?* | [Getting Started](GETTING_STARTED.md) · [CI Integration](CI_INTEGRATION.md) · [Operations](OPERATIONS.md) · [Releasing](RELEASING.md) |
+| *Where are KOG binary formats (`KOM`, `KSM`, `KAC`), benchmarks, and security controls documented?* | [KAC Specification](KAC_SPECIFICATION.md) · [Evidence Ledger](EVIDENCE_LEDGER.md) · [Provenance](PROVENANCE.md) · [Performance Benchmarks](PERFORMANCE_BENCHMARKS.md) · [Security Best Practices](SECURITY_BEST_PRACTICES.md) |
 | *Where are deep subsystem internals documented?* | [`KB-01` Rust WASM & Wire](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) · [`KB-02` Asset Pipeline](knowledgebase/02-offline-asset-pipeline-and-formats.md) · [`KB-03` Rendering & Physics](knowledgebase/03-rendering-physics-and-character-pipeline.md) · [`KB-04` PvP, Cash Shop & Mobile UX](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) |
-| *What architectural decisions and root-cause fixes shaped the client?* | [ADRs (`ADR-0001`–`ADR-0005`)](adr/README.md) · [Post-Mortems (`PM-001`–`PM-002`)](post-mortems/README.md) · [Audit Reports](reports/README.md) |
+| *What architectural decisions, runbooks, and root-cause fixes shaped the client?* | [ADRs (`ADR-0001`–`ADR-0007`)](adr/README.md) · [Playbooks (`PB-001`–`PB-003`)](playbooks/README.md) · [Post-Mortems (`PM-001`–`PM-003`)](post-mortems/README.md) · [Audit Reports (`AUDIT-001`–`AUDIT-002`)](reports/README.md) |
 
 ## 2. Core Governance, Specifications & Reference Surfaces
 
 | Document | Scope |
 |---|---|
+| [`CONSTITUTION.md`](CONSTITUTION.md) | Five binding laws of browser-native sovereignty, wire parity, zero-fallback authenticity, bounded determinism, and zero drift |
+| [`CODEBASE_STANDARDS.md`](CODEBASE_STANDARDS.md) | Engineering standards across Rust (`core/`), Python (`tools/asset-pipeline/`), TypeScript/Three.js (`web/`), `bin/`, and `docs/` |
 | [`DOCS_GUIDE.md`](DOCS_GUIDE.md) | Documentation principles, evidence taxonomy, section contracts, and `docs-check` / `docs-roll` enforcement |
+| [`SECURITY_BEST_PRACTICES.md`](SECURITY_BEST_PRACTICES.md) | Browser CSPRNG IV injection, SHA-256 staged asset verification, PvP lock integrity, and bounded memory safety |
+| [`CI_INTEGRATION.md`](CI_INTEGRATION.md) | Mandatory 8-gate verification sequence and fast inner-loop feedback tiers (`< 1 s` to full build) |
+| [`OPERATIONS.md`](OPERATIONS.md) | Local dev endpoints (`5178` / `8080`), WebSocket tunnel diagnostics, and offline Epic NPC fallback behavior |
+| [`RELEASING.md`](RELEASING.md) | SemVer release checklist, `docs-roll --release`, WASM/Vite build verification, and stateless rollback SOP |
+| [`PERFORMANCE_BENCHMARKS.md`](PERFORMANCE_BENCHMARKS.md) | Observed codebase LOC (`77,981`), WASM (`541.19 KiB`) & Vite bundle sizes, test timings, and physics/stylist bounds |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | End-to-end system topology (`core/` WASM, `tools/asset-pipeline/`, `web/` WebGL2, and `elsword-rust` WebSocket tunnels) |
 | [`GETTING_STARTED.md`](GETTING_STARTED.md) | Toolchain prerequisites, Rust/WASM build, offline staging, and local `127.0.0.1:5178` dev workflow |
 | [`PROJECT_MAP.md`](PROJECT_MAP.md) | Repository directory taxonomy across `core/`, `tools/asset-pipeline/`, `web/`, `staging/`, `bin/`, and `docs/` |

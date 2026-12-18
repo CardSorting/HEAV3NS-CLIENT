@@ -42,3 +42,11 @@ npm --prefix web run dev
 ```
 
 Open `http://127.0.0.1:5178/` while local production `elsword-rust` is running on `127.0.0.1:8080`.
+
+### 4. Deterministic Documentation Governance
+```powershell
+node bin/docs-roll.mjs --check
+node bin/docs-check.mjs .
+```
+
+See [`docs/README.md`](docs/README.md), [`AGENTS.md`](AGENTS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), [`CHANGELOG.md`](CHANGELOG.md), and [`ROADMAP.md`](ROADMAP.md).

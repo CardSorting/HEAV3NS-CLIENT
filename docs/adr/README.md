@@ -12,5 +12,7 @@ Durable architectural decisions (`ADR-*`) curated from the engineering history o
 | [`ADR-0003`](ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) | 2026-12-17 | 5-Fighter Active PvP / 3-Hero Town-Only Showcase Split, Zero-Teleport 2.5D LineMap Combat & Strict PvP Camera Lock | Accepted |
 | [`ADR-0004`](ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) | 2026-12-18 | Atomic Double-Buffered 8-Slot Equipment Swaps, Combat/Avatar Paperdoll Separation & Zenith v6 OKLab Fashion Stylist | Accepted |
 | [`ADR-0005`](ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) | 2026-12-18 | Modular Factory Architecture, Mobile-First Landscape-Locked HUD, Kinetic Touch Scroll & Overhead Radial Pose Halo | Accepted |
+| [`ADR-0006`](ADR-0006-eight-hero-kog-skill-fx-ksm-summons-and-lua-audio-parity.md) | 2026-12-16 | 8-Hero KOG 3D Skill FX, KSM Embedded Summons & Exact Lua `SOUND_PLAY` Audio Parity | Accepted |
+| [`ADR-0007`](ADR-0007-lv65-lobby-unified-skill-deck-and-frustum-framing.md) | 2026-12-17 | Lv.65 2nd-Class Show-Don't-Tell Lobby, Unified SP-Free Skill Deck & 5-Viewport 3D Frustum Framing | Accepted |
 
 Use [`0000-adr-template.md`](0000-adr-template.md) when proposing new ADRs.

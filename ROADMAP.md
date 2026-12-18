@@ -13,6 +13,7 @@ Authoritative, autorolled engineering roadmap synchronized from [`docs/roadmap/`
 
 - **Shared Protocol Crate Extraction (`elsword-protocol-core`)**: Per [`PROVENANCE.md`](docs/PROVENANCE.md), extract the 8 mirrored pure-Rust wire and 2.5D LineMap modules from `joyswordcloud` and `HEAV3NS-CLIENT` into a single canonical shared crate to eliminate manual sync drift.
 - **Town-Only Hero Combat Promotion Evaluation (`Aisha`, `Chung`, `Eve`)**: Evaluate promoting `Elemental Master`, `Iron Paladin`, and `Code: Nemesis` from town-only showcase heroes to active PvP fighters once full framedata, bone-tracked hitboxes, and 9-clip hitstun parity are verified.
+- **Vite Production Bundle Chunk Splitting (`P-001`)**: Split `three@0.172.0` vendor and lazy-loaded Cash Shop Stylist / PvP Arena chunks out of `dist/assets/index-*.js` (`1,217.03 kB` raw / `325.63 kB` gzip) to resolve Rollup's `> 500 kB` chunking advisory ([`AUDIT-002`](docs/reports/AUDIT-002-codebase-footprint-bundle-and-performance-baseline.md)).
 
 ## Later ([`docs/roadmap/later.md`](docs/roadmap/later.md))
 
