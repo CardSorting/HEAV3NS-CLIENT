@@ -20,6 +20,11 @@ import type { BoxVolume25D } from "../pvp/combatHitbox";
 import { EpicNpcVisualController } from "../pvp/epicNpc/epicNpcRenderer";
 import { compute25DCharacterYaw } from "./orientation";
 import { buildGraphicNovelEnvironment } from "./rendering/environmentBuilder";
+import {
+  computeBoutiqueFallbackSafeRect,
+  computeShowcaseCameraFraming,
+  type ShowcaseSafeRect,
+} from "./showcaseFraming";
 import { GraphicNovelLightingRig } from "./rendering/lightingRig";
 import {
   probeWebGLCapabilities,
@@ -117,6 +122,9 @@ export class ElswordRenderer {
   private boutiqueZoom: "full" | "closeup" = "full";
   private boutiqueYawOffset = 0.28;
   private boutiqueAwakened = false;
+  private boutiqueViewOffsetApplied = false;
+  private boutiqueLastRectPollMs = 0;
+  private boutiqueCachedSafeRect: ShowcaseSafeRect | null = null;
 
   private auraObj: THREE.Object3D | null = null;
   private auraLight: THREE.PointLight | null = null;
@@ -202,6 +210,12 @@ export class ElswordRenderer {
     const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.fov = compact ? 48 : 45;
+    if (!this.boutiqueActive && this.boutiqueViewOffsetApplied) {
+      this.camera.clearViewOffset();
+      this.boutiqueViewOffsetApplied = false;
+    }
+    this.boutiqueCachedSafeRect = null;
+    this.boutiqueLastRectPollMs = 0;
     this.camera.updateProjectionMatrix();
   }
 
@@ -259,14 +273,43 @@ export class ElswordRenderer {
   /** Enables or exits Live 3D Dress-Up Boutique camera framing & 360° turntable rotation. */
   public setBoutiqueMode(active: boolean): void {
     this.boutiqueActive = active;
+    this.boutiqueCachedSafeRect = null;
+    this.boutiqueLastRectPollMs = 0;
     if (active) {
       this.boutiqueZoom = "full";
-      this.boutiqueYawOffset = 0.28;
+      this.boutiqueYawOffset = 0.24;
       this.boutiqueAwakened = false;
     } else {
       this.boutiqueAwakened = false;
       this.forceClipPreview(null);
+      if (this.boutiqueViewOffsetApplied) {
+        this.camera.clearViewOffset();
+        this.camera.updateProjectionMatrix();
+        this.boutiqueViewOffsetApplied = false;
+      }
     }
+  }
+
+  private resolveBoutiqueSafeRect(vw: number, vh: number): ShowcaseSafeRect {
+    const now = performance.now();
+    if (!this.boutiqueCachedSafeRect || now - this.boutiqueLastRectPollMs > 180) {
+      this.boutiqueLastRectPollMs = now;
+      if (typeof document !== "undefined") {
+        const pad = document.querySelector<HTMLElement>('[data-spin-pad="1"]');
+        if (pad) {
+          const r = pad.getBoundingClientRect();
+          if (r.width >= 90 && r.height >= 90) {
+            this.boutiqueCachedSafeRect = {
+              x: r.left,
+              y: r.top,
+              width: r.width,
+              height: r.height,
+            };
+          }
+        }
+      }
+    }
+    return this.boutiqueCachedSafeRect ?? computeBoutiqueFallbackSafeRect(vw, vh);
   }
 
   public setBoutiqueZoom(zoom: "full" | "closeup"): void {
@@ -895,28 +938,42 @@ export class ElswordRenderer {
     );
 
     if (this.boutiqueActive) {
-      // Live 3D Dress-Up Boutique Framing: centers the hero cleanly inside the unobstructed Runway half!
-      const isPortrait = window.innerHeight > window.innerWidth && window.innerWidth < 760;
+      // Exact Off-Center Frustum Boutique Framing: guarantees head-to-foot containment inside the unobstructed Runway!
+      const vw = Math.max(120, window.innerWidth);
+      const vh = Math.max(120, window.innerHeight);
       const close = this.boutiqueZoom === "closeup";
-      const dist = close ? (isPortrait ? 2.65 : 2.5) : isPortrait ? 4.55 : 4.25;
-      const camY = close ? 1.48 : 1.44;
-      const lookY = close ? 1.24 : 0.9;
-      // Camera right vector = cross(up, normal) = (nz, 0, -nx)
-      const rightX = nz;
-      const rightZ = -nx;
-      const lateralShift = isPortrait ? 0 : dist * 0.28;
-      const verticalLookShift = isPortrait ? -(dist * 0.22) : 0;
+      const safeRect = this.resolveBoutiqueSafeRect(vw, vh);
+      const framing = computeShowcaseCameraFraming({
+        viewportW: vw,
+        viewportH: vh,
+        safeRect,
+        fovDeg: this.camera.fov,
+        worldHeight: close ? 1.08 : 2.08,
+        worldWidth: close ? 0.95 : 1.55,
+        heightFillRatio: close ? 0.84 : 0.82,
+        widthFillRatio: 0.78,
+        verticalCenterBias: close ? 0.52 : 0.51,
+        minDist: close ? 2.1 : 3.2,
+        maxDist: 10.5,
+      });
+
+      const lookY = close ? 1.24 : 0.92;
+      const camY = lookY + (close ? 0.14 : 0.24);
       this.tmpTargetCam.set(
-        wx + nx * dist + rightX * lateralShift,
+        wx + nx * framing.distance,
         wy + camY,
-        wz + nz * dist + rightZ * lateralShift
+        wz + nz * framing.distance
       );
-      this.tmpTargetLook.set(
-        wx + rightX * lateralShift,
-        wy + lookY + verticalLookShift,
-        wz + rightZ * lateralShift
-      );
+      this.tmpTargetLook.set(wx, wy + lookY, wz);
+      this.camera.setViewOffset(vw, vh, framing.offsetX, framing.offsetY, vw, vh);
+      this.camera.updateProjectionMatrix();
+      this.boutiqueViewOffsetApplied = true;
     } else {
+      if (this.boutiqueViewOffsetApplied) {
+        this.camera.clearViewOffset();
+        this.camera.updateProjectionMatrix();
+        this.boutiqueViewOffsetApplied = false;
+      }
       const isArena = this.activeWorldKey !== "ruben_village";
       const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
       const camDist = isArena ? (compact ? 12.2 : 11.4) : compact ? 10.6 : 9.5;
@@ -931,7 +988,8 @@ export class ElswordRenderer {
       this.camLook.copy(this.tmpTargetLook);
       this.camInit = true;
     } else {
-      const alpha = 1 - Math.exp(-7 * dt);
+      const lerpRate = this.boutiqueActive ? 14 : 7;
+      const alpha = 1 - Math.exp(-lerpRate * dt);
       this.camPos.lerp(this.tmpTargetCam, alpha);
       this.camLook.lerp(this.tmpTargetLook, alpha);
     }

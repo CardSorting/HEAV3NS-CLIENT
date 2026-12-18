@@ -1,15 +1,18 @@
 /**
- * PvP 2nd-Class Character Creation Lobby & Character Select DOM Renderer (`lobbyRenderer.ts`).
+ * Modern Anime / Gacha Character Select & 2nd-Class Creation Renderer (`lobbyRenderer.ts`).
  *
- * Show, Don't Tell Pedagogical Architecture:
- *   - Zero base classes shown on Character Creation — displays all available 2nd-job classes
- *     in an interactive visual array with authentic 512x512 KOM 2nd-job cut-ins.
- *   - Zero prose paragraphs — internalizes each 2nd class's PvP identity visually through:
- *       1) 3-Step Visual Gameplan Flow (`STEP 1 -> STEP 2 -> STEP 3`)
- *       2) Interactive SVG 2.5D Arena Range Band (`CLOSE / MID / LONG`) linked to skill hover
- *       3) SVG 4-Axis PvP Combat Diamond (`NEUTRAL / CATCH / BURST / MOBILITY`)
- *       4) Tactile Keycap Combo Visualizer (`->-> Z`, `Z Z Z ^Z`)
- *       5) Real KOM Signature Skill Icons with 1-word tactical role pills
+ * Inspired by Zenless Zone Zero, Wuthering Waves, and Honkai: Star Rail:
+ *   - Full-bleed unobstructed 3D Hero Stage (`.lob-stage-viewport`) mathematically framed via
+ *     exact `camera.setViewOffset` so zero chrome ever clips head, weapons, or pedestal.
+ *   - Editorial bottom-left hero typography + 1-tap Ready Pose trigger (zero stacked pill clutter).
+ *   - Character Select:
+ *       * Mobile Portrait: compact bottom gacha portrait strip + `+ NEW` slot + flagship Enter CTA
+ *       * Mobile Landscape: true side-by-side 56/44 split with 3×2 gacha portrait grid (zero scroll trap)
+ *       * Desktop: sweeping 3D showcase + sleek frosted right 2×3 gacha portrait deck + Enter CTA
+ *   - Character Create:
+ *       * Mobile Portrait & Landscape: horizontal 8-hero portrait strip + `✦ Create` / `📊 Combat Kit`
+ *         2-tab bottom/side sheet so Nickname & Create CTA are ALWAYS above the fold with zero scrolling.
+ *       * Desktop: 3-column showcase with full Show-Don't-Tell PvP pedagogy deck.
  */
 import { isCharacterPvpEligible } from "../characters/heroes/index.ts";
 import { MAX_CHARACTER_SLOTS, PVP_START_LEVEL, type LobbyState } from "./lobbyState.ts";
@@ -19,9 +22,12 @@ import type {
   SavedLobbyCharacter,
 } from "./types.ts";
 
+export type LobbyCreateMobileTab = "create" | "kit";
+
 export interface LobbyDomActions {
   onSelectCreateTemplate: (charId: string) => void;
   onSelectSecondClass: (secondClassId: string) => void;
+  onSelectCreateMobileTab: (tab: LobbyCreateMobileTab) => void;
   onNicknameInput: (value: string) => void;
   onConfirmCreate: () => void;
   onOpenCreateLobby: () => void;
@@ -54,31 +60,29 @@ function renderArenaRangeSvg(sc: LobbySecondClassSpec): string {
       const h = Math.max(8, Math.round((z.val / 100) * 44));
       const y = 58 - h;
       const op = (0.22 + (z.val / 100) * 0.68).toFixed(2);
+      // Place numeric value cleanly inside tall bars OR safely above short bars so it NEVER collides with baseline y=58
+      const valY = h >= 18 ? y + 13 : Math.max(22, y - 4);
       return `<g class="lob-zone-col" data-zone-col="${z.key}">
         <rect x="${z.x}" y="12" width="68" height="46" rx="6" fill="rgba(255,255,255,0.035)" stroke="rgba(255,255,255,0.09)" stroke-width="1" />
         <rect class="lob-zone-fill" x="${z.x + 3}" y="${y}" width="62" height="${h}" rx="4" fill="${sc.accent}" fill-opacity="${op}" />
         <text x="${z.x + 34}" y="71" text-anchor="middle" class="lob-svg-lbl">${z.label}</text>
-        <text x="${z.x + 34}" y="${Math.max(24, y + 13)}" text-anchor="middle" class="lob-svg-val">${z.val}</text>
+        <text x="${z.x + 34}" y="${valY}" text-anchor="middle" class="lob-svg-val">${z.val}</text>
       </g>`;
     })
     .join("");
 
-  // Dominant engagement sweet-spot marker along the 2.5D arena floor
   const dominantX =
     cVal >= mVal && cVal >= lVal ? 90 : mVal >= lVal ? 166 : 242;
 
   return `<svg class="lob-arena-svg" viewBox="0 0 320 82" role="img" aria-label="2.5D Arena Range Band">
     <line x1="16" y1="58" x2="304" y2="58" stroke="rgba(254,240,138,0.38)" stroke-width="1.5" stroke-dasharray="4 3" />
-    <!-- Player Fighter Marker (Left) -->
     <g transform="translate(26, 34)">
       <circle cx="0" cy="-10" r="6.5" fill="${sc.accent}" />
       <path d="M-8,12 C-8,1 8,1 8,12 L5,23 L-5,23 Z" fill="${sc.accent}" fill-opacity="0.88" />
       <text x="0" y="37" text-anchor="middle" class="lob-svg-you">YOU</text>
     </g>
     ${zoneBars}
-    <!-- Dominant Sweet-Spot Target Reticle -->
     <circle cx="${dominantX}" cy="58" r="4.5" fill="#fef08a" stroke="#0b1222" stroke-width="1.5" />
-    <!-- Opponent Marker (Right) -->
     <g transform="translate(294, 34)">
       <circle cx="0" cy="-10" r="6" fill="#94a3b8" fill-opacity="0.65" />
       <path d="M-7,12 C-7,2 7,2 7,12 L4,23 L-4,23 Z" fill="#64748b" fill-opacity="0.6" />
@@ -175,7 +179,7 @@ function renderMiniRangeFingerprint(zones: [number, number, number], accent: str
 }
 
 /**
- * Updates the lobby UI chrome around the persistent 3D `<canvas id="lobby-stage-canvas">`
+ * Updates the lobby UI chrome around the persistent full-bleed 3D `<canvas id="lobby-stage-canvas">`
  * without destroying/recreating the WebGL context on clicks or typing.
  */
 export function renderLobbyChrome(
@@ -185,7 +189,8 @@ export function renderLobbyChrome(
   baseUrl: string,
   serverStatus: "disconnected" | "connecting" | "online",
   actions: LobbyDomActions,
-  enteringWorld = false
+  enteringWorld = false,
+  createMobileTab: LobbyCreateMobileTab = "create"
 ): void {
   const activeTpl: LobbyCharacterTemplate = state.getActivePreviewTemplate();
   const desiredBg = activeTpl.bgImage ? `${baseUrl}/${activeTpl.bgImage}` : "";
@@ -198,8 +203,11 @@ export function renderLobbyChrome(
   const caretStart = focusedNick ? (document.activeElement as HTMLInputElement).selectionStart : null;
   const caretEnd = focusedNick ? (document.activeElement as HTMLInputElement).selectionEnd : null;
 
+  const prevStripScroll =
+    chromeEl.querySelector<HTMLElement>(".lob-gacha-strip, .lob-pick-list")?.scrollLeft ?? 0;
+
   const statusLabel =
-    serverStatus === "online" ? "ONLINE" : serverStatus === "connecting" ? "CONNECTING" : "LOCAL";
+    serverStatus === "online" ? "ONLINE" : serverStatus === "connecting" ? "SYNC" : "LOCAL";
   const statusCls =
     serverStatus === "online" ? "ok" : serverStatus === "connecting" ? "warn" : "local";
 
@@ -215,50 +223,70 @@ export function renderLobbyChrome(
     const rosterButtons = state.manifest.characters
       .map((c) => {
         const active = c.id === activeTpl.id;
-        const jobCount = (c.secondClasses ?? []).length;
+        const cSc = c.secondClasses?.[0];
+        const portrait = cSc?.cutinImage ?? (active && c.buttonOverImage ? c.buttonOverImage : c.buttonImage);
         return `<button
           type="button"
           class="lob-char-pick${active ? " active" : ""}"
           data-pick-char="${c.id}"
-          style="--char-accent:${c.accent};"
+          style="--char-accent:${cSc?.accent ?? c.accent};"
           aria-pressed="${active}"
         >
           <div class="lob-pick-art">
-            <img src="${baseUrl}/${active && c.buttonOverImage ? c.buttonOverImage : c.buttonImage}" alt="${escapeHtml(c.name)}" />
+            <img src="${baseUrl}/${portrait}" alt="${escapeHtml(c.name)}" />
           </div>
           <div class="lob-pick-meta">
             <span class="lob-pick-name">${escapeHtml(c.name)}</span>
-            <span class="lob-pick-sub">${jobCount} 2nd Class · ${escapeHtml(c.weaponLabel)}</span>
+            <span class="lob-pick-sub">${escapeHtml(cSc?.name ?? c.weaponLabel)}</span>
           </div>
         </button>`;
       })
       .join("");
 
-    // Interactive 2nd-Class Array (replaces base-class view completely)
-    const secondClassArrayHtml = secondClasses
-      .map((sc) => {
-        const isSel = activeSc?.id === sc.id;
-        return `<button
-          type="button"
-          class="lob-sc-card${isSel ? " active" : ""}"
-          data-pick-second-class="${sc.id}"
-          style="--sc-accent:${sc.accent};"
-          aria-pressed="${isSel}"
-        >
-          <div class="lob-sc-art">
-            <img src="${baseUrl}/${sc.cutinImage}" alt="${escapeHtml(sc.name)}" />
-            <span class="lob-sc-code">${escapeHtml(sc.shortCode)}</span>
-          </div>
-          <div class="lob-sc-body">
-            <span class="lob-sc-name">${escapeHtml(sc.name)}</span>
-            <span class="lob-sc-arch">${escapeHtml(sc.archetype)}</span>
-          </div>
-          ${renderMiniRangeFingerprint(sc.rangeZones, sc.accent)}
-        </button>`;
-      })
-      .join("");
+    const secondClassArrayHtml =
+      secondClasses.length > 1
+        ? `<div class="lob-sc-array-row">
+            ${secondClasses
+              .map((sc) => {
+                const isSel = activeSc?.id === sc.id;
+                return `<button
+                  type="button"
+                  class="lob-sc-card${isSel ? " active" : ""}"
+                  data-pick-second-class="${sc.id}"
+                  style="--sc-accent:${sc.accent};"
+                  aria-pressed="${isSel}"
+                >
+                  <div class="lob-sc-art">
+                    <img src="${baseUrl}/${sc.cutinImage}" alt="${escapeHtml(sc.name)}" />
+                    <span class="lob-sc-code">${escapeHtml(sc.shortCode)}</span>
+                  </div>
+                  <div class="lob-sc-body">
+                    <span class="lob-sc-name">${escapeHtml(sc.name)}</span>
+                    <span class="lob-sc-arch">${escapeHtml(sc.archetype)}</span>
+                  </div>
+                  ${renderMiniRangeFingerprint(sc.rangeZones, sc.accent)}
+                </button>`;
+              })
+              .join("")}
+          </div>`
+        : "";
 
-    const pedagogyCardHtml = activeSc
+    const loopStripHtml = activeSc
+      ? `<div class="lob-loop-strip" style="--sc-accent:${accent};">
+          ${activeSc.gameplanLoop
+            .map(
+              (step, idx) =>
+                `<span class="lob-loop-node"><i>${idx + 1}</i>${escapeHtml(step)}</span>${
+                  idx < activeSc.gameplanLoop.length - 1
+                    ? `<span class="lob-loop-arrow" aria-hidden="true">›</span>`
+                    : ""
+                }`
+            )
+            .join("")}
+        </div>`
+      : "";
+
+    const pedagogyDetailHtml = activeSc
       ? `
           <div class="lob-sc-hero-banner" style="--sc-accent:${accent};">
             <img class="lob-sc-banner-art" src="${baseUrl}/${activeSc.cutinImage}" alt="${escapeHtml(activeSc.name)}" />
@@ -272,30 +300,16 @@ export function renderLobbyChrome(
             </div>
           </div>
 
-          <!-- SHOW, DON'T TELL #1: 3-Step Visual Combat Loop -->
-          <div class="lob-loop-strip" style="--sc-accent:${accent};">
-            ${activeSc.gameplanLoop
-              .map(
-                (step, idx) =>
-                  `<span class="lob-loop-node"><i>${idx + 1}</i>${escapeHtml(step)}</span>${
-                    idx < activeSc.gameplanLoop.length - 1
-                      ? `<span class="lob-loop-arrow" aria-hidden="true">➔</span>`
-                      : ""
-                  }`
-              )
-              .join("")}
-          </div>
+          ${loopStripHtml}
 
-          <!-- SHOW, DON'T TELL #2: Interactive 2.5D Arena Range Band -->
           <div class="lob-ped-block">
             <div class="lob-ped-head">
               <span class="lob-section-lbl">2.5D ARENA SWEET-SPOT</span>
-              <span class="lob-ped-hint">Hover skill to pulse zone</span>
+              <span class="lob-ped-hint">Tap skill to pulse</span>
             </div>
             ${renderArenaRangeSvg(activeSc)}
           </div>
 
-          <!-- SHOW, DON'T TELL #3 & #4: PvP Combat Diamond + Tactile Combo Keycaps -->
           <div class="lob-ped-split">
             <div class="lob-ped-block compact">
               <span class="lob-section-lbl">PVP SHAPE</span>
@@ -306,7 +320,7 @@ export function renderLobbyChrome(
               <div class="lob-combos-wrap">
                 ${renderComboKeycaps(activeSc.signatureCombos)}
               </div>
-              <span class="lob-section-lbl" style="margin-top:6px;">KEY KIT</span>
+              <span class="lob-section-lbl" style="margin-top:5px;">KEY KIT</span>
               <div class="lob-kit-strip">
                 ${activeSc.kitPreview
                   .map(
@@ -327,133 +341,164 @@ export function renderLobbyChrome(
       `
       : "";
 
+    const quickCreateKitHtml = activeSc
+      ? `<div class="lob-create-quick-summary">
+          ${loopStripHtml}
+          <div class="lob-quick-kit-row">
+            ${activeSc.kitPreview
+              .map(
+                (kp) => `<div class="lob-quick-kit-chip" title="${escapeHtml(kp.name)}">
+                  <img src="${baseUrl}/${kp.icon}" alt="${escapeHtml(kp.name)}" />
+                  <span>${escapeHtml(kp.role)}</span>
+                </div>`
+              )
+              .join("")}
+          </div>
+        </div>`
+      : "";
+
     chromeEl.innerHTML = `
       <header class="lob-topbar">
         <div class="lob-brand">
-          <span class="lob-logo-pill">HEAV3NS PvP</span>
-          <div>
-            <div class="lob-title">CREATE Lv.${PVP_START_LEVEL} 2ND-CLASS FIGHTER</div>
-            <div class="lob-sub">Select Hero → Choose 2nd Class → Instant Lv.${PVP_START_LEVEL} · All Skills Unlocked</div>
-          </div>
+          <span class="lob-logo-pill">HEAV3NS</span>
+          <span class="lob-title">NEW FIGHTER</span>
         </div>
         <div class="lob-top-actions">
-          <button type="button" class="lob-nav-btn" data-action="go-select" ${state.roster.length === 0 ? "disabled" : ""}>
-            ← Character Select (${state.roster.length}/${MAX_CHARACTER_SLOTS})
-          </button>
+          ${
+            state.roster.length > 0
+              ? `<button type="button" class="lob-nav-btn" data-action="go-select">← Roster (${state.roster.length}/${MAX_CHARACTER_SLOTS})</button>`
+              : ""
+          }
           <button type="button" class="lob-srv-pill ${statusCls}" data-action="open-server">
-            ● PvP Arena · ${statusLabel}
+            ● ${statusLabel}
           </button>
         </div>
       </header>
 
       ${feedbackHtml}
 
-      <div class="lob-create-grid">
+      <div class="lob-create-grid lob-tab-${createMobileTab}">
         <aside class="lob-roster-rail" aria-label="Playable Heroes">
-          <div class="lob-panel-head">1 · SELECT HERO (${state.manifest.characters.length})</div>
+          <div class="lob-panel-head">HEROES (${state.manifest.characters.length})</div>
           <div class="lob-pick-list">${rosterButtons}</div>
         </aside>
 
-        <div class="lob-stage-hud">
-          <div class="lob-stage-badge" style="--char-accent:${accent};">
-            <span class="lob-badge-lv">Lv.${PVP_START_LEVEL}</span>
-            <span class="lob-badge-name">${escapeHtml(activeSc?.name ?? activeTpl.name)}</span>
-            <span class="lob-badge-class">${escapeHtml(activeTpl.name)} · ${escapeHtml(activeSc?.archetype ?? activeTpl.weaponLabel)}</span>
-          </div>
-
-          <div class="lob-stage-bottom-stack">
-            <div class="lob-sc-array-dock" aria-label="Available Second Classes" style="--sc-accent:${accent};">
-              <div class="lob-sc-array-head">2 · CHOOSE 2ND CLASS (${secondClasses.length})</div>
-              <div class="lob-sc-array-row">${secondClassArrayHtml}</div>
+        <div class="lob-stage-viewport" data-stage-viewport="1">
+          <div class="lob-hero-identity" style="--char-accent:${accent};">
+            <div class="lob-id-kicker">
+              <span class="lob-id-lv">LV.${PVP_START_LEVEL}</span>
+              <span class="lob-id-class">${escapeHtml(activeSc?.archetype ?? activeTpl.weaponLabel)}</span>
             </div>
-            <div class="lob-stage-controls">
-              <button type="button" class="lob-pose-btn" data-action="play-pose">🎬 Ready Pose</button>
-              <span class="lob-drag-hint">↔ Drag 3D Hero</span>
+            <div class="lob-id-row">
+              <div class="lob-id-name">${escapeHtml(activeSc?.name ?? activeTpl.name)}</div>
+              <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
             </div>
+            <div class="lob-id-sub">${escapeHtml(activeTpl.name)} · Instant All-Skills Unlocked</div>
           </div>
+          <span class="lob-spin-hint" aria-hidden="true">↔ 360°</span>
         </div>
 
         <aside class="lob-info-card lob-pedagogy-card" aria-label="2nd Class Visual Pedagogy and Creation" style="--char-accent:${accent};">
-          ${pedagogyCardHtml}
+          <div class="lob-mob-create-tabs" role="tablist" aria-label="Creation Tabs">
+            <button type="button" class="lob-mtab${createMobileTab === "create" ? " active" : ""}" data-create-tab="create" role="tab" aria-selected="${createMobileTab === "create"}">✦ Create</button>
+            <button type="button" class="lob-mtab${createMobileTab === "kit" ? " active" : ""}" data-create-tab="kit" role="tab" aria-selected="${createMobileTab === "kit"}">📊 Combat Kit</button>
+          </div>
+
+          <div class="lob-ped-scroll">
+            ${pedagogyDetailHtml}
+          </div>
 
           <div class="lob-create-form">
-            <label class="lob-section-lbl" for="lobby-nick-input">3 · FIGHTER NICKNAME</label>
-            <input
-              id="lobby-nick-input"
-              type="text"
-              maxlength="12"
-              autocomplete="off"
-              class="lob-nick-input"
-              value="${escapeHtml(state.nicknameDraft)}"
-              placeholder="Enter PvP tag (2–12 chars)..."
-            />
-            <button type="button" class="lob-cta-primary" data-action="confirm-create">
-              ⚔ Create Lv.${PVP_START_LEVEL} ${escapeHtml(activeSc?.name ?? activeTpl.name)}
-            </button>
+            ${secondClassArrayHtml}
+            ${quickCreateKitHtml}
+            <div class="lob-form-row">
+              <input
+                id="lobby-nick-input"
+                type="text"
+                maxlength="12"
+                autocomplete="off"
+                class="lob-nick-input"
+                value="${escapeHtml(state.nicknameDraft)}"
+                placeholder="Fighter nickname (2–12 chars)..."
+                aria-label="Fighter nickname"
+              />
+              <button type="button" class="lob-cta-primary" data-action="confirm-create">
+                ⚔ Create ${escapeHtml(activeSc?.shortCode ?? activeTpl.name)}
+              </button>
+            </div>
           </div>
         </aside>
       </div>
     `;
   } else {
-    // Character Select Screen (`DLG_Unit_Select_*`)
+    // Flagship Modern Anime/Gacha Character Select Screen
     const sel = state.getSelectedCharacter();
     const selSc = state.getSelectedSecondClass();
     const selAccent = selSc?.accent ?? activeTpl.accent;
     const selEligible = sel ? isCharacterPvpEligible(sel.characterId, sel.secondClassId) : true;
-    const slotCards: string[] = [];
 
-    for (let i = 0; i < MAX_CHARACTER_SLOTS; i++) {
+    const gachaCards: string[] = [];
+    for (let i = 0; i < state.roster.length; i++) {
       const ch = state.roster[i];
-      if (ch) {
-        const tpl = state.getTemplate(ch.characterId) ?? activeTpl;
-        const chSc = state.getSecondClass(ch.characterId, ch.secondClassId);
-        const chEligible = isCharacterPvpEligible(ch.characterId, ch.secondClassId);
-        const isSel = sel?.uid === ch.uid;
-        const portraitPath = ch.cutinImage ?? chSc?.cutinImage ?? (isSel && tpl.buttonOverImage ? tpl.buttonOverImage : tpl.buttonImage);
-        slotCards.push(`<div
-          class="lob-slot-card filled${isSel ? " selected" : ""}"
-          data-select-uid="${ch.uid}"
-          role="button"
-          tabindex="0"
-          aria-pressed="${isSel}"
-          style="--char-accent:${chSc?.accent ?? tpl.accent};"
-        >
-          <div class="lob-slot-art">
-            <img src="${baseUrl}/${portraitPath}" alt="${escapeHtml(ch.nickname)}" />
-          </div>
-          <div class="lob-slot-meta">
-            <div class="lob-slot-top">
-              <span class="lob-slot-nick">${escapeHtml(ch.nickname)}</span>
-              <span class="lob-slot-lv">Lv.${ch.level}</span>
-            </div>
-            <div class="lob-slot-sub">${escapeHtml(ch.classTitle)} · ${escapeHtml(tpl.name)}</div>
-            <div class="lob-slot-loc">${chEligible ? `⚔ ${escapeHtml(ch.location)} · All Skills` : `Ruben Village`}</div>
-          </div>
-          <button type="button" class="lob-slot-del" data-delete-uid="${ch.uid}" title="Delete ${escapeHtml(ch.nickname)}" aria-label="Delete ${escapeHtml(ch.nickname)}">🗑</button>
-        </div>`);
-      } else {
-        slotCards.push(`<button type="button" class="lob-slot-card empty" data-action="go-create">
-          <span class="lob-empty-plus">＋</span>
-          <span class="lob-empty-lbl">Create Lv.${PVP_START_LEVEL} 2nd-Class Fighter</span>
-        </button>`);
-      }
+      const tpl = state.getTemplate(ch.characterId) ?? activeTpl;
+      const chSc = state.getSecondClass(ch.characterId, ch.secondClassId);
+      const isSel = sel?.uid === ch.uid;
+      const portraitPath =
+        ch.cutinImage ??
+        chSc?.cutinImage ??
+        (isSel && tpl.buttonOverImage ? tpl.buttonOverImage : tpl.buttonImage);
+      const cardAccent = chSc?.accent ?? tpl.accent;
+
+      gachaCards.push(`<div
+        class="lob-gacha-card filled${isSel ? " selected" : ""}"
+        data-select-uid="${ch.uid}"
+        role="button"
+        tabindex="0"
+        aria-pressed="${isSel}"
+        style="--char-accent:${cardAccent};"
+      >
+        <img class="lob-gc-art" src="${baseUrl}/${portraitPath}" alt="${escapeHtml(ch.nickname)}" />
+        <div class="lob-gc-scrim"></div>
+        <span class="lob-gc-lv">Lv.${ch.level}</span>
+        ${
+          isSel
+            ? `<button type="button" class="lob-gc-del" data-delete-uid="${ch.uid}" title="Delete ${escapeHtml(ch.nickname)}" aria-label="Delete ${escapeHtml(ch.nickname)}">✕</button>`
+            : ""
+        }
+        <div class="lob-gc-foot">
+          <div class="lob-gc-nick">${escapeHtml(ch.nickname)}</div>
+          <div class="lob-gc-cls">${escapeHtml(chSc?.shortCode ?? ch.classTitle)}</div>
+        </div>
+      </div>`);
     }
+
+    if (state.roster.length < MAX_CHARACTER_SLOTS) {
+      gachaCards.push(`<button
+        type="button"
+        class="lob-gacha-card add-slot"
+        data-action="go-create"
+        aria-label="Create new Lv.${PVP_START_LEVEL} 2nd-class fighter"
+      >
+        <span class="lob-gc-plus">＋</span>
+        <span class="lob-gc-add-lbl">NEW</span>
+      </button>`);
+    }
+
+    const enterLabel = enteringWorld
+      ? `ENTERING WORLD...`
+      : selEligible
+        ? `⚔ ENTER WORLD`
+        : `🏘 ENTER VILLAGE`;
 
     chromeEl.innerHTML = `
       <header class="lob-topbar">
         <div class="lob-brand">
-          <span class="lob-logo-pill">HEAV3NS PvP</span>
-          <div>
-            <div class="lob-title">CHARACTER SELECT</div>
-            <div class="lob-sub">Lv.${PVP_START_LEVEL} Instant · 8 Iconic 2nd-Class Heroes</div>
-          </div>
+          <span class="lob-logo-pill">HEAV3NS</span>
+          <span class="lob-title">CHARACTER SELECT</span>
         </div>
         <div class="lob-top-actions">
-          <button type="button" class="lob-nav-btn accent" data-action="go-create" ${state.roster.length >= MAX_CHARACTER_SLOTS ? "disabled" : ""}>
-            ＋ Create 2nd-Class Fighter
-          </button>
           <button type="button" class="lob-srv-pill ${statusCls}" data-action="open-server">
-            ● PvP Arena · ${statusLabel}
+            ● ${statusLabel}
           </button>
         </div>
       </header>
@@ -461,46 +506,46 @@ export function renderLobbyChrome(
       ${feedbackHtml}
 
       <div class="lob-select-grid">
-        <div class="lob-stage-hud select-mode">
+        <div class="lob-stage-viewport" data-stage-viewport="1">
           ${
             sel
-              ? `<div class="lob-stage-badge" style="--char-accent:${selAccent};">
-                  <span class="lob-badge-lv">Lv.${sel.level}</span>
-                  <div>
-                    <div class="lob-badge-name">${escapeHtml(sel.nickname)}</div>
-                    <div class="lob-badge-class">${escapeHtml(sel.classTitle)} · ${escapeHtml(activeTpl.name)}</div>
+              ? `<div class="lob-hero-identity" style="--char-accent:${selAccent};">
+                  <div class="lob-id-kicker">
+                    <span class="lob-id-lv">LV.${sel.level}</span>
+                    <span class="lob-id-class">${escapeHtml(sel.classTitle)}</span>
                   </div>
+                  <div class="lob-id-row">
+                    <div class="lob-id-name">${escapeHtml(sel.nickname)}</div>
+                    <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
+                  </div>
+                  <div class="lob-id-sub">${escapeHtml(activeTpl.name)} · ${selEligible ? "⚔ PvP Arena &amp; Ruben" : "🏘 Ruben Village"}</div>
                 </div>`
               : ""
           }
-          <div class="lob-stage-controls">
-            <button type="button" class="lob-pose-btn" data-action="play-pose">🎬 Ready Pose</button>
-            <span class="lob-drag-hint">↔ Drag to Rotate 360°</span>
-          </div>
+          <span class="lob-spin-hint" aria-hidden="true">↔ 360°</span>
         </div>
 
-        <aside class="lob-select-panel" aria-label="Character Roster">
-          <div class="lob-panel-head">
-            <span>MY PVP ROSTER (${state.roster.length} / ${MAX_CHARACTER_SLOTS})</span>
+        <aside class="lob-select-dock" aria-label="Character Roster">
+          <div class="lob-dock-head">
+            <span class="lob-dock-title">ROSTER</span>
+            <span class="lob-dock-count">${state.roster.length} / ${MAX_CHARACTER_SLOTS}</span>
           </div>
-          <div class="lob-slot-list">${slotCards.join("")}</div>
-          <div class="lob-select-footer">
+          <div class="lob-gacha-strip">${gachaCards.join("")}</div>
+          <div class="lob-dock-cta">
             <button type="button" class="lob-cta-primary start" data-action="start-game" ${!sel || enteringWorld ? "disabled" : ""}>
-              ${
-                enteringWorld
-                  ? `Entering Ruben Village as ${escapeHtml(sel?.nickname ?? "Hero")}...`
-                  : selEligible
-                    ? `⚔ Enter World &amp; PvP${sel ? ` — ${escapeHtml(sel.nickname)}` : ""}`
-                    : `🏘 Enter Ruben Village${sel ? ` — ${escapeHtml(sel.nickname)}` : ""}`
-              }
-            </button>
-            <button type="button" class="lob-cta-sec" data-action="go-create" ${enteringWorld || state.roster.length >= MAX_CHARACTER_SLOTS ? "disabled" : ""}>
-              ＋ Create Lv.${PVP_START_LEVEL} 2nd-Class Fighter
+              <span>${enterLabel}</span>
+              ${sel && !enteringWorld ? `<em class="lob-cta-who">${escapeHtml(sel.nickname)}</em>` : ""}
             </button>
           </div>
         </aside>
       </div>
     `;
+  }
+
+  // Restore horizontal scroll position on portrait strips
+  const newStrip = chromeEl.querySelector<HTMLElement>(".lob-gacha-strip, .lob-pick-list");
+  if (newStrip && prevStripScroll > 0) {
+    newStrip.scrollLeft = prevStripScroll;
   }
 
   // Bind declarative event handlers
@@ -526,6 +571,12 @@ export function renderLobbyChrome(
   });
   chromeEl.querySelectorAll<HTMLButtonElement>("[data-pick-second-class]").forEach((btn) => {
     btn.onclick = () => actions.onSelectSecondClass(btn.dataset.pickSecondClass ?? "");
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>("[data-create-tab]").forEach((btn) => {
+    btn.onclick = () =>
+      actions.onSelectCreateMobileTab(
+        (btn.dataset.createTab === "kit" ? "kit" : "create") as LobbyCreateMobileTab
+      );
   });
 
   // Show-Don't-Tell interactive pedagogy: hovering/tapping a signature skill pulses its Arena Range Band zone!

@@ -5,7 +5,7 @@
  * client lifecycle (hiding gameplay HUD while in Lobby, suspending Lobby WebGL loop
  * when entering Ruben Village, and syncing selected/created characters cleanly).
  */
-import { renderLobbyChrome } from "../lobby/lobbyRenderer";
+import { renderLobbyChrome, type LobbyCreateMobileTab } from "../lobby/lobbyRenderer";
 import { LobbyState } from "../lobby/lobbyState";
 import { LobbyStage3D } from "../lobby/lobbyStage3d";
 import type { LobbyManifest, LobbyScreenMode, SavedLobbyCharacter } from "../lobby/types";
@@ -28,6 +28,7 @@ export class LobbyController {
   private chromeEl: HTMLElement | null = null;
   private serverStatus: "disconnected" | "connecting" | "online" = "disconnected";
   private enteringWorld = false;
+  private createMobileTab: LobbyCreateMobileTab = "create";
 
   constructor(rootEl: HTMLElement, cb: LobbyCallbacks) {
     this.rootEl = rootEl;
@@ -64,7 +65,7 @@ export class LobbyController {
 
     window.addEventListener("resize", () => {
       if (this.state && this.state.screen !== "world") {
-        this.stage?.resize();
+        this.syncStageSafeRect();
       }
     });
 
@@ -84,8 +85,34 @@ export class LobbyController {
     return this.stage?.getAnimationDiagnostics() ?? null;
   }
 
+  private syncStageSafeRect(): void {
+    if (!this.stage || !this.chromeEl) return;
+    const vpEl = this.chromeEl.querySelector<HTMLElement>('[data-stage-viewport="1"]');
+    if (!vpEl) {
+      this.stage.setSafeRect(null);
+      return;
+    }
+    const rect = vpEl.getBoundingClientRect();
+    if (rect.width < 80 || rect.height < 80) {
+      this.stage.setSafeRect(null);
+      return;
+    }
+    const idEl = vpEl.querySelector<HTMLElement>(".lob-hero-identity");
+    const idRect = idEl ? idEl.getBoundingClientRect() : null;
+    // Reserve the exact bottom band occupied by the editorial nameplate on compact screens so pedestal never overlaps text
+    const compact = window.innerWidth < 960;
+    const reserveBottom = compact && idRect ? Math.min(rect.height * 0.28, idRect.height + 10) : 12;
+    this.stage.setSafeRect({
+      x: rect.left + 8,
+      y: rect.top + 6,
+      width: Math.max(100, rect.width - 16),
+      height: Math.max(110, rect.height - reserveBottom - 8),
+    });
+  }
+
   public openScreen(mode: LobbyScreenMode): void {
     if (!this.state) return;
+    this.createMobileTab = "create";
     if (mode === "create") {
       this.state.openCreateLobby();
     } else if (mode === "select") {
@@ -160,6 +187,10 @@ export class LobbyController {
           this.render();
         }
       },
+      onSelectCreateMobileTab: (tab) => {
+        this.createMobileTab = tab;
+        this.render();
+      },
       onNicknameInput: (val) => {
         st.nicknameDraft = val;
         if (st.feedbackKind === "err") {
@@ -219,6 +250,9 @@ export class LobbyController {
       onOpenServerModal: () => {
         this.cb.onOpenServerModal();
       },
-    }, this.enteringWorld);
+    }, this.enteringWorld, this.createMobileTab);
+
+    // Measure actual live `.lob-stage-viewport` after DOM paint so 3D hero is framed with 0px overlap
+    requestAnimationFrame(() => this.syncStageSafeRect());
   }
 }

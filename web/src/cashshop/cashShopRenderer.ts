@@ -37,6 +37,7 @@ export interface CashShopUiState {
   heroPickerOpen: boolean;
   mobileToolsOpen: boolean;
   studioMenuOpen: boolean;
+  paperdollOpen: boolean;
   bannerIndex: number;
   buyQty: number;
   giftRecipient: string;
@@ -53,6 +54,7 @@ export interface CashShopDomActions {
   onToggleHeroPicker: (open: boolean) => void;
   onToggleMobileTools: (open: boolean) => void;
   onToggleStudioMenu: (open: boolean) => void;
+  onTogglePaperdoll: (open: boolean) => void;
   onSelectPillar: (pillar: CashShopBoutiquePillar) => void;
   onSelectShelf: (shelf: CashShopBoutiqueShelf) => void;
   onSelectQuickFilter: (filter: CashShopQuickFilter) => void;
@@ -192,7 +194,7 @@ export function renderCashShopDom(
   const effHeroName = CASHSHOP_HERO_LABELS[effHero] ?? effHero;
 
   // --- LEFT / TOP: Live 3D Fashion Studio Runway ---
-  const paperdollHtml = `<div class="cs-paperdoll-rail" aria-label="Live Dress-Up Outfit Slots">
+  const paperdollHtml = `<div class="cs-paperdoll-rail${ui.paperdollOpen ? " mob-open" : ""}" aria-label="Live Dress-Up Outfit Slots">
     ${PAPERDOLL_SLOTS.map((ps) => {
       const hit =
         fittingBySlot.get(ps.slotId) ??
@@ -220,15 +222,13 @@ export function renderCashShopDom(
     fitting.slots.length > 0
       ? `<div class="cs-fitting-tray">
           <div class="cs-fitting-bar">
-            <button type="button" class="cs-btn-ghost sm" data-action="clear-fitting">↺ Reset (${fitting.slots.length})</button>
+            <button type="button" class="cs-btn-ghost sm" data-action="clear-fitting">↺ ${fitting.slots.length}</button>
             <button type="button" class="cs-btn-gacha-gold" data-action="buy-look" ${canAffordLook ? "" : "disabled"}>
-              ⚡ Buy &amp; Equip Look · ${fitting.totalCost.toLocaleString()} KC
+              ⚡ Buy Look · ${fitting.totalCost.toLocaleString()} KC
             </button>
           </div>
         </div>`
-      : `<div class="cs-fitting-empty">
-          <span>✨ Tap any costume or weapon to style live · Drag hero to spin 360°</span>
-        </div>`;
+      : `<span class="cs-runway-watermark" aria-hidden="true">↔ 360°</span>`;
 
   const studioPopHtml = ui.studioMenuOpen
     ? `<div class="cs-studio-popover" role="menu" aria-label="3D Studio Camera & Preview Controls">
@@ -246,16 +246,19 @@ export function renderCashShopDom(
 
   const runwayHtml = `<section class="cs-runway" aria-label="Live 3D Dress-Up Studio">
     <div class="cs-runway-top">
-      <div class="cs-runway-hero-pill">
+      <div class="cs-runway-hero-pill cs-desk-only-pill">
         <img src="${heroAvatarUrl(state.baseUrl, state.activeHeroId)}" alt="${escapeHtml(activeHeroName)}" />
         <div>
           <div class="cs-runway-hero-name">${escapeHtml(activeHeroName)}</div>
           <div class="cs-runway-hint">↔ 360° Studio</div>
         </div>
       </div>
+      <button type="button" class="cs-cam-pill cs-mob-slots-trigger${ui.paperdollOpen ? " active" : ""}" data-action="toggle-paperdoll" title="Toggle Equipped Dress-Up Slots">
+        👗${fitting.slots.length > 0 ? ` ${fitting.slots.length}` : ""}
+      </button>
       <div class="cs-runway-cam-btns">
-        <button type="button" class="cs-cam-pill style-me" data-action="style-me" title="Instant Coordinated Makeover">🎲 Style Me</button>
-        <button type="button" class="cs-cam-pill cs-mob-studio-trigger${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="3D Studio Controls">🎬 Studio ▾</button>
+        <button type="button" class="cs-cam-pill style-me" data-action="style-me" title="Instant Coordinated Makeover">🎲 Style</button>
+        <button type="button" class="cs-cam-pill cs-mob-studio-trigger${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="3D Studio Controls">🎬 ▾</button>
         <div class="cs-desk-cam-group">
           ${
             fitting.slots.length > 0
@@ -878,6 +881,7 @@ export function renderCashShopDom(
     el.onclick = () => actions.onToggleMobileTools(false);
   });
   mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-studio-menu"]')?.addEventListener("click", () => actions.onToggleStudioMenu(!ui.studioMenuOpen));
+  mountEl.querySelector<HTMLButtonElement>('[data-action="toggle-paperdoll"]')?.addEventListener("click", () => actions.onTogglePaperdoll(!ui.paperdollOpen));
   const mobSearchEl = mountEl.querySelector<HTMLInputElement>("#cs-mob-search-input");
   mobSearchEl?.addEventListener("input", () => actions.onSearch(mobSearchEl.value));
   mountEl.querySelector<HTMLSelectElement>("#cs-mob-sort-select")?.addEventListener("change", (e) => {

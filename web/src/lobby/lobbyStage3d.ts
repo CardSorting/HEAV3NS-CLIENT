@@ -15,6 +15,11 @@ import {
   disposeShadedObjectTree,
   type ElswordShaderGlobals,
 } from "../scene/characterShaders";
+import {
+  computeLobbySafeRect,
+  computeShowcaseCameraFraming,
+  type ShowcaseSafeRect,
+} from "../scene/showcaseFraming";
 import type { LobbyCharacterTemplate } from "./types";
 
 export class LobbyStage3D {
@@ -40,14 +45,15 @@ export class LobbyStage3D {
 
   private baseUrl = "/staging/assets";
   private framingMode: "create" | "select" = "select";
+  private customSafeRect: ShowcaseSafeRect | null = null;
   private running = false;
   private rafId = 0;
   private lastT = 0;
   private loadSeq = 0;
 
   // Interactive 360° turntable rotation
-  private yaw = -0.22;
-  private targetYaw = -0.22;
+  private yaw = -0.14;
+  private targetYaw = -0.14;
   private dragging = false;
   private dragStartX = 0;
   private dragStartYaw = 0;
@@ -149,6 +155,12 @@ export class LobbyStage3D {
   public setFramingMode(mode: "create" | "select"): void {
     if (this.framingMode === mode) return;
     this.framingMode = mode;
+    this.customSafeRect = null;
+    this.resize();
+  }
+
+  public setSafeRect(rect: ShowcaseSafeRect | null): void {
+    this.customSafeRect = rect;
     this.resize();
   }
 
@@ -158,16 +170,27 @@ export class LobbyStage3D {
     const w = Math.max(120, parent.clientWidth);
     const h = Math.max(160, parent.clientHeight);
     this.camera.aspect = w / h;
-    // Frame slightly further back on narrow portrait viewports so tall weapons fit cleanly
-    const isNarrow = w < 640;
-    const isDesktopWide = w >= 960;
-    // Shift camera look target slightly right in Select mode so hero stands cleanly left of the 380px roster panel
-    const lookX = isDesktopWide ? (this.framingMode === "select" ? 0.52 : 0.1) : 0;
-    const camZ = isNarrow ? 5.35 : 4.7;
-    const camY = isNarrow ? 1.3 : 1.38;
-    const lookY = isNarrow ? 0.88 : 0.96;
-    this.camera.position.set(lookX, camY, camZ);
-    this.camera.lookAt(lookX, lookY, 0);
+
+    const safeRect = this.customSafeRect ?? computeLobbySafeRect(w, h, this.framingMode);
+    const framing = computeShowcaseCameraFraming({
+      viewportW: w,
+      viewportH: h,
+      safeRect,
+      fovDeg: this.camera.fov,
+      worldHeight: 2.15,
+      worldWidth: 1.55,
+      heightFillRatio: 0.78,
+      widthFillRatio: 0.78,
+      verticalCenterBias: 0.53,
+      minDist: 3.6,
+      maxDist: 9.8,
+    });
+
+    const lookY = 0.92;
+    const camY = lookY + 0.24;
+    this.camera.position.set(0, camY, framing.distance);
+    this.camera.lookAt(0, lookY, 0);
+    this.camera.setViewOffset(w, h, framing.offsetX, framing.offsetY, w, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
   }
@@ -239,8 +262,8 @@ export class LobbyStage3D {
     gltf.scene.rotation.y = -Math.PI / 2;
     this.charHolder.add(gltf.scene);
     this.activeGlbObj = gltf.scene;
-    this.yaw = -0.18;
-    this.targetYaw = -0.18;
+    this.yaw = -0.14;
+    this.targetYaw = -0.14;
 
     this.mixer = new THREE.AnimationMixer(gltf.scene);
     this.waitAction = null;

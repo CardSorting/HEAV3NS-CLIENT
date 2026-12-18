@@ -40,6 +40,7 @@ export class CashShopController {
     heroPickerOpen: false,
     mobileToolsOpen: false,
     studioMenuOpen: false,
+    paperdollOpen: false,
     bannerIndex: 0,
     buyQty: 1,
     giftRecipient: "",
@@ -88,6 +89,7 @@ export class CashShopController {
     this.ui.heroPickerOpen = false;
     this.ui.mobileToolsOpen = false;
     this.ui.studioMenuOpen = false;
+    this.ui.paperdollOpen = false;
     this.cb.onAwakenPreview?.(false);
     this.cb.onPosePreview?.("idle");
     if (this.state) {
@@ -142,6 +144,12 @@ export class CashShopController {
       },
       onToggleStudioMenu: (open) => {
         this.ui.studioMenuOpen = open;
+        if (open) this.ui.paperdollOpen = false;
+        this.render();
+      },
+      onTogglePaperdoll: (open) => {
+        this.ui.paperdollOpen = open;
+        if (open) this.ui.studioMenuOpen = false;
         this.render();
       },
       onSelectPillar: (pillar) => {
