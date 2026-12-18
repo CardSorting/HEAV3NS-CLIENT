@@ -81,8 +81,6 @@ export class ElswordRenderer {
   public readonly equipmentVisuals: EquipmentVisualManager;
   private readonly lifeRig = new AnimeCharacterLifeRig();
   private readonly springRig = new SecondarySpringPhysicsRig();
-  private wasOnGround = true;
-  private readonly tmpSpringExtAccel = new THREE.Vector3();
   public readonly lightingRig: GraphicNovelLightingRig;
   public readonly shaderGlobals: ElswordShaderGlobals;
   public readonly telemetry = new RenderTelemetryTracker();
@@ -595,7 +593,6 @@ export class ElswordRenderer {
     this.playerRoot = wrapper;
     this.lifeRig.attach(gltf.scene, characterId, this.maxAnisotropy);
     this.springRig.attach(gltf.scene, characterId);
-    this.wasOnGround = true;
     this.skillFx.attachCharacterRig(gltf.scene);
     this.equipmentVisuals.attachCharacterRig(gltf.scene, profile ?? undefined);
     if (this.skillFx.loadedCount > 0) {
@@ -868,6 +865,10 @@ export class ElswordRenderer {
   }
 
   /** Diagnostic snapshot of live skeletal playback for automated idle/motion verification. */
+  getSecondaryPhysicsDiagnostics() {
+    return this.springRig.getDiagnostics();
+  }
+
   getAnimationDiagnostics(): {
     characterId: string;
     activeClip: string;
@@ -1002,9 +1003,13 @@ export class ElswordRenderer {
         this.equipmentVisuals.setWeaponPoseHidden(dir.hideWeapon);
         if (dir.clipName && this.actions.has(dir.clipName)) {
           poseHandledClip = true;
-          const forceRestart = dir.seq !== this.lastPoseSeq || (!dir.loop && this.activeClip !== dir.clipName);
+          const poseChanged = dir.seq !== this.lastPoseSeq;
+          const forceRestart = poseChanged || (!dir.loop && this.activeClip !== dir.clipName);
           this.lastPoseSeq = dir.seq;
           this.playClip(dir.clipName, dir.loop, forceRestart, 0, 1.0, dir.fadeSecs);
+          if (poseChanged) {
+            this.springRig.triggerImpulse(-2.1, 0.35, 0.45);
+          }
         }
       } else {
         this.equipmentVisuals.setWeaponPoseHidden(false);
@@ -1024,6 +1029,7 @@ export class ElswordRenderer {
               if (!pose.in_hitstun) {
                 this.skillFx.onActionStart(pose, wx, wy, wz, yaw);
                 this.onActionStarted?.(desiredClip);
+                this.springRig.triggerImpulse(-2.4, 0.65, 0.75);
               }
             }
           } else {
@@ -1076,11 +1082,14 @@ export class ElswordRenderer {
         this.playerRoot.rotation.y = yaw;
       }
       this.playerRoot.updateMatrixWorld(true);
-      const landedThisFrame = !this.wasOnGround && pose.on_ground;
-      this.wasOnGround = pose.on_ground;
-      this.tmpSpringExtAccel.set(0, landedThisFrame ? -24 : 0, 0);
+      const speedMps = Math.hypot(pose.vel[0] * this.worldScale, pose.vel[2] * this.worldScale);
+      const velYMps = pose.vel[1] * this.worldScale;
       this.springRig.postMixerStep(hitstopActive ? 0 : dt, this.playerRoot, {
-        externalAccel: landedThisFrame ? this.tmpSpringExtAccel : undefined,
+        speedMps: this.boutiqueActive ? 0 : speedMps,
+        velYMps: this.boutiqueActive ? 0 : velYMps,
+        onGround: this.boutiqueActive ? true : pose.on_ground,
+        rootYawRad: this.playerRoot.rotation.y,
+        clipName: this.activeClip,
       });
     }
 

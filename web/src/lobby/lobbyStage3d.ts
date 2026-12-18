@@ -335,6 +335,11 @@ export class LobbyStage3D {
     this.readyAction.setEffectiveWeight(1.0);
     this.readyAction.fadeIn(0.12).play();
     this.readyTimer = Math.max(0.4, this.readyAction.getClip().duration);
+    this.springRig.triggerImpulse(-2.2, 0.45, 0.5);
+  }
+
+  public getSecondaryPhysicsDiagnostics() {
+    return this.springRig.getDiagnostics();
   }
 
   public getActiveCharId(): string {
@@ -400,7 +405,13 @@ export class LobbyStage3D {
 
     this.yaw += (this.targetYaw - this.yaw) * Math.min(1, dt * 10);
     this.charHolder.rotation.y = this.yaw;
-    this.springRig.postMixerStep(dt, this.charHolder);
+    this.springRig.postMixerStep(dt, this.charHolder, {
+      onGround: true,
+      speedMps: 0,
+      velYMps: 0,
+      rootYawRad: this.yaw,
+      clipName: this.readyTimer > 0 ? "LobbyReadyAction" : "LobbyWait",
+    });
 
     const pulse = 0.55 + 0.2 * Math.sin(this.shaderGlobals.uTime.value * 2.5);
     (this.ringMesh.material as THREE.MeshBasicMaterial).opacity = pulse;
