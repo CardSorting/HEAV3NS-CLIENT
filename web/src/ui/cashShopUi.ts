@@ -15,6 +15,7 @@ import type {
   FashionStyleModeId,
   FashionThemeId,
   SpicyFocusLane,
+  SpicyHeatLevel,
 } from "../cashshop/styling/types";
 import type { CashShopDeliveredBagItem, CashShopManifest } from "../cashshop/types";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
@@ -302,6 +303,20 @@ export class CashShopController {
           }
         } else {
           this.flashToast("Spicy Mode OFF — restored classic runway styling.", "info");
+        }
+        this.render();
+      },
+      onSelectSpicyHeat: (heat: SpicyHeatLevel) => {
+        st.setSpicyHeat(heat);
+        this.ui.compareBaseLook = false;
+        this.ui.studioMenuOpen = false;
+        const res = st.applyRandomStyleForActiveHero(undefined, { spicyMode: true, spicyHeat: heat });
+        if (res.ok) {
+          this.cb.onPreview3d?.(res.summary.overlay);
+          const msg = res.plan
+            ? `${heat === "scorching" ? "🔥" : "🌶️"} ${res.plan.lookTitle} · ${res.plan.score.totalScore}% Match (Allure ${res.plan.score.spiceAvg})`
+            : "🔥 Updated Spicy Heat!";
+          this.flashToast(msg, "ok");
         }
         this.render();
       },

@@ -28,6 +28,7 @@ import {
   type HeroFashionPool,
   type ItemStyleProfile,
   type SpicyFocusLane,
+  type SpicyHeatLevel,
   type StyledLookPlan,
 } from "./styling/types.ts";
 import type {
@@ -195,6 +196,7 @@ export class CashShopState {
   public activeStyleTheme: FashionThemeId | null = null;
   public activeColorMood: FashionColorMood = "any";
   public spicyMode = false;
+  public spicyHeat: SpicyHeatLevel = "scorching";
   public activeSpicyLane: SpicyFocusLane = "all";
   public lastStyledLook: StyledLookPlan | null = null;
 
@@ -415,6 +417,11 @@ export class CashShopState {
     }
   }
 
+  setSpicyHeat(heat: SpicyHeatLevel): void {
+    this.spicyHeat = heat;
+    this.spicyMode = true;
+  }
+
   canStepLookHistory(delta: -1 | 1): boolean {
     const next = this.lookHistoryCursor + delta;
     return next >= 0 && next < this.lookHistory.length;
@@ -493,6 +500,7 @@ export class CashShopState {
       preferredColor?: FashionColorFamily;
       preferredMood?: FashionColorMood;
       spicyMode?: boolean;
+      spicyHeat?: SpicyHeatLevel;
       spicyLane?: SpicyFocusLane;
     }
   ): {
@@ -507,6 +515,7 @@ export class CashShopState {
     const reqTheme = rawTheme && rawTheme in FASHION_THEME_LABELS ? rawTheme : undefined;
     const reqMood = options?.preferredMood ?? this.activeColorMood;
     const reqSpicyLane = options?.spicyLane ?? this.activeSpicyLane;
+    const reqSpicyHeat = options?.spicyHeat ?? this.spicyHeat;
     const reqSpicy = options?.spicyMode ?? (this.spicyMode || reqSpicyLane !== "all");
 
     const pinnedProfiles: ItemStyleProfile[] = [];
@@ -542,6 +551,7 @@ export class CashShopState {
       preferredColor: options?.preferredColor,
       preferredMood: reqMood,
       spicyMode: reqSpicy,
+      spicyHeat: reqSpicyHeat,
       spicyLane: reqSpicy ? reqSpicyLane : "all",
       pinnedPieces: pinnedProfiles,
     });

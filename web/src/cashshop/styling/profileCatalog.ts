@@ -19,6 +19,7 @@ import type {
   FashionStyleIndex,
   FashionTemperature,
   FashionThemeId,
+  HairKind,
   HeroFashionPool,
   ItemStyleProfile,
   SilhouetteRegister,
@@ -188,6 +189,8 @@ function inferFallbackProfile(
     hasSpecialFx: Boolean(item.spec.hasSpecialFx),
     appealScore: register === "novelty_gag" ? 14 : namedSeries ? 74 : 56,
     spiceScore: register === "novelty_gag" ? 0 : register === "casual_beach" ? 78 : 34,
+    skinPct: 0,
+    hairKind: "",
     allureTag: register === "casual_beach" ? "bikini_resort" : "",
     accVibe: "",
   };
@@ -207,6 +210,11 @@ function hydrateProfile(
   const subRole = raw.sub ?? inferFallbackSubRole(item.spec.name, slot);
   const allureTag: AllureArchetypeTag = raw.spg ?? (register === "casual_beach" ? "bikini_resort" : "");
   const accVibe: AccessoryVibe = raw.av ?? "";
+  const hairKind: HairKind =
+    slot === "costume_hair" && /\bpirate\s*(?:cosplay\s*)?hair\b/i.test(item.spec.name)
+      ? "hat_hair"
+      : raw.hk ?? "";
+  const skinPct = typeof raw.skp === "number" ? raw.skp : 0;
   const appealScore =
     typeof raw.ap === "number"
       ? raw.ap
@@ -253,6 +261,8 @@ function hydrateProfile(
     hasSpecialFx: Boolean(raw.fx || item.spec.hasSpecialFx),
     appealScore,
     spiceScore,
+    skinPct,
+    hairKind,
     allureTag,
     accVibe,
   };

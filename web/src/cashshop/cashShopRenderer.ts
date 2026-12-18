@@ -24,12 +24,14 @@ import {
 import {
   COLOR_MOOD_OPTIONS,
   FASHION_THEME_LABELS,
+  SPICY_HEAT_OPTIONS,
   SPICY_LANE_OPTIONS,
   STYLE_MODE_OPTIONS,
   type FashionColorMood,
   type FashionStyleModeId,
   type FashionThemeId,
   type SpicyFocusLane,
+  type SpicyHeatLevel,
 } from "./styling/types";
 import { bindDragScroll, bindTurntableSpin } from "../ui/touchDragScroll";
 import type {
@@ -80,6 +82,7 @@ export interface CashShopDomActions {
   onTryOnBanner: (productNo: number) => void;
   onStyleMe: () => void;
   onToggleSpicyMode: () => void;
+  onSelectSpicyHeat: (heat: SpicyHeatLevel) => void;
   onSelectSpicyLane: (lane: SpicyFocusLane) => void;
   onSelectStyleMode: (mode: FashionStyleModeId) => void;
   onSelectStyleTheme: (theme: FashionThemeId | null) => void;
@@ -314,7 +317,14 @@ export function renderCashShopDom(
     </div>
     ${
       state.spicyMode
-        ? `<div class="cs-style-vibe-lbl">Spicy Allure Lane</div>
+        ? `<div class="cs-style-vibe-lbl">Spicy Heat</div>
+    <div class="cs-style-mini-row">
+      ${SPICY_HEAT_OPTIONS.map(
+        (h) =>
+          `<button type="button" class="cs-mini-filter-chip${state.spicyHeat === h.id ? " active" : ""}" data-spicy-heat="${h.id}">${h.icon} ${h.label}</button>`
+      ).join("")}
+    </div>
+    <div class="cs-style-vibe-lbl">Spicy Allure Lane</div>
     <div class="cs-style-mini-row">
       ${SPICY_LANE_OPTIONS.map(
         (lane) =>
@@ -1102,6 +1112,12 @@ export function renderCashShopDom(
   mountEl.querySelector<HTMLButtonElement>('[data-action="style-me"]')?.addEventListener("click", actions.onStyleMe);
   mountEl.querySelectorAll<HTMLButtonElement>('[data-action="toggle-spicy"]').forEach((btn) => {
     btn.onclick = () => actions.onToggleSpicyMode();
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-spicy-heat]").forEach((btn) => {
+    btn.onclick = () => {
+      const heat = (btn.dataset.spicyHeat ?? "scorching") as SpicyHeatLevel;
+      actions.onSelectSpicyHeat(heat);
+    };
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-spicy-lane]").forEach((btn) => {
     btn.onclick = () => {

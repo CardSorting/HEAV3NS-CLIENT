@@ -1,19 +1,22 @@
 """Deterministic offline Fashion Style, 3-Centroid OKLab K-Means Palette, 3D GLB Geometry,
-Visual Appeal & Deep 6-Lane Spicy Allure Indexer (Schema v5).
+Real GLB Skin-Exposure, Hair-Hat Clip Guard & 7-Named-Lane Spicy Allure Indexer (Schema v6).
 
 Reads strictly read-only from:
   - staging/assets/cashshop_manifest.json
   - staging/assets/gear_manifest.json
   - staging/assets/gear/*.glb (real embedded diffuse PNGs + real 3D POSITION bounding boxes)
 
-Writes compact `staging/assets/fashion_style_index.json` (schema v3):
+Writes compact `staging/assets/fashion_style_index.json` (schema v6):
   - Deterministic 3-centroid perceptual OKLab K-Means fabric palette (`p/a/t3`, `pl/al`, `pr`)
     with ZERO label-vs-OKLab contradiction (synchronized chromatic family & OKLab centroids)
   - Real 3D GLB mesh proportion metrics (`bk`: 0=sleek / 1=tailored / 2=voluminous-armored,
     `sp`: bounding-box cm span) extracted directly from GLB `POSITION` accessors
-  - 7 strict Silhouette/Formality Registers + KOG series-body register consensus + 8 sub-roles
-  - Tightened novelty/prop quarantine (`Mango the Macaw`, `Skully Joe`, `Fireworks`, `Monster Mask`, etc.)
-  - Live embedded animation, self-skinned bone rig, and special-FX flags.
+  - Real GLB texture anime skin-exposure ratio (`skp`: 0..100) auto-discovering daring/open-midriff/
+    mini/halter/bodysuit/shirtless couture across all 8 heroes
+  - Hair silhouette & hat-clip classifier (`hk`: `hat_hair` / `twintail` / `flowing` / `sleek`)
+    preventing hat-on-hat 3D mesh clipping with head accessories
+  - 16-class Accessory Vibe Classifier (`av`) with word-boundary precision & face_mask/cyber_wings separation
+  - 7 named Spicy Allure lanes (+ after_hours_remix = 8 total lanes!).
 """
 from __future__ import annotations
 
@@ -133,7 +136,7 @@ NOVELTY_GAG_RE = re.compile(
     r"panda\s*doll|harvest\s*moon\s*rabbit|baby\s*phoru|easter\s*bunny|\bmeringue\s*pig\b|"
     r"mango\s*the\s*macaw|skully\s*joe|jubilee\s*fireworks|radiant\s*fireworks|tiger\s*fur\s*hat|"
     r"nyan\s*nyan\s*head|poru\s*head|\bfrog\b|\bduck\b|\bchicken\b|\bmonkey\b|\bsheep\s*tail\b|"
-    r"costume\s*mask|frankenstein|lollipop|balloon|plush|clown|jester)",
+    r"costume\s*mask|frankenstein|lollipop|balloon|plush|clown|jester|cuckoo\s*crown|party\s*horn)",
     re.I,
 )
 CASUAL_BEACH_RE = re.compile(
@@ -226,6 +229,11 @@ SPICY_CELESTIAL_MUSE_RE = re.compile(
     r"glacial|crown|empress|princess|goddess|solace)\b",
     re.I,
 )
+SPICY_WILD_HUNTRESS_RE = re.compile(
+    r"\b(evil\s*hunter|forest\s*ranger|huntress|arwen|powerful\s*diva|battle\s*suit|"
+    r"western|taeguk\s*warrior\s*(tattoo|tank)|hunter'?s\s*checkered|dancer|belly|amazon|cat\s*suit|bodysuit)\b",
+    re.I,
+)
 SPICY_ACCENT_ALLURE_RE = re.compile(
     r"\b(wing|wings|tail|horn|horns|rose\s*cheek|blush|choker|ribbon|aviator\s*sunglasses|"
     r"sunglasses|halo|lightsaber|plasma|ear|ears|tiara|crown|circlet|cape|cloak|feather|heart|kiss)\b",
@@ -233,22 +241,39 @@ SPICY_ACCENT_ALLURE_RE = re.compile(
 )
 ALLURE_COLOR_FAMILIES = {"obsidian", "crimson", "rose", "ivory", "gold", "violet", "azure"}
 
-# Strict 14-class Accessory Vibe Classifier (eliminates Nasod Scouter on Bikinis & Chef Hats on Maids!)
+# Hair Silhouette & Hat-Clip Classifier (eliminates Hat-on-Hat 3D mesh clipping!)
+HAIR_HAT_RE = re.compile(
+    r"\b(hat|beret|cap|hood|helm|helmet|headgear|beanie|fedora|bonnet|turban|straw|shako|bicorne|"
+    r"tricorne|chef|officer'?s\s*hat|witch\s*hat|wizard\s*hat|santa|bunny\s*hood|animal\s*hood|earmuff|pirate\s*(?:cosplay\s*)?hair)\b",
+    re.I,
+)
+HAIR_TWINTAIL_RE = re.compile(
+    r"\b(twin\s*tail|twintail|ponytail|pony\s*tail|pigtail|braid|braids|side\s*tail|bun|ribbon\s*hair|curly|wave|wavy|long\s*hair)\b",
+    re.I,
+)
+SKIN_FALSE_POS_RE = re.compile(
+    r"\b(mummy|mafia|winter|fur|trench|overcoat|cloak|padding|parka|pumpkin|scarecrow|wooden)\b",
+    re.I,
+)
+
+# Strict 16-class Accessory Vibe Classifier (fixes Solace->lace, Monocle->shades, Archdevil's Eye->wings, Cuckoo->crown!)
 ACC_VIBE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("chef_novelty", re.compile(r"chef\s*hat|sunflower\s*sunglasses|o2\s*tank|snorkel|pumpkin|fireworks|macaw|skully|phoru|snowman|fresh\s*fish|fur\s*hat|nyan\s*nyan", re.I)),
-    ("cyber_visor", re.compile(r"scouter|visor|goggle|oxygen\s*mask|nasod\s*(core|visor|mask|eye|wing|booster|thruster)|arithmetic|evil\s*tracer\s*mask", re.I)),
+    ("chef_novelty", re.compile(r"chef\s*hat|sunflower\s*sunglasses|o2\s*tank|snorkel|pumpkin|fireworks|macaw|skully|phoru|snowman|fresh\s*fish|fur\s*hat|nyan\s*nyan|cuckoo\s*crown|party\s*horn|monster\s*mask", re.I)),
+    ("cyber_wings", re.compile(r"(nasod|cyber|mech|mecha|reactor|plasma).*?(wing|wings|booster|thruster)", re.I)),
+    ("cyber_visor", re.compile(r"scouter|visor|goggle|oxygen\s*mask|nasod\s*(core|visor|mask|eye)|arithmetic", re.I)),
+    ("face_mask", re.compile(r"arch\s*devil'?s\s*eye|demon\s*mask|evil\s*tracer\s*mask|eye\s*patch|eyepatch|blindfold|monocle|gas\s*mask|bandage|beak|muzzle|skull\s*mask", re.I)),
     ("blush_beauty", re.compile(r"rose\s*cheek|blush|cheek\s*emblem|kiss|heart\s*mark|tear", re.I)),
-    ("sunglasses_chic", re.compile(r"aviator\s*sunglasses|sunglasses|shades|glasses|monocle", re.I)),
-    ("demon_wings", re.compile(r"(arch\s*devil|demon|devil|vampire|incubus|bat|wyvern|dragon|dark|shadow|abyss|evil).*?(wing|horn|eye)", re.I)),
-    ("angel_wings", re.compile(r"(arch\s*angel|angel|seraph|valkyrie|denif|ventu|heaven|holy|feather).*?(wing|horn|crown)", re.I)),
-    ("fairy_wings", re.compile(r"(butterfly|fairy|grace\s*fairy|lotus|blossom|flower|pixie).*?(wing|ribbon|pin|crown)", re.I)),
-    ("kemono_ears", re.compile(r"(fox|cat|kitty|neko|bunny|rabbit|wolf|miho|shiho|kitsune|animal).*?(ear|ears|headband)", re.I)),
+    ("sunglasses_chic", re.compile(r"aviator\s*sunglasses|sunglasses|\bshades\b|\bglasses\b", re.I)),
+    ("halo_radiant", re.compile(r"\b(halo|gloria|shade\s*of\s*the\s*sun|aureole|aura|crown\s*of\s*light|snow\s*crystal\s*seal)\b", re.I)),
+    ("demon_wings", re.compile(r"(arch\s*devil|demon|devil|vampire|incubus|bat|wyvern|dragon|dark|shadow|abyss|evil).*?(wing|wings|horn|horns)", re.I)),
+    ("angel_wings", re.compile(r"(arch\s*angel|angel|seraph|valkyrie|denif|ventu|heaven|holy|feather).*?(wing|wings)", re.I)),
+    ("fairy_wings", re.compile(r"(butterfly|fairy|grace\s*fairy|lotus|blossom|flower|pixie).*?(wing|wings)", re.I)),
+    ("kemono_ears", re.compile(r"(fox|cat|kitty|neko|bunny|rabbit|wolf|miho|shiho|naho|kitsune|animal).*?(ear|ears|headband)", re.I)),
     ("kemono_tail", re.compile(r"(fox|cat|kitty|neko|bunny|rabbit|wolf|tiger|kitsune|fennec).*?tail", re.I)),
     ("dragon_tail", re.compile(r"(wyvern|dragon|demon|devil|succubus|incubus).*?tail", re.I)),
-    ("maid_lace", re.compile(r"(maid|wonderland|bride|lace|ribbon|frill|bow\s*tie|headdress|choker|bonnet)", re.I)),
-    ("vampire_cloak", re.compile(r"(vampire|arch\s*devil|incubus|dark|shadow|officer|imperial|royal).*?(cloak|cape|mantle|coat)", re.I)),
-    ("halo_radiant", re.compile(r"(halo|gloria|shade\s*of\s*the\s*sun|solace|aura|crest|emblem|seal|crown\s*of\s*light)", re.I)),
-    ("royal_crown", re.compile(r"\b(crown|tiara|circlet|laurel|horn|horns)\b", re.I)),
+    ("maid_lace", re.compile(r"\b(maid|wonderland|bride|lace|ribbon|frill|bow\s*tie|headdress|choker|bonnet)\b", re.I)),
+    ("vampire_cloak", re.compile(r"(vampire|arch\s*devil|incubus|dark|shadow|velder).*?(cloak|cape|mantle)", re.I)),
+    ("royal_crown", re.compile(r"\b(crown|tiara|circlet|laurel)\b", re.I)),
 )
 
 
@@ -471,6 +496,8 @@ def _extract_glb_palette_and_geometry(
 
     downweight_skin = equip_pos in SKIN_EQUIP_POS
     samples: list[tuple[float, float, float, float]] = []
+    skin_px = 0
+    opaque_px = 0
 
     for img in imgs[:3]:
         bvi = img.get("bufferView")
@@ -488,15 +515,33 @@ def _extract_glb_palette_and_geometry(
         for r, g_, b, a in pixels:
             if a < 128:
                 continue
+            opaque_px += 1
             L, av, bv = _rgb_to_oklab(r, g_, b)
             chroma = math.hypot(av, bv)
             w = 1.0 + chroma * 1.6
             if downweight_skin:
-                h, l, s = colorsys.rgb_to_hls(r / 255.0, g_ / 255.0, b / 255.0)
-                h_deg = h * 360.0
-                if (12.0 <= h_deg <= 38.0) and (0.14 <= s <= 0.56) and (0.62 <= l <= 0.90):
+                # Tight calibrated Elsword anime peach/fair flesh-tone pixel detector
+                if (
+                    r >= 188
+                    and g_ >= 142
+                    and b >= 115
+                    and r > g_ + 7
+                    and g_ > b + 4
+                    and 18 <= (r - b) <= 92
+                    and (r - g_) <= 48
+                    and (g_ - b) <= 50
+                    and (r + g_ + b) >= 475
+                ):
+                    skin_px += 1
                     w = 0.06
+                else:
+                    h, l, s = colorsys.rgb_to_hls(r / 255.0, g_ / 255.0, b / 255.0)
+                    h_deg = h * 360.0
+                    if (12.0 <= h_deg <= 38.0) and (0.14 <= s <= 0.56) and (0.62 <= l <= 0.90):
+                        w = 0.06
             samples.append((L, av, bv, w))
+
+    skin_pct = int(round((skin_px / opaque_px) * 100.0)) if (downweight_skin and opaque_px > 0) else 0
 
     clusters = _kmeans_oklab_3(samples)
     if not clusters:
@@ -552,6 +597,7 @@ def _extract_glb_palette_and_geometry(
         "bulk": bulk_tier,
         "spanCm": span_cm,
         "vertCount": vert_count,
+        "skinPct": min(100, max(0, skin_pct)),
     }
 
 
@@ -667,12 +713,24 @@ def _extract_acc_vibe(name: str, equip_pos: str) -> str:
     return ""
 
 
+def _extract_hair_kind(name: str, equip_pos: str, bulk: int) -> str:
+    if equip_pos != "EP_DEFENCE_HAIR":
+        return ""
+    if HAIR_HAT_RE.search(name):
+        return "hat_hair"
+    if HAIR_TWINTAIL_RE.search(name):
+        return "twintail"
+    return "flowing" if bulk >= 1 else "sleek"
+
+
 def _compute_appeal_and_spice(
     name: str,
     equip_pos: str,
     register: str,
     sub_role: str,
     acc_vibe: str,
+    hair_kind: str,
+    skin_pct: int,
     color_family: str,
     plab: list[float],
     alab: list[float],
@@ -684,9 +742,9 @@ def _compute_appeal_and_spice(
     self_skinned: bool,
     fx_flag: bool,
 ) -> tuple[int, int, str]:
-    """Computes objective Universal Visual Appeal (0..100), Spicy Allure Score (0..100),
-    and 6-Lane Allure Archetype Tag (`bikini_resort` / `dark_succubus` / `maid_coquette` /
-    `rebel_biker` / `silk_oriental` / `celestial_muse` / `accent_allure` / '')."""
+    """Computes objective Universal Visual Appeal (0..100), Real-GLB-Skin Spicy Allure Score (0..100),
+    and 7-Named-Lane Allure Archetype Tag (`bikini_resort` / `dark_succubus` / `maid_coquette` /
+    `rebel_biker` / `wild_huntress` / `silk_oriental` / `celestial_muse` / `accent_allure` / '')."""
     if register == "novelty_gag" or sub_role == "mask_gag" or acc_vibe == "chef_novelty":
         return (12, 0, "")
 
@@ -739,9 +797,9 @@ def _compute_appeal_and_spice(
     if is_drab_filler:
         ap -= 32.0
 
-    # 2. Deep 6-Lane Spicy Allure Score (0..100) + Archetype Tag
+    # 2. Deep 7-Named-Lane Spicy Allure Score (0..100) + Real-Skin Discovery
     spg = ""
-    sp = 20.0
+    sp = 18.0
     if SPICY_BIKINI_RESORT_RE.search(name) or register == "casual_beach":
         spg = "bikini_resort"
         sp += 48.0
@@ -754,47 +812,74 @@ def _compute_appeal_and_spice(
     elif SPICY_REBEL_BIKER_RE.search(name):
         spg = "rebel_biker"
         sp += 42.0
+    elif SPICY_WILD_HUNTRESS_RE.search(name):
+        spg = "wild_huntress"
+        sp += 44.0
     elif SPICY_SILK_ORIENTAL_RE.search(name):
         spg = "silk_oriental"
         sp += 40.0
     elif SPICY_CELESTIAL_MUSE_RE.search(name):
         spg = "celestial_muse"
         sp += 36.0
+    elif (
+        equip_pos in ("EP_DEFENCE_BODY", "EP_DEFENCE_LEG", "EP_ONEPIECE_FASHION")
+        and skin_pct >= 22
+        and bulk <= 1
+        and not is_drab_filler
+    ):
+        # Real GLB skin-pixel auto-discovery: catches daring cropped/halter/mini/sleeveless pieces!
+        spg = "wild_huntress"
+        sp += 40.0
     elif SPICY_ACCENT_ALLURE_RE.search(name) or sub_role in ("wings", "tail", "halo_aura", "eyewear"):
         spg = "accent_allure"
         sp += 32.0
 
-    # Direct 3D GLB geometric silhouette allure (sleek/fitted/cropped/mini/heels + flowing hair)
+    # Direct 3D GLB geometric silhouette + real skin-exposure allure!
     if equip_pos in ("EP_DEFENCE_BODY", "EP_DEFENCE_LEG", "EP_DEFENCE_FOOT", "EP_DEFENCE_HAND"):
         if bulk == 0:
             sp += 24.0
         elif bulk == 1:
-            sp += 9.0
+            sp += 8.0
         else:
             if spg in ("maid_coquette", "dark_succubus", "silk_oriental") or "dress" in name.lower() or "maid" in name.lower():
-                sp += 4.0
+                sp += 2.0
             else:
-                sp -= 16.0
+                sp -= 18.0
+        # Real GLB texture skin-exposure boost (empirically differentiates daring cuts from modest coats!)
+        if skin_pct >= 36:
+            sp += 24.0
+        elif skin_pct >= 22:
+            sp += 16.0
+        elif skin_pct >= 12:
+            sp += 9.0
+        elif skin_pct <= 2 and bulk == 2:
+            sp -= 12.0
     elif equip_pos == "EP_ONEPIECE_FASHION":
-        if bulk <= 1 or spg in ("bikini_resort", "maid_coquette", "dark_succubus", "silk_oriental"):
-            sp += 18.0
+        if bulk <= 1 or spg in ("bikini_resort", "maid_coquette", "dark_succubus", "silk_oriental", "wild_huntress"):
+            sp += 20.0
+        if skin_pct >= 18:
+            sp += 14.0
     elif equip_pos == "EP_DEFENCE_HAIR":
-        if bulk == 2:
-            sp += 18.0
-        elif bulk == 1:
-            sp += 8.0
+        if hair_kind == "hat_hair":
+            sp -= 18.0
+        elif hair_kind == "twintail":
+            sp += 24.0
+        elif hair_kind == "flowing":
+            sp += 20.0
+        else:
+            sp += 10.0
     elif equip_pos == "EP_WEAPON_HAND":
         if fx_flag or has_anim:
             sp += 14.0
         if bulk <= 1:
-            sp += 6.0
+            sp += 8.0
     elif equip_pos.startswith("EP_AC_"):
         if acc_vibe in ("blush_beauty", "demon_wings", "angel_wings", "fairy_wings", "maid_lace", "vampire_cloak", "halo_radiant"):
-            sp += 16.0
+            sp += 18.0
         elif acc_vibe in ("kemono_ears", "kemono_tail", "sunglasses_chic", "royal_crown"):
-            sp += 12.0
-        elif acc_vibe == "cyber_visor":
-            sp -= 18.0
+            sp += 14.0
+        elif acc_vibe in ("cyber_visor", "face_mask"):
+            sp -= 24.0
         elif sub_role == "pet_mini":
             sp -= 30.0
 
@@ -859,6 +944,7 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
             bulk = pal["bulk"]
             span_cm = pal["spanCm"]
             vert_count = pal["vertCount"]
+            skin_pct = 0 if SKIN_FALSE_POS_RE.search(name) else pal["skinPct"]
         else:
             color_family = name_fam or "silver"
             temp, primary_hex, hue = COLOR_FAMILY_META[color_family]
@@ -873,6 +959,7 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
             bulk = 1
             span_cm = 60
             vert_count = 0
+            skin_pct = 0
 
         stc = ent.get("slashTraceColor")
         if stc and len(stc) >= 3:
@@ -891,12 +978,15 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
         register = _extract_silhouette_register(name, themes, equip_pos, fx_flag)
         sub_role = _extract_acc_subrole(name, equip_pos)
         acc_vibe = _extract_acc_vibe(name, equip_pos)
+        hair_kind = _extract_hair_kind(name, equip_pos, bulk)
         appeal_score, spice_score, allure_tag = _compute_appeal_and_spice(
             name,
             equip_pos,
             register,
             sub_role,
             acc_vibe,
+            hair_kind,
+            skin_pct,
             color_family,
             plab,
             alab,
@@ -927,6 +1017,10 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
             "ap": appeal_score,
             "sp2": spice_score,
         }
+        if skin_pct > 0:
+            rec["skp"] = skin_pct
+        if hair_kind:
+            rec["hk"] = hair_kind
         if allure_tag:
             rec["spg"] = allure_tag
         if acc_vibe:
@@ -990,7 +1084,7 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
             named_series_count += 1
 
     out = {
-        "schema_version": 5,
+        "schema_version": 6,
         "item_count": len(items_out),
         "series_linked_count": series_count,
         "named_series_count": named_series_count,
@@ -1002,7 +1096,7 @@ def build_fashion_style_index(assets_dir: pathlib.Path) -> dict[str, Any]:
     out_path = assets_dir / "fashion_style_index.json"
     out_path.write_bytes((json.dumps(out, separators=(",", ":")) + "\n").encode("utf-8"))
     print(
-        f"Wrote {out_path} v5 ({len(items_out)} styled 3D items, {series_count} KOG series-linked, "
+        f"Wrote {out_path} v6 ({len(items_out)} styled 3D items, {series_count} KOG series-linked, "
         f"{named_series_count} named-series linked, {out_path.stat().st_size // 1024} KB)"
     )
     print(f"  color_families: {dict(sorted(color_counts.items()))}")

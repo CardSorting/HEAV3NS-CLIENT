@@ -21,6 +21,7 @@ import type {
   HeroFashionPool,
   ItemStyleProfile,
   SilhouetteRegister,
+  SpicyHeatLevel,
 } from "./types.ts";
 
 export interface BeamOptimizeOptions {
@@ -39,6 +40,7 @@ export interface BeamOptimizeOptions {
   readonly recentItemCounts?: ReadonlyMap<number, number>;
   readonly preferredMood?: FashionColorMood;
   readonly spicyMode?: boolean;
+  readonly spicyHeat?: SpicyHeatLevel;
   readonly targetAllureLane?: string;
   readonly enableCoordinatePolish?: boolean;
 }
@@ -102,6 +104,7 @@ function polishEnsembleCoordinateAscent(
           recentItemCounts: opts.recentItemCounts,
           preferredMood: opts.preferredMood,
           spicyMode: opts.spicyMode,
+          spicyHeat: opts.spicyHeat,
           targetAllureLane: opts.targetAllureLane,
         }
       );
@@ -120,9 +123,11 @@ function polishEnsembleCoordinateAscent(
       const tb = evaluateOutfitHarmony(trial, opts.scheme, opts.targetTheme, opts.targetRegister, opts.spicyMode);
       const candUses = opts.recentItemCounts?.get(cand.productId) ?? 0;
       const fixesBudget = !bestBreakdown.chromaticBudgetOk && tb.chromaticBudgetOk;
-      const spiceGain = opts.spicyMode ? (tb.spiceAvg - bestBreakdown.spiceAvg) * 0.22 : 0;
+      const isScorching = opts.spicyMode && opts.spicyHeat === "scorching";
+      const spiceGain = opts.spicyMode ? (tb.spiceAvg - bestBreakdown.spiceAvg) * (isScorching ? 0.34 : 0.22) : 0;
+      const skinGain = isScorching ? ((tb.skinAvg ?? 0) - (bestBreakdown.skinAvg ?? 0)) * 0.22 : 0;
       const appealGain = (tb.appealAvg - bestBreakdown.appealAvg) * 0.14;
-      const effDelta = tb.totalScore - bestBreakdown.totalScore + spiceGain + appealGain;
+      const effDelta = tb.totalScore - bestBreakdown.totalScore + spiceGain + skinGain + appealGain;
       const improvesScore =
         tb.chromaticBudgetOk === bestBreakdown.chromaticBudgetOk &&
         effDelta > (candUses > curUses ? 2.2 : 0.6);
@@ -196,6 +201,7 @@ export function optimizeOutfitWithBeamSearch(opts: BeamOptimizeOptions): ItemSty
             recentItemCounts: opts.recentItemCounts,
             preferredMood: opts.preferredMood,
             spicyMode: opts.spicyMode,
+            spicyHeat: opts.spicyHeat,
             targetAllureLane: opts.targetAllureLane,
           }
         );

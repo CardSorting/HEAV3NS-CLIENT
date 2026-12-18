@@ -62,6 +62,7 @@ export type AllureArchetypeTag =
   | "dark_succubus"
   | "maid_coquette"
   | "rebel_biker"
+  | "wild_huntress"
   | "silk_oriental"
   | "celestial_muse"
   | "accent_allure";
@@ -72,9 +73,14 @@ export type SpicyFocusLane =
   | "dark_succubus"
   | "maid_coquette"
   | "rebel_biker"
+  | "wild_huntress"
   | "silk_oriental"
   | "celestial_muse"
   | "after_hours_remix";
+
+export type SpicyHeatLevel = "spicy" | "scorching";
+
+export type HairKind = "" | "hat_hair" | "twintail" | "flowing" | "sleek";
 
 export type AccessoryVibe =
   | ""
@@ -83,12 +89,14 @@ export type AccessoryVibe =
   | "demon_wings"
   | "angel_wings"
   | "fairy_wings"
+  | "cyber_wings"
   | "kemono_tail"
   | "kemono_ears"
   | "dragon_tail"
   | "maid_lace"
   | "royal_crown"
   | "cyber_visor"
+  | "face_mask"
   | "chef_novelty"
   | "vampire_cloak"
   | "halo_radiant";
@@ -132,8 +140,10 @@ export interface CompactFashionStyleEntry {
   fx?: number; // 1 if ATTACHED_MESH / ATTACHED_PARTICLE / Hyper Awakening FX
   ap?: number; // Universal Visual Appeal Score (0..100)
   sp2?: number; // Spicy Allure Score (0..100)
-  spg?: AllureArchetypeTag; // 6-Lane Allure Archetype Tag
-  av?: AccessoryVibe; // Strict 14-class Accessory Vibe Classifier
+  skp?: number; // Real GLB Texture Anime Skin-Exposure Ratio (0..100)
+  hk?: HairKind; // Hair Silhouette & Hat-Clip Classifier (hat_hair / twintail / flowing / sleek)
+  spg?: AllureArchetypeTag; // 7-Named-Lane Allure Archetype Tag
+  av?: AccessoryVibe; // Strict 16-class Accessory Vibe Classifier
 }
 
 export interface FashionStyleIndex {
@@ -178,6 +188,8 @@ export interface ItemStyleProfile {
   readonly hasSpecialFx: boolean;
   readonly appealScore: number; // 0..100
   readonly spiceScore: number; // 0..100
+  readonly skinPct: number; // 0..100 real GLB skin exposure
+  readonly hairKind: HairKind; // hat_hair / twintail / flowing / sleek
   readonly allureTag: AllureArchetypeTag;
   readonly accVibe: AccessoryVibe;
 }
@@ -194,6 +206,7 @@ export interface StyleMatchBreakdown {
   readonly distinctSeriesCount: number; // How many distinct KOG series were blended
   readonly appealAvg: number; // 0..100 mean universal visual appeal
   readonly spiceAvg: number; // 0..100 mean spicy allure score
+  readonly skinAvg?: number; // 0..100 mean real body skin exposure
   readonly valueContrastScore: number; // 0..10 sculptural light/dark separation
 }
 
@@ -213,6 +226,7 @@ export interface StyledLookPlan {
   readonly score: StyleMatchBreakdown;
   readonly pinnedCount: number;
   readonly spicyMode: boolean;
+  readonly spicyHeat?: SpicyHeatLevel;
   readonly spicyLaneId?: string;
   /** Ordered productNos to apply into the Fitting Room. */
   readonly productNos: readonly number[];
@@ -231,9 +245,11 @@ export interface StyleGenerationContext {
   readonly preferredTheme?: FashionThemeId;
   readonly preferredColor?: FashionColorFamily;
   readonly preferredMood?: FashionColorMood;
-  /** When true, engages high-allure Spicy fashion curation (6 lanes + after-hours remix). */
+  /** When true, engages high-allure Spicy fashion curation (8 lanes + real GLB skin discovery). */
   readonly spicyMode?: boolean;
-  /** Optional focused Spicy allure lane (`bikini_resort`, `dark_succubus`, `maid_coquette`, etc.). */
+  /** Spicy intensity tier (`spicy` vs `scorching` max allure). */
+  readonly spicyHeat?: SpicyHeatLevel;
+  /** Optional focused Spicy allure lane (`bikini_resort`, `dark_succubus`, `wild_huntress`, etc.). */
   readonly spicyLane?: SpicyFocusLane;
   /** Recently used Spicy lane IDs for automatic lane-breadth rotation across consecutive clicks. */
   readonly recentSpicyLanes?: readonly string[];
@@ -338,6 +354,15 @@ export const COLOR_MOOD_OPTIONS: readonly {
   { id: "pastel", label: "Pastel", icon: "🌸" },
 ];
 
+export const SPICY_HEAT_OPTIONS: readonly {
+  id: SpicyHeatLevel;
+  label: string;
+  icon: string;
+}[] = [
+  { id: "spicy", label: "Spicy", icon: "🌶️" },
+  { id: "scorching", label: "Scorching Max", icon: "🔥" },
+];
+
 export const SPICY_LANE_OPTIONS: readonly {
   id: SpicyFocusLane;
   label: string;
@@ -348,6 +373,7 @@ export const SPICY_LANE_OPTIONS: readonly {
   { id: "dark_succubus", label: "Siren", icon: "🦇" },
   { id: "maid_coquette", label: "Maid", icon: "🎀" },
   { id: "rebel_biker", label: "Rebel", icon: "⚡" },
+  { id: "wild_huntress", label: "Huntress", icon: "🏹" },
   { id: "silk_oriental", label: "Silk", icon: "🌸" },
   { id: "celestial_muse", label: "Muse", icon: "👑" },
   { id: "after_hours_remix", label: "Remix", icon: "✨" },

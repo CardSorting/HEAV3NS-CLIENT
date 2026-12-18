@@ -25,6 +25,7 @@ import type {
   HeroFashionPool,
   ItemStyleProfile,
   SpicyFocusLane,
+  SpicyHeatLevel,
   StyledLookPlan,
 } from "./types.ts";
 
@@ -40,8 +41,8 @@ const DEFAULT_AUTO_ROTATION: readonly Exclude<FashionStyleModeId, "auto">[] = [
 const SPICY_AUTO_ROTATION: readonly Exclude<FashionStyleModeId, "auto">[] = [
   "spicy_allure",
   "spicy_allure",
-  "color_harmony",
   "spicy_allure",
+  "color_harmony",
   "animated_fx",
   "curated_set",
 ];
@@ -54,7 +55,7 @@ export class FashionStylistFactory {
   private readonly autoCursorByHero = new Map<string, number>();
   private readonly maxHistoryPerHero = 16;
   private readonly itemExposureWindow = 8;
-  private readonly spicyLaneWindow = 5;
+  private readonly spicyLaneWindow = 7;
 
   constructor() {
     this.registerDefaultStrategies();
@@ -152,6 +153,7 @@ export class FashionStylistFactory {
       preferredColor?: FashionColorFamily;
       preferredMood?: FashionColorMood;
       spicyMode?: boolean;
+      spicyHeat?: SpicyHeatLevel;
       spicyLane?: SpicyFocusLane;
       pinnedPieces?: readonly ItemStyleProfile[];
     }
@@ -159,6 +161,7 @@ export class FashionStylistFactory {
     const pinned = options?.pinnedPieces ?? [];
     const spicyLane = options?.spicyLane ?? "all";
     const spicyMode = Boolean(options?.spicyMode) || spicyLane !== "all";
+    const spicyHeat: SpicyHeatLevel = options?.spicyHeat ?? "scorching";
     const mode =
       pinned.length > 0 && (!options?.mode || options.mode === "auto")
         ? "anchor_remix"
@@ -200,6 +203,7 @@ export class FashionStylistFactory {
         preferredColor: options?.preferredColor,
         preferredMood: options?.preferredMood,
         spicyMode,
+        spicyHeat,
         spicyLane,
         recentSpicyLanes,
         pinnedPieces: pinned,
@@ -224,6 +228,7 @@ export class FashionStylistFactory {
         preferredColor: options?.preferredColor,
         preferredMood: options?.preferredMood,
         spicyMode,
+        spicyHeat,
         spicyLane,
         recentSpicyLanes,
         pinnedPieces: pinned,

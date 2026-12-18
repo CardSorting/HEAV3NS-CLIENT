@@ -35,6 +35,7 @@ import {
   type ItemStyleProfile,
   type SilhouetteRegister,
   type SpicyFocusLane,
+  type SpicyHeatLevel,
   type StyleGenerationContext,
   type StyledLookPlan,
 } from "./types.ts";
@@ -92,7 +93,8 @@ function finalizeLookPlan(
   subtitle: string,
   pinnedCount = 0,
   spicyMode = false,
-  spicyLaneId?: string
+  spicyLaneId?: string,
+  spicyHeat?: SpicyHeatLevel
 ): StyledLookPlan {
   const bySlot = new Map<EquipSlotId, ItemStyleProfile>();
   const hasSuit = pieces.some((p) => p.slot === "costume_suit");
@@ -138,6 +140,7 @@ function finalizeLookPlan(
     score,
     pinnedCount,
     spicyMode,
+    spicyHeat: spicyMode ? spicyHeat ?? "scorching" : undefined,
     spicyLaneId,
     productNos: finalPieces.map((p) => p.productNo),
     pieces: finalPieces,
@@ -195,7 +198,8 @@ export class CuratedSetStylist implements FashionStylistStrategy {
       if (distinct.some((p) => p.hasAnimation || p.hasSpecialFx)) weight += 12;
       if (ctx.spicyMode) {
         const avgSpice = distinct.reduce((acc, p) => acc + p.spiceScore, 0) / distinct.length;
-        weight += (avgSpice - 45) * 1.9 + (anchor.allureTag ? 22 : 0);
+        const maxSkin = Math.max(...distinct.map((p) => p.skinPct));
+        weight += (avgSpice - 45) * 1.9 + maxSkin * (ctx.spicyHeat === "scorching" ? 1.1 : 0.6) + (anchor.allureTag ? 22 : 0);
         if (anchor.register === "regal_armor" && !anchor.allureTag) weight -= 45;
       }
       weight += scoreColorMoodMatch(anchor, ctx.preferredMood);
@@ -238,9 +242,21 @@ export class CuratedSetStylist implements FashionStylistStrategy {
         ? ["costume_weapon", "back_acc", "head_acc"]
         : ["costume_bottom", "costume_gloves", "costume_shoes", "costume_hair", "costume_weapon", "back_acc", "head_acc"];
 
+      // In Spicy mode, never force drab (ap<=38), face_mask, cyber_visor, chef_novelty, or Scorching hat_hair seeds!
+      const curatedSeeds = ctx.spicyMode
+        ? cand.pieces.filter(
+            (p) =>
+              p.appealScore > 38 &&
+              p.accVibe !== "face_mask" &&
+              p.accVibe !== "cyber_visor" &&
+              p.accVibe !== "chef_novelty" &&
+              !(ctx.spicyHeat === "scorching" && p.slot === "costume_hair" && p.hairKind === "hat_hair")
+          )
+        : cand.pieces;
+
       const assembled = optimizeOutfitWithBeamSearch({
         pool,
-        seedPieces: cand.pieces,
+        seedPieces: curatedSeeds.length > 0 ? curatedSeeds : cand.pieces,
         targetSlots,
         scheme: "exact_set",
         targetTheme: themeId,
@@ -254,6 +270,7 @@ export class CuratedSetStylist implements FashionStylistStrategy {
         recentItemCounts: ctx.recentItemCounts,
         preferredMood: ctx.preferredMood,
         spicyMode: ctx.spicyMode,
+        spicyHeat: ctx.spicyHeat,
         targetAllureLane: anchor.allureTag || undefined,
       });
 
@@ -306,6 +323,7 @@ export class ColorHarmonyStylist implements FashionStylistStrategy {
     if (anchorPool.length === 0) return null;
 
     const filtered = anchorPool.filter((a) => {
+      if (ctx.spicyMode && a.appealScore <= 38) return false;
       if (ctx.preferredColor && a.colorFamily !== ctx.preferredColor) return false;
       if (ctx.preferredTheme && !a.themes.includes(ctx.preferredTheme)) return false;
       if (ctx.preferredMood && ctx.preferredMood !== "any" && scoreColorMoodMatch(a, ctx.preferredMood) < 0) return false;
@@ -367,6 +385,7 @@ export class ColorHarmonyStylist implements FashionStylistStrategy {
         recentItemCounts: ctx.recentItemCounts,
         preferredMood: ctx.preferredMood,
         spicyMode: ctx.spicyMode,
+        spicyHeat: ctx.spicyHeat,
         targetAllureLane: anchor.allureTag || undefined,
       });
 
@@ -487,6 +506,7 @@ export class ThemeEditorialStylist implements FashionStylistStrategy {
         recentItemCounts: ctx.recentItemCounts,
         preferredMood: ctx.preferredMood,
         spicyMode: ctx.spicyMode,
+        spicyHeat: ctx.spicyHeat,
         targetAllureLane: anchor.allureTag || undefined,
       });
 
@@ -528,7 +548,16 @@ export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
     // Strictly quarantine novelty gags ("Fresh Fish", "Pumpkin") from headlining Flagship Animated FX!
     const centerpieces = pool.animatedOrFx.filter((item) => {
       if (item.register === "novelty_gag" || item.subRole === "mask_gag") return false;
-      if (ctx.spicyMode && (item.subRole === "pet_mini" || item.accVibe === "cyber_visor" || item.accVibe === "chef_novelty" || item.appealScore <= 38 || (item.spiceScore < 50 && !item.allureTag))) return false;
+      if (
+        ctx.spicyMode &&
+        (item.subRole === "pet_mini" ||
+          item.accVibe === "cyber_visor" ||
+          item.accVibe === "face_mask" ||
+          item.accVibe === "chef_novelty" ||
+          item.appealScore <= 38 ||
+          (item.spiceScore < 50 && !item.allureTag))
+      )
+        return false;
       if (ctx.preferredTheme && !item.themes.includes(ctx.preferredTheme)) return false;
       if (ctx.preferredColor && item.colorFamily !== ctx.preferredColor) return false;
       return (
@@ -569,7 +598,9 @@ export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
       const seedPieces: ItemStyleProfile[] = [centerpiece];
       if (centerpiece.namedSeries) {
         const seriesBody = (pool.byNamedSeries.get(centerpiece.namedSeries) ?? []).filter(
-          (p) => p.slot === "costume_top" || p.slot === "costume_suit"
+          (p) =>
+            (p.slot === "costume_top" || p.slot === "costume_suit") &&
+            (!ctx.spicyMode || p.appealScore > 38)
         );
         if (seriesBody.length > 0) {
           seriesBody.sort(
@@ -585,7 +616,7 @@ export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
         const spicyBodies = [
           ...(pool.bySlot.get("costume_top") ?? []),
           ...(pool.bySlot.get("costume_suit") ?? []),
-        ].filter((p) => p.register !== "novelty_gag" && (p.spiceScore >= 68 || p.allureTag !== ""));
+        ].filter((p) => p.register !== "novelty_gag" && p.appealScore > 38 && (p.spiceScore >= 68 || p.allureTag !== ""));
         if (spicyBodies.length > 0) {
           spicyBodies.sort(
             (a, b) =>
@@ -633,6 +664,7 @@ export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
         recentItemCounts: ctx.recentItemCounts,
         preferredMood: ctx.preferredMood,
         spicyMode: ctx.spicyMode,
+        spicyHeat: ctx.spicyHeat,
         targetAllureLane: bodySeed?.allureTag || centerpiece.allureTag || undefined,
       });
 
@@ -736,6 +768,7 @@ export class AnchorRemixStylist implements FashionStylistStrategy {
         recentItemCounts: ctx.recentItemCounts,
         preferredMood: ctx.preferredMood,
         spicyMode: ctx.spicyMode,
+        spicyHeat: ctx.spicyHeat,
         targetAllureLane: primarySeed.allureTag || undefined,
       });
 
@@ -763,13 +796,14 @@ export class AnchorRemixStylist implements FashionStylistStrategy {
 }
 
 // ============================================================================
-// Strategy 6: SpicyAllureStylist — Zenith v5 7-Lane Ultra-Deep Allure Couture
+// Strategy 6: SpicyAllureStylist — Zenith v6 8-Lane Real-Skin Ultra-Spicy Couture
 // ============================================================================
 const SPICY_CORE_LANES: readonly Exclude<SpicyFocusLane, "all">[] = [
   "bikini_resort",
   "dark_succubus",
   "maid_coquette",
   "rebel_biker",
+  "wild_huntress",
   "silk_oriental",
   "celestial_muse",
   "after_hours_remix",
@@ -780,6 +814,7 @@ const SPICY_LANE_TITLES: Record<string, string> = {
   dark_succubus: "Midnight Succubus",
   maid_coquette: "Velvet Coquette",
   rebel_biker: "Rebel Spotlight",
+  wild_huntress: "Wild Huntress",
   silk_oriental: "Kitsune Silk",
   celestial_muse: "Celestial Muse",
   after_hours_remix: "After-Hours Remix",
@@ -791,6 +826,7 @@ const SPICY_LANE_SCHEMES: Record<string, ColorHarmonyScheme> = {
   dark_succubus: "royal_contrast",
   maid_coquette: "pastel_duo",
   rebel_biker: "royal_contrast",
+  wild_huntress: "royal_contrast",
   silk_oriental: "analogous",
   celestial_muse: "pastel_duo",
   after_hours_remix: "royal_contrast",
@@ -801,10 +837,12 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
   readonly label = "Spicy Allure";
   readonly badge = "🌶️ Spicy Allure";
   readonly description =
-    "Zenith v5 7-lane allure couture: Bikini Resort, Dark Succubus, Velvet Coquette, Rebel Biker, Kitsune Silk, Celestial Muse & After-Hours Cross-Set Remix.";
+    "Zenith v6 8-lane real-skin couture: Bikini Resort, Dark Succubus, Velvet Coquette, Rebel Biker, Wild Huntress, Kitsune Silk, Celestial Muse & After-Hours Remix.";
 
   generateLook(pool: HeroFashionPool, ctx: StyleGenerationContext): StyledLookPlan | null {
     const rng = makeRng(ctx.seed);
+    const heat: SpicyHeatLevel = ctx.spicyHeat ?? "scorching";
+    const scorching = heat === "scorching";
 
     const rawBodyAnchors = [
       ...(pool.bySlot.get("costume_top") ?? []),
@@ -815,7 +853,8 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
         p.subRole !== "mask_gag" &&
         p.appealScore > 38 &&
         p.accVibe !== "chef_novelty" &&
-        p.accVibe !== "cyber_visor"
+        p.accVibe !== "cyber_visor" &&
+        p.accVibe !== "face_mask"
     );
     if (rawBodyAnchors.length === 0) return null;
 
@@ -830,13 +869,14 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
     });
     const basePool = filtered.length > 0 ? filtered : rawBodyAnchors;
 
-    // Partition available anchors by the 6 named allure lanes + after_hours_remix
+    // Partition available anchors by the 7 named allure lanes + after_hours_remix
     const lanePools = new Map<Exclude<SpicyFocusLane, "all">, ItemStyleProfile[]>();
     const namedLanes: readonly Exclude<AllureArchetypeTag, "" | "accent_allure">[] = [
       "bikini_resort",
       "dark_succubus",
       "maid_coquette",
       "rebel_biker",
+      "wild_huntress",
       "silk_oriental",
       "celestial_muse",
     ];
@@ -845,17 +885,16 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
       if (hits.length > 0) lanePools.set(lane, hits);
     }
 
-    // After-Hours Remix lane: sleek form-fitting Tops (bk=0 or high spice) blended cross-set!
+    // After-Hours Remix lane: highest-skin / sleekest form-fitting Tops blended cross-set!
     const remixTops = basePool.filter(
-      (p) => p.slot === "costume_top" && (p.bulkTier === 0 || p.spiceScore >= 72 || p.allureTag !== "")
+      (p) =>
+        p.slot === "costume_top" &&
+        (p.bulkTier === 0 || p.skinPct >= 18 || p.spiceScore >= 72 || p.allureTag !== "")
     );
     if (remixTops.length >= 2) {
       lanePools.set("after_hours_remix", remixTops);
     }
 
-    // Build ordered lane exploration priority:
-    //   1. If user explicitly picked a SpicyFocusLane (e.g. "bikini_resort"), try that lane first!
-    //   2. Otherwise, rotate across ALL available lanes using least-recently-used recency (`ctx.recentSpicyLanes`)!
     const availableLanes = SPICY_CORE_LANES.filter((l) => (lanePools.get(l)?.length ?? 0) > 0);
     const recentLanes = ctx.recentSpicyLanes ?? [];
 
@@ -881,18 +920,19 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
       const isRemix = chosenLane === "after_hours_remix";
       const laneAnchorPool =
         lanePools.get(chosenLane) ??
-        basePool.filter((p) => p.spiceScore >= 65 || p.bulkTier === 0);
+        basePool.filter((p) => p.spiceScore >= 65 || p.bulkTier === 0 || p.skinPct >= 18);
       const effectivePool = laneAnchorPool.length > 0 ? laneAnchorPool : basePool;
 
       const ranked = [...effectivePool].sort((a, b) => {
         const rank = (p: ItemStyleProfile) =>
-          p.spiceScore * 1.75 +
+          p.spiceScore * (scorching ? 1.85 : 1.7) +
+          p.skinPct * (scorching ? 1.25 : 0.6) +
           p.appealScore * 0.55 +
-          (p.bulkTier === 0 ? 18 : p.bulkTier === 1 ? 6 : -10) +
+          (p.bulkTier === 0 ? (scorching ? 24 : 18) : p.bulkTier === 1 ? 6 : -14) +
           (p.allureTag === chosenLane ? 18 : 0) +
           scoreColorMoodMatch(p, ctx.preferredMood) -
-          Math.min(60, (ctx.recentItemCounts?.get(p.productId) ?? 0) * 28) +
-          rng() * 38;
+          Math.min(64, (ctx.recentItemCounts?.get(p.productId) ?? 0) * 30) +
+          rng() * 36;
         return rank(b) - rank(a);
       });
 
@@ -912,8 +952,9 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
                 : "analogous");
 
         const seedPieces: ItemStyleProfile[] = [anchor];
+        const keepRatio = scorching ? 0.38 : 0.48;
         const keepMatchingBottom =
-          !isRemix && anchor.slot === "costume_top" && Boolean(anchor.seriesKey) && rng() < 0.45;
+          !isRemix && anchor.slot === "costume_top" && Boolean(anchor.seriesKey) && rng() < keepRatio;
         if (keepMatchingBottom) {
           const svPeers = pool.bySeriesVariant.get(`${anchor.seriesKey}|${anchor.variantKey}`) ?? [];
           const matchBottom = svPeers.find((p) => p.slot === "costume_bottom");
@@ -934,7 +975,7 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
               ];
 
         const effectiveAllureLane = isRemix
-          ? anchor.allureTag || "rebel_biker"
+          ? anchor.allureTag || "wild_huntress"
           : chosenLane;
 
         const assembled = optimizeOutfitWithBeamSearch({
@@ -949,10 +990,11 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
           expandPerBeam: 4,
           forceCrossSet: isRemix || (!keepMatchingBottom && basePool.length >= 8),
           preferAnimatedOrFxSlots: FX_PREF_SLOTS,
-          optionalSlotMinScore: 82, // Editorial restraint: skip mediocre/off-vibe hats & tails!
+          optionalSlotMinScore: 84, // Editorial restraint + zero forced filler accessories!
           recentItemCounts: ctx.recentItemCounts,
           preferredMood: ctx.preferredMood,
           spicyMode: true,
+          spicyHeat: heat,
           targetAllureLane: effectiveAllureLane,
         });
 
@@ -963,6 +1005,7 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
           rawBase.length >= 4 && !isRemix && keepMatchingBottom
             ? `${rawBase} · ${laneTitle}`
             : `${COLOR_FAMILY_LABELS[colorFam]} ${laneTitle}`;
+        const heatBadge = scorching ? "🔥" : "🌶️";
         const plan = finalizeLookPlan(
           this,
           assembled,
@@ -971,10 +1014,11 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
           register,
           colorFam,
           lookTitle,
-          `🌶️ ${laneTitle} · ${HARMONY_SCHEME_LABELS[scheme]}`,
+          `${heatBadge} ${laneTitle} · ${HARMONY_SCHEME_LABELS[scheme]}`,
           0,
           true,
-          chosenLane
+          chosenLane,
+          heat
         );
 
         if (!ctx.recentSignatures.has(plan.lookSignature)) {
@@ -983,8 +1027,8 @@ export class SpicyAllureStylist implements FashionStylistStrategy {
           }
           if (
             !bestFallback ||
-            plan.score.spiceAvg + plan.score.totalScore >
-              bestFallback.score.spiceAvg + bestFallback.score.totalScore
+            plan.score.spiceAvg + (plan.score.skinAvg ?? 0) * 0.4 + plan.score.totalScore >
+              bestFallback.score.spiceAvg + (bestFallback.score.skinAvg ?? 0) * 0.4 + bestFallback.score.totalScore
           ) {
             bestFallback = plan;
           }

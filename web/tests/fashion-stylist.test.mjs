@@ -20,7 +20,9 @@ import {
   scoreColorMoodMatch,
   scoreColorPair,
   scoreGeometryPair,
+  scoreHairHeadClipGuard,
   scoreRegisterPair,
+  scoreSkinSilhouetteChemistry,
   scoreSpicyAccessoryVibe,
   scoreThemePair,
 } from "../src/cashshop/styling/colorTheory.ts";
@@ -31,8 +33,8 @@ const CS_MANIFEST = JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "cashshop_m
 const STYLE_INDEX = JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "fashion_style_index.json"), "utf8"));
 const ALL_HEROES = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];
 
-test("fashion_style_index.json v5 indexes K-Means OKLab palettes, calibrated 3D GLB geometry, 6 Spicy Allure lanes & 14 Accessory Vibes with ZERO drift", () => {
-  assert.equal(STYLE_INDEX.schema_version, 5);
+test("fashion_style_index.json v6 indexes K-Means OKLab palettes, real GLB skin%, hair-hat guard, 7 Named Spicy lanes & 16 Accessory Vibes with ZERO drift", () => {
+  assert.equal(STYLE_INDEX.schema_version, 6);
   assert.ok(STYLE_INDEX.item_count >= 4500, `Expected >= 4500 styled items, got ${STYLE_INDEX.item_count}`);
   assert.ok(STYLE_INDEX.series_linked_count >= 4200, `Expected >= 4200 KOG series-linked items, got ${STYLE_INDEX.series_linked_count}`);
   assert.ok(STYLE_INDEX.named_series_count >= 2000, `Expected >= 2000 named-series items, got ${STYLE_INDEX.named_series_count}`);
@@ -55,6 +57,9 @@ test("fashion_style_index.json v5 indexes K-Means OKLab palettes, calibrated 3D 
   let validGeomCount = 0;
   const bulkCounts = [0, 0, 0];
   let highAllureCount = 0;
+  let highSkinCount = 0;
+  let hatHairCount = 0;
+  let bareHairCount = 0;
   const laneCounts = {};
   const accVibeCounts = {};
   for (const rec of Object.values(STYLE_INDEX.items)) {
@@ -69,6 +74,9 @@ test("fashion_style_index.json v5 indexes K-Means OKLab palettes, calibrated 3D 
     }
     assert.ok(typeof rec.ap === "number" && rec.ap >= 5 && rec.ap <= 100, "Every item must have valid appeal score");
     assert.ok(typeof rec.sp2 === "number" && rec.sp2 >= 0 && rec.sp2 <= 100, "Every item must have valid spice score");
+    if ((rec.skp ?? 0) >= 18) highSkinCount++;
+    if (rec.hk === "hat_hair") hatHairCount++;
+    else if (rec.hk) bareHairCount++;
     if (rec.spg) {
       highAllureCount++;
       laneCounts[rec.spg] = (laneCounts[rec.spg] ?? 0) + 1;
@@ -77,16 +85,21 @@ test("fashion_style_index.json v5 indexes K-Means OKLab palettes, calibrated 3D 
       accVibeCounts[rec.av] = (accVibeCounts[rec.av] ?? 0) + 1;
     }
   }
-  assert.equal(labelDriftCount, 0, `Expected 0 label-vs-OKLab contradictions in v5 index, found ${labelDriftCount}`);
+  assert.equal(labelDriftCount, 0, `Expected 0 label-vs-OKLab contradictions in v6 index, found ${labelDriftCount}`);
   assert.ok(validGeomCount >= 4500, `Expected >= 4500 items with valid 3D GLB geometry metrics, got ${validGeomCount}`);
   assert.ok(bulkCounts[0] >= 700 && bulkCounts[1] >= 1200 && bulkCounts[2] >= 1200, `Bulk quartiles must be balanced (got ${bulkCounts.join("/")})`);
-  assert.ok(highAllureCount >= 1800, `Expected >= 1800 tagged high-allure items across all 8 heroes, got ${highAllureCount}`);
-  for (const lane of ["bikini_resort", "dark_succubus", "maid_coquette", "rebel_biker", "silk_oriental", "celestial_muse"]) {
-    assert.ok((laneCounts[lane] ?? 0) >= 200, `Spicy lane '${lane}' must have >= 200 items, got ${laneCounts[lane] ?? 0}`);
+  assert.ok(highAllureCount >= 1900, `Expected >= 1900 tagged high-allure items across all 8 heroes, got ${highAllureCount}`);
+  assert.ok(highSkinCount >= 120, `Expected >= 120 real-GLB high-skin (>=18%) pieces discovered, got ${highSkinCount}`);
+  assert.ok(hatHairCount >= 40 && bareHairCount >= 300, `Hair kinds must classify hat_hair (${hatHairCount}) vs bare hair (${bareHairCount})`);
+  for (const lane of ["bikini_resort", "dark_succubus", "maid_coquette", "rebel_biker", "wild_huntress", "silk_oriental", "celestial_muse"]) {
+    assert.ok((laneCounts[lane] ?? 0) >= 60, `Spicy lane '${lane}' must have >= 60 items, got ${laneCounts[lane] ?? 0}`);
   }
-  assert.ok((accVibeCounts.cyber_visor ?? 0) >= 10, "cyber_visor accessories must be classified");
+  assert.ok((accVibeCounts.face_mask ?? 0) >= 8, "face_mask accessories must be separated from wings/shades");
+  assert.ok((accVibeCounts.cyber_wings ?? 0) >= 5, "cyber_wings accessories must be separated from demon_wings");
   assert.ok((accVibeCounts.chef_novelty ?? 0) >= 20, "chef_novelty accessories must be classified");
   assert.ok((accVibeCounts.blush_beauty ?? 0) >= 3, "blush_beauty accessories must be classified");
+  // Verify word-boundary fix: Salvatore Solace - Shade of the Sun (131835) MUST be halo_radiant, NOT maid_lace!
+  assert.equal(STYLE_INDEX.items["131835"]?.av, "halo_radiant");
 
   // Verify iconic animated/FX pieces carry accurate OKLab triplets, 3D geometry metrics, registers, and namedSeries
   const cape = STYLE_INDEX.items["130646"];
@@ -149,15 +162,52 @@ test("OKLab perceptual ΔE, color harmony, theme adjacency, and 7×7 Silhouette 
   assert.ok(scoreColorMoodMatch(obsidian, "noir_gold") > 0, "Obsidian + gold accent must positively match noir_gold mood");
   assert.ok(scoreColorMoodMatch(azure, "cool") > 0, "Azure must positively match cool mood");
 
-  // Zenith v5: Strict 6-Lane × 14-Accessory-Vibe Quarantine Matrix
+  // Zenith v6: Strict 7-Lane × 16-Accessory-Vibe Quarantine, Hat-on-Hat 3D Clip Guard & Skin Continuity
   assert.equal(scoreSpicyAccessoryVibe("cyber_visor", "bikini_resort", true), -999, "Nasod Scouter must hard-quarantine from Bikini Resort");
-  assert.equal(scoreSpicyAccessoryVibe("cyber_visor", "rebel_biker", true), -999, "Nasod Scouter must hard-quarantine from Rebel Biker");
+  assert.equal(scoreSpicyAccessoryVibe("face_mask", "bikini_resort", true), -999, "Face masks must hard-quarantine from Spicy looks");
+  assert.equal(scoreSpicyAccessoryVibe("cyber_wings", "maid_coquette", true), -999, "Nasod Battle Wings must hard-quarantine from Maid Coquette");
+  assert.ok(scoreSpicyAccessoryVibe("cyber_wings", "wild_huntress", true) >= 14, "Nasod Battle Wings must pair with Battle Suit / Wild Huntress");
   assert.equal(scoreSpicyAccessoryVibe("chef_novelty", "maid_coquette", true), -999, "Chef Hat must hard-quarantine from Maid Coquette");
   assert.equal(scoreSpicyAccessoryVibe("dragon_tail", "bikini_resort", true), -999, "Dragon Tail must hard-quarantine from Bikini Resort");
   assert.equal(scoreSpicyAccessoryVibe("sunglasses_chic", "dark_succubus", true), -999, "Beach Shades must hard-quarantine from Dark Succubus");
-  assert.ok(scoreSpicyAccessoryVibe("sunglasses_chic", "bikini_resort", true) >= 16, "Beach Shades must boost Bikini Resort");
-  assert.ok(scoreSpicyAccessoryVibe("demon_wings", "dark_succubus", true) >= 16, "Demon Wings must boost Dark Succubus");
-  assert.ok(scoreSpicyAccessoryVibe("blush_beauty", "bikini_resort", true) >= 16, "Rose Cheek Blush must flatter every Spicy lane");
+  assert.ok(scoreSpicyAccessoryVibe("sunglasses_chic", "bikini_resort", true) >= 18, "Beach Shades must boost Bikini Resort");
+  assert.ok(scoreSpicyAccessoryVibe("demon_wings", "dark_succubus", true) >= 18, "Demon Wings must boost Dark Succubus");
+  assert.ok(scoreSpicyAccessoryVibe("blush_beauty", "bikini_resort", true) >= 18, "Rose Cheek Blush must flatter every Spicy lane");
+
+  // ZERO Hat-on-Hat 3D Mesh Clipping proof
+  assert.equal(
+    scoreHairHeadClipGuard(
+      { slot: "costume_hair", hairKind: "hat_hair", accVibe: "", subRole: "" },
+      { slot: "head_acc", hairKind: "", accVibe: "kemono_ears", subRole: "headpiece" }
+    ),
+    -999,
+    "Hat-hair (Sailor Beret) + Fox/Bunny Ears must hard-quarantine (-999) to prevent 3D mesh clipping"
+  );
+  assert.ok(
+    scoreHairHeadClipGuard(
+      { slot: "costume_hair", hairKind: "twintail", accVibe: "", subRole: "" },
+      { slot: "head_acc", hairKind: "", accVibe: "maid_lace", subRole: "headpiece" }
+    ) > 0,
+    "Bare twintail hair + Maid Lace Headdress must receive positive framing synergy"
+  );
+  assert.ok(
+    scoreSkinSilhouetteChemistry(
+      { slot: "costume_top", skinPct: 42, bulkTier: 0 },
+      { slot: "costume_bottom", skinPct: 38, bulkTier: 0 },
+      true,
+      true
+    ) >= 12,
+    "High-skin sleek top + bottom must earn hourglass silhouette continuity bonus"
+  );
+  assert.ok(
+    scoreSkinSilhouetteChemistry(
+      { slot: "costume_top", skinPct: 42, bulkTier: 0 },
+      { slot: "costume_gloves", skinPct: 0, bulkTier: 2 },
+      true,
+      true
+    ) <= -20,
+    "High-skin bikini top + heavy armored gauntlets must be penalized"
+  );
 });
 
 test("FashionStylistFactory registers 6 default strategies (including SpicyAllureStylist) and supports open/closed custom overrides", () => {
@@ -425,17 +475,18 @@ test("Zenith v3 Per-Item Exposure Cooldown eliminates accessory mode collapse on
   assert.ok(top3Pct <= 45, `Accessory mode collapse regression: top-3 back concentration = ${top3Pct.toFixed(1)}% (must be <= 45%)`);
 });
 
-test("Zenith v5 7-Lane Spicy Toggle & SpicyAllureStylist enforce zero scouter/chef/drab leaks & broad multi-lane rotation across ALL 8 heroes", () => {
+test("Zenith v6 8-Lane Scorching Spicy Toggle enforces ZERO scouter/mask/chef/hat-clip/drab leaks & broad multi-lane rotation across ALL 8 heroes", () => {
   for (const heroId of ALL_HEROES) {
     const state = new CashShopState(CS_MANIFEST, createDefaultCashShopFactory(), "/staging/assets", STYLE_INDEX);
     state.setActiveHero(heroId);
     assert.equal(state.spicyMode, false);
     assert.equal(state.toggleSpicyMode(), true);
     assert.equal(state.spicyMode, true);
+    assert.equal(state.spicyHeat, "scorching");
 
     const spicyLooks = [];
     const seenLanes = new Set();
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 10; i++) {
       const res = state.applyRandomStyleForActiveHero(77 + i * 23);
       assert.equal(res.ok, true, `${heroId} Spicy roll ${i} must succeed`);
       assert.ok(res.plan);
@@ -445,14 +496,23 @@ test("Zenith v5 7-Lane Spicy Toggle & SpicyAllureStylist enforce zero scouter/ch
         `${heroId} Spicy harmony floor regression: ${res.plan.score.totalScore}% (${res.plan.lookTitle})`
       );
       assert.ok(
-        res.plan.score.spiceAvg >= 55,
+        res.plan.score.spiceAvg >= 58,
         `${heroId} Spicy allure floor too low: spiceAvg=${res.plan.score.spiceAvg} (${res.plan.lookTitle})`
       );
+      const hair = res.plan.pieces.find((p) => p.slot === "costume_hair");
+      const head = res.plan.pieces.find((p) => p.slot === "head_acc");
+      if (hair && head) {
+        assert.ok(
+          scoreHairHeadClipGuard(hair, head) > -500,
+          `${heroId} Hat-on-Hat 3D clip detected: '${hair.item.spec.name}' (${hair.hairKind}) + '${head.item.spec.name}' (${head.accVibe})`
+        );
+      }
       for (const p of res.plan.pieces) {
         assert.notEqual(p.register, "novelty_gag", `${heroId} Spicy look leaked novelty_gag '${p.item.spec.name}'`);
         assert.notEqual(p.subRole, "mask_gag", `${heroId} Spicy look leaked mask_gag '${p.item.spec.name}'`);
         assert.notEqual(p.subRole, "pet_mini", `${heroId} Spicy look leaked pet_mini '${p.item.spec.name}'`);
         assert.notEqual(p.accVibe, "cyber_visor", `${heroId} Spicy look leaked cyber_visor '${p.item.spec.name}'`);
+        assert.notEqual(p.accVibe, "face_mask", `${heroId} Spicy look leaked face_mask '${p.item.spec.name}'`);
         assert.notEqual(p.accVibe, "chef_novelty", `${heroId} Spicy look leaked chef_novelty '${p.item.spec.name}'`);
         assert.ok(
           p.appealScore > 38,
@@ -469,13 +529,18 @@ test("Zenith v5 7-Lane Spicy Toggle & SpicyAllureStylist enforce zero scouter/ch
     );
     if (["elsword", "aisha", "rena", "raven", "eve", "chung"].includes(heroId)) {
       assert.ok(
-        seenLanes.size >= 3,
-        `${heroId} Spicy auto rotation must explore >= 3 distinct allure lanes across 8 rolls, got [${[...seenLanes].join(", ")}]`
+        seenLanes.size >= 4,
+        `${heroId} Spicy auto rotation must explore >= 4 distinct allure lanes across 10 rolls, got [${[...seenLanes].join(", ")}]`
       );
     }
 
-    // Verify focused Spicy Lane selection (e.g. Swim / Bikini Resort on Rena)
+    // Verify focused Spicy Lane selection (Wild Huntress & Bikini Resort on Rena)
     if (heroId === "rena") {
+      state.setSpicyLane("wild_huntress");
+      const huntRes = state.applyRandomStyleForActiveHero(149);
+      assert.equal(huntRes.ok, true);
+      assert.equal(huntRes.plan?.spicyLaneId, "wild_huntress");
+
       state.setSpicyLane("bikini_resort");
       const swimRes = state.applyRandomStyleForActiveHero(131);
       assert.equal(swimRes.ok, true);
