@@ -6,6 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 const args = process.argv.slice(2);
 const jsonOutput = args.includes("--json");
@@ -29,7 +30,14 @@ const requiredFiles = [
   "docs/CI_INTEGRATION.md",
   "docs/RELEASING.md",
   "docs/OPERATIONS.md",
+  "docs/MAINTAINER.md",
+  "docs/PRE_DEPLOYMENT_CHECKLIST.md",
+  "docs/LONG_HORIZON_ENGINEERING_PHILOSOPHY.md",
   "docs/PERFORMANCE_BENCHMARKS.md",
+  "docs/PVP_COMBAT_AND_PHYSICS_SPEC.md",
+  "docs/ZENITH_FASHION_STYLIST_SPEC.md",
+  "docs/GIT_HISTORY_PARITY_LEDGER.md",
+  "docs/REGRESSION_GUARD_MATRIX.md",
   "docs/ARCHITECTURE.md",
   "docs/GETTING_STARTED.md",
   "docs/PROJECT_MAP.md",
@@ -358,6 +366,29 @@ function checkCodeOwnership(errors) {
   }
 }
 
+function checkGitHistoryParity(errors) {
+  const ledgerPath = path.join(root, "docs/GIT_HISTORY_PARITY_LEDGER.md");
+  if (!fs.existsSync(ledgerPath) || !fs.existsSync(path.join(root, ".git"))) return 0;
+  const ledgerText = fs.readFileSync(ledgerPath, "utf8");
+  let commits = [];
+  try {
+    const out = execFileSync("git", ["log", "--format=%h", "579bbb1"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    commits = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  } catch {
+    return 0;
+  }
+  for (const hash of commits) {
+    if (!ledgerText.includes(`\`${hash}\``)) {
+      errors.push(`docs/GIT_HISTORY_PARITY_LEDGER.md is missing baseline commit ${hash}`);
+    }
+  }
+  return commits.length;
+}
+
 function main() {
   const errors = [];
   checkRequiredFiles(errors);
@@ -365,12 +396,14 @@ function main() {
   checkTemplateDirectories(errors);
   const taxonomyIndexesChecked = checkAllTaxonomyIndexes(errors);
   checkCodeOwnership(errors);
+  const baselineCommitsVerified = checkGitHistoryParity(errors);
 
   const result = {
     passed: errors.length === 0,
     markdownFilesScanned,
     requiredFilesChecked: requiredFiles.length,
     taxonomyIndexesChecked,
+    baselineCommitsVerified,
     errors,
   };
 
@@ -378,7 +411,7 @@ function main() {
     console.log(JSON.stringify(result, null, 2));
   } else if (result.passed) {
     console.log(
-      `docs:check PASSED — ${result.requiredFilesChecked} required docs, ${result.markdownFilesScanned} Markdown files, ${result.taxonomyIndexesChecked} indexes, links, section contracts, and Code-to-Doc ownership verified.`,
+      `docs:check PASSED — ${result.requiredFilesChecked} required docs, ${result.markdownFilesScanned} Markdown files, ${result.taxonomyIndexesChecked} indexes, ${result.baselineCommitsVerified} baseline commits, links, section contracts, and Code-to-Doc ownership verified.`,
     );
   } else {
     console.error("HEAV3NS-CLIENT documentation check failed:");

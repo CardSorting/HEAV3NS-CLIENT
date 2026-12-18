@@ -14,5 +14,6 @@ Durable architectural decisions (`ADR-*`) curated from the engineering history o
 | [`ADR-0005`](ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) | 2026-12-18 | Modular Factory Architecture, Mobile-First Landscape-Locked HUD, Kinetic Touch Scroll & Overhead Radial Pose Halo | Accepted |
 | [`ADR-0006`](ADR-0006-eight-hero-kog-skill-fx-ksm-summons-and-lua-audio-parity.md) | 2026-12-16 | 8-Hero KOG 3D Skill FX, KSM Embedded Summons & Exact Lua `SOUND_PLAY` Audio Parity | Accepted |
 | [`ADR-0007`](ADR-0007-lv65-lobby-unified-skill-deck-and-frustum-framing.md) | 2026-12-17 | Lv.65 2nd-Class Show-Don't-Tell Lobby, Unified SP-Free Skill Deck & 5-Viewport 3D Frustum Framing | Accepted |
+| [`ADR-0008`](ADR-0008-25d-orientation-optical-camera-zoom-and-showcase-framing.md) | 2026-12-17 | 2.5D Rail Forward Orientation, Gesture-First Optical FOV Zoom & 5-Viewport 3D Frustum Containment | Accepted |
 
 Use [`0000-adr-template.md`](0000-adr-template.md) when proposing new ADRs.
