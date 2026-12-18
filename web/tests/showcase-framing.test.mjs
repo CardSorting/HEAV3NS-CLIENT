@@ -19,6 +19,11 @@ import {
   computeLobbySafeRect,
   computeShowcaseCameraFraming,
 } from "../src/scene/showcaseFraming.ts";
+import {
+  DRAG_THRESHOLD_PX,
+  evaluateDragScrollStep,
+  stepScrollInertia,
+} from "../src/ui/touchDragScroll.ts";
 
 const VIEWPORTS = [
   { name: "Narrow Portrait 360x740", w: 360, h: 740, expectClass: "mobile-portrait" },
@@ -162,4 +167,36 @@ test("Modern Mobile Lobby & Cash Shop CSS invariants prevent portrait stacking o
   const shelfBlock = hudCss.slice(shelfIdx, hudCss.indexOf("}", shelfIdx));
   assert.ok(shelfBlock.includes("overflow-x: auto"), ".cs-shelf-rail must enable horizontal scrolling");
   assert.ok(shelfBlock.includes("touch-action: pan-x"), ".cs-shelf-rail must enable touch-action: pan-x");
+});
+
+test("Touch/Pointer drag-to-scroll math enforces natural drag direction, tap threshold, and smooth kinetic inertia", () => {
+  // Small finger jitter (< 7px) does NOT trigger drag -> preserves clean tap
+  const tap = evaluateDragScrollStep("y", 100, 200, 102, 203, 100, 200);
+  assert.equal(tap.exceededThreshold, false);
+  assert.ok(tap.movedPx < DRAG_THRESHOLD_PX);
+
+  // Dragging finger UP (-40px) scrolls content DOWN (+40px scrollTop)
+  const dragUp = evaluateDragScrollStep("y", 100, 200, 100, 160, 100, 180);
+  assert.equal(dragUp.exceededThreshold, true);
+  assert.equal(dragUp.scrollDelta, 20);
+
+  // Dragging finger LEFT (-30px) on horizontal shelf scrolls content RIGHT (+30px scrollLeft)
+  const dragLeft = evaluateDragScrollStep("x", 200, 50, 150, 50, 180, 50);
+  assert.equal(dragLeft.exceededThreshold, true);
+  assert.equal(dragLeft.scrollDelta, 30);
+
+  // Exponential kinetic inertia glides smoothly and terminates cleanly
+  let v = 1.6; // px/ms
+  let totalGlide = 0;
+  let steps = 0;
+  while (steps < 200) {
+    const res = stepScrollInertia(v, 16);
+    totalGlide += res.deltaPx;
+    v = res.nextVelocity;
+    steps++;
+    if (res.done) break;
+  }
+  assert.ok(totalGlide > 120 && totalGlide < 400, `Expected smooth glide distance, got ${totalGlide}`);
+  assert.equal(v, 0);
+  assert.ok(steps < 120, "Inertia must converge cleanly to zero");
 });

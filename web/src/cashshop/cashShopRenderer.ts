@@ -21,6 +21,7 @@ import {
   DRESSUP_SHELVES,
   type CashShopState,
 } from "./cashShopState";
+import { bindDragScroll, bindTurntableSpin } from "../ui/touchDragScroll";
 import type {
   CashShopBoutiquePillar,
   CashShopBoutiqueShelf,
@@ -250,6 +251,7 @@ export function renderCashShopDom(
   const studioPopHtml = ui.studioMenuOpen
     ? `<div class="cs-detail-backdrop cs-studio-backdrop" data-action="close-studio-menu"></div>
       <div class="cs-studio-popover" role="dialog" aria-label="3D Studio Camera & Preview Controls">
+        <div class="cs-sheet-grabber" aria-hidden="true"><span></span></div>
         <div class="cs-hero-pop-head cs-studio-pop-head">
           <span>3D Studio Controls</span>
           <button type="button" class="cs-close-btn" data-action="close-studio-menu" aria-label="Close studio controls">✕</button>
@@ -623,6 +625,7 @@ export function renderCashShopDom(
   const heroPickerHtml = ui.heroPickerOpen
     ? `<div class="cs-detail-backdrop" data-action="close-hero-picker"></div>
       <div class="cs-hero-popover" role="dialog" aria-label="Select Hero Wardrobe">
+        <div class="cs-sheet-grabber" aria-hidden="true"><span></span></div>
         <div class="cs-hero-pop-head">
           <span>Select Wardrobe Hero</span>
           <button type="button" class="cs-close-btn" data-action="close-hero-picker" aria-label="Close hero selector">✕</button>
@@ -678,6 +681,7 @@ export function renderCashShopDom(
 
     detailSheetHtml = `<div class="cs-detail-backdrop" data-action="close-detail"></div>
       <div class="cs-detail-sheet" role="dialog" aria-label="Item Details">
+        <div class="cs-sheet-grabber" aria-hidden="true"><span></span></div>
         <div class="cs-detail-head">
           <img class="cs-detail-ico" src="${selItem.iconUrl}" alt="${escapeHtml(s.name)}" />
           <div class="cs-detail-titles">
@@ -752,6 +756,7 @@ export function renderCashShopDom(
   const mobileToolsSheetHtml = ui.mobileToolsOpen
     ? `<div class="cs-detail-backdrop" data-action="close-mobile-tools"></div>
       <div class="cs-tools-popover" role="dialog" aria-label="Boutique Filter, Search & Bag Tools">
+        <div class="cs-sheet-grabber" aria-hidden="true"><span></span></div>
         <div class="cs-hero-pop-head">
           <span>Search, Filter &amp; Orders</span>
           <button type="button" class="cs-close-btn" data-action="close-mobile-tools" aria-label="Close tools">✕</button>
@@ -885,50 +890,21 @@ export function renderCashShopDom(
     }
   }
 
-  // Enable smooth horizontal mouse-wheel scrolling on horizontal menu strips (Dress-Up shelves, quick filters, sub-categories)
+  // Bind smooth touch-to-scroll & kinetic pointer-drag-to-scroll across ALL Cash Shop menus, shelves & sheets
+  mountEl
+    .querySelectorAll<HTMLElement>(
+      ".cs-main-scroll, .cs-hero-pop-grid, .cs-detail-scroll, .cs-tools-body, .cs-studio-body, .cs-paperdoll-rail"
+    )
+    .forEach((sc) => bindDragScroll(sc, "y"));
+
   mountEl
     .querySelectorAll<HTMLElement>(".cs-shelf-rail, .cs-qfilter-bar, .cs-subcats")
-    .forEach((rail) => {
-      rail.addEventListener(
-        "wheel",
-        (e) => {
-          if (rail.scrollWidth <= rail.clientWidth) return;
-          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-            rail.scrollLeft += e.deltaY;
-            e.preventDefault();
-          }
-        },
-        { passive: false }
-      );
-    });
+    .forEach((rail) => bindDragScroll(rail, "x"));
 
-  // Bind 360° Interactive Turntable Drag on the Live 3D Fitting Runway
+  // Bind 360° Interactive Turntable Drag with smooth kinetic inertia on the Live 3D Fitting Runway
   const spinPad = mountEl.querySelector<HTMLElement>('[data-spin-pad="1"]');
   if (spinPad) {
-    let dragging = false;
-    let lastX = 0;
-    spinPad.addEventListener("pointerdown", (e) => {
-      dragging = true;
-      lastX = e.clientX;
-      try {
-        spinPad.setPointerCapture(e.pointerId);
-      } catch {
-        // ignore synthetic events
-      }
-    });
-    spinPad.addEventListener("pointermove", (e) => {
-      if (!dragging) return;
-      const dx = e.clientX - lastX;
-      lastX = e.clientX;
-      if (Math.abs(dx) > 0.2) {
-        actions.onSpinRunway(dx * 0.012);
-      }
-    });
-    const endDrag = () => {
-      dragging = false;
-    };
-    spinPad.addEventListener("pointerup", endDrag);
-    spinPad.addEventListener("pointercancel", endDrag);
+    bindTurntableSpin(spinPad, actions.onSpinRunway, 0.012);
   }
 
   // Declarative event bindings

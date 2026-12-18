@@ -9332,6 +9332,30 @@ body.boutique-open #pvp-overlays {
   cursor: not-allowed;
 }
 
+#win-shop img,
+#el-lobby-root img {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.is-drag-scrolling,
+.is-drag-scrolling * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+.cs-sheet-grabber {
+  display: none;
+  justify-content: center;
+  padding: 8px 0 2px;
+  flex-shrink: 0;
+}
+.cs-sheet-grabber span {
+  width: 42px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(253, 224, 71, 0.42);
+}
+
 /* Full-Viewport Modal Popovers (Direct Children of .cs-boutique-stage — Zero Ancestor Clipping!) */
 .cs-detail-backdrop {
   position: fixed;
@@ -9646,6 +9670,9 @@ body.boutique-open #pvp-overlays {
 
 /* --- ALL Mobile Viewports (<= 959px): Full-Viewport Unclipped Scrollable Menu Sheets & 44px Touch Targets --- */
 @media (max-width: 959px) {
+  .cs-sheet-grabber {
+    display: flex;
+  }
   .cs-hero-popover,
   .cs-tools-popover,
   .cs-detail-sheet,

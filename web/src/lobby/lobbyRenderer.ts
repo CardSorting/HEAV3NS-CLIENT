@@ -15,6 +15,7 @@
  *       * Desktop: 3-column showcase with full Show-Don't-Tell PvP pedagogy deck.
  */
 import { isCharacterPvpEligible } from "../characters/heroes/index.ts";
+import { bindDragScroll } from "../ui/touchDragScroll.ts";
 import { MAX_CHARACTER_SLOTS, PVP_START_LEVEL, type LobbyState } from "./lobbyState.ts";
 import type {
   LobbyCharacterTemplate,
@@ -542,11 +543,14 @@ export function renderLobbyChrome(
     `;
   }
 
-  // Restore horizontal scroll position on portrait strips
+  // Restore horizontal scroll position on portrait strips & bind smooth drag-to-scroll
   const newStrip = chromeEl.querySelector<HTMLElement>(".lob-gacha-strip, .lob-pick-list");
-  if (newStrip && prevStripScroll > 0) {
-    newStrip.scrollLeft = prevStripScroll;
+  if (newStrip) {
+    if (prevStripScroll > 0) newStrip.scrollLeft = prevStripScroll;
+    bindDragScroll(newStrip, "x");
   }
+  const pedScroll = chromeEl.querySelector<HTMLElement>(".lob-ped-scroll");
+  if (pedScroll) bindDragScroll(pedScroll, "y");
 
   // Bind declarative event handlers
   const nickInput = chromeEl.querySelector<HTMLInputElement>("#lobby-nick-input");
