@@ -78,6 +78,7 @@ export interface CashShopDomActions {
   onToggleCompareLook: () => void;
   onJumpToPaperdollSlot: (shelf: CashShopBoutiqueShelf) => void;
   onRemoveFittingSlot: (slot: string) => void;
+  onTogglePinSlot: (slot: string) => void;
   onClearFittingRoom: () => void;
   onBuyAndEquipLook: () => void;
   onSpinRunway: (deltaRad: number) => void;
@@ -227,10 +228,12 @@ export function renderCashShopDom(
           ? fittingBySlot.get("head_acc") ?? fittingBySlot.get("arm_acc") ?? fittingBySlot.get("ring")
           : undefined);
       if (hit) {
-        return `<div class="cs-pd-socket filled" title="${escapeHtml(hit.name)}">
+        const pinned = state.isSlotPinned(hit.slot as import("../inventory/types").EquipSlotId);
+        return `<div class="cs-pd-socket filled${pinned ? " pinned" : ""}" title="${escapeHtml(hit.name)}${pinned ? " (Pinned for Style)" : ""}">
           <button type="button" class="cs-pd-jump" data-pd-shelf="${ps.shelf}">
             <img src="${hit.iconUrl}" alt="${escapeHtml(ps.label)}" />
           </button>
+          <button type="button" class="cs-pd-pin${pinned ? " active" : ""}" data-pin-slot="${hit.slot}" aria-label="${pinned ? "Unpin" : "Pin"} ${escapeHtml(ps.label)}" title="${pinned ? "Unpin piece" : "Pin piece when styling"}">📌</button>
           <button type="button" class="cs-pd-strip" data-remove-slot="${hit.slot}" aria-label="Remove ${escapeHtml(ps.label)}">✕</button>
         </div>`;
       }
@@ -242,15 +245,20 @@ export function renderCashShopDom(
   </div>`;
 
   const canAffordLook = fitting.slots.length > 0 && state.balance >= fitting.totalCost;
+  const pinnedSlotsCount = state.getPinnedSlots().length;
   const styledLook = state.lastStyledLook;
+  const styledBreakdownTip = styledLook
+    ? `${styledLook.strategyLabel} · ${styledLook.registerLabel} · Color ${styledLook.score.colorScore}/35 · Theme ${styledLook.score.themeScore}/25 · Register ${styledLook.score.registerScore}/20 · Pairs ${styledLook.score.pairScore}/12 · ${styledLook.score.chromaticBudgetOk ? "60-30-10 OK" : `${styledLook.score.chromaticFamilyCount} Hues`}`
+    : "";
   const styledBadgeHtml =
     styledLook && fitting.slots.length > 0
-      ? `<div class="cs-styled-look-meta" aria-label="Curated Fashion Harmony Summary">
+      ? `<div class="cs-styled-look-meta" aria-label="Curated Fashion Harmony Summary" title="${escapeHtml(styledBreakdownTip)}">
           <span class="cs-swatch-strip" aria-hidden="true">${styledLook.swatches
             .slice(0, 4)
             .map((hex) => `<span class="cs-swatch-dot" style="background:${escapeHtml(hex)}"></span>`)
             .join("")}</span>
           <span class="cs-styled-look-title">${escapeHtml(FASHION_THEME_LABELS[styledLook.themeId]?.icon ?? "✨")} ${escapeHtml(styledLook.lookTitle)}</span>
+          <span class="cs-styled-reg-tag">${escapeHtml(styledLook.registerLabel)}</span>
           <span class="cs-styled-harmony-pill">${styledLook.score.totalScore}%</span>
         </div>`
       : "";
@@ -314,7 +322,7 @@ export function renderCashShopDom(
         👗${fitting.slots.length > 0 ? ` ${fitting.slots.length}` : ""}
       </button>
       <div class="cs-runway-cam-btns">
-        <button type="button" class="cs-cam-pill style-me" data-action="style-me" title="Instant Coordinated Makeover (${escapeHtml(activeStyleOpt.label)})">🎲 Style</button>
+        <button type="button" class="cs-cam-pill style-me" data-action="style-me" title="${pinnedSlotsCount > 0 ? `Build coordinated outfit around ${pinnedSlotsCount} pinned piece(s)` : `Instant Coordinated Makeover (${escapeHtml(activeStyleOpt.label)})`}">${pinnedSlotsCount > 0 ? `📌 Style (${pinnedSlotsCount})` : "🎲 Style"}</button>
         <button type="button" class="cs-cam-pill cs-mob-studio-trigger${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="3D Studio & Stylist Vibe Controls">🎬 Studio</button>
         <div class="cs-desk-cam-group">
           <button type="button" class="cs-cam-pill${ui.studioMenuOpen ? " active" : ""}" data-action="toggle-studio-menu" title="Choose Stylist Vibe (${escapeHtml(activeStyleOpt.label)})">${activeStyleOpt.icon} Vibe</button>
@@ -1039,6 +1047,12 @@ export function renderCashShopDom(
     btn.onclick = (e) => {
       e.stopPropagation();
       actions.onRemoveFittingSlot(btn.dataset.removeSlot ?? "");
+    };
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-pin-slot]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      actions.onTogglePinSlot(btn.dataset.pinSlot ?? "");
     };
   });
   mountEl.querySelector<HTMLButtonElement>('[data-action="clear-fitting"]')?.addEventListener("click", actions.onClearFittingRoom);

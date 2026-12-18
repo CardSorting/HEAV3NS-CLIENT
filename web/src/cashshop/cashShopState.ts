@@ -24,6 +24,7 @@ import type {
   FashionStyleModeId,
   FashionThemeId,
   HeroFashionPool,
+  ItemStyleProfile,
   StyledLookPlan,
 } from "./styling/types.ts";
 import type {
@@ -184,6 +185,7 @@ export class CashShopState {
   private readonly stylistFactory: FashionStylistFactory;
   private fashionStyleIndex: FashionStyleIndex | null = null;
   private readonly heroFashionPools = new Map<string, HeroFashionPool>();
+  private pinnedSlots = new Set<EquipSlotId>();
   public activeStyleMode: FashionStyleModeId = "auto";
   public lastStyledLook: StyledLookPlan | null = null;
 
@@ -360,6 +362,31 @@ export class CashShopState {
     this.activeStyleMode = mode;
   }
 
+  togglePinSlot(slot: EquipSlotId): boolean {
+    if (!this.fittingSlots.has(slot)) {
+      this.pinnedSlots.delete(slot);
+      return false;
+    }
+    if (this.pinnedSlots.has(slot)) {
+      this.pinnedSlots.delete(slot);
+      return false;
+    }
+    this.pinnedSlots.add(slot);
+    return true;
+  }
+
+  isSlotPinned(slot: EquipSlotId): boolean {
+    return this.pinnedSlots.has(slot) && this.fittingSlots.has(slot);
+  }
+
+  getPinnedSlots(): EquipSlotId[] {
+    return Array.from(this.pinnedSlots).filter((s) => this.fittingSlots.has(s));
+  }
+
+  clearPinnedSlots(): void {
+    this.pinnedSlots.clear();
+  }
+
   getHeroFashionPool(heroId = this.activeHeroId): HeroFashionPool {
     const key = heroId.trim().toLowerCase() || "elsword";
     let pool = this.heroFashionPools.get(key);
@@ -371,9 +398,9 @@ export class CashShopState {
   }
 
   /**
-   * "Style Me!" 1-tap Fashion Showcase makeover powered by `FashionStylistFactory`:
-   * Generates theme-, series-, and color-harmony-coordinated ensembles with real pixel
-   * palettes, anti-repeat rotation, and zero clashing accessory combos.
+   * "Style Me!" 1-tap Fashion Showcase makeover powered by `FashionStylistFactory` (Zenith v2):
+   * Runs Global Multi-Slot Beam Search with OKLab ΔE, 60-30-10 color discipline, and Silhouette
+   * Register locking — preserving any user-pinned Paperdoll slot(s) automatically!
    */
   applyRandomStyleForActiveHero(
     seed?: number,
@@ -389,11 +416,40 @@ export class CashShopState {
     summary: FittingRoomSummary;
   } {
     const pool = this.getHeroFashionPool(this.activeHeroId);
+    const reqMode = options?.mode ?? this.activeStyleMode;
+
+    const pinnedProfiles: ItemStyleProfile[] = [];
+    for (const slot of this.getPinnedSlots()) {
+      const ent = this.fittingSlots.get(slot);
+      if (!ent) continue;
+      const prof = pool.byProductNo.get(ent.productNo);
+      if (prof) pinnedProfiles.push(prof);
+    }
+    if (pinnedProfiles.length === 0 && reqMode === "anchor_remix" && this.fittingSlots.size > 0) {
+      const focalOrder: EquipSlotId[] = [
+        "back_acc",
+        "costume_weapon",
+        "costume_top",
+        "costume_suit",
+        "head_acc",
+        "costume_hair",
+      ];
+      for (const sl of focalOrder) {
+        const ent = this.fittingSlots.get(sl);
+        const prof = ent ? pool.byProductNo.get(ent.productNo) : undefined;
+        if (prof) {
+          pinnedProfiles.push(prof);
+          break;
+        }
+      }
+    }
+
     const plan = this.stylistFactory.generateStyledLook(pool, {
-      mode: options?.mode ?? this.activeStyleMode,
+      mode: reqMode,
       seed,
       preferredTheme: options?.preferredTheme,
       preferredColor: options?.preferredColor,
+      pinnedPieces: pinnedProfiles,
     });
 
     this.fittingSlots.clear();
@@ -402,6 +458,9 @@ export class CashShopState {
     if (plan && plan.productNos.length > 0) {
       for (const pno of plan.productNos) {
         this.toggleFittingRoomProduct(pno);
+      }
+      for (const sl of Array.from(this.pinnedSlots)) {
+        if (!this.fittingSlots.has(sl)) this.pinnedSlots.delete(sl);
       }
       this.selectedProductNo = plan.productNos[0];
       this.lastStyledLook = plan;
@@ -414,7 +473,6 @@ export class CashShopState {
       };
     }
 
-    // Ultra-safe fallback for synthetic/minimal test catalogs with only packages
     const fallbackPkg = this.items.find(
       (it) =>
         this.getItemHeroId(it) === this.activeHeroId &&
@@ -435,6 +493,7 @@ export class CashShopState {
     const normalized = heroId.trim().toLowerCase() || "elsword";
     if (normalized !== this.activeHeroId) {
       this.fittingSlots.clear();
+      this.pinnedSlots.clear();
       this.lastStyledLook = null;
     }
     this.activeHeroId = normalized;
@@ -752,11 +811,13 @@ export class CashShopState {
 
   removeFittingSlot(slot: EquipSlotId): FittingRoomSummary {
     this.fittingSlots.delete(slot);
+    this.pinnedSlots.delete(slot);
     return this.getFittingRoomSummary();
   }
 
   clearFittingRoom(): FittingRoomSummary {
     this.fittingSlots.clear();
+    this.pinnedSlots.clear();
     this.lastStyledLook = null;
     return this.getFittingRoomSummary();
   }
@@ -823,6 +884,7 @@ export class CashShopState {
       }
     }
     this.fittingSlots.clear();
+    this.pinnedSlots.clear();
     this.lastStyledLook = null;
     return {
       ok: true,

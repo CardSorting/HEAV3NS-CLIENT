@@ -1,16 +1,17 @@
 /**
- * Runtime Fashion Style Profile Catalog & Per-Hero Indexer (`profileCatalog.ts`).
+ * Runtime Fashion Style Profile Catalog & Per-Hero Indexer (`profileCatalog.ts` — Zenith v2).
  *
- * Hydrates every 3D wearable `CashShopCatalogItem` with its perceptual color palette,
- * KOG `(seriesKey, variantKey)`, named series link, aesthetic themes, and live animation/FX
- * capabilities from `fashion_style_index.json` (with deterministic name-based fallback so
- * offline / unit-test execution never degrades).
+ * Hydrates every 3D wearable `CashShopCatalogItem` with perceptual OKLab coordinates,
+ * Silhouette/Formality Register, Accessory Sub-Role, KOG `(seriesKey, variantKey)`,
+ * named series link, aesthetic themes, and live animation/FX capabilities.
  */
 import { resolveEquipSlot } from "../../inventory/slotResolver.ts";
 import type { EquipSlotId } from "../../inventory/types.ts";
 import { resolveSpecHeroId } from "../itemHandlers.ts";
 import type { CashShopCatalogItem } from "../types.ts";
+import { hexToOkLab } from "./colorTheory.ts";
 import type {
+  AccessorySubRole,
   CompactFashionStyleEntry,
   FashionColorFamily,
   FashionStyleIndex,
@@ -18,6 +19,7 @@ import type {
   FashionThemeId,
   HeroFashionPool,
   ItemStyleProfile,
+  SilhouetteRegister,
 } from "./types.ts";
 
 const FALLBACK_COLOR_META: Record<FashionColorFamily, [FashionTemperature, string, number]> = {
@@ -40,7 +42,7 @@ const NAME_COLOR_PATTERNS: readonly [RegExp, FashionColorFamily][] = [
   [/\b(yellow|gold|golden|amber|sun|solar|blonde|orange)\b/i, "gold"],
   [/\b(brown|choco|coffee|khaki|bronze|copper|tan|beige)\b/i, "bronze"],
   [/\b(green|emerald|lime|mint|olive|forest|jade)\b/i, "emerald"],
-  [/\b(teal|cyan|aqua|turquoise|sky\s*blue|azure|ice|frost|blue-green)\b/i, "azure"],
+  [/\b(teal|cyan|aqua|turquoise|sky[\s-]*blue|azure|ice|frost|blue-green)\b/i, "azure"],
   [/\b(blue|cobalt|navy|sapphire|indigo|dark\s*blue|marine)\b/i, "cobalt"],
   [/\b(purple|violet|plum|lavender|amethyst|lilac)\b/i, "violet"],
   [/\b(black|dark|obsidian|shadow|ebony|noir|abyss)\b/i, "obsidian"],
@@ -57,16 +59,18 @@ const NAMED_SERIES_PATTERNS: readonly [string, RegExp][] = [
   ["shadow_incubus", /shadow\s*incubus|incubus/i],
   ["royal_maid", /royal\s*maid/i],
   ["royal_servant", /royal\s*servant|servant/i],
+  ["royal_blood", /royal\s*blood/i],
   ["nasod_battle_suit", /nasod\s*battle/i],
   ["dragon_knight", /dragon\s*knight/i],
   ["diamond_yaksha", /diamond\s*yaksha|yaksha/i],
   ["evil_tracer", /evil\s*tracer/i],
-  ["miracle_alchemist", /miracle\s*alchemist/i],
+  ["miracle_alchemist", /miracle\s*alchemist|alchemist/i],
+  ["grace_fairy", /grace\s*fairy/i],
   ["wonderland", /wonderland/i],
   ["nasod_lightsaber", /nasod\s*(lightsaber|arithmetic|controller|core)/i],
   ["halloween_nightmare", /halloween|vampire|reaper|frankenstein|pumpkin/i],
   ["winter_holiday", /rudolph|santa|christmas|polar\s*bear/i],
-  ["wedding_formal", /wedding|tuxedo|bride|aristocrat|noble/i],
+  ["wedding_formal", /wedding|tuxedo|bride|groom|aristocrat|noble/i],
 ];
 
 const THEME_PATTERNS: readonly [FashionThemeId, RegExp][] = [
@@ -78,6 +82,41 @@ const THEME_PATTERNS: readonly [FashionThemeId, RegExp][] = [
   ["oriental", /\b(yaksha|oriental|eastern|kimono|yukata|hanbok|ninja|samurai|shrine|fox|kitsune|lotus|sakura|phoenix|martial|lunar|dynasty)\b/i],
   ["whimsical", /\b(wonderland|maid|bunny|bear|panda|cat|kitty|rudolph|santa|halloween|pumpkin|witch|fairy|ribbon|lace|sweet|easter|pirate|tail)\b/i],
 ];
+
+const NOVELTY_RE = /(fresh\s*fish|snowman\s*phoru|monster\s*mask|oba\s*trock|cat\s*on\s*my\s*head|carrot\s*on\s*a\s*stick|shark\s*tube|mini\s*palm|pumpkin|watermelon|ski\s*helmet|polar\s*bear|rudolph|santa|panda\s*doll|harvest\s*moon\s*rabbit|baby\s*phoru|easter\s*bunny)/i;
+const BEACH_RE = /\b(beach|swim|summer\s*casual|summer\s*beach|surf|sandal|resort|sailor|sporty\s*beach)\b/i;
+const CYBER_RE = /\b(nasod|cyber|mech|lightsaber|plasma|arithmetic|drone|battle\s*suit|steampunk|evil\s*tracer|visor)\b/i;
+const ARMOR_RE = /\b(imperial\s*guard|officer|knight|paladin|dragon\s*knight|time\s*conqueror|henir|military|commander|armor|valkyrie|royal\s*blood)\b/i;
+const FORMAL_RE = /\b(royal\s*servant|royal\s*maid|maid|servant|butler|aristocrat|noble|wedding|groom|bride|tuxedo|formal|academy|uniform|wonderland)\b/i;
+const MYTHIC_RE = /\b(archangel|archdevil|angel|salvatore|solace|shadow\s*incubus|yaksha|grace\s*fairy|glacial|thanatos|wyvern|oriental|kimono|hanbok|ninja|samurai|vampire|reaper|gothic)\b/i;
+
+function inferFallbackRegister(name: string, themes: readonly FashionThemeId[]): SilhouetteRegister {
+  if (NOVELTY_RE.test(name)) return "novelty_gag";
+  if (BEACH_RE.test(name)) return "casual_beach";
+  if (CYBER_RE.test(name)) return "cyber_tech";
+  if (ARMOR_RE.test(name)) return "regal_armor";
+  if (FORMAL_RE.test(name)) return "formal_tailored";
+  if (MYTHIC_RE.test(name)) return "fantasy_mythic";
+  const t0 = themes[0] ?? "street";
+  if (t0 === "cyber") return "cyber_tech";
+  if (t0 === "royal") return "formal_tailored";
+  if (t0 === "celestial" || t0 === "gothic" || t0 === "oriental") return "fantasy_mythic";
+  if (t0 === "whimsical") return "novelty_gag";
+  return "street_urban";
+}
+
+function inferFallbackSubRole(name: string, slot: EquipSlotId): AccessorySubRole {
+  if (slot !== "head_acc" && slot !== "back_acc" && slot !== "arm_acc" && slot !== "ring") return "";
+  if (NOVELTY_RE.test(name)) return "mask_gag";
+  if (/mini-?me|\bmini\b|arithmetic\s*unit/i.test(name)) return "pet_mini";
+  if (/\b(cape|cloak|mantle|scarf)\b/i.test(name)) return "cloak_cape";
+  if (/\b(wing|wings|feather|booster)\b/i.test(name)) return "wings";
+  if (/\b(halo|shade\s*of\s*the\s*sun|solace|aura|gloria)\b/i.test(name)) return "halo_aura";
+  if (/\btail\b/i.test(name)) return "tail";
+  if (/\b(glasses|sunglasses|monocle|eyepatch|visor)\b/i.test(name)) return "eyewear";
+  if (/\b(crown|tiara|circlet|horn|headgear|hat|beret)\b/i.test(name)) return "headpiece";
+  return "";
+}
 
 function inferFallbackProfile(
   item: CashShopCatalogItem,
@@ -93,6 +132,7 @@ function inferFallbackProfile(
     }
   }
   const [temperature, primaryHex, hue] = FALLBACK_COLOR_META[colorFamily];
+  const lab = hexToOkLab(primaryHex);
 
   let namedSeries = "";
   for (const [slug, pat] of NAMED_SERIES_PATTERNS) {
@@ -113,6 +153,9 @@ function inferFallbackProfile(
     themes.push(colorFamily === "obsidian" ? "gothic" : colorFamily === "gold" || colorFamily === "ivory" ? "royal" : "street");
   }
 
+  const register = inferFallbackRegister(name, themes);
+  const subRole = inferFallbackSubRole(name, slot);
+
   return {
     productNo: item.spec.productNo,
     productId: item.spec.productId,
@@ -121,12 +164,17 @@ function inferFallbackProfile(
     item,
     primaryHex,
     accentHex: primaryHex,
+    primaryLab: lab,
+    accentLab: lab,
+    primaryRatio: 0.7,
     hue,
     sat: hue >= 0 ? 55 : 8,
     light: 52,
     colorFamily,
     temperature,
     themes,
+    register,
+    subRole,
     seriesKey: "",
     variantKey: "",
     namedSeries,
@@ -143,6 +191,11 @@ function hydrateProfile(
   raw?: CompactFashionStyleEntry
 ): ItemStyleProfile {
   if (!raw) return inferFallbackProfile(item, heroId, slot);
+  const themes: readonly FashionThemeId[] = raw.th.length > 0 ? raw.th : ["street"];
+  const primaryLab = raw.pl ?? hexToOkLab(raw.p);
+  const accentLab = raw.al ?? hexToOkLab(raw.a);
+  const register = raw.reg ?? inferFallbackRegister(item.spec.name, themes);
+  const subRole = raw.sub ?? inferFallbackSubRole(item.spec.name, slot);
   return {
     productNo: item.spec.productNo,
     productId: item.spec.productId,
@@ -151,12 +204,17 @@ function hydrateProfile(
     item,
     primaryHex: raw.p,
     accentHex: raw.a,
+    primaryLab,
+    accentLab,
+    primaryRatio: raw.pr ?? 0.68,
     hue: raw.h,
     sat: raw.s,
     light: raw.l,
     colorFamily: raw.c,
     temperature: raw.t,
-    themes: raw.th.length > 0 ? raw.th : ["street"],
+    themes,
+    register,
+    subRole,
     seriesKey: raw.sk ?? "",
     variantKey: raw.vk ?? "",
     namedSeries: raw.ns ?? "",
@@ -174,12 +232,14 @@ export function buildHeroFashionPool(
 ): HeroFashionPool {
   const normalizedHero = heroId.trim().toLowerCase() || "elsword";
   const allWearables: ItemStyleProfile[] = [];
+  const byProductNo = new Map<number, ItemStyleProfile>();
   const packages: CashShopCatalogItem[] = [];
   const bySlotMut = new Map<EquipSlotId, ItemStyleProfile[]>();
   const bySeriesVarMut = new Map<string, ItemStyleProfile[]>();
   const byNamedMut = new Map<string, ItemStyleProfile[]>();
   const byThemeMut = new Map<FashionThemeId, ItemStyleProfile[]>();
   const byColorMut = new Map<FashionColorFamily, ItemStyleProfile[]>();
+  const byRegMut = new Map<SilhouetteRegister, ItemStyleProfile[]>();
   const animatedOrFx: ItemStyleProfile[] = [];
 
   for (const item of items) {
@@ -210,6 +270,7 @@ export function buildHeroFashionPool(
     const raw = styleIndex?.items[String(item.spec.productId)];
     const profile = hydrateProfile(item, itemHero, slot, raw);
     allWearables.push(profile);
+    byProductNo.set(profile.productNo, profile);
 
     const slotList = bySlotMut.get(slot);
     if (slotList) slotList.push(profile);
@@ -238,6 +299,10 @@ export function buildHeroFashionPool(
     if (cList) cList.push(profile);
     else byColorMut.set(profile.colorFamily, [profile]);
 
+    const rList = byRegMut.get(profile.register);
+    if (rList) rList.push(profile);
+    else byRegMut.set(profile.register, [profile]);
+
     if (profile.hasAnimation || profile.hasSpecialFx) {
       animatedOrFx.push(profile);
     }
@@ -246,12 +311,14 @@ export function buildHeroFashionPool(
   return {
     heroId: normalizedHero,
     allWearables,
+    byProductNo,
     packages,
     bySlot: bySlotMut,
     bySeriesVariant: bySeriesVarMut,
     byNamedSeries: byNamedMut,
     byTheme: byThemeMut,
     byColor: byColorMut,
+    byRegister: byRegMut,
     animatedOrFx,
   };
 }

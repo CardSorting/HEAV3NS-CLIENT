@@ -1,14 +1,15 @@
 /**
- * Modular Fashion Stylist Factory (`FashionStylistFactory`).
+ * Modular Zenith v2 Fashion Stylist Factory (`FashionStylistFactory`).
  *
- * Mirrors `CashShopItemFactory` / `CharacterFactory` open/closed Factory Pattern:
- *   - Registers specialized `FashionStylistStrategy` creators (`curated_set`, `color_harmony`,
- *     `theme_editorial`, `animated_fx`) and allows custom strategies to be plugged in without
- *     modifying `CashShopState` or the UI renderer.
- *   - Implements `"auto"` editorial rotation across strategies with anti-repeat look history so
- *     consecutive taps on `🎲 Style` deliver fresh, cohesive, zero-clash runway ensembles.
+ * Open/Closed Factory Pattern managing 5 concrete `FashionStylistStrategy` implementations:
+ *   - `curated_set`      (`CuratedSetStylist`)
+ *   - `color_harmony`    (`ColorHarmonyStylist`)
+ *   - `theme_editorial`  (`ThemeEditorialStylist`)
+ *   - `animated_fx`      (`AnimatedFxShowcaseStylist`)
+ *   - `anchor_remix`     (`AnchorRemixStylist` — automatically engaged when user pins >= 1 slot!)
  */
 import {
+  AnchorRemixStylist,
   AnimatedFxShowcaseStylist,
   ColorHarmonyStylist,
   CuratedSetStylist,
@@ -20,6 +21,7 @@ import type {
   FashionStylistStrategy,
   FashionThemeId,
   HeroFashionPool,
+  ItemStyleProfile,
   StyledLookPlan,
 } from "./types.ts";
 
@@ -36,7 +38,7 @@ export class FashionStylistFactory {
   private readonly creators = new Map<Exclude<FashionStyleModeId, "auto">, FashionStylistCreator>();
   private readonly recentSignaturesByHero = new Map<string, string[]>();
   private readonly autoCursorByHero = new Map<string, number>();
-  private readonly maxHistoryPerHero = 14;
+  private readonly maxHistoryPerHero = 16;
 
   constructor() {
     this.registerDefaultStrategies();
@@ -47,6 +49,7 @@ export class FashionStylistFactory {
     this.registerStrategy("color_harmony", () => new ColorHarmonyStylist());
     this.registerStrategy("theme_editorial", () => new ThemeEditorialStylist());
     this.registerStrategy("animated_fx", () => new AnimatedFxShowcaseStylist());
+    this.registerStrategy("anchor_remix", () => new AnchorRemixStylist());
   }
 
   registerStrategy(
@@ -89,8 +92,9 @@ export class FashionStylistFactory {
   }
 
   /**
-   * Generates a coordinated, theme- and color-matched outfit for `pool.heroId`.
-   * Guarantees anti-repeat rotation and graceful fallback across registered strategies.
+   * Generates a globally optimized, register-locked, 60-30-10 OKLab color-coordinated outfit.
+   * When `pinnedPieces` is non-empty, automatically routes through `anchor_remix` so every
+   * user-locked slot is preserved verbatim!
    */
   generateStyledLook(
     pool: HeroFashionPool,
@@ -99,9 +103,11 @@ export class FashionStylistFactory {
       seed?: number;
       preferredTheme?: FashionThemeId;
       preferredColor?: FashionColorFamily;
+      pinnedPieces?: readonly ItemStyleProfile[];
     }
   ): StyledLookPlan | null {
-    const mode = options?.mode ?? "auto";
+    const pinned = options?.pinnedPieces ?? [];
+    const mode = pinned.length > 0 && (!options?.mode || options.mode === "auto") ? "anchor_remix" : (options?.mode ?? "auto");
     const recentList = this.recentSignaturesByHero.get(pool.heroId) ?? [];
     const recentSet = new Set(recentList);
 
@@ -123,7 +129,6 @@ export class FashionStylistFactory {
       }
     }
 
-    // Pass 1: respect anti-repeat history + optional theme/color filter
     for (let i = 0; i < order.length; i++) {
       const strat = this.createStrategy(order[i]);
       const plan = strat.generateLook(pool, {
@@ -132,6 +137,7 @@ export class FashionStylistFactory {
         recentSignatures: recentSet,
         preferredTheme: options?.preferredTheme,
         preferredColor: options?.preferredColor,
+        pinnedPieces: pinned,
       });
       if (plan && plan.productNos.length > 0) {
         this.recordHistory(pool.heroId, plan.lookSignature);
@@ -139,7 +145,7 @@ export class FashionStylistFactory {
       }
     }
 
-    // Pass 2: if hero has a small wardrobe and all combos were recently seen, reset history and retry once
+    // Reset anti-repeat memory if hero has a compact wardrobe and retry once
     this.recentSignaturesByHero.delete(pool.heroId);
     const emptyRecent = new Set<string>();
     for (let i = 0; i < order.length; i++) {
@@ -148,6 +154,7 @@ export class FashionStylistFactory {
         heroId: pool.heroId,
         seed: options?.seed !== undefined ? options.seed + i * 97 + 7 : undefined,
         recentSignatures: emptyRecent,
+        pinnedPieces: pinned,
       });
       if (plan && plan.productNos.length > 0) {
         this.recordHistory(pool.heroId, plan.lookSignature);

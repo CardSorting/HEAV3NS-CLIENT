@@ -1,5 +1,5 @@
 /**
- * Canonical types for HEAV3NS-CLIENT's Factory-Pattern Fashion Showcase Stylist (`styling/`).
+ * Canonical types for HEAV3NS-CLIENT's Zenith v2 Factory-Pattern Fashion Showcase Stylist (`styling/`).
  */
 import type { CashShopCatalogItem } from "../types.ts";
 import type { EquipSlotId } from "../../inventory/types.ts";
@@ -28,6 +28,26 @@ export type FashionThemeId =
   | "oriental"
   | "whimsical";
 
+export type SilhouetteRegister =
+  | "regal_armor"
+  | "formal_tailored"
+  | "fantasy_mythic"
+  | "cyber_tech"
+  | "street_urban"
+  | "casual_beach"
+  | "novelty_gag";
+
+export type AccessorySubRole =
+  | ""
+  | "cloak_cape"
+  | "wings"
+  | "halo_aura"
+  | "tail"
+  | "pet_mini"
+  | "eyewear"
+  | "headpiece"
+  | "mask_gag";
+
 export type ColorHarmonyScheme =
   | "exact_set"
   | "monochrome"
@@ -41,18 +61,26 @@ export type FashionStyleModeId =
   | "curated_set"
   | "color_harmony"
   | "theme_editorial"
-  | "animated_fx";
+  | "animated_fx"
+  | "anchor_remix";
 
-/** Compact JSON record stored per productId in `staging/assets/fashion_style_index.json`. */
+export type OkLabTriplet = readonly [number, number, number];
+
+/** Compact JSON record stored per productId in `staging/assets/fashion_style_index.json` (schema v2). */
 export interface CompactFashionStyleEntry {
   p: string; // primaryHex
   a: string; // accentHex
+  pl?: [number, number, number]; // primary OKLab [L, a, b]
+  al?: [number, number, number]; // accent OKLab [L, a, b]
+  pr?: number; // primary area ratio (0.35..0.95)
   h: number; // hue 0..359 or -1 for achromatic
   s: number; // sat 0..100
   l: number; // light 0..100
   c: FashionColorFamily;
   t: FashionTemperature;
   th: FashionThemeId[];
+  reg?: SilhouetteRegister;
+  sub?: AccessorySubRole;
   sk?: string; // KOG mesh seriesKey (e.g. "cash_380", "event_07")
   vk?: string; // KOG XET variantKey (e.g. "A", "B")
   ns?: string; // Named Ice Burner / Cash series slug (e.g. "salvatore_solace")
@@ -68,6 +96,7 @@ export interface FashionStyleIndex {
   named_series_count: number;
   color_family_counts: Record<string, number>;
   theme_counts: Record<string, number>;
+  register_counts?: Record<string, number>;
   items: Record<string, CompactFashionStyleEntry>;
 }
 
@@ -80,12 +109,17 @@ export interface ItemStyleProfile {
   readonly item: CashShopCatalogItem;
   readonly primaryHex: string;
   readonly accentHex: string;
+  readonly primaryLab: OkLabTriplet;
+  readonly accentLab: OkLabTriplet;
+  readonly primaryRatio: number;
   readonly hue: number;
   readonly sat: number;
   readonly light: number;
   readonly colorFamily: FashionColorFamily;
   readonly temperature: FashionTemperature;
   readonly themes: readonly FashionThemeId[];
+  readonly register: SilhouetteRegister;
+  readonly subRole: AccessorySubRole;
   readonly seriesKey: string;
   readonly variantKey: string;
   readonly namedSeries: string;
@@ -96,10 +130,14 @@ export interface ItemStyleProfile {
 
 export interface StyleMatchBreakdown {
   readonly totalScore: number; // 0..100
-  readonly colorScore: number; // 0..40
-  readonly themeScore: number; // 0..30
-  readonly pairScore: number; // 0..20
-  readonly completenessScore: number; // 0..10
+  readonly colorScore: number; // 0..35 (OKLab + 60-30-10 discipline)
+  readonly themeScore: number; // 0..25 (Theme cohesion)
+  readonly registerScore: number; // 0..20 (Silhouette & formality register cohesion)
+  readonly pairScore: number; // 0..12 (Structural pairs & KOG series synergy)
+  readonly completenessScore: number; // 0..8 (Full silhouette balance)
+  readonly chromaticFamilyCount: number; // Distinct non-neutral fabric color families
+  readonly chromaticBudgetOk: boolean; // <= 2 chromatic fabric families (true 60-30-10!)
+  readonly distinctSeriesCount: number; // How many distinct KOG series were blended
 }
 
 export interface StyledLookPlan {
@@ -109,12 +147,15 @@ export interface StyledLookPlan {
   readonly subtitle: string;
   readonly themeId: FashionThemeId;
   readonly themeLabel: string;
+  readonly register: SilhouetteRegister;
+  readonly registerLabel: string;
   readonly harmonyScheme: ColorHarmonyScheme;
   readonly harmonyLabel: string;
   readonly colorFamily: FashionColorFamily;
   readonly swatches: readonly string[]; // 3..4 real hex swatches
   readonly score: StyleMatchBreakdown;
-  /** Ordered productNos (or package + accessories) to apply into the Fitting Room. */
+  readonly pinnedCount: number;
+  /** Ordered productNos to apply into the Fitting Room. */
   readonly productNos: readonly number[];
   /** Selected pieces by slot for direct inspection & telemetry. */
   readonly pieces: readonly ItemStyleProfile[];
@@ -128,6 +169,8 @@ export interface StyleGenerationContext {
   readonly recentSignatures: ReadonlySet<string>;
   readonly preferredTheme?: FashionThemeId;
   readonly preferredColor?: FashionColorFamily;
+  /** Optional user-pinned pieces preserved verbatim while styling remaining slots around them. */
+  readonly pinnedPieces?: readonly ItemStyleProfile[];
 }
 
 /** Open/Closed Factory Strategy interface for modular fashion stylists. */
@@ -142,16 +185,18 @@ export interface FashionStylistStrategy {
   ): StyledLookPlan | null;
 }
 
-/** Pre-indexed per-hero wearable fashion catalog for O(1) slot/series/theme/color queries. */
+/** Pre-indexed per-hero wearable fashion catalog for O(1) slot/series/theme/color/register queries. */
 export interface HeroFashionPool {
   readonly heroId: string;
   readonly allWearables: readonly ItemStyleProfile[];
+  readonly byProductNo: ReadonlyMap<number, ItemStyleProfile>;
   readonly packages: readonly CashShopCatalogItem[];
   readonly bySlot: ReadonlyMap<EquipSlotId, readonly ItemStyleProfile[]>;
   readonly bySeriesVariant: ReadonlyMap<string, readonly ItemStyleProfile[]>;
   readonly byNamedSeries: ReadonlyMap<string, readonly ItemStyleProfile[]>;
   readonly byTheme: ReadonlyMap<FashionThemeId, readonly ItemStyleProfile[]>;
   readonly byColor: ReadonlyMap<FashionColorFamily, readonly ItemStyleProfile[]>;
+  readonly byRegister: ReadonlyMap<SilhouetteRegister, readonly ItemStyleProfile[]>;
   readonly animatedOrFx: readonly ItemStyleProfile[];
 }
 
@@ -163,6 +208,16 @@ export const FASHION_THEME_LABELS: Record<FashionThemeId, { label: string; icon:
   street: { label: "Modern Street", icon: "🎧" },
   oriental: { label: "Mythic Oriental", icon: "🐉" },
   whimsical: { label: "Whimsical & Chic", icon: "🎀" },
+};
+
+export const SILHOUETTE_REGISTER_LABELS: Record<SilhouetteRegister, string> = {
+  regal_armor: "Regal Armor",
+  formal_tailored: "Tailored Formal",
+  fantasy_mythic: "Mythic Fantasy",
+  cyber_tech: "Cyber Tech",
+  street_urban: "Urban Street",
+  casual_beach: "Coastal Resort",
+  novelty_gag: "Playful Novelty",
 };
 
 export const HARMONY_SCHEME_LABELS: Record<ColorHarmonyScheme, string> = {
@@ -194,9 +249,10 @@ export const STYLE_MODE_OPTIONS: readonly {
   icon: string;
   hint: string;
 }[] = [
-  { id: "auto", label: "Auto Mix", icon: "✨", hint: "Rotates sets, color harmony, themes & animated FX" },
+  { id: "auto", label: "Auto Mix", icon: "✨", hint: "Rotates sets, OKLab color mix, themes & animated FX" },
   { id: "curated_set", label: "Full Set", icon: "👑", hint: "Complete matched Ice Burner & Cash series + paired FX" },
-  { id: "color_harmony", label: "Color Mix", icon: "🎨", hint: "Bespoke cross-set outfit using real color theory" },
-  { id: "theme_editorial", label: "Theme Edit", icon: "🎭", hint: "Coordinated aesthetic tribe lookbook" },
-  { id: "animated_fx", label: "Animated FX", icon: "⚡", hint: "Built around live animated capes, wings, halos & glow gear" },
+  { id: "color_harmony", label: "Color Mix", icon: "🎨", hint: "True cross-set 60-30-10 OKLab color-theory styling" },
+  { id: "theme_editorial", label: "Theme Edit", icon: "🎭", hint: "Register-locked aesthetic tribe editorial lookbook" },
+  { id: "animated_fx", label: "Animated FX", icon: "⚡", hint: "Coordinated ensemble built around live animated capes/wings/halos" },
+  { id: "anchor_remix", label: "Build Around", icon: "📌", hint: "Keeps your pinned/worn centerpiece & styles every other slot around it" },
 ];

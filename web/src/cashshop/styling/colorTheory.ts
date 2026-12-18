@@ -1,11 +1,17 @@
 /**
- * Pure Perceptual Color Theory, Theme Adjacency & Pairwise Outfit Harmony Scorer (`colorTheory.ts`).
+ * Perceptual OKLab Color Theory, 60-30-10 Chromatic Discipline, Silhouette Register Matrix &
+ * Structural Fashion Pair Scorer (`colorTheory.ts` — Zenith v2).
  *
- * Powers mathematically grounded, zero-clash fashion coordination across 4,859+ real KOG 3D items:
- *   - Circular hue harmony (Monochrome, Analogous, Complementary, Royal Contrast, Pastel Duo, Exact Set)
- *   - Neutral/achromatic metallic bridging (Obsidian / Silver / Ivory pair cleanly with vibrant accents)
- *   - Aesthetic theme adjacency matrix (prevents jarring Cyber+Swimsuit or Gothic+Pumpkin clashes)
- *   - Authoritative KOG `(seriesKey, variantKey)` & `namedSeries` pairing rewards
+ * Eliminates every v1 ceiling:
+ *   - Neutral-anchor rainbow drift: evaluates global chromatic fabric families across the ENTIRE
+ *     outfit (enforcing <= 2 non-neutral fabric families + neutrals, never letting an ivory top
+ *     collect blue shorts + lime gloves + red wings!)
+ *   - Cross-register jarring: 7x7 Silhouette/Formality Register Matrix strictly quarantines
+ *     `novelty_gag` (`Fresh Fish`, `Snowman Phoru`, `Monster Mask`) and prevents `regal_armor` /
+ *     `cyber_tech` pieces from mixing onto `casual_beach` swimwear.
+ *   - True perceptual OKLab ΔE across primary + accent swatches (`oklabMinPaletteDistance`) so
+ *     multi-tone trim (e.g. obsidian+gold coat + gold+crimson blade) scores accurately.
+ *   - Structural pair synergy rewards for `Top+Bottom`, `Gloves+Shoes`, and `Weapon+Back Acc`.
  */
 import type {
   ColorHarmonyScheme,
@@ -13,6 +19,8 @@ import type {
   FashionTemperature,
   FashionThemeId,
   ItemStyleProfile,
+  OkLabTriplet,
+  SilhouetteRegister,
   StyleMatchBreakdown,
 } from "./types.ts";
 
@@ -37,72 +45,127 @@ export const PASTEL_FAMILIES: ReadonlySet<FashionColorFamily> = new Set([
   "violet",
 ]);
 
-/** Symmetric 0..30 aesthetic theme compatibility matrix. */
+/** Symmetric 0..25 aesthetic theme compatibility matrix. */
 const THEME_AFFINITY: Record<FashionThemeId, Record<FashionThemeId, number>> = {
-  royal: {
-    royal: 30,
-    celestial: 25,
-    gothic: 22,
-    oriental: 20,
-    street: 14,
-    cyber: 13,
-    whimsical: 15,
+  royal: { royal: 25, celestial: 21, gothic: 18, oriental: 16, street: 11, cyber: 11, whimsical: 12 },
+  celestial: { royal: 21, celestial: 25, oriental: 18, whimsical: 15, cyber: 13, gothic: 12, street: 10 },
+  gothic: { royal: 18, gothic: 25, cyber: 17, oriental: 15, street: 13, celestial: 12, whimsical: 6 },
+  cyber: { cyber: 25, gothic: 17, street: 17, celestial: 13, royal: 11, oriental: 9, whimsical: 5 },
+  street: { street: 25, cyber: 17, whimsical: 16, gothic: 13, royal: 11, oriental: 11, celestial: 10 },
+  oriental: { oriental: 25, celestial: 18, royal: 16, gothic: 15, whimsical: 12, street: 11, cyber: 9 },
+  whimsical: { whimsical: 25, street: 16, celestial: 15, royal: 12, oriental: 12, gothic: 6, cyber: 5 },
+};
+
+/**
+ * Symmetric Silhouette & Formality Register Compatibility Matrix (-42 .. +20).
+ * Positive = cohesive fashion silhouette; negative = jarring cross-register clash (hard-rejected by beam search).
+ */
+const REGISTER_AFFINITY: Record<SilhouetteRegister, Record<SilhouetteRegister, number>> = {
+  regal_armor: {
+    regal_armor: 20,
+    formal_tailored: 16,
+    fantasy_mythic: 15,
+    cyber_tech: 10,
+    street_urban: 3,
+    casual_beach: -32,
+    novelty_gag: -42,
   },
-  celestial: {
-    royal: 25,
-    celestial: 30,
-    oriental: 21,
-    whimsical: 18,
-    gothic: 14,
-    cyber: 16,
-    street: 12,
+  formal_tailored: {
+    regal_armor: 16,
+    formal_tailored: 20,
+    fantasy_mythic: 14,
+    street_urban: 11,
+    cyber_tech: 5,
+    casual_beach: -22,
+    novelty_gag: -42,
   },
-  gothic: {
-    royal: 22,
-    gothic: 30,
-    cyber: 20,
-    oriental: 18,
-    celestial: 14,
-    street: 16,
-    whimsical: 9,
+  fantasy_mythic: {
+    regal_armor: 15,
+    formal_tailored: 14,
+    fantasy_mythic: 20,
+    cyber_tech: 8,
+    street_urban: 4,
+    casual_beach: -20,
+    novelty_gag: -40,
   },
-  cyber: {
-    cyber: 30,
-    gothic: 20,
-    street: 21,
-    celestial: 16,
-    royal: 13,
-    oriental: 11,
-    whimsical: 7,
+  cyber_tech: {
+    cyber_tech: 20,
+    regal_armor: 10,
+    street_urban: 12,
+    fantasy_mythic: 8,
+    formal_tailored: 5,
+    casual_beach: -30,
+    novelty_gag: -42,
   },
-  street: {
-    street: 30,
-    cyber: 21,
-    whimsical: 20,
-    gothic: 16,
-    royal: 14,
-    oriental: 14,
-    celestial: 12,
+  street_urban: {
+    street_urban: 20,
+    casual_beach: 14,
+    cyber_tech: 12,
+    formal_tailored: 11,
+    fantasy_mythic: 4,
+    regal_armor: 3,
+    novelty_gag: -36,
   },
-  oriental: {
-    oriental: 30,
-    celestial: 21,
-    royal: 20,
-    gothic: 18,
-    whimsical: 15,
-    street: 14,
-    cyber: 11,
+  casual_beach: {
+    casual_beach: 20,
+    street_urban: 14,
+    formal_tailored: -22,
+    fantasy_mythic: -20,
+    cyber_tech: -30,
+    regal_armor: -32,
+    novelty_gag: -34,
   },
-  whimsical: {
-    whimsical: 30,
-    street: 20,
-    celestial: 18,
-    royal: 15,
-    oriental: 15,
-    gothic: 9,
-    cyber: 7,
+  novelty_gag: {
+    novelty_gag: 20,
+    casual_beach: -24,
+    street_urban: -28,
+    formal_tailored: -42,
+    fantasy_mythic: -40,
+    cyber_tech: -42,
+    regal_armor: -42,
   },
 };
+
+export function hexToOkLab(hex: string): OkLabTriplet {
+  const clean = hex.replace("#", "");
+  const n = parseInt(clean.length === 6 ? clean : "888888", 16);
+  const srgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  });
+  const l = 0.4122214708 * srgb[0] + 0.5363325363 * srgb[1] + 0.0514459929 * srgb[2];
+  const m = 0.2119034982 * srgb[0] + 0.6806995451 * srgb[1] + 0.1073969566 * srgb[2];
+  const s = 0.0883024619 * srgb[0] + 0.2817188376 * srgb[1] + 0.6299787005 * srgb[2];
+  const l_ = Math.cbrt(l);
+  const m_ = Math.cbrt(m);
+  const s_ = Math.cbrt(s);
+  return [
+    0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_,
+    1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_,
+    0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_,
+  ];
+}
+
+/** Perceptual Euclidean OKLab ΔE distance (0 = identical; < 0.14 = tonal match; > 0.38 = high contrast). */
+export function oklabDeltaE(a: OkLabTriplet, b: OkLabTriplet): number {
+  const dL = a[0] - b[0];
+  const da = a[1] - b[1];
+  const db = a[2] - b[2];
+  return Math.sqrt(dL * dL + da * da + db * db);
+}
+
+/** Minimum perceptual OKLab ΔE across primary & accent fabric swatches (captures trim/accent harmony!). */
+export function oklabMinPaletteDistance(
+  a: Pick<ItemStyleProfile, "primaryLab" | "accentLab">,
+  b: Pick<ItemStyleProfile, "primaryLab" | "accentLab">
+): number {
+  return Math.min(
+    oklabDeltaE(a.primaryLab, b.primaryLab),
+    oklabDeltaE(a.primaryLab, b.accentLab),
+    oklabDeltaE(a.accentLab, b.primaryLab),
+    oklabDeltaE(a.accentLab, b.accentLab)
+  );
+}
 
 export function circularHueDistance(h1: number, h2: number): number {
   if (h1 < 0 || h2 < 0) return -1;
@@ -110,27 +173,32 @@ export function circularHueDistance(h1: number, h2: number): number {
   return Math.min(diff, 360 - diff);
 }
 
-/** Scores theme compatibility (0..30) between two items taking best shared/adjacent theme pair. */
+/** Scores silhouette & formality register compatibility (-42..+20). */
+export function scoreRegisterPair(a: SilhouetteRegister, b: SilhouetteRegister): number {
+  return REGISTER_AFFINITY[a]?.[b] ?? 0;
+}
+
+/** Scores theme compatibility (0..25) between two items. */
 export function scoreThemePair(
   aThemes: readonly FashionThemeId[],
   bThemes: readonly FashionThemeId[]
 ): number {
-  if (aThemes.length === 0 || bThemes.length === 0) return 16;
+  if (aThemes.length === 0 || bThemes.length === 0) return 14;
   let best = 0;
   for (const ta of aThemes) {
     const row = THEME_AFFINITY[ta];
     for (const tb of bThemes) {
-      const s = row?.[tb] ?? 12;
+      const s = row?.[tb] ?? 10;
       if (s > best) best = s;
     }
   }
   return best;
 }
 
-/** Scores perceptual color harmony (0..40) between a candidate and an anchor under `scheme`. */
+/** Scores perceptual color harmony (0..35) combining OKLab ΔE + color-scheme rules. */
 export function scoreColorPair(
-  cand: Pick<ItemStyleProfile, "colorFamily" | "hue" | "sat" | "light" | "temperature">,
-  anchor: Pick<ItemStyleProfile, "colorFamily" | "hue" | "sat" | "light" | "temperature">,
+  cand: Pick<ItemStyleProfile, "colorFamily" | "hue" | "sat" | "light" | "temperature" | "primaryLab" | "accentLab">,
+  anchor: Pick<ItemStyleProfile, "colorFamily" | "hue" | "sat" | "light" | "temperature" | "primaryLab" | "accentLab">,
   scheme: ColorHarmonyScheme
 ): number {
   const sameFamily = cand.colorFamily === anchor.colorFamily;
@@ -142,190 +210,375 @@ export function scoreColorPair(
     cand.temperature === "neutral" ||
     anchor.temperature === "neutral";
 
+  // Subtle OKLab perceptual trim bonus (+0..+4) when primary/accent fabrics share real tone
+  const labMin =
+    cand.primaryLab && anchor.primaryLab ? oklabMinPaletteDistance(cand, anchor) : 0.25;
+  const labBonus = labMin <= 0.14 ? 4 : labMin <= 0.22 ? 2 : 0;
+
+  let base = 10;
   if (scheme === "exact_set") {
-    if (sameFamily) return 38;
-    if (candNeutral || anchorNeutral) return 33;
-    if (hDist >= 0 && hDist <= 38) return 30;
-    return sameTemp ? 22 : 12;
-  }
-
-  if (scheme === "monochrome") {
-    if (sameFamily) return 39;
-    if (candNeutral && anchorNeutral) return 34;
-    if (candNeutral || anchorNeutral) return 31;
-    if (hDist >= 0 && hDist <= 28) return 30;
-    if (hDist >= 0 && hDist <= 55) return 18;
-    return 6;
-  }
-
-  if (scheme === "analogous") {
-    if (sameFamily) return 36;
-    if (hDist >= 0 && hDist <= 42) return 38;
-    if (candNeutral || anchorNeutral) return 31;
-    if (hDist >= 0 && hDist <= 72 && sameTemp) return 24;
-    return 8;
-  }
-
-  if (scheme === "complementary") {
-    if (sameFamily) return 34;
-    if (hDist >= 150 && hDist <= 205) return 38;
-    if (candNeutral || anchorNeutral) return 32;
-    if (hDist >= 0 && hDist <= 35) return 28;
-    return 9;
-  }
-
-  if (scheme === "royal_contrast") {
-    if (sameFamily) return 35;
-    if (
+    if (sameFamily) base = 33;
+    else if (candNeutral || anchorNeutral) base = 29;
+    else if (hDist >= 0 && hDist <= 38) base = 26;
+    else base = sameTemp ? 19 : 9;
+  } else if (scheme === "monochrome") {
+    if (sameFamily) base = 34;
+    else if (candNeutral && anchorNeutral) base = 30;
+    else if (candNeutral || anchorNeutral) base = 27;
+    else if (hDist >= 0 && hDist <= 28) base = 26;
+    else if (hDist >= 0 && hDist <= 52) base = 14;
+    else base = 4;
+  } else if (scheme === "analogous") {
+    if (sameFamily) base = 32;
+    else if (hDist >= 0 && hDist <= 42) base = 33;
+    else if (candNeutral || anchorNeutral) base = 27;
+    else if (hDist >= 0 && hDist <= 68 && sameTemp) base = 20;
+    else base = 6;
+  } else if (scheme === "complementary") {
+    if (sameFamily) base = 30;
+    else if (hDist >= 150 && hDist <= 205) base = 33;
+    else if (candNeutral || anchorNeutral) base = 28;
+    else if (hDist >= 0 && hDist <= 34) base = 24;
+    else base = 7;
+  } else if (scheme === "royal_contrast") {
+    if (sameFamily) base = 31;
+    else if (
       (candNeutral && ROYAL_ACCENT_FAMILIES.has(anchor.colorFamily)) ||
       (anchorNeutral && ROYAL_ACCENT_FAMILIES.has(cand.colorFamily))
     ) {
-      return 39;
-    }
-    if (candNeutral && anchorNeutral) return 34;
-    if (
+      base = 34;
+    } else if (candNeutral && anchorNeutral) {
+      base = 30;
+    } else if (
       (cand.colorFamily === "gold" && (anchor.colorFamily === "crimson" || anchor.colorFamily === "cobalt")) ||
       (anchor.colorFamily === "gold" && (cand.colorFamily === "crimson" || cand.colorFamily === "cobalt"))
     ) {
-      return 37;
+      base = 33;
+    } else if (hDist >= 0 && hDist <= 36) {
+      base = 22;
+    } else {
+      base = 7;
     }
-    if (hDist >= 0 && hDist <= 36) return 26;
-    return 9;
+  } else {
+    // pastel_duo
+    if (sameFamily) base = 32;
+    else if (PASTEL_FAMILIES.has(cand.colorFamily) && PASTEL_FAMILIES.has(anchor.colorFamily)) {
+      base = cand.light >= 48 ? 33 : 27;
+    } else if (cand.colorFamily === "ivory" || anchor.colorFamily === "ivory") {
+      base = 30;
+    } else if (hDist >= 0 && hDist <= 44 && cand.light >= 52) {
+      base = 24;
+    } else {
+      base = 6;
+    }
   }
 
-  // pastel_duo
-  if (sameFamily) return 36;
-  if (PASTEL_FAMILIES.has(cand.colorFamily) && PASTEL_FAMILIES.has(anchor.colorFamily)) {
-    return cand.light >= 48 ? 37 : 31;
-  }
-  if (cand.colorFamily === "ivory" || anchor.colorFamily === "ivory") return 34;
-  if (hDist >= 0 && hDist <= 45 && cand.light >= 52) return 28;
-  return 8;
+  return Math.min(35, base + labBonus);
 }
 
-/** Scores structural & KOG series pairing synergy (0..20) between two wearable items. */
-export function scoreSeriesPair(cand: ItemStyleProfile, anchor: ItemStyleProfile): number {
-  if (cand.seriesKey && anchor.seriesKey && cand.seriesKey === anchor.seriesKey) {
-    return cand.variantKey === anchor.variantKey ? 20 : 12;
+/** Scores structural fashion pair synergy (0..12) + exact KOG series/variant bonus. */
+export function scoreStructuralPair(a: ItemStyleProfile, b: ItemStyleProfile): number {
+  if (a.seriesKey && b.seriesKey && a.seriesKey === b.seriesKey) {
+    return a.variantKey === b.variantKey ? 12 : 8;
   }
-  if (cand.namedSeries && anchor.namedSeries && cand.namedSeries === anchor.namedSeries) {
-    return cand.colorFamily === anchor.colorFamily ? 20 : 16;
+  if (a.namedSeries && b.namedSeries && a.namedSeries === b.namedSeries) {
+    return a.colorFamily === b.colorFamily ? 12 : 10;
   }
-  let bonus = 0;
-  if (
-    cand.temperature === anchor.temperature ||
-    cand.temperature === "neutral" ||
-    anchor.temperature === "neutral"
-  ) {
-    bonus += 8;
+
+  let s = 0;
+  // Structural sub-unit synergy:
+  // 1) Top + Bottom silhouette hemline pairing
+  const slots = new Set([a.slot, b.slot]);
+  if (slots.has("costume_top") && slots.has("costume_bottom")) {
+    if (a.register === b.register) s += 5;
+    if (oklabMinPaletteDistance(a, b) <= 0.22) s += 5;
   }
-  if (cand.hasAnimation || cand.hasSpecialFx) {
-    bonus += 4;
+  // 2) Gloves + Shoes extremity trim pairing
+  else if (slots.has("costume_gloves") && slots.has("costume_shoes")) {
+    if (a.colorFamily === b.colorFamily || oklabMinPaletteDistance(a, b) <= 0.18) s += 8;
+    if (a.register === b.register) s += 3;
   }
-  return Math.min(20, bonus);
+  // 3) Weapon + Back Accessory focal hero accent pairing
+  else if (slots.has("costume_weapon") && slots.has("back_acc")) {
+    if (a.colorFamily === b.colorFamily || oklabMinPaletteDistance(a, b) <= 0.22) s += 6;
+    if (a.register === b.register) s += 4;
+  } else {
+    if (a.temperature === b.temperature || a.temperature === "neutral" || b.temperature === "neutral") {
+      s += 4;
+    }
+    if (oklabMinPaletteDistance(a, b) <= 0.18) s += 4;
+    if (a.hasAnimation || a.hasSpecialFx || b.hasAnimation || b.hasSpecialFx) s += 2;
+  }
+  return Math.min(12, s);
 }
 
-/** Combined 0..90 pairwise candidate affinity relative to an anchor item + target theme/scheme. */
-export function scoreCandidateAgainstAnchor(
+/** Collects distinct non-neutral chromatic fabric color families across clothing/weapon/acc (excludes natural hair). */
+export function collectChromaticFabricFamilies(
+  pieces: readonly ItemStyleProfile[]
+): Set<FashionColorFamily> {
+  const fams = new Set<FashionColorFamily>();
+  for (const p of pieces) {
+    if (p.slot === "costume_hair") continue;
+    if (!NEUTRAL_FAMILIES.has(p.colorFamily)) {
+      fams.add(p.colorFamily);
+    }
+  }
+  return fams;
+}
+
+/**
+ * Global multi-piece incremental scorer used by the Beam Search Optimizer:
+ * Evaluates `cand` against EVERY piece already in `assembled`, enforcing:
+ *   - Strict Silhouette Register quarantine (hard reject novelty gags & beach+armor clashes)
+ *   - Global 60-30-10 Chromatic Discipline (blocks neutral-anchor rainbow drift!)
+ *   - OKLab ΔE perceptual harmony & structural pair synergy
+ *   - Optional `forceCrossSet` penalty so Color Harmony genuinely mixes distinct sets!
+ */
+export function scoreCandidateInEnsemble(
   cand: ItemStyleProfile,
-  anchor: ItemStyleProfile,
+  assembled: readonly ItemStyleProfile[],
   scheme: ColorHarmonyScheme,
-  targetTheme?: FashionThemeId
+  targetTheme: FashionThemeId,
+  targetRegister: SilhouetteRegister,
+  options?: {
+    forceCrossSet?: boolean;
+    preferAnimatedOrFx?: boolean;
+    heroId?: string;
+  }
 ): number {
-  const cScore = scoreColorPair(cand, anchor, scheme);
-  const tScore = targetTheme
-    ? scoreThemePair(cand.themes, [targetTheme])
-    : scoreThemePair(cand.themes, anchor.themes);
-  const pScore = scoreSeriesPair(cand, anchor);
-  return cScore + tScore + pScore;
+  // Hard quarantine: never attach goofy mask_gag or novelty_gag onto non-novelty outfits
+  if (targetRegister !== "novelty_gag" && (cand.register === "novelty_gag" || cand.subRole === "mask_gag")) {
+    return -999;
+  }
+
+  let regTargetScore = scoreRegisterPair(cand.register, targetRegister);
+  if (regTargetScore <= -20 && !(cand.namedSeries && assembled.some((p) => p.namedSeries === cand.namedSeries))) {
+    return -999;
+  }
+
+  const themeScore = scoreThemePair(cand.themes, [targetTheme]);
+
+  if (assembled.length === 0) {
+    return regTargetScore + themeScore + (options?.preferAnimatedOrFx && (cand.hasAnimation || cand.hasSpecialFx) ? 10 : 0);
+  }
+
+  let cSum = 0;
+  let rSum = 0;
+  let pSum = 0;
+  let exactSeriesPeers = 0;
+  let sameNamedPeers = 0;
+  let minPairColor = 35;
+
+  for (const existing of assembled) {
+    const cs = scoreColorPair(cand, existing, scheme);
+    const rs = scoreRegisterPair(cand.register, existing.register);
+    const ps = scoreStructuralPair(cand, existing);
+    cSum += cs;
+    rSum += rs;
+    pSum += ps;
+    if (cs < minPairColor) minPairColor = cs;
+    if (cand.seriesKey && existing.seriesKey && cand.seriesKey === existing.seriesKey) {
+      exactSeriesPeers += 1;
+    }
+    if (cand.namedSeries && existing.namedSeries && cand.namedSeries === existing.namedSeries) {
+      sameNamedPeers += 1;
+    }
+  }
+
+  const n = assembled.length;
+  const meanColor = cSum / n;
+  const meanReg = rSum / n;
+  const meanPair = pSum / n;
+
+  // Hard reject if candidate severely clashes in register with ANY worn piece (unless exact namedSeries!)
+  if (meanReg < 0 && sameNamedPeers === 0) {
+    return -500 + meanReg;
+  }
+
+  // Global 60-30-10 Chromatic Discipline Check (fixes Neutral-Anchor Rainbow Trap!)
+  const nextFams = collectChromaticFabricFamilies(assembled);
+  const candIsChromFabric = cand.slot !== "costume_hair" && !NEUTRAL_FAMILIES.has(cand.colorFamily);
+  let chromaticPenalty = 0;
+  if (candIsChromFabric) {
+    const wouldHave = nextFams.has(cand.colorFamily) ? nextFams.size : nextFams.size + 1;
+    if (wouldHave >= 3 && exactSeriesPeers === 0 && sameNamedPeers === 0) {
+      // Steep 60-30-10 penalty prevents 3rd discordant chromatic hue!
+      chromaticPenalty = -38;
+    } else if (wouldHave <= 2 && nextFams.has(cand.colorFamily)) {
+      // Reinforcing existing dominant/secondary chromatic color is classic editorial styling!
+      chromaticPenalty = +8;
+    }
+  } else if (cand.slot !== "costume_hair" && NEUTRAL_FAMILIES.has(cand.colorFamily)) {
+    // Neutral obsidian/ivory/silver bridges cleanly without breaking 60-30-10
+    chromaticPenalty = +4;
+  }
+
+  // Cross-set editorial diversity control: in Color Mix mode, penalize cloning the exact same box set
+  // on every slot so the player gets genuine cross-set styling!
+  let seriesControl = 0;
+  if (options?.forceCrossSet) {
+    if (exactSeriesPeers >= 2) seriesControl = -36;
+    else if (exactSeriesPeers === 1) seriesControl = -14;
+    else seriesControl = +10;
+  } else {
+    if (sameNamedPeers > 0) seriesControl += 22;
+    if (exactSeriesPeers > 0 && scheme === "exact_set") seriesControl += 24;
+  }
+
+  // Penalize uncoordinated floating mini pets unless they share exact namedSeries with the outfit!
+  let subRoleAdj = 0;
+  if (cand.subRole === "pet_mini" && sameNamedPeers === 0) {
+    subRoleAdj = -16;
+  } else if ((cand.subRole === "cloak_cape" || cand.subRole === "wings" || cand.subRole === "halo_aura") && (cand.hasAnimation || cand.selfSkinned)) {
+    subRoleAdj = +7;
+  }
+
+  const fxBonus = options?.preferAnimatedOrFx && (cand.hasAnimation || cand.hasSpecialFx) ? 11 : 0;
+  const heroBonus = options?.heroId && cand.heroId === options.heroId ? 3 : 0;
+
+  // Include worst-pair color floor (`minPairColor * 0.25`) so a single jarring pair can't hide behind averages!
+  return (
+    meanColor +
+    minPairColor * 0.25 +
+    themeScore * 0.9 +
+    meanReg * 0.75 +
+    regTargetScore * 0.4 +
+    meanPair * 1.1 +
+    chromaticPenalty +
+    seriesControl +
+    subRoleAdj +
+    fxBonus +
+    heroBonus
+  );
 }
 
-/** Evaluates full-outfit Harmony Score (0..100) across all worn pieces. */
+/** Evaluates full-outfit Zenith Harmony Score (0..100) across all worn pieces. */
 export function evaluateOutfitHarmony(
   pieces: readonly ItemStyleProfile[],
   scheme: ColorHarmonyScheme,
-  targetTheme: FashionThemeId
+  targetTheme: FashionThemeId,
+  targetRegister: SilhouetteRegister
 ): StyleMatchBreakdown {
   if (pieces.length === 0) {
-    return { totalScore: 0, colorScore: 0, themeScore: 0, pairScore: 0, completenessScore: 0 };
+    return {
+      totalScore: 0,
+      colorScore: 0,
+      themeScore: 0,
+      registerScore: 0,
+      pairScore: 0,
+      completenessScore: 0,
+      chromaticFamilyCount: 0,
+      chromaticBudgetOk: true,
+      distinctSeriesCount: 0,
+    };
   }
 
-  // Completeness score (0..10): full body (suit OR top+bottom+gloves+shoes) + hair + weapon + accessory
   const slots = new Set(pieces.map((p) => p.slot));
   const hasFullBody =
-    slots.has("costume_suit") ||
-    (slots.has("costume_top") && slots.has("costume_bottom"));
+    slots.has("costume_suit") || (slots.has("costume_top") && slots.has("costume_bottom"));
   let comp = 0;
-  if (hasFullBody) comp += 4;
-  if (slots.has("costume_hair") || slots.has("costume_suit")) comp += 2;
+  if (hasFullBody) comp += 3;
+  if (slots.has("costume_hair") || slots.has("costume_suit")) comp += 1;
   if (slots.has("costume_gloves") || slots.has("costume_shoes") || slots.has("costume_suit")) comp += 1;
   if (slots.has("costume_weapon")) comp += 2;
   if (slots.has("back_acc") || slots.has("head_acc") || slots.has("arm_acc") || slots.has("ring")) comp += 1;
-  const completenessScore = Math.min(10, comp);
+  const completenessScore = Math.min(8, comp);
+
+  const chromFams = collectChromaticFabricFamilies(pieces);
+  const chromaticFamilyCount = chromFams.size;
+  const chromaticBudgetOk = chromaticFamilyCount <= 2;
+
+  const seriesSet = new Set(
+    pieces
+      .map((p) => p.seriesKey || p.namedSeries || `p${p.productId}`)
+      .filter(Boolean)
+  );
+  const distinctSeriesCount = seriesSet.size;
 
   if (pieces.length === 1) {
     const tScore = scoreThemePair(pieces[0].themes, [targetTheme]);
+    const rScore = Math.max(0, scoreRegisterPair(pieces[0].register, targetRegister));
     return {
-      totalScore: Math.min(100, 34 + tScore + 12 + completenessScore),
-      colorScore: 34,
+      totalScore: Math.min(100, 30 + tScore + rScore + 8 + completenessScore),
+      colorScore: 30,
       themeScore: tScore,
-      pairScore: 12,
+      registerScore: rScore,
+      pairScore: 8,
       completenessScore,
+      chromaticFamilyCount,
+      chromaticBudgetOk,
+      distinctSeriesCount,
     };
   }
 
   let cSum = 0;
   let tSum = 0;
+  let rSum = 0;
   let pSum = 0;
   let pairs = 0;
   for (let i = 0; i < pieces.length; i++) {
     for (let j = i + 1; j < pieces.length; j++) {
       cSum += scoreColorPair(pieces[i], pieces[j], scheme);
       tSum += scoreThemePair(pieces[i].themes, pieces[j].themes);
-      pSum += scoreSeriesPair(pieces[i], pieces[j]);
+      rSum += Math.max(0, scoreRegisterPair(pieces[i].register, pieces[j].register));
+      pSum += scoreStructuralPair(pieces[i], pieces[j]);
       pairs += 1;
     }
   }
 
-  const colorScore = Math.round(cSum / pairs);
-  const themeScore = Math.round(tSum / pairs);
-  const pairScore = Math.round(pSum / pairs);
-  const totalScore = Math.max(0, Math.min(100, colorScore + themeScore + pairScore + completenessScore));
-  return { totalScore, colorScore, themeScore, pairScore, completenessScore };
+  // Slight penalty in displayed score if chromatic budget exceeds 2 non-neutral fabric families
+  const rawColor = Math.round(cSum / pairs);
+  const colorScore = Math.max(0, Math.min(35, chromaticBudgetOk ? rawColor : rawColor - (chromaticFamilyCount - 2) * 5));
+  const themeScore = Math.max(0, Math.min(25, Math.round(tSum / pairs)));
+  const registerScore = Math.max(0, Math.min(20, Math.round(rSum / pairs)));
+  const pairScore = Math.max(0, Math.min(12, Math.round(pSum / pairs)));
+  const totalScore = Math.max(
+    0,
+    Math.min(100, colorScore + themeScore + registerScore + pairScore + completenessScore)
+  );
+
+  return {
+    totalScore,
+    colorScore,
+    themeScore,
+    registerScore,
+    pairScore,
+    completenessScore,
+    chromaticFamilyCount,
+    chromaticBudgetOk,
+    distinctSeriesCount,
+  };
 }
 
-/** Extracts 3..4 visually distinct real hex color swatches representing the assembled outfit. */
+/** Extracts 3..4 perceptually distinct real hex swatches ordered by 60-30-10 outfit prominence. */
 export function buildOutfitSwatches(pieces: readonly ItemStyleProfile[]): string[] {
-  const rawHexes: string[] = [];
-  for (const p of pieces) {
-    if (p.primaryHex) rawHexes.push(p.primaryHex.toLowerCase());
+  // Prioritize dominant body/weapon/back fabrics first so swatches reflect the true visual silhouette
+  const slotWeight = (slot: string): number => {
+    if (slot === "costume_top" || slot === "costume_suit") return 4;
+    if (slot === "costume_bottom" || slot === "back_acc") return 3;
+    if (slot === "costume_weapon") return 2.5;
+    if (slot === "costume_gloves" || slot === "costume_shoes") return 1.5;
+    return 1;
+  };
+  const weighted = [...pieces].sort((a, b) => slotWeight(b.slot) - slotWeight(a.slot));
+  const candidates: { hex: string; lab: OkLabTriplet }[] = [];
+  for (const p of weighted) {
+    if (p.primaryHex) candidates.push({ hex: p.primaryHex.toLowerCase(), lab: p.primaryLab });
     if (p.accentHex && p.accentHex.toLowerCase() !== p.primaryHex.toLowerCase()) {
-      rawHexes.push(p.accentHex.toLowerCase());
+      candidates.push({ hex: p.accentHex.toLowerCase(), lab: p.accentLab });
     }
   }
 
-  const parseRgb = (hex: string): [number, number, number] => {
-    const clean = hex.replace("#", "");
-    const n = parseInt(clean.length === 6 ? clean : "888888", 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  };
-
-  const picked: string[] = [];
-  for (const h of rawHexes) {
+  const picked: { hex: string; lab: OkLabTriplet }[] = [];
+  for (const c of candidates) {
     if (picked.length >= 4) break;
-    const [r1, g1, b1] = parseRgb(h);
-    const tooClose = picked.some((ex) => {
-      const [r2, g2, b2] = parseRgb(ex);
-      const d = Math.hypot(r1 - r2, g1 - g2, b1 - b2);
-      return d < 56;
-    });
-    if (!tooClose) picked.push(h);
+    const tooClose = picked.some((ex) => oklabDeltaE(c.lab, ex.lab) < 0.14);
+    if (!tooClose) picked.push(c);
   }
   if (picked.length === 0) return ["#d4a23c", "#232533", "#ece9e2"];
-  return picked;
+  return picked.map((x) => x.hex);
 }
 
-/** Chooses a natural temperature label for palette copy. */
 export function pickDominantTemperature(pieces: readonly ItemStyleProfile[]): FashionTemperature {
   let warm = 0;
   let cool = 0;

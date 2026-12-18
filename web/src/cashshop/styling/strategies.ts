@@ -1,35 +1,37 @@
 /**
- * Concrete Fashion Stylist Strategies (`strategies.ts`) for `FashionStylistFactory`.
+ * Concrete Zenith v2 Fashion Stylist Strategies (`strategies.ts`) for `FashionStylistFactory`.
  *
- * Implements 4 specialized, theme- and color-coordinated fashion generators:
- *   1. `CuratedSetStylist`        — Full matched Ice Burner / Cash series ensembles (from BOTH KOG
- *                                   `(seriesKey, variantKey)` sets & `cat 51` packages) + paired FX/accessories.
- *   2. `ColorHarmonyStylist`      — Editorial cross-set mix-and-match built around real color theory
- *                                   (`Monochrome`, `Analogous`, `Complementary`, `Royal Contrast`, `Pastel Duo`).
- *   3. `ThemeEditorialStylist`    — Aesthetic-tribe lookbook (`Royal`, `Celestial`, `Gothic`, `Cyber`,
- *                                   `Street`, `Oriental`, `Whimsical`) with cohesive temperature & silhouette.
- *   4. `AnimatedFxShowcaseStylist`— Builds a color- & theme-matched ensemble around a live animated
- *                                   self-skinned cape/wing/tail, rotating halo, or glowing FX centerpiece.
+ * All 5 strategies run Global Multi-Slot Beam Search (`beamOptimizer.ts`) with perceptual
+ * OKLab ΔE, 60-30-10 chromatic budget discipline, Silhouette Register quarantine, and
+ * structural pair cohesion:
+ *   1. `CuratedSetStylist`         — Full matched KOG Ice Burner & Cash series + paired FX/accessories
+ *   2. `ColorHarmonyStylist`       — True cross-set 60-30-10 OKLab color-theory mix & match
+ *   3. `ThemeEditorialStylist`     — Register-locked aesthetic tribe editorial lookbook
+ *   4. `AnimatedFxShowcaseStylist` — Flagship live animated cape/wing/tail/halo/glow weapon showcase
+ *   5. `AnchorRemixStylist`        — Builds a globally optimal ensemble AROUND user-pinned pieces (`📌`)
  */
 import type { EquipSlotId } from "../../inventory/types.ts";
+import { optimizeOutfitWithBeamSearch } from "./beamOptimizer.ts";
 import {
   buildOutfitSwatches,
   evaluateOutfitHarmony,
-  scoreCandidateAgainstAnchor,
+  NEUTRAL_FAMILIES,
   scoreColorPair,
-  scoreSeriesPair,
+  scoreRegisterPair,
   scoreThemePair,
 } from "./colorTheory.ts";
 import {
   COLOR_FAMILY_LABELS,
   FASHION_THEME_LABELS,
   HARMONY_SCHEME_LABELS,
+  SILHOUETTE_REGISTER_LABELS,
   type ColorHarmonyScheme,
   type FashionColorFamily,
   type FashionStylistStrategy,
   type FashionThemeId,
   type HeroFashionPool,
   type ItemStyleProfile,
+  type SilhouetteRegister,
   type StyleGenerationContext,
   type StyledLookPlan,
 } from "./types.ts";
@@ -40,6 +42,12 @@ const BODY_SLOTS: readonly EquipSlotId[] = [
   "costume_gloves",
   "costume_shoes",
 ];
+
+const FX_PREF_SLOTS: ReadonlySet<EquipSlotId> = new Set([
+  "costume_weapon",
+  "back_acc",
+  "head_acc",
+]);
 
 /** Deterministic mulberry32 PRNG when `seed` is provided; Math.random otherwise. */
 export function makeRng(seed?: number): () => number {
@@ -53,36 +61,7 @@ export function makeRng(seed?: number): () => number {
   };
 }
 
-function pickWeightedTop<T>(
-  scored: readonly { item: T; score: number }[],
-  rng: () => number,
-  topK = 5,
-  minDeltaFromBest = 16
-): T | null {
-  if (scored.length === 0) return null;
-  const sorted = [...scored].sort((a, b) => b.score - a.score);
-  const bestScore = sorted[0].score;
-  const band = sorted
-    .filter((entry) => entry.score >= bestScore - minDeltaFromBest)
-    .slice(0, Math.max(1, topK));
-  // Cubic score weighting strongly favors the cleanest harmony match while retaining editorial variety
-  let totalW = 0;
-  const weights = band.map((entry, idx) => {
-    const gap = Math.max(0, entry.score - (bestScore - minDeltaFromBest) + 2);
-    const w = gap * gap * (1 / (1 + idx * 0.28));
-    totalW += w;
-    return w;
-  });
-  let r = rng() * totalW;
-  for (let i = 0; i < band.length; i++) {
-    r -= weights[i];
-    if (r <= 0) return band[i].item;
-  }
-  return band[0].item;
-}
-
 function cleanSeriesTitle(rawName: string): string {
-  // Strips hero parens, slot suffixes ("Top Piece", "Shoes", "Hair", "Weapon", "Package") -> crisp set name
   return rawName
     .replace(/\((?:Elsword|Aisha|Rena|Raven|Eve|Chung|Ara|Elesis)\)/gi, "")
     .replace(/\b(Package|Costume\s*Set|Set|Top\s*Piece|Bottom\s*Piece|Gloves|Shoes|Hair|Weapon|Sword|Claymore|Staff|Bow|Blade|Drone|Cannon|Spear|Suit|One-?Piece)\b/gi, "")
@@ -99,93 +78,17 @@ function buildLookSignature(strategyId: string, pieces: readonly ItemStyleProfil
   return `${strategyId}::${ids}`;
 }
 
-/** Picks the best color- & theme-matched piece for `slot` relative to `anchor`, with optional extra bonus fn. */
-function pickBestSlotMatch(
-  pool: HeroFashionPool,
-  slot: EquipSlotId,
-  anchor: ItemStyleProfile,
-  scheme: ColorHarmonyScheme,
-  targetTheme: FashionThemeId,
-  rng: () => number,
-  options?: {
-    topK?: number;
-    minScore?: number;
-    preferDifferentSeries?: boolean;
-    preferAnimatedOrFx?: boolean;
-    excludeProductNos?: ReadonlySet<number>;
-  }
-): ItemStyleProfile | null {
-  const cands = pool.bySlot.get(slot);
-  if (!cands || cands.length === 0) return null;
-  const exclude = options?.excludeProductNos;
-  const scored: { item: ItemStyleProfile; score: number }[] = [];
-
-  for (const c of cands) {
-    if (exclude && exclude.has(c.productNo)) continue;
-    let sc = scoreCandidateAgainstAnchor(c, anchor, scheme, targetTheme);
-    // Reward exact namedSeries links on accessories & weapons (e.g. Officer's Cape + Officer's Uniform!)
-    if (c.namedSeries && anchor.namedSeries && c.namedSeries === anchor.namedSeries) {
-      sc += 26;
-    }
-    if (c.seriesKey && anchor.seriesKey && c.seriesKey === anchor.seriesKey) {
-      sc += c.variantKey === anchor.variantKey ? 28 : 10;
-    }
-    if (options?.preferDifferentSeries && c.seriesKey && anchor.seriesKey && c.seriesKey === anchor.seriesKey) {
-      sc -= 14;
-    }
-    if (options?.preferAnimatedOrFx && (c.hasAnimation || c.hasSpecialFx)) {
-      sc += 14;
-    }
-    // Slight preference for hero-specific accessories over generic universal ones when tied
-    if (c.heroId === pool.heroId) sc += 3;
-    if (options?.minScore !== undefined && sc < options.minScore) continue;
-    scored.push({ item: c, score: sc });
-  }
-
-  return pickWeightedTop(scored, rng, options?.topK ?? 4, 14);
-}
-
-/** Picks 1..2 non-clashing accessories (back_acc prioritized, then head_acc or arm_acc) that genuinely match the outfit! */
-function pickCoordinatedAccessories(
-  pool: HeroFashionPool,
-  anchor: ItemStyleProfile,
-  scheme: ColorHarmonyScheme,
-  targetTheme: FashionThemeId,
-  rng: () => number,
-  maxAccessories = 2,
-  preferAnimated = true
-): ItemStyleProfile[] {
-  const out: ItemStyleProfile[] = [];
-  const accSlots: readonly EquipSlotId[] = ["back_acc", "head_acc", "arm_acc"];
-  const used = new Set<number>([anchor.productNo]);
-
-  for (const slot of accSlots) {
-    if (out.length >= maxAccessories) break;
-    // Strict minimum compatibility threshold (>= 62/90 raw score) so we NEVER slap a clashing accessory on!
-    const picked = pickBestSlotMatch(pool, slot, anchor, scheme, targetTheme, rng, {
-      topK: 4,
-      minScore: 62,
-      preferAnimatedOrFx: preferAnimated,
-      excludeProductNos: used,
-    });
-    if (picked) {
-      out.push(picked);
-      used.add(picked.productNo);
-    }
-  }
-  return out;
-}
-
 function finalizeLookPlan(
   strategy: FashionStylistStrategy,
   pieces: ItemStyleProfile[],
   scheme: ColorHarmonyScheme,
   themeId: FashionThemeId,
+  register: SilhouetteRegister,
   colorFamily: FashionColorFamily,
   lookTitle: string,
-  subtitle: string
+  subtitle: string,
+  pinnedCount = 0
 ): StyledLookPlan {
-  // Deduplicate by slot (keeping first/highest-priority selection per slot; never let Suit conflict with Top/Bottom)
   const bySlot = new Map<EquipSlotId, ItemStyleProfile>();
   const hasSuit = pieces.some((p) => p.slot === "costume_suit");
   for (const p of pieces) {
@@ -211,7 +114,7 @@ function finalizeLookPlan(
     if (hit) finalPieces.push(hit);
   }
 
-  const score = evaluateOutfitHarmony(finalPieces, scheme, themeId);
+  const score = evaluateOutfitHarmony(finalPieces, scheme, themeId, register);
   const swatches = buildOutfitSwatches(finalPieces);
   const themeMeta = FASHION_THEME_LABELS[themeId];
   return {
@@ -221,30 +124,38 @@ function finalizeLookPlan(
     subtitle,
     themeId,
     themeLabel: themeMeta.label,
+    register,
+    registerLabel: SILHOUETTE_REGISTER_LABELS[register],
     harmonyScheme: scheme,
     harmonyLabel: HARMONY_SCHEME_LABELS[scheme],
     colorFamily,
     swatches,
     score,
+    pinnedCount,
     productNos: finalPieces.map((p) => p.productNo),
     pieces: finalPieces,
     lookSignature: buildLookSignature(strategy.id, finalPieces),
   };
 }
 
+/** Chooses the natural non-neutral focal color family of an ensemble (falling back to primary neutral). */
+function resolvePrimaryColorFamily(pieces: readonly ItemStyleProfile[], fallback: FashionColorFamily): FashionColorFamily {
+  const chrom = pieces.find((p) => p.slot !== "costume_hair" && !NEUTRAL_FAMILIES.has(p.colorFamily));
+  return chrom?.colorFamily ?? pieces[0]?.colorFamily ?? fallback;
+}
+
 // ============================================================================
-// Strategy 1: CuratedSetStylist — Authoritative KOG Series + Paired Accessories
+// Strategy 1: CuratedSetStylist — Authoritative KOG Series + Beam-Paired FX
 // ============================================================================
 export class CuratedSetStylist implements FashionStylistStrategy {
   readonly id = "curated_set" as const;
   readonly label = "Signature Set";
   readonly badge = "👑 Full Set";
-  readonly description = "Matches full KOG Ice Burner & Cash series sets by exact variant + paired accessories.";
+  readonly description = "Matches full KOG Ice Burner & Cash series by exact variant + register-verified accessories.";
 
   generateLook(pool: HeroFashionPool, ctx: StyleGenerationContext): StyledLookPlan | null {
     const rng = makeRng(ctx.seed);
 
-    // Collect all rich KOG (seriesKey|variantKey) ensembles with >= 3 distinct body/weapon/hair slots
     const candidates: {
       key: string;
       pieces: ItemStyleProfile[];
@@ -268,77 +179,64 @@ export class CuratedSetStylist implements FashionStylistStrategy {
         slotMap.get("costume_suit") ??
         slotMap.get("costume_weapon") ??
         distinct[0];
+      if (anchor.register === "novelty_gag" && ctx.preferredTheme !== "whimsical") continue;
       if (ctx.preferredTheme && !anchor.themes.includes(ctx.preferredTheme)) continue;
       if (ctx.preferredColor && anchor.colorFamily !== ctx.preferredColor) continue;
 
       let weight = distinct.length * 14;
-      if (anchor.namedSeries) weight += 16; // Ice Burners & iconic named series stand out
+      if (anchor.namedSeries) weight += 20;
       if (distinct.some((p) => p.hasAnimation || p.hasSpecialFx)) weight += 12;
       candidates.push({ key: svKey, pieces: distinct, anchor, weight });
     }
 
-    // Also include single One-Piece Suits as curated anchors (great for Elesis / Ara / novelty suits!)
+    // Include non-gag suits as curated anchors (helpful for heroes with compact catalogs like Elesis)
     for (const suit of pool.bySlot.get("costume_suit") ?? []) {
+      if (suit.register === "novelty_gag" && ctx.preferredTheme !== "whimsical") continue;
       if (ctx.preferredTheme && !suit.themes.includes(ctx.preferredTheme)) continue;
       if (ctx.preferredColor && suit.colorFamily !== ctx.preferredColor) continue;
-      candidates.push({ key: `suit:${suit.productId}`, pieces: [suit], anchor: suit, weight: 58 });
+      candidates.push({ key: `suit:${suit.productId}`, pieces: [suit], anchor: suit, weight: 54 });
     }
 
     if (candidates.length === 0) return null;
 
-    // Shuffle deterministically & skip recently shown signatures
-    const shuffled = [...candidates].sort((a, b) => {
-      const sa = a.weight + rng() * 65;
-      const sb = b.weight + rng() * 65;
-      return sb - sa;
-    });
+    const shuffled = [...candidates].sort((a, b) => b.weight + rng() * 65 - (a.weight + rng() * 65));
 
     for (const cand of shuffled.slice(0, 14)) {
-      const assembled = [...cand.pieces];
       const anchor = cand.anchor;
       const themeId = ctx.preferredTheme ?? anchor.themes[0] ?? "royal";
-      const slotsPresent = new Set(assembled.map((p) => p.slot));
+      const register = anchor.register;
+      const isSuit = cand.pieces.some((p) => p.slot === "costume_suit");
 
-      // Fill missing Hair or Weapon with exact namedSeries / color-matched complement
-      if (!slotsPresent.has("costume_suit")) {
-        for (const reqSlot of ["costume_hair", "costume_gloves", "costume_shoes"] as const) {
-          if (!slotsPresent.has(reqSlot)) {
-            const fill = pickBestSlotMatch(pool, reqSlot, anchor, "exact_set", themeId, rng, { topK: 3 });
-            if (fill) {
-              assembled.push(fill);
-              slotsPresent.add(reqSlot);
-            }
-          }
-        }
-      }
-      if (!slotsPresent.has("costume_weapon")) {
-        const wep = pickBestSlotMatch(pool, "costume_weapon", anchor, "exact_set", themeId, rng, {
-          topK: 4,
-          preferAnimatedOrFx: true,
-        });
-        if (wep) {
-          assembled.push(wep);
-          slotsPresent.add("costume_weapon");
-        }
-      }
+      const targetSlots: EquipSlotId[] = isSuit
+        ? ["costume_weapon", "back_acc", "head_acc"]
+        : ["costume_bottom", "costume_gloves", "costume_shoes", "costume_hair", "costume_weapon", "back_acc", "head_acc"];
 
-      // Pair 1..2 matching accessories (strictly >= 62 harmony — prioritizes exact namedSeries cape/wings/halo!)
-      const accs = pickCoordinatedAccessories(pool, anchor, "exact_set", themeId, rng, 2, true);
-      for (const a of accs) {
-        if (!slotsPresent.has(a.slot)) {
-          assembled.push(a);
-          slotsPresent.add(a.slot);
-        }
-      }
+      const assembled = optimizeOutfitWithBeamSearch({
+        pool,
+        seedPieces: cand.pieces,
+        targetSlots,
+        scheme: "exact_set",
+        targetTheme: themeId,
+        targetRegister: register,
+        rng,
+        beamWidth: 3,
+        expandPerBeam: 3,
+        forceCrossSet: false,
+        preferAnimatedOrFxSlots: FX_PREF_SLOTS,
+        optionalSlotMinScore: 66,
+      });
 
       const rawBase = cleanSeriesTitle(anchor.item.spec.name);
-      const lookTitle = rawBase.length >= 4 ? rawBase : `${COLOR_FAMILY_LABELS[anchor.colorFamily]} ${FASHION_THEME_LABELS[themeId].label}`;
+      const colorFam = resolvePrimaryColorFamily(assembled, anchor.colorFamily);
+      const lookTitle =
+        rawBase.length >= 4 ? rawBase : `${COLOR_FAMILY_LABELS[colorFam]} ${FASHION_THEME_LABELS[themeId].label}`;
       const plan = finalizeLookPlan(
         this,
         assembled,
         "exact_set",
         themeId,
-        anchor.colorFamily,
+        register,
+        colorFam,
         lookTitle,
         `${FASHION_THEME_LABELS[themeId].icon} ${HARMONY_SCHEME_LABELS.exact_set}`
       );
@@ -346,19 +244,18 @@ export class CuratedSetStylist implements FashionStylistStrategy {
         return plan;
       }
     }
-
     return null;
   }
 }
 
 // ============================================================================
-// Strategy 2: ColorHarmonyStylist — True Cross-Set Color-Theory Mix & Match
+// Strategy 2: ColorHarmonyStylist — True Cross-Set 60-30-10 OKLab Beam Search
 // ============================================================================
 export class ColorHarmonyStylist implements FashionStylistStrategy {
   readonly id = "color_harmony" as const;
   readonly label = "Color Harmony";
   readonly badge = "🎨 Color Mix";
-  readonly description = "Curates bespoke cross-set outfits using real perceptual color theory & complementary pairs.";
+  readonly description = "Curates genuine cross-set outfits with 60-30-10 OKLab color discipline & zero rainbow drift.";
 
   private readonly schemes: readonly ColorHarmonyScheme[] = [
     "royal_contrast",
@@ -370,116 +267,113 @@ export class ColorHarmonyStylist implements FashionStylistStrategy {
 
   generateLook(pool: HeroFashionPool, ctx: StyleGenerationContext): StyledLookPlan | null {
     const rng = makeRng(ctx.seed);
-    const tops = pool.bySlot.get("costume_top") ?? [];
-    const suits = pool.bySlot.get("costume_suit") ?? [];
+    const tops = (pool.bySlot.get("costume_top") ?? []).filter((t) => t.register !== "novelty_gag");
+    const suits = (pool.bySlot.get("costume_suit") ?? []).filter((s) => s.register !== "novelty_gag");
     const anchorPool = tops.length > 0 ? tops : suits;
     if (anchorPool.length === 0) return null;
 
-    const filteredAnchors = anchorPool.filter((a) => {
+    const filtered = anchorPool.filter((a) => {
       if (ctx.preferredColor && a.colorFamily !== ctx.preferredColor) return false;
       if (ctx.preferredTheme && !a.themes.includes(ctx.preferredTheme)) return false;
       return true;
     });
-    const usableAnchors = filteredAnchors.length > 0 ? filteredAnchors : anchorPool;
+    const usableAnchors = filtered.length > 0 ? filtered : anchorPool;
 
+    let bestFallback: StyledLookPlan | null = null;
     for (let attempt = 0; attempt < 12; attempt++) {
       const scheme = this.schemes[Math.floor(rng() * this.schemes.length)];
       const anchor = usableAnchors[Math.floor(rng() * usableAnchors.length)];
       const themeId = ctx.preferredTheme ?? anchor.themes[0] ?? "royal";
+      const register = anchor.register;
 
-      const assembled: ItemStyleProfile[] = [anchor];
-      const used = new Set<number>([anchor.productNo]);
+      // Structural expansion order: Top -> Bottom (silhouette pair) -> Gloves -> Shoes (trim pair) -> Hair -> Weapon -> Back -> Head
+      const targetSlots: EquipSlotId[] =
+        anchor.slot === "costume_suit"
+          ? ["costume_weapon", "back_acc", "head_acc"]
+          : [
+              "costume_bottom",
+              "costume_gloves",
+              "costume_shoes",
+              "costume_hair",
+              "costume_weapon",
+              "back_acc",
+              "head_acc",
+            ];
 
-      if (anchor.slot === "costume_top") {
-        // Intentional editorial mix-and-match: cross-set Bottom, Hair, Gloves, Shoes matched strictly by color + theme!
-        const mixSlots: readonly { slot: EquipSlotId; diffSeries: boolean }[] = [
-          { slot: "costume_bottom", diffSeries: true },
-          { slot: "costume_hair", diffSeries: true },
-          { slot: "costume_gloves", diffSeries: false },
-          { slot: "costume_shoes", diffSeries: true },
-          { slot: "costume_weapon", diffSeries: true },
-        ];
-        for (const { slot, diffSeries } of mixSlots) {
-          const picked = pickBestSlotMatch(pool, slot, anchor, scheme, themeId, rng, {
-            topK: 5,
-            preferDifferentSeries: diffSeries,
-            preferAnimatedOrFx: slot === "costume_weapon",
-            excludeProductNos: used,
-          });
-          if (picked) {
-            assembled.push(picked);
-            used.add(picked.productNo);
-          }
-        }
-      } else {
-        const wep = pickBestSlotMatch(pool, "costume_weapon", anchor, scheme, themeId, rng, {
-          topK: 5,
-          preferAnimatedOrFx: true,
-          excludeProductNos: used,
-        });
-        if (wep) {
-          assembled.push(wep);
-          used.add(wep.productNo);
-        }
-      }
+      const assembled = optimizeOutfitWithBeamSearch({
+        pool,
+        seedPieces: [anchor],
+        targetSlots,
+        scheme,
+        targetTheme: themeId,
+        targetRegister: register,
+        rng,
+        beamWidth: 4,
+        expandPerBeam: 3,
+        forceCrossSet: tops.length >= 6, // True cross-set mix whenever hero has rich wardrobe!
+        preferAnimatedOrFxSlots: FX_PREF_SLOTS,
+        optionalSlotMinScore: 68,
+      });
 
-      const accs = pickCoordinatedAccessories(pool, anchor, scheme, themeId, rng, 2, true);
-      assembled.push(...accs);
-
-      const colorLabel = COLOR_FAMILY_LABELS[anchor.colorFamily];
-      const schemeLabel = HARMONY_SCHEME_LABELS[scheme];
-      const lookTitle = `${colorLabel} ${FASHION_THEME_LABELS[themeId].label.split("&")[0].trim()}`;
+      const colorFam = resolvePrimaryColorFamily(assembled, anchor.colorFamily);
+      const lookTitle = `${COLOR_FAMILY_LABELS[colorFam]} ${SILHOUETTE_REGISTER_LABELS[register]}`;
       const plan = finalizeLookPlan(
         this,
         assembled,
         scheme,
         themeId,
-        anchor.colorFamily,
+        register,
+        colorFam,
         lookTitle,
-        `🎨 ${schemeLabel}`
+        `🎨 ${HARMONY_SCHEME_LABELS[scheme]}`
       );
-      if (!ctx.recentSignatures.has(plan.lookSignature) && plan.score.totalScore >= 72) {
-        return plan;
+
+      if (!ctx.recentSignatures.has(plan.lookSignature)) {
+        if (plan.score.chromaticBudgetOk && plan.score.totalScore >= 76) {
+          return plan;
+        }
+        if (!bestFallback || plan.score.totalScore > bestFallback.score.totalScore) {
+          bestFallback = plan;
+        }
       }
     }
 
-    return null;
+    return bestFallback;
   }
 }
 
 // ============================================================================
-// Strategy 3: ThemeEditorialStylist — Aesthetic Tribe Lookbook
+// Strategy 3: ThemeEditorialStylist — Register-Locked Aesthetic Tribe Lookbook
 // ============================================================================
 export class ThemeEditorialStylist implements FashionStylistStrategy {
   readonly id = "theme_editorial" as const;
   readonly label = "Theme Editorial";
   readonly badge = "🎭 Theme Edit";
-  readonly description = "Builds a cohesive lookbook strictly inside one Elsword fashion tribe & color temperature.";
+  readonly description = "Builds a register-locked lookbook strictly inside one Elsword fashion tribe.";
 
   generateLook(pool: HeroFashionPool, ctx: StyleGenerationContext): StyledLookPlan | null {
     const rng = makeRng(ctx.seed);
 
-    // Find themes well-represented on this hero (at least 1 top/suit + 2 other wearables)
     const themeIds: FashionThemeId[] = ctx.preferredTheme
       ? [ctx.preferredTheme]
       : (["royal", "celestial", "gothic", "cyber", "street", "oriental", "whimsical"] as const).filter((th) => {
-          const members = pool.byTheme.get(th) ?? [];
+          const members = (pool.byTheme.get(th) ?? []).filter((m) => m.register !== "novelty_gag");
           return members.some((m) => m.slot === "costume_top" || m.slot === "costume_suit") && members.length >= 3;
         });
-
     if (themeIds.length === 0) return null;
 
     for (let attempt = 0; attempt < 12; attempt++) {
       const themeId = themeIds[Math.floor(rng() * themeIds.length)];
-      const themeItems = pool.byTheme.get(themeId) ?? [];
-      const anchors = themeItems.filter(
+      const anchors = (pool.byTheme.get(themeId) ?? []).filter(
         (m) =>
           (m.slot === "costume_top" || m.slot === "costume_suit") &&
+          m.register !== "novelty_gag" &&
           (!ctx.preferredColor || m.colorFamily === ctx.preferredColor)
       );
       if (anchors.length === 0) continue;
 
       const anchor = anchors[Math.floor(rng() * anchors.length)];
+      const register = anchor.register;
       const scheme: ColorHarmonyScheme =
         themeId === "royal" || themeId === "gothic"
           ? "royal_contrast"
@@ -487,61 +381,70 @@ export class ThemeEditorialStylist implements FashionStylistStrategy {
           ? "pastel_duo"
           : "analogous";
 
-      const assembled: ItemStyleProfile[] = [anchor];
-      const used = new Set<number>([anchor.productNo]);
-
       const targetSlots: EquipSlotId[] =
         anchor.slot === "costume_suit"
-          ? ["costume_weapon"]
-          : ["costume_bottom", "costume_hair", "costume_gloves", "costume_shoes", "costume_weapon"];
+          ? ["costume_weapon", "back_acc", "head_acc"]
+          : [
+              "costume_bottom",
+              "costume_gloves",
+              "costume_shoes",
+              "costume_hair",
+              "costume_weapon",
+              "back_acc",
+              "head_acc",
+            ];
 
-      for (const slot of targetSlots) {
-        const picked = pickBestSlotMatch(pool, slot, anchor, scheme, themeId, rng, {
-          topK: 4,
-          preferAnimatedOrFx: slot === "costume_weapon",
-          excludeProductNos: used,
-        });
-        if (picked) {
-          assembled.push(picked);
-          used.add(picked.productNo);
-        }
-      }
+      const assembled = optimizeOutfitWithBeamSearch({
+        pool,
+        seedPieces: [anchor],
+        targetSlots,
+        scheme,
+        targetTheme: themeId,
+        targetRegister: register,
+        rng,
+        beamWidth: 4,
+        expandPerBeam: 3,
+        forceCrossSet: false,
+        preferAnimatedOrFxSlots: FX_PREF_SLOTS,
+        optionalSlotMinScore: 68,
+      });
 
-      const accs = pickCoordinatedAccessories(pool, anchor, scheme, themeId, rng, 2, true);
-      assembled.push(...accs);
-
+      const colorFam = resolvePrimaryColorFamily(assembled, anchor.colorFamily);
       const themeMeta = FASHION_THEME_LABELS[themeId];
-      const lookTitle = `${themeMeta.label} · ${COLOR_FAMILY_LABELS[anchor.colorFamily]}`;
+      const lookTitle = `${themeMeta.label} · ${COLOR_FAMILY_LABELS[colorFam]}`;
       const plan = finalizeLookPlan(
         this,
         assembled,
         scheme,
         themeId,
-        anchor.colorFamily,
+        register,
+        colorFam,
         lookTitle,
-        `${themeMeta.icon} ${themeMeta.label}`
+        `${themeMeta.icon} ${SILHOUETTE_REGISTER_LABELS[register]}`
       );
       if (!ctx.recentSignatures.has(plan.lookSignature)) {
         return plan;
       }
     }
-
     return null;
   }
 }
 
 // ============================================================================
-// Strategy 4: AnimatedFxShowcaseStylist — Built Around Live Animated / FX Centerpiece
+// Strategy 4: AnimatedFxShowcaseStylist — Flagship Live Animated/FX Centerpiece
 // ============================================================================
 export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
   readonly id = "animated_fx" as const;
   readonly label = "Animated FX";
   readonly badge = "⚡ Animated FX";
-  readonly description = "Showcases a live animated cape, wing, tail, halo, or glowing weapon with a coordinated outfit.";
+  readonly description = "Builds a register- & OKLab-matched runway look around a live animated cape, wing, halo, or glow blade.";
 
   generateLook(pool: HeroFashionPool, ctx: StyleGenerationContext): StyledLookPlan | null {
     const rng = makeRng(ctx.seed);
+
+    // Strictly quarantine novelty gags ("Fresh Fish", "Pumpkin") from headlining Flagship Animated FX!
     const centerpieces = pool.animatedOrFx.filter((item) => {
+      if (item.register === "novelty_gag" || item.subRole === "mask_gag") return false;
       if (ctx.preferredTheme && !item.themes.includes(ctx.preferredTheme)) return false;
       if (ctx.preferredColor && item.colorFamily !== ctx.preferredColor) return false;
       return (
@@ -553,105 +456,75 @@ export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
     });
     if (centerpieces.length === 0) return null;
 
-    // Prioritize hero-specific animated/self-skinned masterpieces (Officer's Cape, Shade of the Sun, Nasod Lightsaber, etc.)
-    const weightedCenterpieces = [...centerpieces].sort((a, b) => {
-      const score = (p: ItemStyleProfile) =>
-        (p.selfSkinned ? 24 : 0) +
-        (p.hasAnimation ? 20 : 0) +
+    const ranked = [...centerpieces].sort((a, b) => {
+      const rank = (p: ItemStyleProfile) =>
+        (p.selfSkinned ? 28 : 0) +
+        (p.hasAnimation ? 22 : 0) +
         (p.hasSpecialFx ? 16 : 0) +
-        (p.heroId === pool.heroId ? 14 : 0) +
-        rng() * 55;
-      return score(b) - score(a);
+        (p.subRole === "cloak_cape" || p.subRole === "wings" || p.subRole === "halo_aura" ? 14 : 0) +
+        (p.heroId === pool.heroId ? 16 : 0) +
+        (p.subRole === "pet_mini" ? -12 : 0) +
+        rng() * 52;
+      return rank(b) - rank(a);
     });
 
-    for (const centerpiece of weightedCenterpieces.slice(0, 12)) {
+    for (const centerpiece of ranked.slice(0, 12)) {
       const themeId = ctx.preferredTheme ?? centerpiece.themes[0] ?? "celestial";
+      const register = centerpiece.register;
       const scheme: ColorHarmonyScheme =
         centerpiece.colorFamily === "obsidian" || centerpiece.colorFamily === "gold" || centerpiece.colorFamily === "crimson"
           ? "royal_contrast"
           : "analogous";
 
-      const assembled: ItemStyleProfile[] = [centerpiece];
-      const used = new Set<number>([centerpiece.productNo]);
-
-      // Build the base outfit around the centerpiece: prefer exact namedSeries outfit if one exists!
-      let outfitAnchor: ItemStyleProfile | null = null;
+      // If centerpiece belongs to an iconic namedSeries (Officer's Cape, Velder Cloak, Solace Halo),
+      // seed its matching Top/Suit first so the outfit looks like an authentic editorial hero set!
+      const seedPieces: ItemStyleProfile[] = [centerpiece];
       if (centerpiece.namedSeries) {
-        const seriesPeers = (pool.byNamedSeries.get(centerpiece.namedSeries) ?? []).filter(
+        const seriesBody = (pool.byNamedSeries.get(centerpiece.namedSeries) ?? []).filter(
           (p) => p.slot === "costume_top" || p.slot === "costume_suit"
         );
-        if (seriesPeers.length > 0) {
-          outfitAnchor = pickWeightedTop(
-            seriesPeers.map((p) => ({
-              item: p,
-              score: scoreColorPair(p, centerpiece, scheme) + scoreThemePair(p.themes, centerpiece.themes) + scoreSeriesPair(p, centerpiece),
-            })),
-            rng,
-            3
+        if (seriesBody.length > 0) {
+          seriesBody.sort(
+            (a, b) =>
+              scoreColorPair(b, centerpiece, scheme) +
+              scoreRegisterPair(b.register, register) -
+              (scoreColorPair(a, centerpiece, scheme) + scoreRegisterPair(a.register, register))
           );
-        }
-      }
-      if (!outfitAnchor) {
-        outfitAnchor =
-          pickBestSlotMatch(pool, "costume_top", centerpiece, scheme, themeId, rng, {
-            topK: 5,
-            excludeProductNos: used,
-          }) ??
-          pickBestSlotMatch(pool, "costume_suit", centerpiece, scheme, themeId, rng, {
-            topK: 4,
-            excludeProductNos: used,
-          });
-      }
-
-      if (outfitAnchor) {
-        assembled.push(outfitAnchor);
-        used.add(outfitAnchor.productNo);
-
-        // Complete the rest of the body ensemble matched to outfitAnchor + centerpiece!
-        if (outfitAnchor.slot === "costume_top") {
-          for (const slot of ["costume_bottom", "costume_hair", "costume_gloves", "costume_shoes"] as const) {
-            const p = pickBestSlotMatch(pool, slot, outfitAnchor, "exact_set", themeId, rng, {
-              topK: 3,
-              excludeProductNos: used,
-            });
-            if (p) {
-              assembled.push(p);
-              used.add(p.productNo);
-            }
-          }
+          seedPieces.push(seriesBody[0]);
         }
       }
 
-      // Add weapon if centerpiece wasn't already a weapon
-      if (centerpiece.slot !== "costume_weapon") {
-        const wep = pickBestSlotMatch(
-          pool,
-          "costume_weapon",
-          outfitAnchor ?? centerpiece,
-          scheme,
-          themeId,
-          rng,
-          { topK: 4, preferAnimatedOrFx: true, excludeProductNos: used }
-        );
-        if (wep) {
-          assembled.push(wep);
-          used.add(wep.productNo);
-        }
-      }
+      const hasSuit = seedPieces.some((p) => p.slot === "costume_suit");
+      const targetSlots: EquipSlotId[] = hasSuit
+        ? ["costume_weapon", "back_acc", "head_acc"]
+        : [
+            "costume_top",
+            "costume_bottom",
+            "costume_gloves",
+            "costume_shoes",
+            "costume_hair",
+            "costume_weapon",
+            "back_acc",
+            "head_acc",
+          ];
 
-      // Optionally pair 1 complementary secondary accessory on a distinct slot
-      const secSlot: EquipSlotId = centerpiece.slot === "back_acc" ? "head_acc" : "back_acc";
-      const secAcc = pickBestSlotMatch(pool, secSlot, centerpiece, scheme, themeId, rng, {
-        topK: 3,
-        minScore: 64,
-        preferAnimatedOrFx: true,
-        excludeProductNos: used,
+      const assembled = optimizeOutfitWithBeamSearch({
+        pool,
+        seedPieces,
+        targetSlots,
+        scheme,
+        targetTheme: themeId,
+        targetRegister: register,
+        rng,
+        beamWidth: 4,
+        expandPerBeam: 3,
+        forceCrossSet: false,
+        preferAnimatedOrFxSlots: FX_PREF_SLOTS,
+        optionalSlotMinScore: 68,
       });
-      if (secAcc) {
-        assembled.push(secAcc);
-      }
 
       const cpShort = cleanSeriesTitle(centerpiece.item.spec.name) || centerpiece.item.spec.name;
+      const colorFam = resolvePrimaryColorFamily(assembled, centerpiece.colorFamily);
       const fxTag = centerpiece.selfSkinned
         ? "Live Animated Motion"
         : centerpiece.hasAnimation
@@ -662,7 +535,8 @@ export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
         assembled,
         scheme,
         themeId,
-        centerpiece.colorFamily,
+        register,
+        colorFam,
         cpShort,
         `⚡ ${fxTag}`
       );
@@ -670,7 +544,103 @@ export class AnimatedFxShowcaseStylist implements FashionStylistStrategy {
         return plan;
       }
     }
-
     return null;
   }
 }
+
+// ============================================================================
+// Strategy 5: AnchorRemixStylist — Interactive "Build Around My Pinned Piece(s)"
+// ============================================================================
+export class AnchorRemixStylist implements FashionStylistStrategy {
+  readonly id = "anchor_remix" as const;
+  readonly label = "Build Around";
+  readonly badge = "📌 Build Around";
+  readonly description = "Preserves your pinned/worn piece(s) and runs Global Beam Search to match every other slot.";
+
+  generateLook(pool: HeroFashionPool, ctx: StyleGenerationContext): StyledLookPlan | null {
+    const rng = makeRng(ctx.seed);
+    const pinned = (ctx.pinnedPieces ?? []).filter(Boolean);
+
+    // If user clicked "Build Around" with nothing pinned yet, auto-anchor on a signature high-editorial piece!
+    let seeds: ItemStyleProfile[] = [...pinned];
+    if (seeds.length === 0) {
+      const heroPool = pool.allWearables.filter(
+        (p) =>
+          p.register !== "novelty_gag" &&
+          (p.slot === "costume_weapon" || p.slot === "back_acc" || p.slot === "costume_top")
+      );
+      if (heroPool.length === 0) return null;
+      seeds = [heroPool[Math.floor(rng() * heroPool.length)]];
+    }
+
+    // Derive anchor theme, silhouette register, and chromatic scheme from the pinned centerpiece(s)
+    const primarySeed =
+      seeds.find((s) => s.slot === "costume_top" || s.slot === "costume_suit") ??
+      seeds.find((s) => s.slot === "back_acc" || s.slot === "costume_weapon") ??
+      seeds[0];
+    const themeId = ctx.preferredTheme ?? primarySeed.themes[0] ?? "royal";
+    const register = primarySeed.register;
+    const scheme: ColorHarmonyScheme = NEUTRAL_FAMILIES.has(primarySeed.colorFamily)
+      ? "royal_contrast"
+      : primarySeed.temperature === "warm"
+      ? "analogous"
+      : "monochrome";
+
+    const hasSuit = seeds.some((p) => p.slot === "costume_suit");
+    const hasBodyPart = seeds.some((p) => BODY_SLOTS.includes(p.slot));
+    const targetSlots: EquipSlotId[] = hasSuit
+      ? ["costume_weapon", "back_acc", "head_acc"]
+      : [
+          ...(hasBodyPart ? [] : (["costume_top"] as EquipSlotId[])),
+          "costume_top",
+          "costume_bottom",
+          "costume_gloves",
+          "costume_shoes",
+          "costume_hair",
+          "costume_weapon",
+          "back_acc",
+          "head_acc",
+        ];
+
+    const dedupTargets = Array.from(new Set(targetSlots));
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const assembled = optimizeOutfitWithBeamSearch({
+        pool,
+        seedPieces: seeds,
+        targetSlots: dedupTargets,
+        scheme,
+        targetTheme: themeId,
+        targetRegister: register,
+        rng,
+        beamWidth: 4,
+        expandPerBeam: 4,
+        forceCrossSet: false,
+        preferAnimatedOrFxSlots: FX_PREF_SLOTS,
+        optionalSlotMinScore: 68,
+      });
+
+      const seedShort = cleanSeriesTitle(primarySeed.item.spec.name) || primarySeed.item.spec.name;
+      const colorFam = resolvePrimaryColorFamily(assembled, primarySeed.colorFamily);
+      const lookTitle = pinned.length > 0 ? `Styled for ${seedShort}` : `${seedShort} Edit`;
+      const plan = finalizeLookPlan(
+        this,
+        assembled,
+        scheme,
+        themeId,
+        register,
+        colorFam,
+        lookTitle,
+        pinned.length > 0 ? `📌 ${pinned.length} Pinned · ${SILHOUETTE_REGISTER_LABELS[register]}` : `🎯 ${HARMONY_SCHEME_LABELS[scheme]}`,
+        pinned.length
+      );
+      if (!ctx.recentSignatures.has(plan.lookSignature) || attempt === 5) {
+        return plan;
+      }
+    }
+    return null;
+  }
+}
+
+/** Convenience export for unit testing theme/register cohesion directly. */
+export { scoreThemePair };

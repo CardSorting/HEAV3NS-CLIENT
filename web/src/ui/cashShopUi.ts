@@ -301,6 +301,17 @@ export class CashShopController {
         this.cb.onPreview3d?.(summary.overlay);
         this.render();
       },
+      onTogglePinSlot: (slot) => {
+        const pinned = st.togglePinSlot(slot as EquipSlotId);
+        const count = st.getPinnedSlots().length;
+        this.flashToast(
+          pinned
+            ? `📌 Pinned slot — tap Style to build matching outfits around your ${count} pinned piece${count === 1 ? "" : "s"}!`
+            : `Unpinned slot (${count} pinned remaining).`,
+          pinned ? "ok" : "info"
+        );
+        this.render();
+      },
       onClearFittingRoom: () => {
         st.clearFittingRoom();
         this.cb.onPreview3d?.(null);
