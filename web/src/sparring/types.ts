@@ -19,6 +19,8 @@ export type SparringMode =
 
 export type SparringTeam = "red" | "blue";
 
+export type RoleplayThemeId = "fantasy" | "chill" | "drama" | "slice_of_life";
+
 export type SparringScreenView = "browser" | "create" | "room";
 
 export interface SparringChannelSpec {
@@ -102,6 +104,12 @@ export interface SparringRoom {
   allowIntrude: boolean;
   observerEnabled: boolean;
   inProgress: boolean;
+  /** Interactive Roleplay theme (`fantasy`, `chill`, `drama`, `slice_of_life`). */
+  theme: RoleplayThemeId;
+  /** Host-authored interactive storyline / scenario prompt for the room. */
+  scenario: string;
+  /** Recent Host-pushed interactive story beats / plot twists. */
+  storyBeats: string[];
   participants: SparringParticipant[];
   /** Exact 4-slot (2v2 max) lock state (`true` = Host closed slot with `X`, `false` = Open `O`). Indices 0..1 Red, 2..3 Blue. */
   slotLocked: boolean[];
@@ -122,6 +130,8 @@ export interface CreateSparringRoomInput {
   normalizedStats?: boolean;
   allowIntrude?: boolean;
   observerEnabled?: boolean;
+  theme?: RoleplayThemeId;
+  scenario?: string;
 }
 
 export interface SparringMutationResult {

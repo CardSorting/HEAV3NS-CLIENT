@@ -107,22 +107,22 @@
       <span class="zone-pp-bar" aria-hidden="true"><i id="el-pp-fill"></i></span>
     </button>
 
-    <!-- TOWN NPC OVERHEAD NAMEPLATES, [F] TALK PROMPT, DIALOG & SPARRING STAGE BAR -->
+    <!-- TOWN NPC OVERHEAD NAMEPLATES, [F] TALK PROMPT, DIALOG & ROLEPLAY SCENE BAR -->
     <div id="el-npc-plates" class="npc-plates-layer" aria-hidden="true"></div>
     <button id="el-npc-prompt" class="npc-talk-prompt" type="button" hidden></button>
     <div id="el-npc-dialog" class="npc-dialog-overlay" role="dialog" aria-modal="false" aria-label="NPC Dialogue"></div>
     <div id="el-sparring-banner" class="sparring-hud-bar" hidden>
-      <span id="el-spar-hud-title" class="spar-hud-title">⚔ Sparring Room</span>
-      <select id="spar-hud-partner-sel" class="spar-hud-sel" aria-label="Sparring Partner">
+      <span id="el-spar-hud-title" class="spar-hud-title">🎭 Story Scene</span>
+      <select id="spar-hud-partner-sel" class="spar-hud-sel" aria-label="Scene Cast">
         <option value="wooden_mushroom">🍄 Wooden Mushroom</option>
-        <option value="low">🤖 Low (Lord Knight)</option>
-        <option value="edan">🤖 Edan (Blade Master)</option>
-        <option value="lime">🤖 Lime (Wind Sneaker)</option>
-        <option value="penensio">🤖 Penensio (Rune Slayer)</option>
-        <option value="none">Solo Practice</option>
+        <option value="low">🎭 Low (Lord Knight)</option>
+        <option value="edan">🎭 Edan (Blade Master)</option>
+        <option value="lime">🎭 Lime (Wind Sneaker)</option>
+        <option value="penensio">🎭 Penensio (Rune Slayer)</option>
+        <option value="none">Solo Scene</option>
       </select>
-      <button id="btn-spar-hud-reset" class="wm-route-btn" type="button" title="Reset Positions & Full MP (Free Training)">↻ Reset</button>
-      <button id="btn-spar-hud-lobby" class="wm-route-btn" type="button">Lobby (T)</button>
+      <button id="btn-spar-hud-reset" class="wm-route-btn" type="button" title="Reset Scene Positions">↻ Reset</button>
+      <button id="btn-spar-hud-lobby" class="wm-route-btn" type="button">Rooms (T)</button>
       <button id="btn-spar-hud-leave" class="wm-route-btn g-btn-danger" type="button">← Town</button>
     </div>
     <div id="el-guild-hall-banner" class="sparring-hud-bar guild-hall-hud-bar" hidden>
@@ -188,9 +188,9 @@
         <span class="el-touch-ico">🗺️</span>
         <span class="k">N Map</span>
       </button>
-      <button class="el-menu-btn" id="menu-sparring" data-win="win-sparring" title="Sparring Channel &amp; Room Creation (T)">
-        <span class="el-touch-ico">⚔️</span>
-        <span class="k">T Spar</span>
+      <button class="el-menu-btn" id="menu-sparring" data-win="win-sparring" title="Roleplay Story Rooms &amp; Private Lounges (T)">
+        <span class="el-touch-ico">🎭</span>
+        <span class="k">T Rooms</span>
       </button>
       <button class="el-menu-btn" id="menu-guild" data-win="win-guild" title="Guild &amp; 3D Guild Hall (G)">
         <span class="el-touch-ico">🏰</span>
@@ -271,8 +271,8 @@
           <span class="mdc-key">N</span>
         </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-sparring">
-          <span class="mdc-emoji" style="font-size:24px;line-height:1;">⚔️</span>
-          <span class="mdc-name">Sparring</span>
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🎭</span>
+          <span class="mdc-name">Story Rooms</span>
           <span class="mdc-key">T</span>
         </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-guild">
@@ -369,8 +369,8 @@
       <div id="worlds-mount" class="wm-mount"></div>
     </div>
 
-    <!-- FULL-SCREEN AUTHENTIC SPARRING AREA CHANNEL LOBBY & 4v4 CARD ROOM (T) -->
-    <div id="win-sparring" class="el-window spar-fullscreen-win" role="dialog" aria-modal="true" aria-label="Sparring Area and 4v4 Room">
+    <!-- FULL-SCREEN MOBILE-FIRST INTERACTIVE ROLEPLAY & STORY ROOMS (T) -->
+    <div id="win-sparring" class="el-window spar-fullscreen-win" role="dialog" aria-modal="true" aria-label="Story Rooms and Roleplay Lounge">
       <div id="sparring-mount" class="spar-fullscreen-mount"></div>
     </div>
 

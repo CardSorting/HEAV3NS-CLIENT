@@ -518,12 +518,23 @@ test("SparringRoom3DStage scissor-rect math, framing bounds & all 13 hero/bot 3D
   assert.equal(/#a4e3d7/i.test(cardRule[1]), false, ".els-pcard must not bleed mint #a4e3d7 behind Close/Hero cards");
   assert.match(cardRule[1], /226\s*\/\s*337/, ".els-pcard must preserve true 226:337 KOG portrait card ratio");
   assert.match(css, /\.els-team-box\s*\{[^}]*container-type:\s*size/, ".els-team-box must use container-type: size for distortion-free mobile portrait cards");
-  assert.match(css, /\.els-sprite-btn\s+img\s*\{[^}]*object-fit:\s*contain/, "Center KOM sprite buttons must use object-fit: contain (never fill distortion)");
-  assert.match(css, /\.els-sprite-team\s*\{[^}]*aspect-ratio:\s*100\s*\/\s*69/);
-  assert.match(css, /\.els-sprite-start\s*\{[^}]*aspect-ratio:\s*212\s*\/\s*82/);
-  assert.match(css, /\.els-sprite-wide\s*\{[^}]*aspect-ratio:\s*212\s*\/\s*43/);
+  assert.match(css, /\.els-map-preview\s*\{[^}]*aspect-ratio:\s*207\s*\/\s*176/, "Stage preview must lock to native 207:176 KOG thumbnail ratio (never stretch vertically)");
+  assert.match(css, /\.els-center-panel\s*\{[^}]*align-self:\s*center/, "Center command deck must align vertically with Red/Blue portrait cards");
+  assert.match(css, /\.els-cta-start\s*\{/, "Center panel must render clean vector START [F8] CTA button");
+  assert.match(css, /\.els-cta-exit\s*\{/, "Center panel must render clean full-width Exit button");
+  assert.equal(/\.els-rules-card\s*\{/.test(css), false, "Cluttered Match Rules card must stay removed from center panel");
   assert.match(css, /#win-bag\.is-sparring-overlay[\s\S]*?z-index:\s*82/);
+  assert.match(css, /#win-bag\.is-sparring-overlay[\s\S]*?width:\s*100vw/, "Sparring Room Wardrobe must span full 100vw width instead of a cramped side drawer");
+  assert.match(css, /body\.sparring-wardrobe-overlay\.bag-costume-preview\s+#win-sparring/, "3D Costume Preview must cleanly reveal the live #viewport hero when opened over Sparring Room");
   assert.match(css, /#win-shop\.is-sparring-overlay[\s\S]*?z-index:\s*82/);
+  // Equipment stats & stat deltas must stay removed from Wardrobe UI
+  const invRendererSrc = fs.readFileSync(path.resolve(__dirname, "../src/inventory/inventoryRenderer.ts"), "utf8");
+  assert.equal(/hoyo-stat-list|hoyo-delta-row|formatStatsChips/.test(invRendererSrc), false, "Wardrobe renderer must not display equipment stats or stat delta pills");
+  // Standard IMVU Chat UI sits above standard windows (z:40) & Sparring Lobby/Room (z:65), and Sparring dock removes Pose/Awaken/custom Chat
+  assert.match(css, /#el-chat\.imvu-chat\s*\{[^}]*z-index:\s*70/, "Standard Chat UI must elevate above standard windows and Sparring Lobby/Room");
+  assert.match(css, /body\.sparring-open\s+#el-chat\.imvu-chat/, "Standard Chat UI must dock cleanly in Sparring Lobby/Room");
+  const sparringUiSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/sparringUi.ts"), "utf8");
+  assert.equal(/data-spar-trigger-pose|data-spar-toggle-awaken|data-spar-toggle-chat|els-chat-pop/.test(sparringUiSrc), false, "Sparring bottom dock must not duplicate Pose, Awaken, or custom Chat");
 
   // 5. STRICT TDZ BOOT GUARD: all cross-controller *Ref lets in main.ts must be declared BEFORE new ElswordHud / new InventoryController
   const mainSrc = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");

@@ -123,7 +123,7 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   assert.ok(inv.getBagItem(added[0].id));
 });
 
-test("filterBagItemsByQuery matches item names, slot labels, and stat chips case-insensitively", () => {
+test("filterBagItemsByQuery matches item names, slot labels, and descriptions case-insensitively", () => {
   const inv = new InventoryState();
   const all = inv.getAllBagItems();
   assert.equal(filterBagItemsByQuery(all, "").length, all.length);
@@ -136,8 +136,8 @@ test("filterBagItemsByQuery matches item names, slot labels, and stat chips case
   assert.equal(ringMatches.length, 1);
   assert.equal(ringMatches[0].id, "backup_ring");
 
-  const critMatches = filterBagItemsByQuery(all, "crit");
-  assert.ok(critMatches.length >= 2);
+  const descMatches = filterBagItemsByQuery(all, "elsword");
+  assert.ok(descMatches.length >= 1);
 });
 
 test("recreated Item Bag strictly exposes ONLY Costume, Acc, and Equip categories with zero overlap", () => {

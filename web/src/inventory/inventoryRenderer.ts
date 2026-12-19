@@ -9,7 +9,6 @@
  *   4. `Equip` (`equip`) — Compact 5-slot Worn Equip strip + slot pills + tile grid + Detail card.
  */
 import type { InventoryState } from "./inventoryState.ts";
-import { formatStatsChips } from "./slotResolver.ts";
 import {
   ACCESSORY_SLOT_DEFS,
   EQUIP_SLOT_DEFS,
@@ -89,19 +88,17 @@ function shortSlotLabel(slot?: EquipSlotId): string {
   return EQUIP_SLOT_DEFS.find((d) => d.id === slot)?.shortLabel ?? slot;
 }
 
-/** Pure, case-insensitive multi-field filter for live Item Bag search (name, slot, stats). */
+/** Pure, case-insensitive multi-field filter for live Item Bag search (name, slot, description). */
 export function filterBagItemsByQuery(items: InventoryItem[], query: string): InventoryItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return items;
   return items.filter((item) => {
     const slotText = slotLabel(item.equipSlot).toLowerCase();
-    const statsText = formatStatsChips(item.stats).join(" ").toLowerCase();
     return (
       item.name.toLowerCase().includes(q) ||
       item.desc.toLowerCase().includes(q) ||
       item.tab.toLowerCase().includes(q) ||
-      slotText.includes(q) ||
-      statsText.includes(q)
+      slotText.includes(q)
     );
   });
 }
@@ -120,26 +117,6 @@ function getRarityClass(cat: Exclude<BagCategoryTab, "equipped_costume">): "rari
 
 function getTierStars(cat: Exclude<BagCategoryTab, "equipped_costume">): string {
   return cat === "costume" ? "★★★★★" : cat === "accessory" ? "★★★★" : "★★★★";
-}
-
-function renderDeltaPills(bagItem: InventoryItem, currentEquipped: InventoryItem | null): string {
-  if (!bagItem.equipSlot) return "";
-  if (!currentEquipped) {
-    return `<span class="hoyo-delta up">▲ Empty Slot · Full Bonus</span>`;
-  }
-  const pills: string[] = [];
-  const push = (val: number, unit: string) => {
-    if (val === 0) return;
-    const up = val > 0;
-    pills.push(
-      `<span class="hoyo-delta ${up ? "up" : "down"}">${up ? "▲ +" : "▼ "}${val.toLocaleString()} ${unit}</span>`
-    );
-  };
-  push((bagItem.stats?.physAtk ?? 0) - (currentEquipped.stats?.physAtk ?? 0), "ATK");
-  push((bagItem.stats?.maxHp ?? 0) - (currentEquipped.stats?.maxHp ?? 0), "HP");
-  push((bagItem.stats?.physDef ?? 0) - (currentEquipped.stats?.physDef ?? 0), "DEF");
-  push((bagItem.stats?.critPct ?? 0) - (currentEquipped.stats?.critPct ?? 0), "% CRIT");
-  return pills.join("");
 }
 
 function bindSpinPad(pad: HTMLElement | null, onSpin: (deltaRad: number) => void): void {
@@ -372,6 +349,30 @@ export function renderInventoryDom(
     </div>
   `;
 
+  // Keep right-hand detail card strictly scoped to the active tab (never show a stale Weapon on the Acc/Costume tab!)
+  const catSlotIds = new Set(slotDefs.map((d) => d.id));
+  const selBelongsToCat =
+    sel.item !== null &&
+    ((sel.source === "equipped" && sel.slot !== undefined && catSlotIds.has(sel.slot)) ||
+      (sel.source === "bag" &&
+        (visibleItems.some((it) => it.id === sel.item?.id) ||
+          (sel.item.equipSlot !== undefined && catSlotIds.has(sel.item.equipSlot)))));
+
+  const effectiveSel: {
+    source: "bag" | "equipped" | null;
+    slot?: EquipSlotId;
+    item: InventoryItem | null;
+  } = selBelongsToCat
+    ? sel
+    : visibleItems[0]
+      ? { source: "bag", item: visibleItems[0] }
+      : (() => {
+          const worn = slotDefs.find((d) => Boolean(state.getEquipped(d.id)));
+          return worn
+            ? { source: "equipped", slot: worn.id, item: state.getEquipped(worn.id) ?? null }
+            : { source: null, item: null };
+        })();
+
   // Iconic HoYoverse Visual Item Tile Grid
   const gridHtml =
     visibleItems.length === 0
@@ -384,7 +385,7 @@ export function renderInventoryDom(
       : `<div class="hoyo-tile-grid" role="listbox" aria-label="Bag items">
           ${visibleItems
             .map((item) => {
-              const isSel = sel.source === "bag" && sel.item?.id === item.id;
+              const isSel = effectiveSel.source === "bag" && effectiveSel.item?.id === item.id;
               const compat = state.isItemCompatibleWithActiveHero(item);
               return `<button type="button" class="hoyo-tile ${rarityCls}${isSel ? " selected" : ""}${!compat ? " locked" : ""}"
                 data-bag-id="${escapeHtml(item.id)}" role="option" aria-selected="${isSel}" title="${escapeHtml(item.name)}">
@@ -402,25 +403,24 @@ export function renderInventoryDom(
             .join("")}
         </div>`;
 
-  // Iconic HoYoverse Right-Hand Detail & Action Card
+  // Iconic HoYoverse Right-Hand Detail & Action Card (Pure Cosmetic / Wardrobe — Zero Equipment Stats!)
   let detailHtml = `
     <aside class="hoyo-detail empty" aria-label="Item Details">
       <div class="hoyo-detail-empty">
         <span class="hoyo-diamond lg" aria-hidden="true">◆</span>
-        <p>Select any tile to inspect stats and equip.</p>
+        <p>Select any item to preview and equip.</p>
       </div>
     </aside>
   `;
 
-  if (sel.item) {
-    const item = sel.item;
-    const isEquipped = sel.source === "equipped";
+  if (effectiveSel.item) {
+    const item = effectiveSel.item;
+    const isEquipped = effectiveSel.source === "equipped";
     const compat = state.isItemCompatibleWithActiveHero(item);
     const currentInSlot = item.equipSlot ? state.getEquipped(item.equipSlot) : null;
     const itemRarity = item.tab === "costume" ? "rarity-gold" : cat === "accessory" ? "rarity-violet" : "rarity-azure";
     const itemStars = item.tab === "costume" ? "★★★★★" : "★★★★";
-    const statChips = formatStatsChips(item.stats);
-    const deltasHtml = !isEquipped ? renderDeltaPills(item, currentInSlot) : "";
+    const heroRestrictionLabel = item.heroId ? HERO_TITLES[item.heroId] ?? item.heroId : "All Heroes";
 
     detailHtml = `
       <aside class="hoyo-detail" aria-label="Item Details">
@@ -436,14 +436,11 @@ export function renderInventoryDom(
         </div>
 
         <div class="hoyo-detail-body">
-          ${
-            statChips.length > 0
-              ? `<div class="hoyo-stat-list">
-                  ${statChips.map((c) => `<div class="hoyo-stat-row"><span>${escapeHtml(c)}</span></div>`).join("")}
-                </div>`
-              : ""
-          }
-          ${deltasHtml ? `<div class="hoyo-delta-row">${deltasHtml}</div>` : ""}
+          <div class="hoyo-meta-chips">
+            <span class="hoyo-meta-chip">${escapeHtml(slotLabel(item.equipSlot) || cat)}</span>
+            <span class="hoyo-meta-chip">${escapeHtml(heroRestrictionLabel)}</span>
+            ${isEquipped ? `<span class="hoyo-meta-chip is-worn">Currently Worn</span>` : ""}
+          </div>
           ${
             !isEquipped && currentInSlot
               ? `<div class="hoyo-swap-note">Replaces: <b>${escapeHtml(currentInSlot.name)}</b></div>`
@@ -454,11 +451,11 @@ export function renderInventoryDom(
 
         <div class="hoyo-detail-foot">
           ${
-            isEquipped && sel.slot
-              ? `<button type="button" class="hoyo-cta danger" data-action="unequip-sel" data-slot="${sel.slot}">Unequip</button>`
+            isEquipped && effectiveSel.slot
+              ? `<button type="button" class="hoyo-cta danger" data-action="unequip-sel" data-slot="${effectiveSel.slot}">Unequip</button>`
               : compat
                 ? `<button type="button" class="hoyo-cta gold" data-action="equip-sel" data-id="${escapeHtml(item.id)}">${currentInSlot ? "Swap & Equip" : "Equip"}</button>`
-                : `<div class="hoyo-cta locked">${escapeHtml(HERO_TITLES[item.heroId ?? ""] ?? item.heroId ?? "Other")} Only</div>`
+                : `<div class="hoyo-cta locked">${escapeHtml(heroRestrictionLabel)} Only</div>`
           }
         </div>
       </aside>

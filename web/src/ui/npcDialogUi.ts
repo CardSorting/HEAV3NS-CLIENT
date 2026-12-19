@@ -19,7 +19,7 @@ export interface NpcDialogCallbacks {
 }
 
 const SERVICE_META: Record<NpcServiceId, { label: string; icon: string; cls: string }> = {
-  sparring: { label: "Sparring Room", icon: "⚔", cls: "svc-sparring" },
+  sparring: { label: "Story Rooms", icon: "🎭", cls: "svc-sparring" },
   guild: { label: "Guild & Hall", icon: "🏰", cls: "svc-guild" },
   shop: { label: "Boutique / Shop", icon: "🛍", cls: "svc-shop" },
   bag: { label: "Item Bag & Gear", icon: "🎒", cls: "svc-bag" },
@@ -28,7 +28,7 @@ const SERVICE_META: Record<NpcServiceId, { label: string; icon: string; cls: str
 };
 
 const ROLE_ICON: Record<string, string> = {
-  sparring: "⚔",
+  sparring: "🎭",
   guild: "🏰",
   shop: "🛍",
   blacksmith: "🔨",

@@ -125,6 +125,22 @@ export function computeSparringCardFraming(
 }
 
 /**
+ * Pure overhead speech-bubble anchor calculator for the player's occupied 3D Sparring Room card.
+ * Anchors `#el-head-bubble` right above the 3D avatar's head inside their Red/Blue card viewport!
+ */
+export function computeSparringCardHeadAnchor(
+  cardViewportRect: DomRectLike | null | undefined
+): { x: number; headY: number; visible: boolean } {
+  if (!cardViewportRect || cardViewportRect.width < 16 || cardViewportRect.height < 16) {
+    return { x: 0, headY: 0, visible: false };
+  }
+  const x = cardViewportRect.left + cardViewportRect.width * 0.5;
+  // Position bubble tail neatly near the top of the 3D character's head inside the vertical card
+  const headY = cardViewportRect.top + Math.min(36, Math.max(12, cardViewportRect.height * 0.14));
+  return { x, headY, visible: true };
+}
+
+/**
  * Measures the true skinned posed world-space Y extent of a loaded GLB scene after
  * `AnimationMixer.update()`. Unlike `Box3.setFromObject()` (which reads unskinned bind-pose
  * vertices such as Ara's `-1.60m` or Rena's `-1.24m`), this evaluates `applyBoneTransform`

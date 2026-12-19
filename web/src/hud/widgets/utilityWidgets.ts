@@ -713,7 +713,9 @@ export class WindowManagerWidget implements HudWidget {
       el.classList.toggle("is-sparring-overlay", isSparringOverlay && wid === this.overlayWindowId);
     }
     if (typeof document !== "undefined") {
+      document.body.classList.toggle("sparring-open", this.openWindowId === "win-sparring" && !isSparringOverlay);
       document.body.classList.toggle("sparring-wardrobe-overlay", isSparringOverlay);
+      document.body.classList.toggle("bag-window-open", top === "win-bag");
       document.body.classList.toggle(
         "skill-tree-open",
         top === "win-worlds" ||

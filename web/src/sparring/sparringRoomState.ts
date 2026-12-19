@@ -12,6 +12,7 @@
  */
 import type {
   CreateSparringRoomInput,
+  RoleplayThemeId,
   SparringChannelId,
   SparringChannelSpec,
   SparringDummySpec,
@@ -22,6 +23,102 @@ import type {
   SparringStageEntry,
   SparringTeam,
 } from "./types";
+
+export interface RoleplayThemeSpec {
+  id: RoleplayThemeId;
+  label: string;
+  shortLabel: string;
+  icon: string;
+  accent: string;
+  channelId: SparringChannelId;
+  defaultMode: SparringMode;
+  defaultScenario: string;
+  sampleTitles: readonly string[];
+}
+
+export const ROLEPLAY_THEMES: Record<RoleplayThemeId, RoleplayThemeSpec> = {
+  fantasy: {
+    id: "fantasy",
+    label: "Fantasy & Lore",
+    shortLabel: "Fantasy",
+    icon: "🏰",
+    accent: "#a855f7",
+    channelId: "PCC_FREE",
+    defaultMode: "team_match",
+    defaultScenario:
+      "Ancient El resonance pulses across the cliffs as heroes convene to decipher a forgotten prophecy.",
+    sampleTitles: [
+      "Garpai Cliffside Council · Fantasy RP",
+      "Moonlit Sander Oasis · Travelers' Camp",
+      "Druid Glade Whispering Ruins",
+    ],
+  },
+  chill: {
+    id: "chill",
+    label: "Chill & Hangout",
+    shortLabel: "Chill",
+    icon: "🌙",
+    accent: "#38bdf8",
+    channelId: "PCC_PLAY",
+    defaultMode: "survival",
+    defaultScenario:
+      "A peaceful lantern-lit lounge to relax, show off outfits, and share late-night stories under the stars.",
+    sampleTitles: [
+      "Hope Bridge Rainy Night · Chill Lounge",
+      "Starlight Deck · Outfit Showcase",
+      "Midnight Lantern Hangout",
+    ],
+  },
+  drama: {
+    id: "drama",
+    label: "Intrigue & Drama",
+    shortLabel: "Drama",
+    icon: "🎭",
+    accent: "#f43f5e",
+    channelId: "PCC_TOURNAMENT",
+    defaultMode: "team_death_match",
+    defaultScenario:
+      "Two old rivals meet under an uneasy midnight truce with secrets that could change Elrios forever.",
+    sampleTitles: [
+      "Castle Rooftop Rivals · Midnight Truce",
+      "Velder Shadows · Secret Pact",
+      "The Unspoken Oath · Dramatic RP",
+    ],
+  },
+  slice_of_life: {
+    id: "slice_of_life",
+    label: "Tavern & Slice of Life",
+    shortLabel: "Slice of Life",
+    icon: "☕",
+    accent: "#f59e0b",
+    channelId: "PCC_RECRUIT",
+    defaultMode: "free_training",
+    defaultScenario:
+      "Warm spiced tea, cozy courtyard chatter, and lighthearted adventures after a long day across town.",
+    sampleTitles: [
+      "Elrios Courtyard · Cozy Tea & Banter",
+      "Ruben Inn · After-Hours Stories",
+      "Academy Rooftop · Lunchtime RP",
+    ],
+  },
+};
+
+export const ROLEPLAY_THEME_LIST: readonly RoleplayThemeSpec[] = [
+  ROLEPLAY_THEMES.fantasy,
+  ROLEPLAY_THEMES.chill,
+  ROLEPLAY_THEMES.drama,
+  ROLEPLAY_THEMES.slice_of_life,
+];
+
+export function inferRoleplayTheme(
+  channelId: SparringChannelId,
+  mode: SparringMode
+): RoleplayThemeId {
+  if (mode === "free_training" || channelId === "PCC_RECRUIT") return "slice_of_life";
+  if (mode === "survival" || channelId === "PCC_PLAY") return "chill";
+  if (mode === "team_death_match" || channelId === "PCC_TOURNAMENT") return "drama";
+  return "fantasy";
+}
 
 export const DEFAULT_SPARRING_CHANNELS: readonly SparringChannelSpec[] = [
   {
@@ -162,6 +259,7 @@ export class SparringRoomState {
   public rooms: SparringRoom[] = [];
   public activeRoomId: string | null = null;
   public filterMode: "all" | SparringMode = "all";
+  public filterTheme: "all" | RoleplayThemeId = "all";
   public searchQuery = "";
   public page = 1;
   public inActiveStage = false;
@@ -231,7 +329,7 @@ export class SparringRoomState {
         id: "spar_seed_101",
         roomNumber: 101,
         channelId: "PCC_RECRUIT",
-        title: "Camilla's Free Training Lab",
+        title: "Elrios Courtyard · Cozy Tea & Banter",
         hostName: "Camilla",
         mode: "free_training",
         stageSlug: "training_room",
@@ -244,13 +342,17 @@ export class SparringRoomState {
         allowIntrude: true,
         observerEnabled: false,
         inProgress: false,
+        theme: "slice_of_life",
+        scenario:
+          "Warm spiced tea and lighthearted stories in a quiet wooden courtyard after a long day across Elrios.",
+        storyBeats: [],
         slotLocked: buildSlotLockMask(4),
         closedSlots: 0,
         participants: [
           {
             id: "seed_mushroom",
             nickname: "Wooden Mushroom",
-            classTitle: "Camilla's Training Dummy",
+            classTitle: "Courtyard Mascot",
             level: 65,
             team: "blue",
             slotIndex: 2,
@@ -260,20 +362,13 @@ export class SparringRoomState {
             botEpicId: "wooden_mushroom",
           },
         ],
-        chat: [
-          {
-            id: "sc_1",
-            sender: "Camilla",
-            text: "Welcome to Free Training! Test movement, combos, and Wooden Mushroom spacing.",
-            timestamp: Date.now(),
-          },
-        ],
+        chat: [],
       },
       {
         id: "spar_seed_102",
         roomNumber: 102,
         channelId: "PCC_FREE",
-        title: "Garpai Rock 1v1 · Power Mode",
+        title: "Garpai Cliffside Council · Fantasy RP",
         hostName: "Low",
         mode: "team_match",
         stageSlug: "garpai_rock",
@@ -286,13 +381,17 @@ export class SparringRoomState {
         allowIntrude: false,
         observerEnabled: true,
         inProgress: false,
+        theme: "fantasy",
+        scenario:
+          "Wind sweeps across Garpai's desert cliffs as two travelers cross paths at sunset with a sealed guild scroll.",
+        storyBeats: [],
         slotLocked: buildSlotLockMask(2),
         closedSlots: 2,
         participants: [
           {
             id: "seed_low",
             nickname: "Low",
-            classTitle: "Lord Knight · Epic NPC",
+            classTitle: "Lord Knight",
             level: 65,
             team: "blue",
             slotIndex: 2,
@@ -308,7 +407,7 @@ export class SparringRoomState {
         id: "spar_seed_103",
         roomNumber: 103,
         channelId: "PCC_FREE",
-        title: "Wally's Castle 2v2 Death Match",
+        title: "Castle Rooftop Rivals · Midnight Truce",
         hostName: "Penensio",
         mode: "team_death_match",
         stageSlug: "wally_castle_roof",
@@ -321,13 +420,17 @@ export class SparringRoomState {
         allowIntrude: true,
         observerEnabled: false,
         inProgress: false,
+        theme: "drama",
+        scenario:
+          "Under a silver moon above Wally's Castle, unlikely allies call a temporary truce before dawn breaks.",
+        storyBeats: [],
         slotLocked: buildSlotLockMask(4),
         closedSlots: 0,
         participants: [
           {
             id: "seed_penensio",
             nickname: "Penensio",
-            classTitle: "Rune Slayer · Epic NPC",
+            classTitle: "Rune Slayer",
             level: 65,
             team: "blue",
             slotIndex: 2,
@@ -343,7 +446,7 @@ export class SparringRoomState {
         id: "spar_seed_104",
         roomNumber: 104,
         channelId: "PCC_TOURNAMENT",
-        title: "Sander Oasis Normalized 2v2",
+        title: "Moonlit Sander Oasis · Travelers' Camp",
         hostName: "Lime",
         mode: "team_match",
         stageSlug: "sander_oasis",
@@ -356,13 +459,17 @@ export class SparringRoomState {
         allowIntrude: false,
         observerEnabled: true,
         inProgress: false,
+        theme: "fantasy",
+        scenario:
+          "Lanterns shimmer over Sander Oasis while desert scouts swap legends and wait out the approaching sandstorm.",
+        storyBeats: [],
         slotLocked: buildSlotLockMask(4),
         closedSlots: 0,
         participants: [
           {
             id: "seed_lime",
             nickname: "Lime",
-            classTitle: "Wind Sneaker · Epic NPC",
+            classTitle: "Wind Sneaker",
             level: 65,
             team: "blue",
             slotIndex: 2,
@@ -378,7 +485,7 @@ export class SparringRoomState {
         id: "spar_seed_105",
         roomNumber: 105,
         channelId: "PCC_PLAY",
-        title: "Hope Bridge Item Brawl (Intrude)",
+        title: "Hope Bridge Rainy Night · Chill Lounge",
         hostName: "Edan",
         mode: "survival",
         stageSlug: "hope_bridge",
@@ -391,13 +498,17 @@ export class SparringRoomState {
         allowIntrude: true,
         observerEnabled: false,
         inProgress: false,
+        theme: "chill",
+        scenario:
+          "Soft rain echoes along Hope Bridge — drop in to show off new outfits, share *roleplay actions*, and unwind.",
+        storyBeats: [],
         slotLocked: buildSlotLockMask(4),
         closedSlots: 0,
         participants: [
           {
             id: "seed_edan",
             nickname: "Edan",
-            classTitle: "Blade Master · Epic NPC",
+            classTitle: "Blade Master",
             level: 65,
             team: "blue",
             slotIndex: 2,
@@ -428,6 +539,22 @@ export class SparringRoomState {
       if (!room.slotLocked[idx] && !occupied.has(idx)) return idx;
     }
     return -1;
+  }
+
+  /** Unified mobile-first Roleplay Room browser filter (filters across all themes + search query). */
+  public getRoleplayRooms(): SparringRoom[] {
+    const q = this.searchQuery.trim().toLowerCase();
+    return this.rooms.filter((r) => {
+      if (this.filterTheme !== "all" && r.theme !== this.filterTheme) return false;
+      if (!q) return true;
+      return (
+        r.title.toLowerCase().includes(q) ||
+        r.scenario.toLowerCase().includes(q) ||
+        r.hostName.toLowerCase().includes(q) ||
+        r.stageSlug.toLowerCase().includes(q) ||
+        ROLEPLAY_THEMES[r.theme].label.toLowerCase().includes(q)
+      );
+    });
   }
 
   public getFilteredRooms(ignoreChannel = false): SparringRoom[] {
@@ -467,6 +594,10 @@ export class SparringRoomState {
     const slotLocked = buildSlotLockMask(input.maxPlayers);
     const closedSlots = slotLocked.filter(Boolean).length;
 
+    const theme: RoleplayThemeId = input.theme ?? inferRoleplayTheme(channelId, input.mode);
+    const themeSpec = ROLEPLAY_THEMES[theme];
+    const cleanScenario = (input.scenario?.trim() || themeSpec.defaultScenario).slice(0, 180);
+
     const room: SparringRoom = {
       id: `spar_room_${roomNum}_${now}`,
       roomNumber: roomNum,
@@ -484,6 +615,9 @@ export class SparringRoomState {
       allowIntrude: input.allowIntrude ?? (input.mode === "survival" || input.mode === "free_training"),
       observerEnabled: Boolean(input.observerEnabled),
       inProgress: false,
+      theme,
+      scenario: cleanScenario,
+      storyBeats: [],
       slotLocked,
       closedSlots,
       participants: [
@@ -699,6 +833,39 @@ export class SparringRoomState {
     if (!me) return { ok: false, error: "Player not in room." };
     if (me.isHost) return { ok: true, room };
     me.ready = !me.ready;
+    return { ok: true, room };
+  }
+
+  /** Host updates the room's live interactive Roleplay Scenario / Storyline prompt. */
+  public setRoomScenario(scenario: string): SparringMutationResult {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: "Not in a room." };
+    if (!this.isPlayerHost()) return { ok: false, error: "Only the story host can edit the scenario." };
+    const clean = scenario.trim().replace(/\s+/g, " ").slice(0, 180);
+    if (clean.length < 4) return { ok: false, error: "Scenario must be at least 4 characters." };
+    room.scenario = clean;
+    return { ok: true, room };
+  }
+
+  /** Host updates the room's Roleplay Theme (`fantasy`, `chill`, `drama`, `slice_of_life`). */
+  public setRoomTheme(theme: RoleplayThemeId): SparringMutationResult {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: "Not in a room." };
+    if (!this.isPlayerHost()) return { ok: false, error: "Only the story host can change the theme." };
+    room.theme = theme;
+    return { ok: true, room };
+  }
+
+  /** Host pushes a new interactive plot twist / story beat into the live RP room. */
+  public pushStoryBeat(beat: string): SparringMutationResult {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: "Not in a room." };
+    if (!this.isPlayerHost()) return { ok: false, error: "Only the story host can post story beats." };
+    const clean = beat.trim().replace(/\s+/g, " ").slice(0, 180);
+    if (clean.length < 4) return { ok: false, error: "Story beat must be at least 4 characters." };
+    room.scenario = clean;
+    room.storyBeats.push(clean);
+    if (room.storyBeats.length > 20) room.storyBeats.shift();
     return { ok: true, room };
   }
 

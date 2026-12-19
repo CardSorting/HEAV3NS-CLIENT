@@ -129,13 +129,13 @@ async function bootstrap(): Promise<void> {
   let shopModalOpen = false;
   let bagCostumePreviewActive = false;
   const syncShowcaseCamera = () => {
-    const sparringOverlay = hudRef?.hasSparringOverlay() ?? false;
-    // When Bag/Shop opens as a docked overlay over the 4v4 Sparring Room, the live 3D preview
-    // runs directly inside the player's Sparring card (no redundant village boutique camera!).
-    const showcaseActive = !sparringOverlay && (shopModalOpen || bagCostumePreviewActive);
+    const showcaseActive = shopModalOpen || bagCostumePreviewActive;
+    const sparringVisible = hudRef?.isWindowOpen("win-sparring") ?? false;
     renderer.setBoutiqueMode(showcaseActive);
-    document.body.classList.toggle("boutique-open", shopModalOpen && !sparringOverlay);
-    document.body.classList.toggle("bag-costume-preview", bagCostumePreviewActive && !sparringOverlay);
+    // Pause Sparring 3D card rAF while the full-screen 3D Costume Preview or Boutique Runway is active (zero dual-GPU!)
+    sparringRef?.setWindowVisible(sparringVisible && !showcaseActive);
+    document.body.classList.toggle("boutique-open", shopModalOpen);
+    document.body.classList.toggle("bag-costume-preview", bagCostumePreviewActive);
   };
 
   const hud = new ElswordHud({
@@ -152,7 +152,6 @@ async function bootstrap(): Promise<void> {
       shopModalOpen = openWinId === "win-shop";
       const bagOpen = openWinId === "win-bag";
       const sparringVisible = hud.isWindowOpen("win-sparring");
-      const sparringOverlay = hud.hasSparringOverlay();
       modalBlocked =
         sparringVisible ||
         openWinId === "win-worlds" ||
@@ -187,11 +186,7 @@ async function bootstrap(): Promise<void> {
       } else if (openWinId === "win-skill") {
         void lazyAssets.ensure("skill_tree");
       }
-      sparringRef?.setWindowVisible(sparringVisible);
       inventoryRef?.setWindowOpen(bagOpen);
-      if (bagOpen && sparringOverlay) {
-        inventoryRef?.ensureWardrobeTabForOverlay();
-      }
       if (!bagOpen) {
         bagCostumePreviewActive = false;
       }
@@ -849,8 +844,12 @@ async function bootstrap(): Promise<void> {
       return inventory.addAndEquipDeliveredItems(items);
     },
     onPreview3d(preview) {
-      void lazyAssets.ensure("gear_manifest").then(() => renderer.setEquipmentPreviewOverlay(preview));
       sparringRef?.setPlayerPreviewOverlay(preview);
+      if (!preview) {
+        void renderer.setEquipmentPreviewOverlay(null);
+        return;
+      }
+      void lazyAssets.ensure("gear_manifest").then(() => renderer.setEquipmentPreviewOverlay(preview));
     },
     onSpinRunway(deltaRad) {
       renderer.spinBoutiqueCharacter(deltaRad);
@@ -1590,7 +1589,7 @@ async function bootstrap(): Promise<void> {
       renderer.setWorldPortals([]);
       activeWorldPortals = [];
       if (portalPromptEl) portalPromptEl.hidden = true;
-      if (ztKickerEl) ztKickerEl.textContent = `SPARRING ROOM #${room.roomNumber} · ${room.itemsEnabled ? "ITEM MODE" : "POWER MODE"}`;
+      if (ztKickerEl) ztKickerEl.textContent = `STORY ROOM #${room.roomNumber}`;
       if (ztTitleEl) ztTitleEl.textContent = stage.name;
       zoneTransitionEl?.classList.add("is-active");
 
@@ -1641,12 +1640,12 @@ async function bootstrap(): Promise<void> {
           minX,
           maxX,
           stage.thumbnail_path ? `/staging/assets/${stage.thumbnail_path}` : "/staging/assets/pvp/ui/minimap_arena.png",
-          `Sparring · ${stage.name}`
+          `Scene · ${stage.name}`
         );
         if (guildHallBannerEl) guildHallBannerEl.hidden = true;
-        setStageHeaderLabels(`Sparring · ${stage.name}`, stage.name.split(" ")[0] ?? "Spar");
+        setStageHeaderLabels(`Scene · ${stage.name}`, stage.name.split(" ")[0] ?? "Scene");
         if (sparHudTitleEl) {
-          sparHudTitleEl.textContent = `⚔ #${room.roomNumber} · ${room.title} · ${stage.name}`;
+          sparHudTitleEl.textContent = `🎭 ${room.title} · ${stage.name}`;
         }
         if (sparringBannerEl) sparringBannerEl.hidden = false;
 
@@ -1695,6 +1694,9 @@ async function bootstrap(): Promise<void> {
     },
     onOpenShop() {
       hud.toggleWindow("win-shop");
+    },
+    onStoryNarration(line) {
+      hud.appendChat(line, "normal");
     },
     onLog(msg) {
       hud.appendChat(msg, "system");
@@ -1786,7 +1788,7 @@ async function bootstrap(): Promise<void> {
     hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
   };
   input.onFocusChat = () => {
-    if (!inLobby) {
+    if (!inLobby && !hud.isWindowOpen("win-bag") && !hud.isWindowOpen("win-shop")) {
       hud.setChatOpen(true);
       inpChat.focus();
     }
@@ -1853,6 +1855,9 @@ async function bootstrap(): Promise<void> {
       return;
     }
     const expandedMsg = expandEmojiShortcodes(rawMsg);
+    if (sparringRef?.state.getActiveRoom()) {
+      sparringRef.state.postRoomChat(expandedMsg);
+    }
     if (net.sendChat(expandedMsg)) {
       inpChat.value = "";
     } else {
@@ -1863,7 +1868,11 @@ async function bootstrap(): Promise<void> {
     // Replika-style 3D Avatar Auto-Reaction: wave, laugh, dance, or sit in sync with natural chat cues!
     const { poseCmd } = inferAvatarReactionFromChat(expandedMsg);
     if (poseCmd) {
-      void poseController.triggerSlashCommand(poseCmd, "village");
+      if (hud.isWindowOpen("win-sparring") && sparringRef?.state.view === "room") {
+        sparringRef.stage3d.playPlayerReadyPose();
+      } else {
+        void poseController.triggerSlashCommand(poseCmd, "village");
+      }
     }
   };
   const submitChat = () => {
@@ -2292,7 +2301,10 @@ async function bootstrap(): Promise<void> {
     }
     skillAudio.update(pose);
     hud.update(pose, dt);
-    hud.syncHeadBubble(renderer.getPlayerScreenAnchor(), dt);
+    const headAnchor = hud.isWindowOpen("win-sparring")
+      ? sparringCtrl.getPlayerHeadAnchor()
+      : renderer.getPlayerScreenAnchor();
+    hud.syncHeadBubble(headAnchor, dt);
     touchControls.update(pose);
 
     if (now - lastNetSync >= 200) {
