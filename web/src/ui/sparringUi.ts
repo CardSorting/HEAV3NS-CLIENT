@@ -1,29 +1,31 @@
 /**
  * Mobile-First Interactive Roleplay & Story Rooms UI (`sparringUi.ts`).
  *
- * Complete modern social-RP redesign (IMVU + VRChat + HoYoverse glassmorphic ergonomics)
- * built directly atop our 16 real 3D stages, 8 playable 3D heroes (`SparringRoom3DStage`),
- * live full-width Wardrobe & Cash Shop integration, and unified standard IMVU Chat UI:
+ * Full social storytelling & private 3D lounge experience (IMVU + VRChat + Tabletop Storyteller):
  *   1. **Story Rooms Browser (`rp-browser`)**:
- *      - Clean top bar (`✦ STORY ROOMS`, live search, `+ Host Story`, close)
- *      - Horizontal theme filter pills (`All`, `Fantasy & Lore`, `Chill & Hangout`,
- *        `Intrigue & Drama`, `Tavern & Slice of Life`)
- *      - Responsive visual story cards with real 3D stage backdrops, privacy badge,
- *        cast count (`1/4`), Host-authored scenario hook, and 1-tap `Join Story →`
+ *      - Glassmorphic header (`✦ STORY ROOMS`, live search, `+ Host Story`, close)
+ *      - Theme & `★ Saved` filter pills (`Fantasy & Lore`, `Chill & Hangout`, `Intrigue & Drama`, `Slice of Life`)
+ *      - Responsive visual Story Cards with real 3D stage backdrops, Mood badge, `#EL-xxx` Room Code,
+ *        Privacy badge, Bookmark star, Cast counter, and italic Scenario Hook
  *   2. **Interactive 3D Roleplay Room (`rp-room`)**:
- *      - Live Scenario / Story Beat bar where the Host sets themes & pushes plot twists
- *        directly into the unified IMVU Chat bubbles (`*story narration*`)
- *      - Mobile-first 2+2 side-by-side live 3D Cast Stage (`226:337` portrait cards with
- *        360° drag-to-spin, live equipped costumes/weapons/accessories, and overhead
- *        `#el-head-bubble` speech bubbles right above your 3D avatar!)
- *      - Compact Center Scene Card (`207:176` backdrop preview, quick `‹ ›` scene cycling,
- *        16-scene visual picker, `✦ Enter 3D Scene`, `⇄ Switch Seat`, `← Leave`)
- *      - Clean bottom bar reserving bottom-left for the unified standard IMVU Chat UI and
- *        bottom-right for `🎒 Wardrobe (I)` & `👗 Stylist (M)`
+ *      - Live 3D Atmosphere Mood Lighting (`🌅 Twilight`, `🌙 Midnight`, `🌧 Rainy`, `🔥 Hearthfire`, `✨ Arcane`)
+ *        relighting all 3D avatars in real time via `SparringRoom3DStage.setAtmosphereMood()`
+ *      - Chapter & Scenario Ribbon with **`✦ Act`** (Branching Story Choices + 1-Tap Quick RP Actions),
+ *        **`🎲 d20`** tabletop fate rolls, **`📜 Log`** Story Chronicle, and **`📖 Direct`** Host Storyteller
+ *      - Reactive In-Character Cast NPCs (`Low`, `Edan`, `Lime`, `Penensio`, `Wooden Mushroom`) with
+ *        live 3D reactions, overhead card speech bubbles, and IMVU chat integration
+ *      - 2+2 true `226:337` portrait 3D Cast Stage + `207:176` Center Scene Card + unified standard IMVU Chat
  */
 import type { CharacterRuntimeProfile } from "../characters/types";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import type { PvpManifest } from "../pvp/types";
+import {
+  generateCastNpcReaction,
+  QUICK_RP_ACTIONS,
+  ROLEPLAY_MOOD_LIST,
+  ROLEPLAY_MOODS,
+  STORY_TEMPLATES,
+} from "../sparring/roleplayEngine";
 import {
   computeSparringCardHeadAnchor,
   SparringRoom3DStage,
@@ -35,6 +37,7 @@ import {
   SparringRoomState,
 } from "../sparring/sparringRoomState";
 import type {
+  RoleplayMoodId,
   RoleplayThemeId,
   SparringLaunchPayload,
   SparringManifest,
@@ -59,6 +62,10 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function formatRoleplayInline(s: string): string {
+  return escapeHtml(s).replace(/\*([^*]+)\*/g, '<em class="rp-ital">$1</em>');
+}
+
 export class SparringRoomController {
   public readonly state = new SparringRoomState();
   public readonly stage3d: SparringRoom3DStage;
@@ -73,13 +80,21 @@ export class SparringRoomController {
   private createModalOpen = false;
   private mapPickerOpen = false;
   private scenarioModalOpen = false;
+  private chronicleOpen = false;
+  private actionsOpen = false;
   private castMenuOpen = false;
+
+  // Active overhead speech bubbles per Cast NPC slot (slotIndex -> { text, timer })
+  private readonly npcBubbles = new Map<number, { text: string; timer: ReturnType<typeof setTimeout> }>();
+  private pendingNpcReplyTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Host Story Creator draft state
   private draftTheme: RoleplayThemeId = "fantasy";
-  private draftTitle: string = ROLEPLAY_THEMES.fantasy.sampleTitles[0]!;
-  private draftScenario: string = ROLEPLAY_THEMES.fantasy.defaultScenario;
-  private draftStageSlug = "sander_oasis";
+  private draftMood: RoleplayMoodId = "twilight";
+  private draftTitle: string = STORY_TEMPLATES[0]!.title;
+  private draftScenario: string = STORY_TEMPLATES[0]!.scenario;
+  private draftChoices: string[] = [...STORY_TEMPLATES[0]!.choices];
+  private draftStageSlug = STORY_TEMPLATES[0]!.stageSlug;
   private draftMaxPlayers: 2 | 4 = 4;
 
   private feedback = "";
@@ -133,6 +148,14 @@ export class SparringRoomController {
     this.stage3d.spinPlayerCard(deltaRad);
   }
 
+  /** Called by `main.ts` whenever the player sends a chat message inside an active Story Room! */
+  public handlePlayerChatMessage(sender: string, text: string): void {
+    const room = this.state.getActiveRoom();
+    if (!room || this.state.view !== "room") return;
+    this.state.recordChronicleDialogue(sender, text);
+    this.scheduleCastNpcReaction(text, "chat");
+  }
+
   /** Returns the screen-space anchor right above the player's live 3D head inside their RP Room card. */
   public getPlayerHeadAnchor(): { x: number; headY: number; visible: boolean } {
     if (this.state.view !== "room" || !this.state.getActiveRoom()) {
@@ -142,6 +165,77 @@ export class SparringRoomController {
       ".els-pcard-filled.is-me .els-pcard-3d-viewport"
     );
     return computeSparringCardHeadAnchor(vp?.getBoundingClientRect());
+  }
+
+  private clearNpcBubbles(): void {
+    if (this.pendingNpcReplyTimer) {
+      clearTimeout(this.pendingNpcReplyTimer);
+      this.pendingNpcReplyTimer = null;
+    }
+    for (const entry of this.npcBubbles.values()) {
+      clearTimeout(entry.timer);
+    }
+    this.npcBubbles.clear();
+  }
+
+  /** Triggers a natural ~750ms in-character Cast NPC reply with 3D reaction + card overhead bubble + IMVU chat! */
+  private scheduleCastNpcReaction(triggerText: string, kind: "chat" | "choice" | "dice"): void {
+    const room = this.state.getActiveRoom();
+    if (!room || this.state.view !== "room") return;
+    const bots = room.participants.filter((p) => p.isBot && p.botEpicId);
+    if (bots.length === 0) return;
+
+    if (this.pendingNpcReplyTimer) {
+      clearTimeout(this.pendingNpcReplyTimer);
+      this.pendingNpcReplyTimer = null;
+    }
+
+    const bot = bots[Math.floor(Math.random() * bots.length)]!;
+    const roomId = room.id;
+    const theme = room.theme;
+    const botSlot = bot.slotIndex;
+    const botEpicId = bot.botEpicId!;
+
+    this.pendingNpcReplyTimer = setTimeout(() => {
+      this.pendingNpcReplyTimer = null;
+      const curRoom = this.state.getActiveRoom();
+      if (!curRoom || curRoom.id !== roomId || this.state.view !== "room") return;
+      const reply = generateCastNpcReaction(botEpicId, theme, triggerText, kind, Date.now());
+      if (!reply) return;
+
+      this.state.recordChronicleDialogue(reply.speaker, reply.text);
+      this.stage3d.triggerSlotReaction(botSlot);
+      this.showCastCardBubble(botSlot, reply.text);
+      this.cb.onStoryNarration?.(`[${reply.speaker}]: ${reply.text}`);
+    }, 750);
+  }
+
+  private showCastCardBubble(slotIndex: number, text: string): void {
+    const prev = this.npcBubbles.get(slotIndex);
+    if (prev) clearTimeout(prev.timer);
+
+    const timer = setTimeout(() => {
+      this.npcBubbles.delete(slotIndex);
+      const el = this.mount.querySelector<HTMLElement>(
+        `.rp-cast-card[data-slot-card="${slotIndex}"] .rp-npc-bubble`
+      );
+      el?.remove();
+    }, 5600);
+
+    this.npcBubbles.set(slotIndex, { text, timer });
+
+    // Patch the DOM node in-place (zero full innerHTML rebuild so 3D canvas & focus stay untouched!)
+    const card = this.mount.querySelector<HTMLElement>(
+      `.rp-cast-card[data-slot-card="${slotIndex}"]`
+    );
+    if (!card) return;
+    let bubble = card.querySelector<HTMLElement>(".rp-npc-bubble");
+    if (!bubble) {
+      bubble = document.createElement("div");
+      bubble.className = "rp-npc-bubble";
+      card.appendChild(bubble);
+    }
+    bubble.innerHTML = formatRoleplayInline(text);
   }
 
   private syncStage3D(): void {
@@ -159,6 +253,7 @@ export class SparringRoomController {
       this.stage3d.stop();
       return;
     }
+    this.stage3d.setAtmosphereMood(active.mood);
     this.stage3d.attachToRoomElement(roomEl);
     this.stage3d.syncParticipants(active.participants);
   }
@@ -207,7 +302,13 @@ export class SparringRoomController {
 
   public triggerStartHotkey(): void {
     const room = this.state.getActiveRoom();
-    if (room && this.state.view === "room" && !this.mapPickerOpen && !this.scenarioModalOpen) {
+    if (
+      room &&
+      this.state.view === "room" &&
+      !this.mapPickerOpen &&
+      !this.scenarioModalOpen &&
+      !this.chronicleOpen
+    ) {
       void this.launchActiveRoom(room);
     }
   }
@@ -223,6 +324,8 @@ export class SparringRoomController {
     this.launching = true;
     this.mapPickerOpen = false;
     this.scenarioModalOpen = false;
+    this.chronicleOpen = false;
+    this.actionsOpen = false;
     this.castMenuOpen = false;
     this.countdownLabel = "ENTERING SCENE...";
     this.render();
@@ -269,13 +372,31 @@ export class SparringRoomController {
         this.createModalOpen = false;
         this.mapPickerOpen = false;
         this.scenarioModalOpen = false;
+        this.chronicleOpen = false;
+        this.actionsOpen = false;
         this.castMenuOpen = false;
         this.cb.onClose();
         return;
       }
 
+      // Bookmark / Favorite Story Room star button (stops card join propagation)
+      const favBtn = target.closest<HTMLButtonElement>("[data-rp-fav]");
+      if (favBtn?.dataset.rpFav) {
+        e.stopPropagation();
+        this.state.toggleFavoriteRoom(favBtn.dataset.rpFav);
+        this.render();
+        return;
+      }
+
+      if (target.closest("[data-rp-filter-favs]")) {
+        this.state.filterFavoritesOnly = !this.state.filterFavoritesOnly;
+        this.render();
+        return;
+      }
+
       const themeFilterBtn = target.closest<HTMLButtonElement>("[data-rp-theme-filter]");
       if (themeFilterBtn?.dataset.rpThemeFilter) {
+        this.state.filterFavoritesOnly = false;
         this.state.filterTheme = themeFilterBtn.dataset.rpThemeFilter as "all" | RoleplayThemeId;
         this.render();
         return;
@@ -294,24 +415,54 @@ export class SparringRoomController {
         return;
       }
 
+      const draftTplBtn = target.closest<HTMLButtonElement>("[data-rp-draft-tpl]");
+      if (draftTplBtn?.dataset.rpDraftTpl) {
+        const tpl = STORY_TEMPLATES.find((t) => t.id === draftTplBtn.dataset.rpDraftTpl);
+        if (tpl) {
+          this.draftTheme = tpl.theme;
+          this.draftMood = tpl.mood;
+          this.draftTitle = tpl.title;
+          this.draftScenario = tpl.scenario;
+          this.draftChoices = [...tpl.choices];
+          this.draftStageSlug = tpl.stageSlug;
+          this.render();
+        }
+        return;
+      }
+
       const draftThemeBtn = target.closest<HTMLButtonElement>("[data-rp-draft-theme]");
       if (draftThemeBtn?.dataset.rpDraftTheme) {
         const nextTheme = draftThemeBtn.dataset.rpDraftTheme as RoleplayThemeId;
         this.draftTheme = nextTheme;
+        const tpl = STORY_TEMPLATES.find((t) => t.theme === nextTheme);
         const spec = ROLEPLAY_THEMES[nextTheme];
-        this.draftTitle = spec.sampleTitles[0]!;
-        this.draftScenario = spec.defaultScenario;
+        this.draftTitle = tpl?.title ?? spec.sampleTitles[0]!;
+        this.draftScenario = tpl?.scenario ?? spec.defaultScenario;
+        if (tpl) {
+          this.draftMood = tpl.mood;
+          this.draftStageSlug = tpl.stageSlug;
+          this.draftChoices = [...tpl.choices];
+        }
+        this.render();
+        return;
+      }
+
+      const draftMoodBtn = target.closest<HTMLButtonElement>("[data-rp-draft-mood]");
+      if (draftMoodBtn?.dataset.rpDraftMood) {
+        this.draftMood = draftMoodBtn.dataset.rpDraftMood as RoleplayMoodId;
         this.render();
         return;
       }
 
       if (target.closest("[data-spar-random-title]")) {
-        const spec = ROLEPLAY_THEMES[this.draftTheme];
-        const nextTitle =
-          spec.sampleTitles[Math.floor(Math.random() * spec.sampleTitles.length)]!;
-        this.draftTitle = nextTitle;
-        const inp = this.mount.querySelector<HTMLInputElement>("#spar-create-title");
-        if (inp) inp.value = nextTitle;
+        const tpl = STORY_TEMPLATES[Math.floor(Math.random() * STORY_TEMPLATES.length)]!;
+        this.draftTheme = tpl.theme;
+        this.draftMood = tpl.mood;
+        this.draftTitle = tpl.title;
+        this.draftScenario = tpl.scenario;
+        this.draftChoices = [...tpl.choices];
+        this.draftStageSlug = tpl.stageSlug;
+        this.render();
         return;
       }
 
@@ -343,16 +494,19 @@ export class SparringRoomController {
           timeLimitSecs: 0,
           password: passInp?.value ?? "",
           theme: this.draftTheme,
+          mood: this.draftMood,
           scenario: this.draftScenario,
+          choices: this.draftChoices,
         });
         if (!res.ok) {
           this.setFeedback(res.error ?? "Could not host story room.", true);
         } else {
           this.createModalOpen = false;
+          this.clearNpcBubbles();
           this.feedback = "";
-          this.cb.onLog(`[STORY] Hosted Room '${res.room?.title}'`);
+          this.cb.onLog(`[STORY] Hosted Room ${res.room?.roomCode}: '${res.room?.title}'`);
           if (res.room?.scenario) {
-            this.cb.onStoryNarration?.(`[Story]: *${res.room.scenario}*`);
+            this.cb.onStoryNarration?.(`[Storyteller]: *${res.room.scenario}*`);
           }
           this.render();
         }
@@ -371,12 +525,16 @@ export class SparringRoomController {
         if (!res.ok) {
           this.setFeedback(res.error ?? "Could not join room.", true);
         } else {
+          this.clearNpcBubbles();
           this.feedback = "";
           this.castMenuOpen = false;
+          this.actionsOpen = false;
           this.scenarioModalOpen = false;
+          this.chronicleOpen = false;
           if (res.room?.scenario) {
-            this.cb.onStoryNarration?.(`[Story]: *${res.room.scenario}*`);
+            this.cb.onStoryNarration?.(`[Storyteller]: *${res.room.scenario}*`);
           }
+          this.scheduleCastNpcReaction("hello welcome", "chat");
           this.render();
         }
         return;
@@ -384,8 +542,11 @@ export class SparringRoomController {
 
       if (target.closest("[data-spar-leave]")) {
         const wasInStage = this.state.inActiveStage;
+        this.clearNpcBubbles();
         this.mapPickerOpen = false;
         this.scenarioModalOpen = false;
+        this.chronicleOpen = false;
+        this.actionsOpen = false;
         this.castMenuOpen = false;
         this.state.leaveActiveRoom();
         this.render();
@@ -395,8 +556,89 @@ export class SparringRoomController {
         return;
       }
 
+      // Copy shareable Room Invite Code (`EL-102`)
+      if (target.closest("[data-rp-copy-code]")) {
+        const room = this.state.getActiveRoom();
+        if (room) {
+          const inviteText = `Join my Story Room "${room.title}" (${room.roomCode})`;
+          if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(inviteText).catch(() => {});
+          }
+          this.setFeedback(`Copied invite code ${room.roomCode}!`, false);
+        }
+        return;
+      }
+
+      if (target.closest("[data-rp-toggle-actions]")) {
+        this.actionsOpen = !this.actionsOpen;
+        this.castMenuOpen = false;
+        this.render();
+        return;
+      }
+
+      if (target.closest("[data-rp-roll-dice]")) {
+        const res = this.state.rollFateDice(20);
+        if (res.ok && res.outcome) {
+          const me = this.state.getActiveRoom()?.participants.find((p) => p.isPlayer);
+          const speaker = me?.nickname ?? "You";
+          this.stage3d.playPlayerReadyPose();
+          this.cb.onStoryNarration?.(`[${speaker}]: 🎲 ${res.outcome.narration}`);
+          this.scheduleCastNpcReaction(res.outcome.label, "dice");
+          this.actionsOpen = false;
+          this.render();
+        }
+        return;
+      }
+
+      const choiceBtn = target.closest<HTMLButtonElement>("[data-rp-choice-idx]");
+      if (choiceBtn?.dataset.rpChoiceIdx !== undefined) {
+        const idx = Number(choiceBtn.dataset.rpChoiceIdx);
+        const res = this.state.triggerStoryChoice(idx);
+        if (res.ok && res.choiceText) {
+          const me = this.state.getActiveRoom()?.participants.find((p) => p.isPlayer);
+          const speaker = me?.nickname ?? "You";
+          this.stage3d.playPlayerReadyPose();
+          this.cb.onStoryNarration?.(
+            `[${speaker}]: *Ch.${res.chapter} — ${res.choiceText}*`
+          );
+          this.scheduleCastNpcReaction(res.choiceText, "choice");
+          this.actionsOpen = false;
+          this.render();
+        }
+        return;
+      }
+
+      const quickActBtn = target.closest<HTMLButtonElement>("[data-rp-quick-act]");
+      if (quickActBtn?.dataset.rpQuickAct) {
+        const txt = quickActBtn.dataset.rpQuickAct;
+        const me = this.state.getActiveRoom()?.participants.find((p) => p.isPlayer);
+        const speaker = me?.nickname ?? "You";
+        this.state.recordChronicleDialogue(speaker, txt);
+        this.stage3d.playPlayerReadyPose();
+        this.cb.onStoryNarration?.(`[${speaker}]: ${txt}`);
+        this.scheduleCastNpcReaction(txt, "chat");
+        this.actionsOpen = false;
+        this.render();
+        return;
+      }
+
+      if (target.closest("[data-rp-toggle-chronicle]")) {
+        this.chronicleOpen = !this.chronicleOpen;
+        this.actionsOpen = false;
+        this.castMenuOpen = false;
+        this.render();
+        return;
+      }
+
+      if (target.closest("[data-rp-close-chronicle]")) {
+        this.chronicleOpen = false;
+        this.render();
+        return;
+      }
+
       if (target.closest("[data-rp-toggle-cast]")) {
         this.castMenuOpen = !this.castMenuOpen;
+        this.actionsOpen = false;
         this.render();
         return;
       }
@@ -404,6 +646,7 @@ export class SparringRoomController {
       if (target.closest("[data-rp-open-scenario]")) {
         this.scenarioModalOpen = true;
         this.castMenuOpen = false;
+        this.actionsOpen = false;
         this.render();
         return;
       }
@@ -421,8 +664,34 @@ export class SparringRoomController {
         return;
       }
 
+      const roomMoodBtn = target.closest<HTMLButtonElement>("[data-rp-room-mood]");
+      if (roomMoodBtn?.dataset.rpRoomMood) {
+        const mood = roomMoodBtn.dataset.rpRoomMood as RoleplayMoodId;
+        this.state.setRoomMood(mood);
+        this.stage3d.setAtmosphereMood(mood);
+        this.render();
+        return;
+      }
+
+      const applyTplBtn = target.closest<HTMLButtonElement>("[data-rp-apply-tpl]");
+      if (applyTplBtn?.dataset.rpApplyTpl) {
+        const res = this.state.applyStoryTemplate(applyTplBtn.dataset.rpApplyTpl);
+        if (res.ok && res.room) {
+          this.scenarioModalOpen = false;
+          this.stage3d.setAtmosphereMood(res.room.mood);
+          this.cb.onStoryNarration?.(`[Storyteller]: *Ch.${res.room.chapter} — ${res.room.scenario}*`);
+          this.scheduleCastNpcReaction(res.room.scenario, "choice");
+          this.render();
+        }
+        return;
+      }
+
       if (target.closest("[data-rp-save-scenario]")) {
         const inp = this.mount.querySelector<HTMLTextAreaElement>("#rp-edit-scenario");
+        const passInp = this.mount.querySelector<HTMLInputElement>("#rp-edit-pass");
+        if (passInp) {
+          this.state.setRoomPrivacy(passInp.value);
+        }
         const txt = inp?.value ?? "";
         const res = this.state.pushStoryBeat(txt);
         if (!res.ok) {
@@ -430,7 +699,8 @@ export class SparringRoomController {
         } else {
           this.scenarioModalOpen = false;
           this.feedback = "";
-          this.cb.onStoryNarration?.(`[Story]: *${res.room?.scenario}*`);
+          this.cb.onStoryNarration?.(`[Storyteller]: *Ch.${res.room?.chapter} — ${res.room?.scenario}*`);
+          this.scheduleCastNpcReaction(res.room?.scenario ?? "", "choice");
           this.render();
         }
         return;
@@ -439,6 +709,7 @@ export class SparringRoomController {
       if (target.closest("[data-spar-open-map-picker]")) {
         this.mapPickerOpen = true;
         this.castMenuOpen = false;
+        this.actionsOpen = false;
         this.render();
         return;
       }
@@ -494,6 +765,7 @@ export class SparringRoomController {
           this.feedback = "";
           this.castMenuOpen = false;
           this.render();
+          this.scheduleCastNpcReaction("hello welcome", "chat");
         }
         return;
       }
@@ -540,7 +812,7 @@ export class SparringRoomController {
       }
     });
 
-    // Interactive 360° 3D Avatar Turntable Drag + Tap-to-Pose on any occupied Cast Card!
+    // Interactive 360° 3D Avatar Turntable Drag + Tap-to-React on any occupied Cast Card!
     this.mount.addEventListener("pointerdown", (e) => {
       const target = e.target as HTMLElement | null;
       const vp = target?.closest<HTMLElement>(".els-pcard-3d-viewport[data-slot-idx]");
@@ -592,12 +864,14 @@ export class SparringRoomController {
   private renderMobileStoryBrowser(): string {
     const rooms = this.state.getRoleplayRooms();
     const totalRooms = this.state.rooms.length;
+    const favCount = this.state.favoriteRoomIds.size;
 
     const themePillsHtml = [
-      `<button type="button" class="rp-theme-pill ${this.state.filterTheme === "all" ? "is-active" : ""}" data-rp-theme-filter="all">✨ All Stories <span>${totalRooms}</span></button>`,
+      `<button type="button" class="rp-theme-pill ${!this.state.filterFavoritesOnly && this.state.filterTheme === "all" ? "is-active" : ""}" data-rp-theme-filter="all">✨ All Stories <span>${totalRooms}</span></button>`,
+      `<button type="button" class="rp-theme-pill ${this.state.filterFavoritesOnly ? "is-active" : ""}" style="--rp-accent:#facc15" data-rp-filter-favs>★ Saved <span>${favCount}</span></button>`,
       ...ROLEPLAY_THEME_LIST.map((t) => {
         const cnt = this.state.rooms.filter((r) => r.theme === t.id).length;
-        return `<button type="button" class="rp-theme-pill ${this.state.filterTheme === t.id ? "is-active" : ""}" style="--rp-accent:${t.accent}" data-rp-theme-filter="${t.id}">${t.icon} ${escapeHtml(t.shortLabel)} <span>${cnt}</span></button>`;
+        return `<button type="button" class="rp-theme-pill ${!this.state.filterFavoritesOnly && this.state.filterTheme === t.id ? "is-active" : ""}" style="--rp-accent:${t.accent}" data-rp-theme-filter="${t.id}">${t.icon} ${escapeHtml(t.shortLabel)} <span>${cnt}</span></button>`;
       }),
     ].join("");
 
@@ -606,13 +880,15 @@ export class SparringRoomController {
         ? `<div class="rp-empty-state">
             <div class="rp-empty-ico">🎭</div>
             <div class="rp-empty-title">No Matching Story Rooms</div>
-            <div class="rp-empty-sub">Start a new interactive storyline with your own theme, backdrop, and cast!</div>
+            <div class="rp-empty-sub">Start a new interactive storyline with your own theme, mood lighting, backdrop, and cast!</div>
             <button type="button" class="rp-host-btn" data-spar-open-create>+ Host a Story</button>
           </div>`
         : rooms
             .map((r) => {
               const theme = ROLEPLAY_THEMES[r.theme] ?? ROLEPLAY_THEMES.fantasy;
+              const mood = ROLEPLAY_MOODS[r.mood] ?? ROLEPLAY_MOODS.twilight;
               const openCap = this.state.getOpenCapacity(r);
+              const isFav = this.state.favoriteRoomIds.has(r.id);
               const { name: sceneName, thumb } = this.resolveStageThumbnail(r.stageSlug);
               return `
                 <article class="rp-story-card" style="--rp-accent:${theme.accent}" data-spar-join="${r.id}" role="button" tabindex="0">
@@ -621,17 +897,19 @@ export class SparringRoomController {
                     <div class="rp-card-banner-top">
                       <span class="rp-badge-theme">${theme.icon} ${escapeHtml(theme.shortLabel)}</span>
                       <div class="rp-card-badges-right">
+                        <span class="rp-badge-cast" title="${mood.label} Atmosphere">${mood.icon}</span>
                         <span class="rp-badge-privacy ${r.password ? "is-private" : ""}">${r.password ? "🔒 Private" : "🌐 Open"}</span>
                         <span class="rp-badge-cast">👥 ${r.participants.length}/${openCap}</span>
                       </div>
                     </div>
-                    <span class="rp-badge-scene">📍 ${escapeHtml(sceneName)}</span>
+                    <span class="rp-badge-scene">📍 ${escapeHtml(sceneName)} · ${escapeHtml(r.roomCode)}</span>
+                    <button type="button" class="rp-fav-star ${isFav ? "is-fav" : ""}" data-rp-fav="${r.id}" title="${isFav ? "Remove bookmark" : "Bookmark story"}" aria-label="Bookmark story">${isFav ? "★" : "☆"}</button>
                   </div>
                   <div class="rp-card-body">
                     <h3 class="rp-card-title">${escapeHtml(r.title)}</h3>
                     <p class="rp-card-scenario">“${escapeHtml(r.scenario)}”</p>
                     <div class="rp-card-foot">
-                      <span class="rp-card-host">Hosted by <b>${escapeHtml(r.hostName)}</b></span>
+                      <span class="rp-card-host">Hosted by <b>${escapeHtml(r.hostName)}</b> · Ch.${r.chapter}</span>
                       <span class="rp-card-join">Join Story →</span>
                     </div>
                   </div>
@@ -648,7 +926,7 @@ export class SparringRoomController {
             <span class="rp-brand-sub">${totalRooms} Live</span>
           </div>
           <div class="rp-search-wrap">
-            <input id="rp-browser-search" class="rp-search-inp" type="search" placeholder="Search stories, themes, scenes..." value="${escapeHtml(this.state.searchQuery)}" aria-label="Search Story Rooms" />
+            <input id="rp-browser-search" class="rp-search-inp" type="search" placeholder="Search stories, themes, codes (EL-102)..." value="${escapeHtml(this.state.searchQuery)}" aria-label="Search Story Rooms" />
           </div>
           <div class="rp-top-acts">
             <button type="button" class="rp-host-btn" data-spar-open-create>+ Host Story</button>
@@ -673,6 +951,7 @@ export class SparringRoomController {
   private renderMobileRoleplayRoom(room: SparringRoom): string {
     const isHost = this.state.isPlayerHost();
     const theme = ROLEPLAY_THEMES[room.theme] ?? ROLEPLAY_THEMES.fantasy;
+    const mood = ROLEPLAY_MOODS[room.mood] ?? ROLEPLAY_MOODS.twilight;
     const stage =
       room.stageSlug === "random"
         ? null
@@ -694,10 +973,12 @@ export class SparringRoomController {
           </button>`;
       }
       const alreadyLoaded = this.stage3d.isSlotLoaded(slotIdx);
+      const activeNpcBubble = !occ.isPlayer ? this.npcBubbles.get(slotIdx) : undefined;
       return `
         <div class="els-pcard els-pcard-filled rp-cast-card ${occ.isPlayer ? "is-me" : ""}" data-slot-card="${slotIdx}">
           <div class="rp-card-aura" aria-hidden="true"></div>
           ${occ.isHost ? `<span class="rp-host-crown">👑 Host</span>` : ""}
+          ${activeNpcBubble ? `<div class="rp-npc-bubble">${formatRoleplayInline(activeNpcBubble.text)}</div>` : ""}
           <div class="els-pcard-3d-viewport${alreadyLoaded ? " is-3d-ready" : ""}" data-slot-idx="${slotIdx}" title="Drag to spin 360° · Tap to react">
             <span class="els-pcard-3d-loading" aria-hidden="true">Loading 3D…</span>
           </div>
@@ -727,20 +1008,21 @@ export class SparringRoomController {
     };
 
     return `
-      <div class="els-spar-screen els-spar-room rp-room-screen" style="--rp-accent:${theme.accent}">
+      <div class="els-spar-screen els-spar-room rp-room-screen" style="--rp-accent:${mood.accentHex}">
         <!-- TOP STORY HEADER -->
         <header class="rp-room-header">
           <div class="rp-room-title-group">
             <span class="rp-badge-theme">${theme.icon} ${escapeHtml(theme.shortLabel)}</span>
-            <span class="rp-room-lock">${room.password ? "🔒" : "🌐"}</span>
+            <button type="button" class="rp-code-chip" data-rp-copy-code title="Copy shareable room code">${room.password ? "🔒" : "🌐"} ${escapeHtml(room.roomCode)} 📋</button>
             <span class="rp-room-title">${escapeHtml(room.title)}</span>
-            <span class="rp-room-cast-cnt">👥 ${room.participants.length}/${openCap}</span>
+            <span class="rp-room-cast-cnt">${mood.icon} ${room.participants.length}/${openCap}</span>
           </div>
           <div class="rp-room-header-acts">
+            <button type="button" class="rp-hdr-pill" data-rp-toggle-chronicle title="Open Story Chronicle Transcript">📜 Log (${room.chronicle.length})</button>
             ${
               isHost
                 ? `
-              <button type="button" class="rp-hdr-pill" data-rp-open-scenario title="Edit Storyline, Theme & Push Plot Twist">📖 Scenario</button>
+              <button type="button" class="rp-hdr-pill" data-rp-open-scenario title="Direct Storyline, Mood Lighting & Templates">📖 Direct</button>
               <div class="rp-cast-dropdown-wrap">
                 <button type="button" class="rp-hdr-pill is-cast ${this.castMenuOpen ? "is-open" : ""}" data-rp-toggle-cast title="Invite NPC Cast Partner">+ Cast ▾</button>
                 ${
@@ -760,11 +1042,36 @@ export class SparringRoomController {
           </div>
         </header>
 
-        <!-- LIVE INTERACTIVE SCENARIO RIBBON -->
+        <!-- LIVE INTERACTIVE SCENARIO RIBBON + BRANCHING CHOICES & D20 FATE ROLL -->
         <div class="rp-scenario-ribbon">
-          <span class="rp-scenario-tag">📖 STORY</span>
+          <span class="rp-scenario-tag">Ch.${room.chapter}</span>
           <span class="rp-scenario-text">“${escapeHtml(room.scenario)}”</span>
-          ${isHost ? `<button type="button" class="rp-scenario-edit-btn" data-rp-open-scenario>✎ Edit</button>` : ""}
+          <div class="rp-ribbon-acts">
+            <div class="rp-act-pop-wrap">
+              <button type="button" class="rp-scenario-act-btn ${this.actionsOpen ? "is-open" : ""}" data-rp-toggle-actions title="Interactive Story Choices & Quick RP Actions">✦ Act ▾</button>
+              ${
+                this.actionsOpen
+                  ? `<div class="rp-actions-popover">
+                      <div class="rp-cast-pop-head">Interactive Story Choices</div>
+                      ${room.choices
+                        .map(
+                          (ch, idx) =>
+                            `<button type="button" class="rp-choice-btn" data-rp-choice-idx="${idx}">${escapeHtml(ch)}</button>`
+                        )
+                        .join("")}
+                      <div class="rp-cast-pop-head">1-Tap Roleplay Actions</div>
+                      <div class="rp-quick-acts-grid">
+                        ${QUICK_RP_ACTIONS.map(
+                          (a) =>
+                            `<button type="button" class="rp-quick-act-chip" data-rp-quick-act="${escapeHtml(a.text)}">${escapeHtml(a.label)}</button>`
+                        ).join("")}
+                      </div>
+                    </div>`
+                  : ""
+              }
+            </div>
+            <button type="button" class="rp-scenario-edit-btn" data-rp-roll-dice title="Roll d20 Fate Dice for dramatic story outcome">🎲 d20</button>
+          </div>
         </div>
 
         <!-- MAIN 2+2 LIVE 3D CAST STAGE + CENTER SCENE CARD -->
@@ -803,7 +1110,7 @@ export class SparringRoomController {
                 <span>${this.launching ? escapeHtml(this.countdownLabel || "LOADING...") : "✦ Enter 3D Scene"}</span>
               </button>
               <div class="rp-sub-actions">
-                <button type="button" class="rp-ghost-btn" data-rp-switch-side title="Move to the other side of the stage">⇄ Switch Side</button>
+                <button type="button" class="rp-ghost-btn" data-rp-switch-side title="Move to the other side of the stage">⇄ Switch Seat</button>
                 <button type="button" class="rp-leave-btn" data-spar-leave title="Return to Story Rooms">← Leave</button>
               </div>
             </div>
@@ -825,11 +1132,12 @@ export class SparringRoomController {
         ${this.feedback ? `<div class="els-room-toast ${this.feedbackErr ? "is-err" : ""}">${escapeHtml(this.feedback)}</div>` : ""}
         ${this.mapPickerOpen ? this.renderSelectSceneModal(room) : ""}
         ${this.scenarioModalOpen ? this.renderEditScenarioModal(room) : ""}
+        ${this.chronicleOpen ? this.renderChronicleModal(room) : ""}
       </div>
     `;
   }
 
-  /** SCREEN 3: Mobile-First `Host a Story` Modal */
+  /** SCREEN 3: Mobile-First `Host a Story` Modal with 8 Curated Templates & Live Mood Lighting */
   private renderHostStoryModal(): string {
     return `
       <div class="els-modal-backdrop">
@@ -839,12 +1147,33 @@ export class SparringRoomController {
             <button type="button" class="rp-close-btn" data-spar-close-create aria-label="Close">✕</button>
           </div>
           <div class="rp-modal-body">
-            <label class="rp-field-lbl">Story Theme</label>
-            <div class="rp-modal-themes">
-              ${ROLEPLAY_THEME_LIST.map(
-                (t) =>
-                  `<button type="button" class="rp-theme-pill ${this.draftTheme === t.id ? "is-active" : ""}" style="--rp-accent:${t.accent}" data-rp-draft-theme="${t.id}">${t.icon} ${escapeHtml(t.shortLabel)}</button>`
-              ).join("")}
+            <label class="rp-field-lbl">Quick Storyline Templates (1-Tap Fill)</label>
+            <div class="rp-tpl-strip">
+              ${STORY_TEMPLATES.map((tpl) => {
+                const tm = ROLEPLAY_THEMES[tpl.theme];
+                return `<button type="button" class="rp-tpl-chip ${this.draftTitle === tpl.title ? "is-active" : ""}" data-rp-draft-tpl="${tpl.id}">${tm.icon} ${escapeHtml(tpl.title)}</button>`;
+              }).join("")}
+            </div>
+
+            <div class="rp-two-col">
+              <div class="rp-col-field">
+                <label class="rp-field-lbl">Story Theme</label>
+                <div class="rp-modal-themes">
+                  ${ROLEPLAY_THEME_LIST.map(
+                    (t) =>
+                      `<button type="button" class="rp-theme-pill is-compact ${this.draftTheme === t.id ? "is-active" : ""}" style="--rp-accent:${t.accent}" data-rp-draft-theme="${t.id}">${t.icon} ${escapeHtml(t.shortLabel)}</button>`
+                  ).join("")}
+                </div>
+              </div>
+              <div class="rp-col-field">
+                <label class="rp-field-lbl">3D Lighting Mood</label>
+                <div class="rp-modal-themes">
+                  ${ROLEPLAY_MOOD_LIST.map(
+                    (m) =>
+                      `<button type="button" class="rp-theme-pill is-compact ${this.draftMood === m.id ? "is-active" : ""}" style="--rp-accent:${m.accentHex}" data-rp-draft-mood="${m.id}">${m.icon} ${escapeHtml(m.label)}</button>`
+                  ).join("")}
+                </div>
+              </div>
             </div>
 
             <label class="rp-field-lbl" for="spar-create-title">Room Title</label>
@@ -892,29 +1221,81 @@ export class SparringRoomController {
       </div>`;
   }
 
-  /** Host Live Storyteller Modal: Update Scenario, Switch Theme & Broadcast Plot Beat into Chat */
+  /** Host Live Storyteller Director Modal: Live 3D Mood Lighting, Templates, Privacy & Plot Twists */
   private renderEditScenarioModal(room: SparringRoom): string {
     return `
       <div class="els-modal-backdrop">
         <div class="rp-modal-card">
           <div class="rp-modal-head">
-            <span class="rp-modal-title">📖 Live Storyteller · Scenario &amp; Theme</span>
+            <span class="rp-modal-title">📖 Live Storyteller Director · Ch.${room.chapter}</span>
             <button type="button" class="rp-close-btn" data-rp-close-scenario aria-label="Close">✕</button>
           </div>
           <div class="rp-modal-body">
-            <label class="rp-field-lbl">Active Room Theme</label>
+            <label class="rp-field-lbl">Live 3D Stage Lighting &amp; Mood</label>
+            <div class="rp-modal-themes">
+              ${ROLEPLAY_MOOD_LIST.map(
+                (m) =>
+                  `<button type="button" class="rp-theme-pill is-compact ${room.mood === m.id ? "is-active" : ""}" style="--rp-accent:${m.accentHex}" data-rp-room-mood="${m.id}">${m.icon} ${escapeHtml(m.label)}</button>`
+              ).join("")}
+            </div>
+
+            <label class="rp-field-lbl">Room Theme</label>
             <div class="rp-modal-themes">
               ${ROLEPLAY_THEME_LIST.map(
                 (t) =>
-                  `<button type="button" class="rp-theme-pill ${room.theme === t.id ? "is-active" : ""}" style="--rp-accent:${t.accent}" data-rp-room-theme="${t.id}">${t.icon} ${escapeHtml(t.shortLabel)}</button>`
+                  `<button type="button" class="rp-theme-pill is-compact ${room.theme === t.id ? "is-active" : ""}" style="--rp-accent:${t.accent}" data-rp-room-theme="${t.id}">${t.icon} ${escapeHtml(t.shortLabel)}</button>`
               ).join("")}
             </div>
-            <label class="rp-field-lbl" for="rp-edit-scenario">Scene Prompt / Next Plot Beat (broadcasts into Room Chat)</label>
-            <textarea id="rp-edit-scenario" class="rp-textarea" rows="3" maxlength="180" placeholder="Describe what happens next in the story...">${escapeHtml(room.scenario)}</textarea>
+
+            <label class="rp-field-lbl">Switch Chapter to Preset Storyline</label>
+            <div class="rp-tpl-strip">
+              ${STORY_TEMPLATES.map(
+                (tpl) =>
+                  `<button type="button" class="rp-tpl-chip" data-rp-apply-tpl="${tpl.id}">${ROLEPLAY_THEMES[tpl.theme].icon} ${escapeHtml(tpl.title)}</button>`
+              ).join("")}
+            </div>
+
+            <label class="rp-field-lbl" for="rp-edit-scenario">Push Next Plot Twist / Story Beat (broadcasts to Cast)</label>
+            <textarea id="rp-edit-scenario" class="rp-textarea" rows="2" maxlength="180" placeholder="Describe what happens next in the story...">${escapeHtml(room.scenario)}</textarea>
+
+            <label class="rp-field-lbl" for="rp-edit-pass">Room Privacy Passcode (clear for Open)</label>
+            <input id="rp-edit-pass" class="rp-inp" maxlength="12" placeholder="Open Room (no passcode)" value="${escapeHtml(room.password ?? "")}" />
+
             <div class="rp-modal-foot">
               <button type="button" class="rp-ghost-btn" data-rp-close-scenario>Cancel</button>
-              <button type="button" class="rp-host-btn" data-rp-save-scenario>✦ Update &amp; Narrate</button>
+              <button type="button" class="rp-host-btn" data-rp-save-scenario>✦ Advance Chapter &amp; Narrate</button>
             </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /** Storybook Chronicle Modal: Clean session transcript of Chapters, Choices, Dice Rolls & Cast Lines */
+  private renderChronicleModal(room: SparringRoom): string {
+    return `
+      <div class="els-modal-backdrop">
+        <div class="rp-modal-card">
+          <div class="rp-modal-head">
+            <span class="rp-modal-title">📜 Story Chronicle · ${escapeHtml(room.title)}</span>
+            <button type="button" class="rp-close-btn" data-rp-close-chronicle aria-label="Close">✕</button>
+          </div>
+          <div class="rp-modal-body rp-chronicle-body">
+            ${
+              room.chronicle.length === 0
+                ? `<div class="rp-empty-sub">Your story chronicle starts here — chat, choose story beats, or roll d20!</div>`
+                : room.chronicle
+                    .map(
+                      (entry) => `
+                  <div class="rp-chr-row is-${entry.kind}">
+                    <span class="rp-chr-ch">Ch.${entry.chapter}</span>
+                    <div class="rp-chr-txt">
+                      <b>${escapeHtml(entry.speaker)}</b>
+                      <span>${formatRoleplayInline(entry.text)}</span>
+                    </div>
+                  </div>`
+                    )
+                    .join("")
+            }
           </div>
         </div>
       </div>`;

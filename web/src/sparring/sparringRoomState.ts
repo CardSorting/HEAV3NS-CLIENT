@@ -10,8 +10,16 @@
  *     Intrude & Observer toggles, Kill Goal / Time Limit steppers, Wooden Mushroom dummy
  *     & Official Epic NPC partners, and 1-Click Quick Join / Free Training!
  */
+import {
+  evaluateStoryDiceRoll,
+  formatStoryRoomCode,
+  STORY_TEMPLATES,
+  type DiceRollOutcome,
+} from "./roleplayEngine";
 import type {
   CreateSparringRoomInput,
+  RoleplayChronicleEntry,
+  RoleplayMoodId,
   RoleplayThemeId,
   SparringChannelId,
   SparringChannelSpec,
@@ -260,6 +268,8 @@ export class SparringRoomState {
   public activeRoomId: string | null = null;
   public filterMode: "all" | SparringMode = "all";
   public filterTheme: "all" | RoleplayThemeId = "all";
+  public filterFavoritesOnly = false;
+  public favoriteRoomIds = new Set<string>();
   public searchQuery = "";
   public page = 1;
   public inActiveStage = false;
@@ -271,7 +281,46 @@ export class SparringRoomState {
   private playerLevel = 65;
 
   constructor() {
+    this.loadFavoriteRoomIds();
     this.seedDefaultRooms();
+  }
+
+  private loadFavoriteRoomIds(): void {
+    try {
+      if (typeof localStorage === "undefined") return;
+      const raw = localStorage.getItem("heav3ns_rp_favorites_v1");
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const id of parsed) {
+          if (typeof id === "string") this.favoriteRoomIds.add(id);
+        }
+      }
+    } catch {
+      // Ignore unavailable storage in headless tests
+    }
+  }
+
+  private saveFavoriteRoomIds(): void {
+    try {
+      if (typeof localStorage === "undefined") return;
+      localStorage.setItem(
+        "heav3ns_rp_favorites_v1",
+        JSON.stringify(Array.from(this.favoriteRoomIds))
+      );
+    } catch {
+      // Ignore storage quota / headless errors
+    }
+  }
+
+  public toggleFavoriteRoom(roomId: string): boolean {
+    if (this.favoriteRoomIds.has(roomId)) {
+      this.favoriteRoomIds.delete(roomId);
+    } else {
+      this.favoriteRoomIds.add(roomId);
+    }
+    this.saveFavoriteRoomIds();
+    return this.favoriteRoomIds.has(roomId);
   }
 
   public setPlayerIdentity(
@@ -343,9 +392,23 @@ export class SparringRoomState {
         observerEnabled: false,
         inProgress: false,
         theme: "slice_of_life",
+        mood: "hearthfire",
+        roomCode: formatStoryRoomCode(101),
+        chapter: 1,
         scenario:
           "Warm spiced tea and lighthearted stories in a quiet wooden courtyard after a long day across Elrios.",
+        choices: [...STORY_TEMPLATES[6]!.choices],
         storyBeats: [],
+        chronicle: [
+          {
+            id: "ch_101_1",
+            chapter: 1,
+            kind: "narration",
+            speaker: "Storyteller",
+            text: "Warm spiced tea and lighthearted stories in a quiet wooden courtyard after a long day across Elrios.",
+            timestamp: Date.now(),
+          },
+        ],
         slotLocked: buildSlotLockMask(4),
         closedSlots: 0,
         participants: [
@@ -382,9 +445,23 @@ export class SparringRoomState {
         observerEnabled: true,
         inProgress: false,
         theme: "fantasy",
+        mood: "twilight",
+        roomCode: formatStoryRoomCode(102),
+        chapter: 1,
         scenario:
           "Wind sweeps across Garpai's desert cliffs as two travelers cross paths at sunset with a sealed guild scroll.",
+        choices: [...STORY_TEMPLATES[0]!.choices],
         storyBeats: [],
+        chronicle: [
+          {
+            id: "ch_102_1",
+            chapter: 1,
+            kind: "narration",
+            speaker: "Storyteller",
+            text: "Wind sweeps across Garpai's desert cliffs as two travelers cross paths at sunset with a sealed guild scroll.",
+            timestamp: Date.now(),
+          },
+        ],
         slotLocked: buildSlotLockMask(2),
         closedSlots: 2,
         participants: [
@@ -421,9 +498,23 @@ export class SparringRoomState {
         observerEnabled: false,
         inProgress: false,
         theme: "drama",
+        mood: "midnight",
+        roomCode: formatStoryRoomCode(103),
+        chapter: 1,
         scenario:
           "Under a silver moon above Wally's Castle, unlikely allies call a temporary truce before dawn breaks.",
+        choices: [...STORY_TEMPLATES[4]!.choices],
         storyBeats: [],
+        chronicle: [
+          {
+            id: "ch_103_1",
+            chapter: 1,
+            kind: "narration",
+            speaker: "Storyteller",
+            text: "Under a silver moon above Wally's Castle, unlikely allies call a temporary truce before dawn breaks.",
+            timestamp: Date.now(),
+          },
+        ],
         slotLocked: buildSlotLockMask(4),
         closedSlots: 0,
         participants: [
@@ -460,9 +551,23 @@ export class SparringRoomState {
         observerEnabled: true,
         inProgress: false,
         theme: "fantasy",
+        mood: "midnight",
+        roomCode: formatStoryRoomCode(104),
+        chapter: 1,
         scenario:
           "Lanterns shimmer over Sander Oasis while desert scouts swap legends and wait out the approaching sandstorm.",
+        choices: [...STORY_TEMPLATES[1]!.choices],
         storyBeats: [],
+        chronicle: [
+          {
+            id: "ch_104_1",
+            chapter: 1,
+            kind: "narration",
+            speaker: "Storyteller",
+            text: "Lanterns shimmer over Sander Oasis while desert scouts swap legends and wait out the approaching sandstorm.",
+            timestamp: Date.now(),
+          },
+        ],
         slotLocked: buildSlotLockMask(4),
         closedSlots: 0,
         participants: [
@@ -499,9 +604,23 @@ export class SparringRoomState {
         observerEnabled: false,
         inProgress: false,
         theme: "chill",
+        mood: "rainy",
+        roomCode: formatStoryRoomCode(105),
+        chapter: 1,
         scenario:
           "Soft rain echoes along Hope Bridge — drop in to show off new outfits, share *roleplay actions*, and unwind.",
+        choices: [...STORY_TEMPLATES[3]!.choices],
         storyBeats: [],
+        chronicle: [
+          {
+            id: "ch_105_1",
+            chapter: 1,
+            kind: "narration",
+            speaker: "Storyteller",
+            text: "Soft rain echoes along Hope Bridge — drop in to show off new outfits, share *roleplay actions*, and unwind.",
+            timestamp: Date.now(),
+          },
+        ],
         slotLocked: buildSlotLockMask(4),
         closedSlots: 0,
         participants: [
@@ -541,16 +660,18 @@ export class SparringRoomState {
     return -1;
   }
 
-  /** Unified mobile-first Roleplay Room browser filter (filters across all themes + search query). */
+  /** Unified mobile-first Roleplay Room browser filter (filters across all themes, favorites & search query). */
   public getRoleplayRooms(): SparringRoom[] {
     const q = this.searchQuery.trim().toLowerCase();
     return this.rooms.filter((r) => {
+      if (this.filterFavoritesOnly && !this.favoriteRoomIds.has(r.id)) return false;
       if (this.filterTheme !== "all" && r.theme !== this.filterTheme) return false;
       if (!q) return true;
       return (
         r.title.toLowerCase().includes(q) ||
         r.scenario.toLowerCase().includes(q) ||
         r.hostName.toLowerCase().includes(q) ||
+        r.roomCode.toLowerCase().includes(q) ||
         r.stageSlug.toLowerCase().includes(q) ||
         ROLEPLAY_THEMES[r.theme].label.toLowerCase().includes(q)
       );
@@ -597,6 +718,13 @@ export class SparringRoomState {
     const theme: RoleplayThemeId = input.theme ?? inferRoleplayTheme(channelId, input.mode);
     const themeSpec = ROLEPLAY_THEMES[theme];
     const cleanScenario = (input.scenario?.trim() || themeSpec.defaultScenario).slice(0, 180);
+    const defaultTpl =
+      STORY_TEMPLATES.find((t) => t.theme === theme) ?? STORY_TEMPLATES[0]!;
+    const mood: RoleplayMoodId = input.mood ?? defaultTpl.mood;
+    const choices =
+      input.choices && input.choices.length > 0
+        ? input.choices.slice(0, 3)
+        : [...defaultTpl.choices];
 
     const room: SparringRoom = {
       id: `spar_room_${roomNum}_${now}`,
@@ -616,8 +744,22 @@ export class SparringRoomState {
       observerEnabled: Boolean(input.observerEnabled),
       inProgress: false,
       theme,
+      mood,
+      roomCode: formatStoryRoomCode(roomNum),
+      chapter: 1,
       scenario: cleanScenario,
+      choices,
       storyBeats: [],
+      chronicle: [
+        {
+          id: `ch_${roomNum}_${now}`,
+          chapter: 1,
+          kind: "narration",
+          speaker: "Storyteller",
+          text: cleanScenario,
+          timestamp: now,
+        },
+      ],
       slotLocked,
       closedSlots,
       participants: [
@@ -856,17 +998,115 @@ export class SparringRoomState {
     return { ok: true, room };
   }
 
-  /** Host pushes a new interactive plot twist / story beat into the live RP room. */
+  /** Host updates the room's live 3D lighting & atmosphere mood. */
+  public setRoomMood(mood: RoleplayMoodId): SparringMutationResult {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: "Not in a room." };
+    if (!this.isPlayerHost()) return { ok: false, error: "Only the story host can change the scene mood." };
+    room.mood = mood;
+    return { ok: true, room };
+  }
+
+  /** Host updates room privacy (null/empty = Open, non-empty = Private passcode). */
+  public setRoomPrivacy(passcode: string | null): SparringMutationResult {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: "Not in a room." };
+    if (!this.isPlayerHost()) return { ok: false, error: "Only the story host can change room privacy." };
+    const clean = passcode?.trim() ? passcode.trim().slice(0, 12) : null;
+    room.password = clean;
+    return { ok: true, room };
+  }
+
+  /** Host applies one of the 8 curated Interactive Storyline Templates live inside the room. */
+  public applyStoryTemplate(templateId: string): SparringMutationResult {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: "Not in a room." };
+    if (!this.isPlayerHost()) return { ok: false, error: "Only the story host can apply story templates." };
+    const tpl = STORY_TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return { ok: false, error: "Unknown story template." };
+    room.theme = tpl.theme;
+    room.mood = tpl.mood;
+    room.stageSlug = tpl.stageSlug;
+    room.scenario = tpl.scenario;
+    room.choices = [...tpl.choices];
+    room.chapter += 1;
+    this.appendChronicle(room, "narration", "Storyteller", tpl.scenario);
+    return { ok: true, room };
+  }
+
+  /** Host pushes a new interactive plot twist / story beat into the live RP room & Chronicle. */
   public pushStoryBeat(beat: string): SparringMutationResult {
     const room = this.getActiveRoom();
     if (!room) return { ok: false, error: "Not in a room." };
     if (!this.isPlayerHost()) return { ok: false, error: "Only the story host can post story beats." };
     const clean = beat.trim().replace(/\s+/g, " ").slice(0, 180);
     if (clean.length < 4) return { ok: false, error: "Story beat must be at least 4 characters." };
+    room.chapter += 1;
     room.scenario = clean;
     room.storyBeats.push(clean);
     if (room.storyBeats.length > 20) room.storyBeats.shift();
+    this.appendChronicle(room, "narration", this.playerNickname, clean);
     return { ok: true, room };
+  }
+
+  /** Any seated cast member triggers an interactive branching story choice, advancing the chapter! */
+  public triggerStoryChoice(choiceIndex: number): {
+    ok: boolean;
+    choiceText?: string;
+    chapter?: number;
+    error?: string;
+  } {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: "Not in a room." };
+    const choiceText = room.choices[choiceIndex];
+    if (!choiceText) return { ok: false, error: "Invalid story choice." };
+    room.chapter += 1;
+    const beat = `${this.playerNickname} chose: ${choiceText}`;
+    room.scenario = beat;
+    room.storyBeats.push(beat);
+    this.appendChronicle(room, "choice", this.playerNickname, choiceText);
+    return { ok: true, choiceText, chapter: room.chapter };
+  }
+
+  /** Tabletop d20 fate roll recorded into the active Story Room's Chronicle. */
+  public rollFateDice(sides = 20, explicitRoll?: number): {
+    ok: boolean;
+    outcome?: DiceRollOutcome;
+    error?: string;
+  } {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: "Not in a room." };
+    const outcome = evaluateStoryDiceRoll(this.playerNickname, sides, explicitRoll);
+    this.appendChronicle(room, "dice", this.playerNickname, outcome.narration);
+    return { ok: true, outcome };
+  }
+
+  /** Records a cast or player dialogue line cleanly into the room's Story Chronicle. */
+  public recordChronicleDialogue(speaker: string, text: string): void {
+    const room = this.getActiveRoom();
+    if (!room) return;
+    const clean = text.trim().slice(0, 180);
+    if (!clean) return;
+    this.appendChronicle(room, "dialogue", speaker, clean);
+  }
+
+  private appendChronicle(
+    room: SparringRoom,
+    kind: RoleplayChronicleEntry["kind"],
+    speaker: string,
+    text: string
+  ): void {
+    room.chronicle.push({
+      id: `chr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      chapter: room.chapter,
+      kind,
+      speaker,
+      text,
+      timestamp: Date.now(),
+    });
+    if (room.chronicle.length > 60) {
+      room.chronicle.splice(0, room.chronicle.length - 60);
+    }
   }
 
   public setRoomStage(stageSlug: string): SparringMutationResult {

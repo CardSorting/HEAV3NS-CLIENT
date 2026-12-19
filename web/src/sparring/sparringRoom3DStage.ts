@@ -30,7 +30,8 @@ import {
 } from "../scene/characterShaders.ts";
 import { EquipmentVisualManager } from "../scene/equipmentVisuals.ts";
 import { SecondarySpringPhysicsRig } from "../scene/secondarySpringPhysics.ts";
-import type { SparringParticipant } from "./types.ts";
+import { ROLEPLAY_MOODS } from "./roleplayEngine.ts";
+import type { RoleplayMoodId, SparringParticipant } from "./types.ts";
 
 export interface ScissorViewportRect {
   /** Left pixel offset in CSS pixels relative to the stage canvas. */
@@ -234,6 +235,9 @@ interface CardSlotRig {
   heroId: string;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
+  hemiLight: THREE.HemisphereLight;
+  keyLight: THREE.DirectionalLight;
+  rimLight: THREE.DirectionalLight;
   holder: THREE.Group;
   contactShadow: THREE.Mesh;
   modelRoot: THREE.Object3D | null;
@@ -270,6 +274,7 @@ export class SparringRoom3DStage {
   private playerEquipped: Partial<Record<EquipSlotId, InventoryItem>> = {};
   private playerPreviewOverlay: Partial<Record<EquipSlotId, InventoryItem>> | null = null;
   private playerAwakened = false;
+  private activeMood: RoleplayMoodId = "twilight";
 
   private running = false;
   private rafId = 0;
@@ -394,6 +399,38 @@ export class SparringRoom3DStage {
     }
   }
 
+  /** Dynamically updates Three.js scene lighting across all live 3D cast cards to match the active Story Mood! */
+  public setAtmosphereMood(mood: RoleplayMoodId): void {
+    this.activeMood = mood;
+    const spec = ROLEPLAY_MOODS[mood] ?? ROLEPLAY_MOODS.twilight;
+    for (const rig of this.slots.values()) {
+      rig.hemiLight.color.setHex(spec.hemiSky);
+      rig.hemiLight.groundColor.setHex(spec.hemiGround);
+      rig.hemiLight.intensity = spec.hemiIntensity;
+      rig.keyLight.color.setHex(spec.keyColor);
+      rig.keyLight.intensity = spec.keyIntensity;
+      rig.rimLight.color.setHex(spec.rimColor);
+      rig.rimLight.intensity = spec.rimIntensity;
+    }
+  }
+
+  /** Triggers an in-character 3D reaction animation / secondary physics impulse on a specific cast card! */
+  public triggerSlotReaction(slotIndex: number): void {
+    const rig = this.slots.get(slotIndex);
+    if (!rig) return;
+    if (rig.readyAction && rig.readyAction !== rig.waitAction) {
+      this.playSlotReadyAction(rig);
+    } else {
+      // Gentle expressive nod/turn impulse for Epic NPCs / Wooden Mushroom when speaking in-character
+      rig.targetYaw += slotIndex < 2 ? 0.14 : -0.14;
+      setTimeout(() => {
+        if (this.slots.get(slotIndex) === rig) {
+          rig.targetYaw = slotIndex < 2 ? 0.22 : -0.22;
+        }
+      }, 420);
+    }
+  }
+
   /** Spins the player's 3D card avatar (e.g. from Cash Shop or Bag runway controls). */
   public spinPlayerCard(deltaRad: number): void {
     for (const slot of this.slots.values()) {
@@ -481,18 +518,20 @@ export class SparringRoom3DStage {
   ): CardSlotRig {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(32, 0.72, 0.15, 35);
+    const moodSpec = ROLEPLAY_MOODS[this.activeMood] ?? ROLEPLAY_MOODS.twilight;
 
-    const hemi = new THREE.HemisphereLight(0xf0f9ff, 0x334155, 1.02);
-    scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xfff9ec, 1.28);
-    key.position.set(2.4, 4.4, 3.8);
-    scene.add(key);
-    const rim = new THREE.DirectionalLight(
-      slotIndex < 2 ? 0xffc8d0 : 0xbce0ff,
-      0.48
+    const hemiLight = new THREE.HemisphereLight(
+      moodSpec.hemiSky,
+      moodSpec.hemiGround,
+      moodSpec.hemiIntensity
     );
-    rim.position.set(-2.6, 2.8, -2.5);
-    scene.add(rim);
+    scene.add(hemiLight);
+    const keyLight = new THREE.DirectionalLight(moodSpec.keyColor, moodSpec.keyIntensity);
+    keyLight.position.set(2.4, 4.4, 3.8);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(moodSpec.rimColor, moodSpec.rimIntensity);
+    rimLight.position.set(-2.6, 2.8, -2.5);
+    scene.add(rimLight);
 
     const holder = new THREE.Group();
     scene.add(holder);
@@ -502,7 +541,7 @@ export class SparringRoom3DStage {
     contactShadow.scale.setScalar(resolved.kind === "dummy" ? 0.85 : 1.0);
     scene.add(contactShadow);
 
-    // Heroic 3/4 showdown stance: Red (left side, 0..1) faces slightly right, Blue (right side, 2..3) faces slightly left!
+    // Heroic 3/4 showdown stance: Left side (0..1) faces slightly right, Right side (2..3) faces slightly left!
     const defaultYaw = slotIndex < 2 ? 0.22 : -0.22;
 
     return {
@@ -514,6 +553,9 @@ export class SparringRoom3DStage {
       heroId: resolved.heroId,
       scene,
       camera,
+      hemiLight,
+      keyLight,
+      rimLight,
       holder,
       contactShadow,
       modelRoot: null,

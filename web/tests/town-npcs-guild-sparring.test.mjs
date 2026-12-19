@@ -11,14 +11,25 @@ import {
   validateGuildName,
 } from "../src/guild/guildState.ts";
 import {
+  ROLEPLAY_THEME_LIST,
   SPARRING_BOT_PARTNERS,
   SPARRING_MAX_SLOTS,
   SparringRoomState,
   validateSparringTitle,
 } from "../src/sparring/sparringRoomState.ts";
 import {
+  QUICK_RP_ACTIONS,
+  ROLEPLAY_MOODS,
+  ROLEPLAY_MOOD_LIST,
+  STORY_TEMPLATES,
+  evaluateStoryDiceRoll,
+  formatStoryRoomCode,
+  generateCastNpcReaction,
+} from "../src/sparring/roleplayEngine.ts";
+import {
   computeCardScissorRect,
   computeSparringCardFraming,
+  computeSparringCardHeadAnchor,
   resolveSparringAvatarAsset,
 } from "../src/sparring/sparringRoom3DStage.ts";
 import { HudEventBus } from "../src/hud/hudEventBus.ts";

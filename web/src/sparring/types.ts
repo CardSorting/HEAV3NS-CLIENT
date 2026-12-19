@@ -21,6 +21,17 @@ export type SparringTeam = "red" | "blue";
 
 export type RoleplayThemeId = "fantasy" | "chill" | "drama" | "slice_of_life";
 
+export type RoleplayMoodId = "twilight" | "midnight" | "rainy" | "hearthfire" | "arcane";
+
+export interface RoleplayChronicleEntry {
+  id: string;
+  chapter: number;
+  kind: "narration" | "choice" | "dice" | "dialogue";
+  speaker: string;
+  text: string;
+  timestamp: number;
+}
+
 export type SparringScreenView = "browser" | "create" | "room";
 
 export interface SparringChannelSpec {
@@ -106,10 +117,20 @@ export interface SparringRoom {
   inProgress: boolean;
   /** Interactive Roleplay theme (`fantasy`, `chill`, `drama`, `slice_of_life`). */
   theme: RoleplayThemeId;
+  /** Live scene lighting & ambiance mood (`twilight`, `midnight`, `rainy`, `hearthfire`, `arcane`). */
+  mood: RoleplayMoodId;
+  /** Shareable room code (e.g., `EL-102`). */
+  roomCode: string;
+  /** Current collaborative story chapter number. */
+  chapter: number;
   /** Host-authored interactive storyline / scenario prompt for the room. */
   scenario: string;
+  /** 1-tap branching interactive choices for the current chapter. */
+  choices: string[];
   /** Recent Host-pushed interactive story beats / plot twists. */
   storyBeats: string[];
+  /** Persistent storybook chronicle of chapters, choices, dice rolls, and cast lines. */
+  chronicle: RoleplayChronicleEntry[];
   participants: SparringParticipant[];
   /** Exact 4-slot (2v2 max) lock state (`true` = Host closed slot with `X`, `false` = Open `O`). Indices 0..1 Red, 2..3 Blue. */
   slotLocked: boolean[];
@@ -131,7 +152,9 @@ export interface CreateSparringRoomInput {
   allowIntrude?: boolean;
   observerEnabled?: boolean;
   theme?: RoleplayThemeId;
+  mood?: RoleplayMoodId;
   scenario?: string;
+  choices?: string[];
 }
 
 export interface SparringMutationResult {

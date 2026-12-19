@@ -16224,6 +16224,193 @@ body.bag-costume-preview #win-bag.is-sparring-overlay {
 }
 
 /* Mobile Landscape Tightening for Story Browser & Interactive RP Room (<= 540px height) */
+.rp-fav-star {
+  position: absolute;
+  right: 7px;
+  bottom: 6px;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  background: rgba(9, 13, 25, 0.8);
+  color: #cbd5e1;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.rp-fav-star.is-fav {
+  color: #facc15;
+  border-color: rgba(250, 204, 21, 0.72);
+  background: rgba(66, 32, 6, 0.86);
+}
+.rp-code-chip {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.82);
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rp-code-chip:hover { border-color: #f5d88f; color: #fff8e7; }
+
+.rp-ribbon-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.rp-act-pop-wrap { position: relative; }
+.rp-scenario-act-btn {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 216, 143, 0.7);
+  background: linear-gradient(135deg, rgba(245, 216, 143, 0.25), rgba(168, 85, 247, 0.25));
+  color: #fff8e7;
+  font-size: 10.5px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rp-scenario-act-btn:hover,
+.rp-scenario-act-btn.is-open { border-color: #fde047; filter: brightness(1.12); }
+
+.rp-actions-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 32;
+  width: min(310px, 86vw);
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(11, 16, 32, 0.98);
+  border: 1.5px solid rgba(232, 198, 122, 0.52);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rp-choice-btn {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(192, 132, 252, 0.36);
+  background: rgba(88, 28, 135, 0.26);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 800;
+  text-align: left;
+  cursor: pointer;
+}
+.rp-choice-btn:hover { background: rgba(126, 34, 206, 0.45); border-color: #f5d88f; }
+.rp-quick-acts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.rp-quick-act-chip {
+  padding: 5px 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(30, 41, 59, 0.82);
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp-quick-act-chip:hover { border-color: #f5d88f; color: #fff; }
+
+/* Overhead In-Character Speech Bubble Floating Directly Above Seated Cast NPCs! */
+.rp-npc-bubble {
+  position: absolute;
+  top: 8px;
+  left: 6px;
+  right: 6px;
+  z-index: 9;
+  padding: 6px 9px;
+  border-radius: 12px 12px 12px 4px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.3;
+  text-align: center;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48), 0 0 0 1.5px rgba(245, 216, 143, 0.72);
+  pointer-events: none;
+  animation: imvuHeadItemPop 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.rp-ital { font-style: italic; color: #6d28d9; }
+
+.rp-tpl-strip {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.rp-tpl-strip::-webkit-scrollbar { display: none; }
+.rp-tpl-chip {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.84);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rp-tpl-chip.is-active,
+.rp-tpl-chip:hover { border-color: #f5d88f; background: rgba(232, 198, 122, 0.2); color: #fff8e7; }
+.rp-theme-pill.is-compact { padding: 4px 9px; font-size: 10.5px; }
+
+.rp-chronicle-body {
+  max-height: 58dvh;
+  gap: 6px;
+}
+.rp-chr-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.72);
+  border-left: 3px solid #94a3b8;
+}
+.rp-chr-row.is-narration { border-left-color: #f5d88f; background: rgba(66, 32, 6, 0.28); }
+.rp-chr-row.is-choice { border-left-color: #c084fc; background: rgba(88, 28, 135, 0.24); }
+.rp-chr-row.is-dice { border-left-color: #38bdf8; background: rgba(12, 74, 110, 0.26); }
+.rp-chr-ch {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5d88f;
+  font-size: 9.5px;
+  font-weight: 900;
+}
+.rp-chr-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: #e2e8f0;
+}
+.rp-chr-txt b { color: #fff8e7; font-size: 11px; }
+.rp-chr-txt .rp-ital { color: #d8b4fe; }
+
 @media (max-height: 540px) {
   .rp-top-bar { padding: 6px 10px; gap: 8px; }
   .rp-brand-title { font-size: 12.5px; }

@@ -1855,14 +1855,16 @@ async function bootstrap(): Promise<void> {
       return;
     }
     const expandedMsg = expandEmojiShortcodes(rawMsg);
+    const activeSpeaker =
+      lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "You";
     if (sparringRef?.state.getActiveRoom()) {
       sparringRef.state.postRoomChat(expandedMsg);
+      sparringRef.handlePlayerChatMessage(activeSpeaker, expandedMsg);
     }
     if (net.sendChat(expandedMsg)) {
       inpChat.value = "";
     } else {
-      const speaker = lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "You";
-      hud.appendChat(`[${speaker}]: ${expandedMsg}`, "normal");
+      hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal");
       inpChat.value = "";
     }
     // Replika-style 3D Avatar Auto-Reaction: wave, laugh, dance, or sit in sync with natural chat cues!
