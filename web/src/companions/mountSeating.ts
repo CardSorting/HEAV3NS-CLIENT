@@ -11,8 +11,9 @@
  *     viewport safe rectangles on both desktop and compact mobile landscape screens.
  */
 
-export const SADDLE_CONTACT_COMPRESSION_M = 0.015;
-export const MAX_SADDLE_SEAT_LIFT_M = 0.45;
+export const SADDLE_CONTACT_COMPRESSION_M = 0.005;
+export const MIN_SADDLE_SEAT_LIFT_M = -0.025;
+export const MAX_SADDLE_SEAT_LIFT_M = 0.085;
 
 export interface Vec3Like {
   x: number;
@@ -28,19 +29,20 @@ export interface QuatLike {
 }
 
 /**
- * Computes the exact local `+Y` lift along `Saddle_Dummy01`'s up-axis so the hero's
- * seated pelvis bottom rests flush on top of the mount's saddle cushion (zero clipping, zero float).
+ * Computes the exact local `+Y` flush contact offset along `Saddle_Dummy01`'s up-axis so the
+ * hero's seated pelvis underside rests snugly on the raycast saddle cushion (`[-2.5cm, +8.5cm]`,
+ * guaranteeing ZERO hover above the saddle and ZERO deep pelvis sinking).
  */
 export function computeMountSeatLiftY(
   mountSeatTopY: number,
   heroSeatBottomY: number,
   extraOffsetY = 0
 ): number {
-  const safeMountTop = Number.isFinite(mountSeatTopY) ? mountSeatTopY : -0.02;
-  const safeHeroBottom = Number.isFinite(heroSeatBottomY) ? heroSeatBottomY : -0.10;
-  const rawLift = Math.max(0, safeMountTop - safeHeroBottom - SADDLE_CONTACT_COMPRESSION_M);
-  const clampedLift = Math.min(MAX_SADDLE_SEAT_LIFT_M, rawLift);
-  return Math.max(0, clampedLift + (Number.isFinite(extraOffsetY) ? extraOffsetY : 0));
+  const safeMountTop = Number.isFinite(mountSeatTopY) ? mountSeatTopY : -0.04;
+  const safeHeroBottom = Number.isFinite(heroSeatBottomY) ? heroSeatBottomY : -0.055;
+  const rawLift = safeMountTop - safeHeroBottom - SADDLE_CONTACT_COMPRESSION_M;
+  const clampedLift = Math.max(MIN_SADDLE_SEAT_LIFT_M, Math.min(MAX_SADDLE_SEAT_LIFT_M, rawLift));
+  return clampedLift + (Number.isFinite(extraOffsetY) ? extraOffsetY : 0);
 }
 
 /**

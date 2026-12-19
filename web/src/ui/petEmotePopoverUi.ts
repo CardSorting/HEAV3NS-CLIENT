@@ -41,7 +41,7 @@ export interface PetRadialEmoteSpec {
   id: PetRadialActionId;
   icon: string;
   label: string;
-  category: "fx" | "emote" | "care" | "stance" | "mood";
+  category: "emote" | "care" | "stance" | "mood";
   /** Optional clip keys (lowercase) checked against `pet.clips`; if omitted, always shown. */
   requiredAnyClip?: readonly string[];
   holdKind?: "sit" | "sleep";
@@ -57,8 +57,6 @@ export const PET_REACTION_BUBBLES: Record<PetCommandType, { icon: string; label:
   sit: { icon: "🪑", label: "Resting..." },
   sleep: { icon: "💤", label: "Zzz..." },
   stand: { icon: "🧍", label: "Ready! ★" },
-  attack: { icon: "⚡", label: "Skill FX!" },
-  special: { icon: "🌟", label: "Special FX!" },
   afraid: { icon: "😨", label: "Eek!" },
   sad: { icon: "😢", label: "Sniff..." },
   confused: { icon: "❓", label: "Hmm...?" },
@@ -67,24 +65,22 @@ export const PET_REACTION_BUBBLES: Record<PetCommandType, { icon: string; label:
 };
 
 const MASTER_PET_RADIAL_EMOTES: readonly PetRadialEmoteSpec[] = [
-  // Page 1: Signature 3D Skill FX, Core Emotes & Care
-  { id: "attack", icon: "⚡", label: "Skill FX", category: "fx" },
-  { id: "cute", icon: "✨", label: "Cute", category: "emote" },
-  { id: "cheer", icon: "📣", label: "Cheer Aura", category: "fx" },
+  // Page 1: Signature Emotes & Care
   { id: "hello", icon: "👋", label: "Hello", category: "emote" },
-  { id: "feed", icon: "🍎", label: "Feed Treat", category: "care" },
-  // Page 2: Charm, Joy, Rest Stances & Amplified Special FX
-  { id: "cute2", icon: "💖", label: "Charm", category: "emote", requiredAnyClip: ["cute2", "happy2"] },
+  { id: "cute", icon: "✨", label: "Cute", category: "emote" },
+  { id: "cheer", icon: "📣", label: "Cheer", category: "emote" },
   { id: "happy", icon: "😄", label: "Joyful", category: "emote", requiredAnyClip: ["happy1", "happy2"] },
+  { id: "feed", icon: "🍎", label: "Feed Treat", category: "care" },
+  // Page 2: Charm, Rest Stances & Expressions
+  { id: "cute2", icon: "💖", label: "Charm", category: "emote", requiredAnyClip: ["cute2", "happy2"] },
   { id: "sit", icon: "🪑", label: "Sit", category: "stance", holdKind: "sit" },
   { id: "sleep", icon: "💤", label: "Sleep", category: "stance", holdKind: "sleep" },
-  { id: "special", icon: "🌟", label: "Special FX", category: "fx" },
-  // Page 3: Authentic KOG Expressive Moods
+  { id: "confused", icon: "❓", label: "Confused", category: "mood", requiredAnyClip: ["donotknow"] },
+  { id: "stuffed", icon: "😋", label: "Stuffed", category: "mood", requiredAnyClip: ["stuffed"] },
+  // Page 3: Expressive KOG Moods
   { id: "afraid", icon: "😨", label: "Afraid", category: "mood", requiredAnyClip: ["afraid"] },
   { id: "sad", icon: "😢", label: "Sad", category: "mood", requiredAnyClip: ["sad"] },
-  { id: "confused", icon: "❓", label: "Confused", category: "mood", requiredAnyClip: ["donotknow"] },
   { id: "hungry", icon: "🍽️", label: "Hungry", category: "mood", requiredAnyClip: ["hungry"] },
-  { id: "stuffed", icon: "😋", label: "Stuffed", category: "mood", requiredAnyClip: ["stuffed"] },
 ];
 
 /**
@@ -230,9 +226,9 @@ export class PetEmotePopoverUi {
     }
   }
 
-  /** Instant adorable pet reaction + 3D Skill FX cycle (used for right-click directly on 3D pet). */
+  /** Instant adorable pet reaction cycle (used for right-click directly on 3D pet). */
   public triggerQuickEmote(): void {
-    const cycle: PetCommandType[] = ["cute", "attack", "cheer", "hello", "special"];
+    const cycle: PetCommandType[] = ["cute", "hello", "cheer", "happy"];
     const cmd = cycle[this.quickCycleIdx % cycle.length]!;
     this.quickCycleIdx++;
     if (this.state.issuePetCommand(cmd)) {
@@ -396,13 +392,7 @@ export class PetEmotePopoverUi {
       spec.holdKind && activeHold === spec.holdKind ? "stand" : spec.id;
 
     if (this.state.issuePetCommand(cmd)) {
-      const skillSuffix =
-        cmd === "attack" || cmd === "special"
-          ? ` — ${pet.attackSkillName}`
-          : cmd === "cheer"
-            ? ` — ${pet.cheerSkillName}`
-            : "";
-      this.cb.onLog(`[PET] ${pet.name}: ${PET_REACTION_BUBBLES[cmd].label}${skillSuffix}`);
+      this.cb.onLog(`[PET] ${pet.name}: ${PET_REACTION_BUBBLES[cmd].label}`);
     }
     this.fadeCloseForAtmosphere();
   }
@@ -434,15 +424,13 @@ export class PetEmotePopoverUi {
           tooltip = item.holdKind === "sleep" ? `Wake ${prog.nickname}` : `Stand Up (${prog.nickname})`;
         } else if (item.id === "feed") {
           tooltip = `Feed ${prog.nickname} (Satiety ${satPct}% · Affinity ${intPct}% · ${mood})`;
-        } else if (item.id === "attack" || item.id === "special") {
-          tooltip = `${prog.nickname} · ${pet.attackSkillName} (3D Skill FX)`;
         } else if (item.id === "cheer") {
-          tooltip = `${prog.nickname} · ${pet.cheerSkillName} (Aura FX)`;
+          tooltip = `${prog.nickname} · ${pet.cheerSkillName}`;
         }
         return `
           <button
             type="button"
-            class="pp-orb${isHeld ? " is-active" : ""}${item.category === "fx" ? " is-equipped" : ""}"
+            class="pp-orb${isHeld ? " is-active" : ""}${item.id === "feed" ? " is-equipped" : ""}"
             data-pet-orb="${escapeHtml(item.id)}"
             style="--pp-orb-i:${idx}"
             title="${escapeHtml(tooltip)}"

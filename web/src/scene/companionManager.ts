@@ -19,7 +19,6 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { CompanionState } from "../companions/companionState";
 import { computeMountSeatLiftY, computeMountedRiderPose } from "../companions/mountSeating";
 import type {
-  CompanionFxSpec,
   CompanionsManifest,
   MountCommandType,
   MountSpec,
@@ -77,20 +76,6 @@ interface LoadedMountRig {
   startTimer: number;
 }
 
-interface ActiveCompanionFx {
-  root: THREE.Group;
-  mixer: THREE.AnimationMixer | null;
-  materials: THREE.MeshBasicMaterial[];
-  light: THREE.PointLight | null;
-  elapsed: number;
-  duration: number;
-  baseScale: number;
-  motion: string;
-  velX: number;
-  velZ: number;
-  lightBaseIntensity: number;
-}
-
 export class CompanionManager {
   private readonly group = new THREE.Group();
   private readonly loader = new GLTFLoader();
@@ -135,12 +120,6 @@ export class CompanionManager {
   private lastHandledMountCmdSeq = 0;
   private mountHidden = false;
   private petHidden = false;
-  private disposed = false;
-
-  // Live 3D Pet & Mount Skill FX instances
-  private readonly activeSkillFx: ActiveCompanionFx[] = [];
-  private mountWorldPos = new THREE.Vector3();
-  private mountWorldYaw = 0;
 
   // Scratch math objects (0 per-frame heap allocations)
   private readonly tmpSaddlePos = new THREE.Vector3();
@@ -823,8 +802,6 @@ export class CompanionManager {
       cheer: ["cheer", "happy2", "cute2", "hello"],
       happy: ["happy1", "happy2", "cute1", "cheer"],
       eat: ["eat", "stuffed", "happy1", "cute1"],
-      attack: ["attack_c", "attack_a", "attack", "special_a", "special", "cheer"],
-      special: ["special", "special_a", "attack_c", "attack_a", "cheer"],
       afraid: ["afraid", "sad", "hungry", "waithabit"],
       sad: ["sad", "afraid", "hungry", "waithabit"],
       confused: ["donotknow", "waithabit", "cute2", "hello"],
@@ -843,24 +820,6 @@ export class CompanionManager {
     else if (cmd === "cute" || cmd === "cute2" || cmd === "happy") this.playSfx(sfxMap.cute ?? sfxMap.hello);
     else if (cmd === "cheer") this.playSfx(sfxMap.cheer ?? sfxMap.cute);
     else if (cmd === "eat" || cmd === "stuffed") this.playSfx(sfxMap.eat ?? sfxMap.cute);
-    else if (cmd === "attack" || cmd === "special") this.playSfx(sfxMap.attack ?? sfxMap.cheer);
-
-    // Spawn authentic 3D KOG Pet Skill FX when executing Skill, Special, or Cheer!
-    const fxKey = this.petRig.spec.skillFxKey;
-    if (fxKey && (cmd === "attack" || cmd === "special" || cmd === "cheer")) {
-      const scaleMult = cmd === "special" ? 1.28 : cmd === "cheer" ? 0.72 : 1.0;
-      const forwardOffset = cmd === "cheer" ? 0.0 : 0.42;
-      const fxY = this.petPos.y + Math.max(0.45, this.petRig.headHeightM * 0.56);
-      void this.spawnCompanionFx(
-        fxKey,
-        this.petPos.x + Math.cos(this.petYaw) * forwardOffset,
-        fxY,
-        this.petPos.z - Math.sin(this.petYaw) * forwardOffset,
-        this.petYaw,
-        scaleMult,
-        cmd === "cheer" ? "burst" : undefined
-      );
-    }
   }
 
   private applyMountCommand(cmd: MountCommandType): void {
@@ -890,186 +849,6 @@ export class CompanionManager {
     const sfx = this.mountRig.spec.sfx;
     if (cmd === "habit") this.playSfx(sfx.habit ?? sfx.start);
     else this.playSfx(sfx.attack ?? sfx.dash ?? sfx.start);
-
-    // Spawn authentic 3D KOG Mount Skill FX on Z/X/C mount skills!
-    const fxKey = this.mountRig.spec.skillFxKey;
-    if (fxKey && (cmd === "attack_z" || cmd === "attack_x" || cmd === "skill_c")) {
-      const scaleMult = cmd === "skill_c" ? 1.25 : cmd === "attack_x" ? 1.0 : 0.78;
-      const forwardOffset = 0.95;
-      void this.spawnCompanionFx(
-        fxKey,
-        this.mountWorldPos.x + Math.cos(this.mountWorldYaw) * forwardOffset,
-        this.mountWorldPos.y + 1.05,
-        this.mountWorldPos.z - Math.sin(this.mountWorldYaw) * forwardOffset,
-        this.mountWorldYaw,
-        scaleMult
-      );
-    }
-  }
-
-  private async spawnCompanionFx(
-    fxKey: string,
-    wx: number,
-    wy: number,
-    wz: number,
-    yaw: number,
-    scaleMult = 1.0,
-    motionOverride?: string
-  ): Promise<void> {
-    const fxSpec: CompanionFxSpec | undefined = this.manifest?.fx?.[fxKey];
-    if (!fxSpec || this.disposed) return;
-
-    const buf = await this.fetchGlb(`fx:${fxSpec.id}`, fxSpec.glbPath);
-    if (!buf || this.disposed) return;
-
-    try {
-      const gltf = await this.loader.parseAsync(buf.slice(0), "");
-      if (this.disposed) return;
-
-      const root = new THREE.Group();
-      root.name = `CompanionFX_${fxSpec.id}`;
-      const model = gltf.scene;
-      const baseScale = (fxSpec.scale || 0.01) * scaleMult;
-      model.scale.setScalar(baseScale);
-
-      const materials: THREE.MeshBasicMaterial[] = [];
-      model.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        mesh.castShadow = false;
-        mesh.receiveShadow = false;
-        mesh.frustumCulled = false;
-
-        const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        const nextMats = origMats.map((m) => {
-          const std = m as THREE.MeshStandardMaterial;
-          const tex = std?.map ?? null;
-          if (tex) {
-            tex.anisotropy = Math.min(4, this.maxAnisotropy);
-            tex.needsUpdate = true;
-          }
-          const mat = new THREE.MeshBasicMaterial({
-            map: tex,
-            color: tex ? new THREE.Color(0xffffff) : new THREE.Color(fxSpec.tintHex || "#ffffff"),
-            transparent: true,
-            opacity: 0.96,
-            side: THREE.DoubleSide,
-            depthWrite: false,
-            blending: fxSpec.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-          });
-          materials.push(mat);
-          return mat;
-        });
-        mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0]!;
-        for (const oldM of origMats) {
-          oldM?.dispose?.();
-        }
-      });
-
-      root.add(model);
-      root.position.set(wx, wy, wz);
-      root.rotation.y = yaw;
-
-      // Soft localized glow matching the authentic KOM FX palette
-      const light = new THREE.PointLight(new THREE.Color(fxSpec.tintHex || "#ffd880"), 2.2, 4.5, 1.6);
-      light.position.set(0, 0.25, 0);
-      root.add(light);
-
-      let mixer: THREE.AnimationMixer | null = null;
-      let clipDur = fxSpec.durationSec || 1.15;
-      if (gltf.animations && gltf.animations.length > 0) {
-        mixer = new THREE.AnimationMixer(model);
-        const clip = gltf.animations[0]!;
-        const act = mixer.clipAction(clip);
-        act.setLoop(THREE.LoopRepeat, Infinity);
-        act.play();
-        if (clip.duration > 0.2) {
-          clipDur = Math.max(clipDur, Math.min(1.6, clip.duration));
-        }
-      }
-
-      const motion = motionOverride ?? fxSpec.motion;
-      const speed = motion === "projectile" ? 4.6 : 0;
-      const velX = Math.cos(yaw) * speed;
-      const velZ = -Math.sin(yaw) * speed;
-
-      this.group.add(root);
-      this.activeSkillFx.push({
-        root,
-        mixer,
-        materials,
-        light,
-        elapsed: 0,
-        duration: clipDur,
-        baseScale,
-        motion,
-        velX,
-        velZ,
-        lightBaseIntensity: 2.2,
-      });
-
-      // Cap concurrent companion FX cleanly to prevent draw-call buildup on rapid clicks
-      while (this.activeSkillFx.length > 8) {
-        const oldest = this.activeSkillFx.shift();
-        if (oldest) this.disposeFxEntry(oldest);
-      }
-    } catch {
-      // Ignore malformed FX parse errors cleanly
-    }
-  }
-
-  private disposeFxEntry(fx: ActiveCompanionFx): void {
-    fx.mixer?.stopAllAction();
-    this.group.remove(fx.root);
-    fx.root.traverse((obj) => {
-      const m = obj as THREE.Mesh;
-      if (m.isMesh && m.geometry) {
-        m.geometry.dispose();
-      }
-    });
-    for (const mat of fx.materials) {
-      mat.map?.dispose();
-      mat.dispose();
-    }
-  }
-
-  private updateSkillFx(dt: number, hidden: boolean): void {
-    for (let i = this.activeSkillFx.length - 1; i >= 0; i--) {
-      const fx = this.activeSkillFx[i]!;
-      fx.elapsed += dt;
-      if (fx.elapsed >= fx.duration) {
-        this.disposeFxEntry(fx);
-        this.activeSkillFx.splice(i, 1);
-        continue;
-      }
-
-      fx.root.visible = !hidden;
-      const p = fx.elapsed / Math.max(0.01, fx.duration);
-      fx.mixer?.update(dt);
-
-      if (fx.motion === "projectile") {
-        fx.root.position.x += fx.velX * dt;
-        fx.root.position.z += fx.velZ * dt;
-      } else {
-        // Gentle expansion & luminous pulse for burst/magic-circle FX
-        const bloom = 0.78 + Math.min(0.42, p * 0.58);
-        fx.root.scale.setScalar(bloom);
-      }
-
-      // Smooth fade-in (first 10%) & atmospheric dissolve (final 28%)
-      const alpha =
-        p < 0.1
-          ? p / 0.1
-          : p > 0.72
-            ? Math.max(0, (1 - p) / 0.28)
-            : 1.0;
-      for (const mat of fx.materials) {
-        mat.opacity = 0.96 * alpha;
-      }
-      if (fx.light) {
-        fx.light.intensity = fx.lightBaseIntensity * alpha;
-      }
-    }
   }
 
   /**
@@ -1116,10 +895,7 @@ export class CompanionManager {
       hideCompanions
     );
 
-    // 2. Update 3D Companion Skill FX
-    this.updateSkillFx(stepDt, hideCompanions);
-
-    // 3. Update 3D Riding Mount
+    // 2. Update 3D Riding Mount
     return this.updateMount(pose, wx, renderY, wz, yaw, stepDt, hideMount);
   }
 
@@ -1307,13 +1083,11 @@ export class CompanionManager {
 
     rig.root.position.set(wx, renderY, wz);
     rig.root.rotation.y = yaw;
-    this.mountWorldPos.set(wx, renderY, wz);
-    this.mountWorldYaw = yaw;
     rig.mixer.update(dt);
     rig.root.updateMatrixWorld(true);
 
-    const mountSeatTopY = rig.spec.seatTopY ?? -0.02;
-    const heroSeatBottomY = this.manifest?.rider_clips?.[this.activeHeroId]?.seat_bottom_y ?? -0.1;
+    const mountSeatTopY = rig.spec.seatTopY ?? -0.04;
+    const heroSeatBottomY = this.manifest?.rider_clips?.[this.activeHeroId]?.seat_bottom_y ?? -0.055;
     const seatLiftY = computeMountSeatLiftY(mountSeatTopY, heroSeatBottomY, rig.spec.seatOffsetY);
     const seatOffsetX = rig.spec.seatOffsetX ?? 0;
 
@@ -1341,11 +1115,6 @@ export class CompanionManager {
   }
 
   public dispose(): void {
-    this.disposed = true;
-    while (this.activeSkillFx.length > 0) {
-      const fx = this.activeSkillFx.pop();
-      if (fx) this.disposeFxEntry(fx);
-    }
     this.unloadPet();
     this.unloadMount();
     this.glbCache.clear();

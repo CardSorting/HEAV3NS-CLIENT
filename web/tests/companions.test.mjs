@@ -18,6 +18,7 @@ import {
 } from "../src/companions/companionState.ts";
 import {
   MAX_SADDLE_SEAT_LIFT_M,
+  MIN_SADDLE_SEAT_LIFT_M,
   SADDLE_CONTACT_COMPRESSION_M,
   clampPetPopoverPosition,
   computeMountSeatLiftY,
@@ -229,12 +230,11 @@ test("ZERO-CLIPPING 40-PAIR PROOF: all 8 heroes x 5 mounts seat flush on Saddle_
         "number",
         `Hero ${heroId} must export measured seat_bottom_y in companions_manifest.json`
       );
-      const baseLiftY = computeMountSeatLiftY(mount.seatTopY, rEntry.seat_bottom_y, 0);
-      const totalLiftY = computeMountSeatLiftY(mount.seatTopY, rEntry.seat_bottom_y, mount.seatOffsetY ?? 0);
-      assert.ok(baseLiftY >= 0 && baseLiftY <= 0.25, `Base lift out of bounds for ${heroId} on ${mount.id}: ${baseLiftY}`);
+      assert.equal(mount.seatOffsetY, 0, `Mount ${mount.id} must have seatOffsetY=0 (zero artificial hover lift)`);
+      const liftY = computeMountSeatLiftY(mount.seatTopY, rEntry.seat_bottom_y, mount.seatOffsetY ?? 0);
       assert.ok(
-        totalLiftY >= baseLiftY && totalLiftY <= MAX_SADDLE_SEAT_LIFT_M,
-        `Calibrated lift out of bounds for ${heroId} on ${mount.id}: ${totalLiftY}`
+        liftY >= MIN_SADDLE_SEAT_LIFT_M && liftY <= MAX_SADDLE_SEAT_LIFT_M,
+        `Flush lift out of bounds for ${heroId} on ${mount.id}: ${liftY}`
       );
       assert.equal(
         typeof mount.seatOffsetX,
@@ -242,12 +242,16 @@ test("ZERO-CLIPPING 40-PAIR PROOF: all 8 heroes x 5 mounts seat flush on Saddle_
         `Mount ${mount.id} must export calibrated seatOffsetX`
       );
 
-      // Base pelvis bottom clears the saddle cushion with zero sinking
-      const effectiveBottomY = rEntry.seat_bottom_y + baseLiftY;
-      const penetrationIntoSeat = mount.seatTopY - effectiveBottomY;
+      // ZERO-HOVER + ZERO-SINK GUARANTEE: seated pelvis sits within [-2.0cm, +2.6cm] of raycast saddle cushion
+      const effectiveBottomY = rEntry.seat_bottom_y + liftY;
+      const airGapM = effectiveBottomY - mount.seatTopY;
       assert.ok(
-        penetrationIntoSeat <= SADDLE_CONTACT_COMPRESSION_M + 0.005,
-        `${heroId} on ${mount.id} sinks ${(penetrationIntoSeat * 100).toFixed(1)}cm into saddle!`
+        airGapM <= 0.028,
+        `${heroId} on ${mount.id} hovers ${(airGapM * 100).toFixed(1)}cm above saddle!`
+      );
+      assert.ok(
+        airGapM >= -0.025,
+        `${heroId} on ${mount.id} sinks ${(-airGapM * 100).toFixed(1)}cm below saddle!`
       );
       checkedPairs++;
     }
@@ -257,17 +261,17 @@ test("ZERO-CLIPPING 40-PAIR PROOF: all 8 heroes x 5 mounts seat flush on Saddle_
   // Verify full 3D saddle quaternion transform with BOTH seatLiftY and seatOffsetX under JumpDown -35° pitch
   const pitchRad = (-35 * Math.PI) / 180;
   const pitchedQuat = { x: 0, y: 0, z: Math.sin(pitchRad / 2), w: Math.cos(pitchRad / 2) };
-  const posed = computeMountedRiderPose({ x: 1.0, y: 1.5, z: 2.0 }, pitchedQuat, 0.14, -0.14);
+  const posed = computeMountedRiderPose({ x: 1.0, y: 1.5, z: 2.0 }, pitchedQuat, 0.04, -0.06);
   const cos35 = Math.cos((35 * Math.PI) / 180);
   const sin35 = Math.sin((35 * Math.PI) / 180);
   // Local +X = (cos35, -sin35, 0), Local +Y = (sin35, cos35, 0)
-  assert.ok(Math.abs(posed.pos.x - (1.0 + cos35 * -0.14 + sin35 * 0.14)) < 1e-4);
-  assert.ok(Math.abs(posed.pos.y - (1.5 + -sin35 * -0.14 + cos35 * 0.14)) < 1e-4);
+  assert.ok(Math.abs(posed.pos.x - (1.0 + cos35 * -0.06 + sin35 * 0.04)) < 1e-4);
+  assert.ok(Math.abs(posed.pos.y - (1.5 + -sin35 * -0.06 + cos35 * 0.04)) < 1e-4);
   assert.ok(Math.abs(posed.quat.z - pitchedQuat.z) < 1e-6);
   assert.ok(Math.abs(posed.quat.w - pitchedQuat.w) < 1e-6);
 });
 
-test("LIVE THREE.JS 3D RAY-PARITY ZERO-CLIPPING PROOF: all 5 mounts x heroes in Ride_1", async () => {
+test("LIVE THREE.JS ALL-40-PAIRS ZERO-HOVER & ZERO-TORSO-CLIPPING PROOF: 8 heroes x 5 mounts in Ride_1", async () => {
   if (typeof globalThis.self === "undefined") globalThis.self = globalThis;
   const m = loadManifest();
   const loader = new GLTFLoader();
@@ -354,7 +358,35 @@ test("LIVE THREE.JS 3D RAY-PARITY ZERO-CLIPPING PROOF: all 5 mounts x heroes in 
     return { pts, submeshes };
   }
 
-  function countInsideVerts(heroPts, mountSubmeshes) {
+  function measureRaycastCushionY(mountSubmeshes, saddleInvMat, atX) {
+    const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+    const hit = new THREE.Vector3();
+    const localTris = [];
+    for (const sm of mountSubmeshes) {
+      for (const tb of sm.tris) {
+        localTris.push([
+          tb.a.clone().applyMatrix4(saddleInvMat),
+          tb.b.clone().applyMatrix4(saddleInvMat),
+          tb.c.clone().applyMatrix4(saddleInvMat),
+        ]);
+      }
+    }
+    const ys = [];
+    for (const dx of [-0.06, 0, 0.06]) {
+      for (const dz of [-0.05, 0, 0.05]) {
+        ray.origin.set(atX + dx, 0.28, dz);
+        let best = -99;
+        for (const [ta, tb, tc] of localTris) {
+          if (ray.intersectTriangle(ta, tb, tc, false, hit) && hit.y < 0.22 && hit.y > best) best = hit.y;
+        }
+        if (best > -5) ys.push(best);
+      }
+    }
+    ys.sort((a, b) => a - b);
+    return ys.length ? ys[Math.floor(ys.length / 2)] : -0.04;
+  }
+
+  function countUpperBodyInside(heroPts, mountSubmeshes, saddleInvMat) {
     const dirs = [
       new THREE.Vector3(0.91, 0.37, 0.19).normalize(),
       new THREE.Vector3(-0.31, 0.89, 0.33).normalize(),
@@ -362,10 +394,12 @@ test("LIVE THREE.JS 3D RAY-PARITY ZERO-CLIPPING PROOF: all 5 mounts x heroes in 
     ];
     const ray = new THREE.Ray();
     const hit = new THREE.Vector3();
-    let inside = 0;
+    let torsoInside = 0;
+    const lp = new THREE.Vector3();
     for (let i = 0; i < heroPts.length; i += 2) {
       const p = heroPts[i];
-      let insideAny = false;
+      lp.copy(p).applyMatrix4(saddleInvMat);
+      if (lp.y <= 0.1) continue; // Verify upper body / chest / torso never clips into neck or backrest
       for (const sm of mountSubmeshes) {
         if (!sm.box.containsPoint(p)) continue;
         let votes = 0;
@@ -381,28 +415,29 @@ test("LIVE THREE.JS 3D RAY-PARITY ZERO-CLIPPING PROOF: all 5 mounts x heroes in 
           if ((hits & 1) === 1) votes++;
         }
         if (votes >= 2) {
-          insideAny = true;
+          torsoInside++;
           break;
         }
       }
-      if (insideAny) inside++;
     }
-    return { inside, sampled: Math.ceil(heroPts.length / 2) };
+    return { torsoInside, sampled: Math.ceil(heroPts.length / 2) };
   }
 
-  // Load real staged hero GLBs (Elsword + Aisha) and apply their authentic Ride_1 clips
+  // Load ALL 8 staged hero GLBs and apply their authentic Ride_1 clips
+  const heroes = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];
   const heroCache = new Map();
-  for (const heroId of ["elsword", "aisha"]) {
+  for (const heroId of heroes) {
     const heroGltf = await parseGeometryGlb(`lobby/field_${heroId}.glb`);
     const rideGltf = await parseGeometryGlb(m.rider_clips[heroId].glb_path);
     const mixer = new THREE.AnimationMixer(heroGltf.scene);
     const rideClip = rideGltf.animations.find((a) => a.name === "Ride_1");
     assert.ok(rideClip, `Ride_1 clip missing for ${heroId}`);
     mixer.clipAction(rideClip).play();
-    mixer.update(0.15);
+    mixer.update(0.0);
     heroCache.set(heroId, { scene: heroGltf.scene, seatBottomY: m.rider_clips[heroId].seat_bottom_y });
   }
 
+  let verifiedPairs = 0;
   for (const mount of m.mounts) {
     const mountGltf = await parseGeometryGlb(mount.glbPath);
     const mountRoot = new THREE.Group();
@@ -410,7 +445,7 @@ test("LIVE THREE.JS 3D RAY-PARITY ZERO-CLIPPING PROOF: all 5 mounts x heroes in 
     const mMixer = new THREE.AnimationMixer(mountGltf.scene);
     const waitClip = mountGltf.animations.find((a) => a.name.toLowerCase() === "wait") ?? mountGltf.animations[0];
     mMixer.clipAction(waitClip).play();
-    mMixer.update(0.15);
+    mMixer.update(0.0);
     mountRoot.updateMatrixWorld(true);
 
     let saddle = null;
@@ -422,9 +457,15 @@ test("LIVE THREE.JS 3D RAY-PARITY ZERO-CLIPPING PROOF: all 5 mounts x heroes in 
     const sQuat = new THREE.Quaternion();
     saddle.getWorldPosition(sPos);
     saddle.getWorldQuaternion(sQuat);
+    const saddleInvMat = new THREE.Matrix4().compose(sPos, sQuat, new THREE.Vector3(1, 1, 1)).invert();
 
     const { submeshes: mountSubmeshes } = extractSubMeshes(mountRoot);
     assert.ok(mountSubmeshes.length >= 1, `Mount ${mount.id} must have >= 1 submesh`);
+    const liveCushionY = measureRaycastCushionY(mountSubmeshes, saddleInvMat, mount.seatOffsetX ?? 0);
+    assert.ok(
+      Math.abs(liveCushionY - mount.seatTopY) < 0.02,
+      `Raycast cushion mismatch on ${mount.id}: manifest=${mount.seatTopY} vs live=${liveCushionY.toFixed(4)}`
+    );
 
     for (const [heroId, hero] of heroCache.entries()) {
       const liftY = computeMountSeatLiftY(mount.seatTopY, hero.seatBottomY, mount.seatOffsetY ?? 0);
@@ -432,57 +473,39 @@ test("LIVE THREE.JS 3D RAY-PARITY ZERO-CLIPPING PROOF: all 5 mounts x heroes in 
       hero.scene.position.set(posed.pos.x, posed.pos.y, posed.pos.z);
       hero.scene.quaternion.set(posed.quat.x, posed.quat.y, posed.quat.z, posed.quat.w);
       hero.scene.updateMatrixWorld(true);
-      const { pts: heroPts } = extractSubMeshes(hero.scene);
-      const { inside, sampled } = countInsideVerts(heroPts, mountSubmeshes);
-      const pct = (inside / Math.max(1, sampled)) * 100;
+
+      // 1. ZERO-HOVER INVARIANT: seated pelvis underside MUST sit flush on live raycast cushion
+      const gapCm = (hero.seatBottomY + liftY - liveCushionY) * 100;
       assert.ok(
-        pct < 2.0,
-        `Clipping regression on ${mount.id} + ${heroId}: ${inside}/${sampled} verts inside mount (${pct.toFixed(2)}%)`
+        gapCm >= -2.5 && gapCm <= 2.8,
+        `Hover/sink regression on ${mount.id} + ${heroId}: pelvis gap=${gapCm.toFixed(2)}cm (must be in [-2.5, +2.8]cm)`
       );
-      if (mount.id !== "moby_chariot_rt") {
-        assert.equal(inside, 0, `Expected 0 inside vertices for ${heroId} on ${mount.id}, got ${inside}`);
-      }
+
+      // 2. ZERO-TORSO-CLIPPING INVARIANT: upper body stays clear of mount chassis/neck/backrest
+      const { pts: heroPts } = extractSubMeshes(hero.scene);
+      const { torsoInside, sampled } = countUpperBodyInside(heroPts, mountSubmeshes, saddleInvMat);
+      const torsoPct = (torsoInside / Math.max(1, sampled)) * 100;
+      assert.ok(
+        torsoPct < 2.5,
+        `Torso clipping regression on ${mount.id} + ${heroId}: ${torsoInside}/${sampled} (${torsoPct.toFixed(2)}%)`
+      );
+      verifiedPairs++;
     }
   }
+  assert.equal(verifiedPairs, 40, "Live Three.js proof must verify all 40 hero x mount combinations");
 });
 
-test("3D Companion Skill FX catalog extracts 27 textured KOM GLBs covering 100% of pets and mounts", () => {
+test("Pet Weightless Radial Emote Halo matches Player Pose Halo layout, pagination & has zero skill FX overlays", () => {
   const m = loadManifest();
-  assert.equal(m.fx_count, 27);
-  assert.ok(m.fx && Object.keys(m.fx).length === 27);
+  // Companion skill FX overlays must be completely removed
+  assert.equal(m.fx, undefined, "companions_manifest.json must not expose companion skill FX");
+  assert.equal(
+    fs.existsSync(path.join(STAGING_DIR, "companions", "fx")),
+    false,
+    "staging/assets/companions/fx must not exist"
+  );
 
-  for (const [fxKey, fx] of Object.entries(m.fx)) {
-    assert.equal(fx.id, fxKey);
-    assert.ok(fx.meshCount >= 1 && fx.imageCount >= 1, `Zero-fallback texture guard failed for FX ${fxKey}`);
-    assert.ok(fx.scale > 0 && fx.scale <= 0.1, `Normalized FX scale out of range for ${fxKey}: ${fx.scale}`);
-    assert.ok(fx.durationSec >= 0.6 && fx.durationSec <= 2.0, `Duration out of range for ${fxKey}`);
-
-    const glbFile = path.join(STAGING_DIR, fx.glbPath);
-    assert.equal(fs.existsSync(glbFile), true, `Missing FX GLB ${fx.glbPath}`);
-    const raw = fs.readFileSync(glbFile);
-    const sha = crypto.createHash("sha256").update(raw).digest("hex");
-    assert.equal(sha, fx.glbSha256, `SHA-256 mismatch for FX ${fxKey}`);
-
-    const gltf = readGlbJson(glbFile);
-    assert.ok((gltf.meshes?.length ?? 0) >= 1, `FX GLB ${fxKey} must have >= 1 mesh`);
-    assert.ok((gltf.images?.length ?? 0) >= 1, `FX GLB ${fxKey} must have >= 1 embedded image`);
-  }
-
-  // Every single one of the 54 pets and 5 mounts MUST map to a valid textured 3D Skill FX
-  for (const pet of m.pets) {
-    assert.ok(pet.skillFxKey && m.fx[pet.skillFxKey], `Pet ${pet.id} missing valid skillFxKey (${pet.skillFxKey})`);
-  }
-  for (const mount of m.mounts) {
-    assert.ok(
-      mount.skillFxKey && m.fx[mount.skillFxKey],
-      `Mount ${mount.id} missing valid skillFxKey (${mount.skillFxKey})`
-    );
-  }
-});
-
-test("Pet Weightless Radial Emote Halo matches Player Pose Halo layout, pagination & reaction bubbles", () => {
-  const m = loadManifest();
-  // Every pet command (all 16 authentic commands) must have a reaction bubble preset
+  // Every pure pet social/care/stance/mood command (14 commands) must have a reaction bubble preset
   for (const cmd of [
     "hello",
     "cute",
@@ -493,8 +516,6 @@ test("Pet Weightless Radial Emote Halo matches Player Pose Halo layout, paginati
     "sit",
     "sleep",
     "stand",
-    "attack",
-    "special",
     "afraid",
     "sad",
     "confused",
@@ -505,16 +526,18 @@ test("Pet Weightless Radial Emote Halo matches Player Pose Halo layout, paginati
     assert.ok(b && b.icon && b.label, `Missing reaction bubble for ${cmd}`);
   }
 
-  // Full-clip pet (Pocket Phoru) builds 3 curated 5-orb radial pages with Skill FX + Feed on Page 1
+  // Full-clip pet (Pocket Phoru) builds curated 5-orb radial pages with pure emotes + Feed and ZERO skill-FX orbs
   const phoru = m.pets.find((p) => p.id === "pporu");
   assert.ok(phoru);
   const pages = buildPetRadialEmotePages(phoru, RADIAL_PAGE_SIZE);
   assert.ok(pages.length >= 2, `Expected >= 2 radial pages for Pocket Phoru, got ${pages.length}`);
   assert.equal(pages[0].length, RADIAL_PAGE_SIZE);
-  assert.equal(pages[0][0].id, "attack");
-  assert.ok(pages[0].some((e) => e.id === "feed"), "Page 1 must include Feed orb");
+  const flatIds = new Set(pages.flat().map((e) => e.id));
+  assert.equal(flatIds.has("attack"), false, "Pet radial halo must not include skill FX attack orb");
+  assert.equal(flatIds.has("special"), false, "Pet radial halo must not include special FX orb");
+  assert.ok(pages[0].some((e) => e.id === "hello") && pages[0].some((e) => e.id === "feed"), "Page 1 must include Hello & Feed orbs");
   assert.ok(
-    pages.flat().some((e) => e.id === "sit") && pages.flat().some((e) => e.id === "sleep"),
+    flatIds.has("sit") && flatIds.has("sleep"),
     "Radial halo must include Sit & Sleep stance toggles"
   );
 

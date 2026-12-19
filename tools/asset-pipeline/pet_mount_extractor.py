@@ -23,6 +23,7 @@ import json
 import math
 import pathlib
 import re
+import shutil
 import struct
 from typing import Any
 
@@ -30,7 +31,7 @@ from PIL import Image
 
 from cashshop_extractor import _parse_item_lua_full
 from directx_x import XAnimSet, XFrame, XMaterial, XMesh, parse_directx_scene
-from glb_writer import export_modular_animated_gear_glb, export_pose_pack_glb, export_skinned_character_glb
+from glb_writer import export_pose_pack_glb, export_skinned_character_glb
 from kac import KacClip, KacTrack
 from kom import KomIndex
 from ksm import KsmBone, KsmFile, extract_ksm_embedded_meshes, parse_ksm
@@ -66,9 +67,8 @@ MOUNT_SPECS: list[dict[str, Any]] = [
         "dash_jump_speed": 2300,
         "scale": 1.0,
         "ride_motion": "Ride_1",
-        "seat_offset_x": -0.14,
-        "seat_offset_y": 0.24,
-        "skill_fx_key": "mount_mobi_missile",
+        "seat_offset_x": -0.02,
+        "seat_offset_y": 0.0,
         "attacks": [
             {"key": "Z", "name": "Plasma Horn", "mana": 0, "cooldown": 0.1},
             {"key": "X", "name": "Homing Missile", "mana": 0, "cooldown": 5.0},
@@ -93,9 +93,8 @@ MOUNT_SPECS: list[dict[str, Any]] = [
         "dash_jump_speed": 2300,
         "scale": 1.0,
         "ride_motion": "Ride_1",
-        "seat_offset_x": -0.14,
-        "seat_offset_y": 0.30,
-        "skill_fx_key": "mount_cocka_gale",
+        "seat_offset_x": -0.12,
+        "seat_offset_y": 0.0,
         "attacks": [
             {"key": "Z", "name": "Gale Kick", "mana": 0, "cooldown": 0.1},
             {"key": "X", "name": "Feather Flurry", "mana": 0, "cooldown": 5.0},
@@ -120,9 +119,8 @@ MOUNT_SPECS: list[dict[str, Any]] = [
         "dash_jump_speed": 2300,
         "scale": 1.0,
         "ride_motion": "Ride_1",
-        "seat_offset_x": -0.14,
-        "seat_offset_y": 0.24,
-        "skill_fx_key": "mount_phoru_inferno",
+        "seat_offset_x": 0.0,
+        "seat_offset_y": 0.0,
         "attacks": [
             {"key": "Z", "name": "Elder Claw", "mana": 0, "cooldown": 0.1},
             {"key": "X", "name": "Ember Volley", "mana": 0, "cooldown": 5.0},
@@ -147,9 +145,8 @@ MOUNT_SPECS: list[dict[str, Any]] = [
         "dash_jump_speed": 2300,
         "scale": 1.0,
         "ride_motion": "Ride_1",
-        "seat_offset_x": 0.16,
-        "seat_offset_y": 0.14,
-        "skill_fx_key": "mount_scorpion_beam",
+        "seat_offset_x": 0.07,
+        "seat_offset_y": 0.0,
         "attacks": [
             {"key": "Z", "name": "Pincer Smash", "mana": 0, "cooldown": 0.1},
             {"key": "X", "name": "Rail Cannon", "mana": 0, "cooldown": 5.0},
@@ -174,9 +171,8 @@ MOUNT_SPECS: list[dict[str, Any]] = [
         "dash_jump_speed": 2300,
         "scale": 1.0,
         "ride_motion": "Ride_1",
-        "seat_offset_x": -0.04,
-        "seat_offset_y": 0.24,
-        "skill_fx_key": "mount_hameling_frost",
+        "seat_offset_x": 0.0,
+        "seat_offset_y": 0.0,
         "attacks": [
             {"key": "Z", "name": "Frost Fang", "mana": 0, "cooldown": 0.1},
             {"key": "X", "name": "Glacier Breath", "mana": 0, "cooldown": 5.0},
@@ -328,85 +324,6 @@ PET_PREFERRED_CLIPS: tuple[str, ...] = (
     "DoNotknow",
     "StandUp",
 )
-
-# Authentic KOG 3D Pet & Mount Skill FX meshes verified in JoySwordCloud KOM archives.
-# Format: fx_key -> (kom_mesh_file, motion_kind, target_span_m, duration_sec, tint_hex, additive)
-COMPANION_FX_SPECS: dict[str, tuple[str, str, float, float, str, bool]] = {
-    "pet_phoru_burst": ("pet_bboru_attack01.x", "projectile", 0.95, 1.05, "#ffb454", True),
-    "pet_phoru_snow": ("pet_bboru_attack_snow.x", "projectile", 0.90, 1.05, "#a6e6ff", True),
-    "pet_phoru_firework": ("pet_firework_pporu_attack01.x", "burst", 1.25, 1.25, "#ff78b8", True),
-    "pet_ancient_fireball": ("riding_bboru_fireballs.x", "projectile", 1.25, 1.15, "#ff6b2b", True),
-    "pet_treeknight_slash": ("pet_treeknight_attack01.x", "burst", 1.25, 1.05, "#7ee872", True),
-    "pet_xmas_treeknight": ("pet_xmas_treeknight_attack01.x", "burst", 1.25, 1.05, "#74f2ce", True),
-    "pet_hollowitch_cast": ("catastrophe03.x", "burst", 1.45, 1.25, "#c57aff", True),
-    "pet_mystic_missile": ("pet_nasod_1_attack_a_missile.x", "projectile", 0.95, 1.05, "#5be2ff", True),
-    "pet_hatchling_fireball": ("pet_haecheulring_fireball.x", "projectile", 1.15, 1.10, "#66d4ff", True),
-    "pet_uniel_light": ("pet_unicorn_lightning_white_model.x", "burst", 1.55, 1.20, "#fff4b8", True),
-    "pet_uniring_dark": ("pet_unicorn_lightning_dark_model.x", "burst", 1.55, 1.20, "#b86bff", True),
-    "pet_miho_silver": ("pet_silverfox_miho_effect01.x", "burst", 1.45, 1.25, "#d8f0ff", True),
-    "pet_shiho_fire": ("pet_firefox_miho_effect01.x", "burst", 1.45, 1.25, "#ff7838", True),
-    "pet_naho_dark": ("pet_darkfox_miho_effect01.x", "burst", 1.45, 1.25, "#a65cff", True),
-    "pet_eun_gold": ("pet_goldfox_miho_effect01.x", "burst", 1.45, 1.25, "#ffd866", True),
-    "pet_hats_on_pporu": ("pet_hats_on_pporu_attack_c.x", "burst", 1.25, 1.15, "#ffba66", True),
-    "pet_hats_on_stinko": ("pet_hats_on_stinko_attack_c_explosion.x", "burst", 1.35, 1.20, "#9be85c", True),
-    "pet_hats_on_ebony": ("pet_hats_on_ebony_attack_c.x", "burst", 1.25, 1.15, "#7ee0ff", True),
-    "pet_panda_fire": ("pet_panda_fire_boomcirclespark.x", "burst", 1.50, 1.20, "#ff6838", True),
-    "pet_panda_water": ("pet_panda_water_boomcirclespark.x", "burst", 1.50, 1.20, "#5cc8ff", True),
-    "pet_pumpkin_boom": ("pumpkin_boom.x", "burst", 1.30, 1.20, "#ff9933", True),
-    "pet_snowbump_trace": ("pet_snowbump_attack_c_trace.x", "burst", 1.45, 1.20, "#9ee8ff", True),
-    "mount_mobi_missile": ("riding_mobi_misail.x", "projectile", 1.65, 1.15, "#5ce6ff", True),
-    "mount_cocka_gale": ("riding_pet_coca_m01.x", "burst", 2.10, 1.15, "#88f4c8", True),
-    "mount_phoru_inferno": ("riding_bboru_fireballs.x", "projectile", 2.00, 1.25, "#ff6622", True),
-    "mount_scorpion_beam": ("riding_n_g_weapons_rhand.x", "burst", 2.15, 1.20, "#ff66aa", True),
-    "mount_hameling_frost": ("pet_haecheulring_fireball.x", "projectile", 1.85, 1.20, "#66dcff", True),
-}
-
-
-def _resolve_pet_skill_fx_key(enum_name: str) -> str:
-    en = enum_name.upper()
-    if "FIREWORK" in en:
-        return "pet_phoru_firework"
-    if "XMAS2010_PPORU" in en or "PENGUIN" in en:
-        return "pet_phoru_snow"
-    if "ANCIENT" in en:
-        return "pet_ancient_fireball"
-    if "HATS_ON_PPORU" in en or "PPORU_HATS_ON" in en:
-        return "pet_hats_on_pporu"
-    if "STINKO" in en:
-        return "pet_hats_on_stinko"
-    if "EBONY" in en:
-        return "pet_hats_on_ebony"
-    if "TREE_KNIGHT_XMAS" in en or "TREE_KNIGHT_SANTA" in en:
-        return "pet_xmas_treeknight"
-    if "TREE_KNIGHT" in en:
-        return "pet_treeknight_slash"
-    if "HOLLO_WITCH" in en:
-        return "pet_hollowitch_cast"
-    if "MYSTIC" in en or "SHERIFF" in en:
-        return "pet_mystic_missile"
-    if "HATCHLING" in en:
-        return "pet_hatchling_fireball"
-    if "UNIEL" in en:
-        return "pet_uniel_light"
-    if "UNIRING" in en or "DEATH_SCYTHE" in en or "EATER" in en:
-        return "pet_uniring_dark"
-    if "SILVERFOX" in en:
-        return "pet_miho_silver"
-    if "FIREFOX" in en:
-        return "pet_shiho_fire"
-    if "DARKFOX" in en:
-        return "pet_naho_dark"
-    if "MILLENNIAFOX" in en:
-        return "pet_eun_gold"
-    if "PANDA" in en and ("RED" in en):
-        return "pet_panda_fire"
-    if "PANDA" in en or "RAINCOAT_CAT" in en:
-        return "pet_panda_water"
-    if "PUMPKIN" in en:
-        return "pet_pumpkin_boom"
-    if "SNOWBUMP" in en:
-        return "pet_snowbump_trace"
-    return "pet_phoru_burst"
 
 MOUNT_PREFERRED_CLIPS: tuple[str, ...] = (
     "Wait",
@@ -683,9 +600,83 @@ def _glb_extract_posed_verts(gltf: dict[str, Any], bin_buf: bytes, world_mats: l
     return verts
 
 
-def _measure_mount_seat_top_y(mount_glb: bytes, saddle_bone: str) -> float:
-    """Measures the exact highest mount surface directly beneath Saddle_Dummy01 across Wait & Dash."""
-    best = -0.25
+def _glb_extract_posed_tris(
+    gltf: dict[str, Any], bin_buf: bytes, world_mats: list[list[float]]
+) -> list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]]:
+    tris: list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]] = []
+    for ni, node in enumerate(gltf.get("nodes", [])):
+        if "mesh" not in node:
+            continue
+        mesh = gltf["meshes"][node["mesh"]]
+        skin_idx = node.get("skin")
+        joint_mats: list[list[float]] | None = None
+        if skin_idx is not None:
+            skin = gltf["skins"][skin_idx]
+            ibms = _glb_read_accessor(gltf, bin_buf, skin["inverseBindMatrices"])
+            joint_mats = [_mat4_mul_col(world_mats[j], list(ibms[k])) for k, j in enumerate(skin["joints"])]
+        for prim in mesh["primitives"]:
+            pos = _glb_read_accessor(gltf, bin_buf, prim["attributes"]["POSITION"])
+            wv: list[tuple[float, float, float]] = []
+            if joint_mats is not None and "JOINTS_0" in prim["attributes"]:
+                jnts = _glb_read_accessor(gltf, bin_buf, prim["attributes"]["JOINTS_0"])
+                wgts = _glb_read_accessor(gltf, bin_buf, prim["attributes"]["WEIGHTS_0"])
+                for vi, (px, py, pz) in enumerate(pos):
+                    jj, ww = jnts[vi], wgts[vi]
+                    vx = vy = vz = 0.0
+                    for k in range(4):
+                        w = ww[k]
+                        if w == 0:
+                            continue
+                        jm = joint_mats[jj[k]]
+                        vx += w * (jm[0] * px + jm[4] * py + jm[8] * pz + jm[12])
+                        vy += w * (jm[1] * px + jm[5] * py + jm[9] * pz + jm[13])
+                        vz += w * (jm[2] * px + jm[6] * py + jm[10] * pz + jm[14])
+                    wv.append((vx, vy, vz))
+            else:
+                wm = world_mats[ni]
+                for px, py, pz in pos:
+                    wv.append((
+                        wm[0] * px + wm[4] * py + wm[8] * pz + wm[12],
+                        wm[1] * px + wm[5] * py + wm[9] * pz + wm[13],
+                        wm[2] * px + wm[6] * py + wm[10] * pz + wm[14],
+                    ))
+            if "indices" in prim:
+                idxs = _glb_read_accessor(gltf, bin_buf, prim["indices"])
+                for i in range(0, len(idxs) - 2, 3):
+                    tris.append((wv[idxs[i]], wv[idxs[i + 1]], wv[idxs[i + 2]]))
+            else:
+                for i in range(0, len(wv) - 2, 3):
+                    tris.append((wv[i], wv[i + 1], wv[i + 2]))
+    return tris
+
+
+def _ray_down_hit_tri_y(
+    ox: float,
+    oz: float,
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+    c: tuple[float, float, float],
+) -> float | None:
+    """Exact 2D barycentric intersection of a vertical downward ray at (ox, oz) with 3D triangle (a, b, c)."""
+    v0x, v0z = c[0] - a[0], c[2] - a[2]
+    v1x, v1z = b[0] - a[0], b[2] - a[2]
+    v2x, v2z = ox - a[0], oz - a[2]
+    denom = v0x * v1z - v1x * v0z
+    if abs(denom) < 1e-10:
+        return None
+    inv = 1.0 / denom
+    u = (v2x * v1z - v1x * v2z) * inv
+    if u < -1e-6 or u > 1.0 + 1e-6:
+        return None
+    v = (v0x * v2z - v2x * v0z) * inv
+    if v < -1e-6 or u + v > 1.0 + 1e-6:
+        return None
+    return a[1] + u * (c[1] - a[1]) + v * (b[1] - a[1])
+
+
+def _measure_mount_seat_top_y(mount_glb: bytes, saddle_bone: str, at_x: float = 0.0) -> float:
+    """Measures the exact median saddle cushion surface Y directly under Saddle_Dummy01 via downward triangle raycasts."""
+    samples: list[float] = []
     for clip_name in ("Wait", "Dash"):
         gltf, bin_buf, w_mats = _glb_parse_and_pose(mount_glb, clip_name)
         s_idx = next((i for i, n in enumerate(gltf["nodes"]) if n.get("name", "").lower() == saddle_bone.lower()), None)
@@ -701,25 +692,48 @@ def _measure_mount_seat_top_y(mount_glb: bytes, saddle_bone: str) -> float:
         ax = norm3((sw[0], sw[1], sw[2]))
         ay = norm3((sw[4], sw[5], sw[6]))
         az = norm3((sw[8], sw[9], sw[10]))
-        for vx, vy, vz in _glb_extract_posed_verts(gltf, bin_buf, w_mats):
-            dx, dy, dz = vx - sx, vy - sy, vz - sz
-            lx = dx * ax[0] + dy * ax[1] + dz * ax[2]
-            ly = dx * ay[0] + dy * ay[1] + dz * ay[2]
-            lz = dx * az[0] + dy * az[1] + dz * az[2]
-            if abs(lx) < 0.20 and abs(lz) < 0.18 and -0.80 < ly < 0.45:
-                if ly > best:
-                    best = ly
-    return round(best, 4)
+
+        def to_local(p: tuple[float, float, float]) -> tuple[float, float, float]:
+            dx, dy, dz = p[0] - sx, p[1] - sy, p[2] - sz
+            return (
+                dx * ax[0] + dy * ax[1] + dz * ax[2],
+                dx * ay[0] + dy * ay[1] + dz * ay[2],
+                dx * az[0] + dy * az[1] + dz * az[2],
+            )
+
+        local_tris = [
+            (to_local(a), to_local(b), to_local(c))
+            for a, b, c in _glb_extract_posed_tris(gltf, bin_buf, w_mats)
+        ]
+        for dx in (-0.06, 0.0, 0.06):
+            for dz in (-0.05, 0.0, 0.05):
+                px, pz = at_x + dx, dz
+                best_y = -99.0
+                for ta, tb, tc in local_tris:
+                    hy = _ray_down_hit_tri_y(px, pz, ta, tb, tc)
+                    if hy is not None and -1.0 < hy < 0.22 and hy > best_y:
+                        best_y = hy
+                if best_y > -5.0:
+                    samples.append(best_y)
+    if not samples:
+        return -0.04
+    samples.sort()
+    return round(samples[len(samples) // 2], 4)
 
 
 def _measure_hero_ride_seat_bottom_y(hero_field_glb_path: pathlib.Path, ride_glb: bytes) -> float:
-    """Measures the exact seated pelvis-bottom Y of a hero in Ride_1 beneath Bip01."""
+    """Measures the exact seated pelvis underside Y of a hero in Ride_1 directly beneath Bip01_Pelvis
+    (excluding hanging coat tails, skirt hems, and straddling boots so heroes sit flush with zero hover)."""
     if not hero_field_glb_path.exists():
-        return -0.10
+        return -0.055
     gltf, bin_buf, w_mats = _glb_parse_and_pose(hero_field_glb_path.read_bytes(), "Ride_1", ride_glb)
     verts = _glb_extract_posed_verts(gltf, bin_buf, w_mats)
-    seat_ys = [v[1] for v in verts if abs(v[0]) < 0.18 and abs(v[2]) < 0.18 and v[1] > -0.35]
-    return round(min(seat_ys), 4) if seat_ys else -0.10
+    seat_ys = sorted(
+        v[1] for v in verts if abs(v[0]) < 0.09 and abs(v[2]) < 0.09 and -0.11 < v[1] < 0.04
+    )
+    if not seat_ys:
+        return -0.055
+    return round(seat_ys[int(len(seat_ys) * 0.2)], 4)
 
 
 def _convert_xof_scene_to_ksm_parts(
@@ -1058,70 +1072,6 @@ def _pick_mount_sfx(sounds: list[str], idx: KomIndex) -> dict[str, str]:
     return picked
 
 
-def _export_companion_fx_catalog(idx: KomIndex, out_dir: pathlib.Path) -> tuple[dict[str, dict[str, Any]], int]:
-    """Exports all curated KOG 3D Pet & Mount Skill FX meshes with strict zero-fallback texture verification."""
-    fx_dir = out_dir / "companions" / "fx"
-    fx_dir.mkdir(parents=True, exist_ok=True)
-    catalog: dict[str, dict[str, Any]] = {}
-    total_bytes = 0
-    for fx_key, (mesh_file, motion_kind, target_span_m, duration_sec, tint_hex, additive) in COMPANION_FX_SPECS.items():
-        raw = idx.read_bytes(mesh_file)
-        if not raw or not raw.startswith(b"xof "):
-            raise RuntimeError(f"Missing or unsupported companion FX mesh in KOM: {fx_key} -> {mesh_file}")
-        sc = parse_directx_scene(raw)
-        glb, clips, _is_skinned = export_modular_animated_gear_glb(
-            fx_key,
-            sc,
-            idx.read_bytes,
-            alpha_blend=True,
-            auto_alpha_mode=True,
-        )
-        if not glb:
-            raise RuntimeError(f"Zero-fallback guard failed for FX {fx_key} ({mesh_file}): empty GLB")
-        m_cnt, img_cnt, a_cnt, _nodes = _verify_glb(glb)
-        if m_cnt < 1 or img_cnt < 1:
-            raise RuntimeError(
-                f"Zero-fallback guard failed for FX {fx_key} ({mesh_file}): meshes={m_cnt}, images={img_cnt}"
-            )
-
-        # Measure raw cm-space span so every FX renders at crisp, authentic Elsword scale in meters
-        jlen = struct.unpack_from("<I", glb, 12)[0]
-        gltf = json.loads(glb[20 : 20 + jlen].decode("utf-8"))
-        mins: list[list[float]] = []
-        maxs: list[list[float]] = []
-        for acc in gltf.get("accessors", []):
-            if acc.get("type") == "VEC3" and "min" in acc and "max" in acc:
-                mins.append(acc["min"])
-                maxs.append(acc["max"])
-        raw_span = (
-            max((max(mx[i] for mx in maxs) - min(mn[i] for mn in mins)) for i in range(3))
-            if mins
-            else 100.0
-        )
-        norm_scale = round(min(0.06, max(0.0003, target_span_m / max(raw_span, 1.0))), 6)
-
-        rel = f"companions/fx/{fx_key}.glb"
-        (out_dir / rel).write_bytes(glb)
-        total_bytes += len(glb)
-        catalog[fx_key] = {
-            "id": fx_key,
-            "sourceMesh": mesh_file,
-            "glbPath": rel,
-            "glbBytes": len(glb),
-            "glbSha256": _sha256(glb),
-            "meshCount": m_cnt,
-            "imageCount": img_cnt,
-            "animCount": a_cnt,
-            "clips": clips,
-            "motion": motion_kind,
-            "scale": norm_scale,
-            "durationSec": duration_sec,
-            "tintHex": tint_hex,
-            "additive": additive,
-        }
-    return catalog, total_bytes
-
-
 def build_pet_mount_assets(
     kom_dir: pathlib.Path,
     script_dir: pathlib.Path,
@@ -1135,6 +1085,10 @@ def build_pet_mount_assets(
     sfx_dir = comp_root / "sfx"
     for d in (pets_dir, mounts_dir, icons_dir, sfx_dir):
         d.mkdir(parents=True, exist_ok=True)
+    # Remove any legacy companion skill FX directory cleanly
+    legacy_fx_dir = comp_root / "fx"
+    if legacy_fx_dir.exists():
+        shutil.rmtree(legacy_fx_dir, ignore_errors=True)
 
     idx = KomIndex(kom_dir)
     print(f"Indexed {idx.archive_count} KOM archives ({len(idx.entries):,} entries)")
@@ -1147,12 +1101,8 @@ def build_pet_mount_assets(
     rider_clips = _export_hero_rider_clips(idx, out_dir)
     print(f"Exported authentic Ride_1 rider clips for {len(rider_clips)} heroes.")
 
-    # 1b. Export all 27 curated authentic 3D Pet & Mount Skill FX GLBs
-    fx_catalog, fx_glb_bytes = _export_companion_fx_catalog(idx, out_dir)
-    print(f"Exported {len(fx_catalog)} textured 3D Companion Skill FX GLBs ({fx_glb_bytes/1024:.1f} KB).")
-
     needed_oggs: set[str] = set()
-    total_glb_bytes = sum(v["glb_bytes"] for v in rider_clips.values()) + fx_glb_bytes
+    total_glb_bytes = sum(v["glb_bytes"] for v in rider_clips.values())
 
     # 2. Export all 5 authentic Riding Mounts
     mounts_out: list[dict[str, Any]] = []
@@ -1170,7 +1120,7 @@ def build_pet_mount_assets(
         if saddle_bone is None:
             raise RuntimeError(f"Mount {spec['id']} ({spec['mesh_file']}) missing Saddle_Dummy01 bone!")
 
-        seat_top_y = _measure_mount_seat_top_y(glb, saddle_bone)
+        seat_top_y = _measure_mount_seat_top_y(glb, saddle_bone, spec["seat_offset_x"])
 
         rel_glb = f"companions/mounts/{spec['id']}.glb"
         (out_dir / rel_glb).write_bytes(glb)
@@ -1206,7 +1156,6 @@ def build_pet_mount_assets(
                 "seatTopY": seat_top_y,
                 "seatOffsetX": spec["seat_offset_x"],
                 "seatOffsetY": spec["seat_offset_y"],
-                "skillFxKey": spec["skill_fx_key"],
                 "walkSpeed": spec["walk_speed"],
                 "runSpeed": spec["run_speed"],
                 "jumpSpeed": spec["jump_speed"],
@@ -1366,7 +1315,6 @@ def build_pet_mount_assets(
                 "attackSkillDesc": t["attack_skill_desc"],
                 "cheerSkillName": t["cheer_skill_name"],
                 "cheerSkillDesc": t["cheer_skill_desc"],
-                "skillFxKey": _resolve_pet_skill_fx_key(en),
                 "sfx": {k: f"companions/sfx/{v}" for k, v in sfx_map.items()},
                 "itemIds": sorted(merged_item_ids.get(en, set())),
             }
@@ -1390,12 +1338,10 @@ def build_pet_mount_assets(
         "world_scale": 0.01,
         "mount_count": len(mounts_out),
         "pet_count": len(pets_out),
-        "fx_count": len(fx_catalog),
         "rider_clip_count": len(rider_clips),
         "sfx_count": extracted_sfx,
         "total_glb_bytes": total_glb_bytes,
         "rider_clips": rider_clips,
-        "fx": fx_catalog,
         "mounts": mounts_out,
         "pets": pets_out,
     }
