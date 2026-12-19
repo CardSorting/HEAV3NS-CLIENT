@@ -27,7 +27,7 @@ import shutil
 import struct
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from cashshop_extractor import _parse_item_lua_full
 from directx_x import XAnimSet, XFrame, XMaterial, XMesh, parse_directx_scene
@@ -59,6 +59,7 @@ MOUNT_SPECS: list[dict[str, Any]] = [
         "script_name": "RidingPet_Nasod_Mobi.lua",
         "mesh_file": "Motion_Riding_Nasod_Mobi.x",
         "icon_dds": "HQ_Shop_Item_550000.dds",
+        "portrait_atlas": ("DLG_UI_Common_Texture_RidingPet_01.tga", "RIDING_MOBI"),
         "special_move": "RSM_BOOST_DASH",
         "special_move_label": "Boost Dash",
         "walk_speed": 700,
@@ -85,6 +86,7 @@ MOUNT_SPECS: list[dict[str, Any]] = [
         "script_name": "RidingPet_Koucika.lua",
         "mesh_file": "Motion_Riding_Koucika.x",
         "icon_dds": "HQ_Shop_Item_550010.dds",
+        "portrait_atlas": ("DLG_UI_Common_Texture_RidingPet_01.tga", "RIDING_KOKA"),
         "special_move": "RSM_DOUBLE_JUMP",
         "special_move_label": "Double Jump",
         "walk_speed": 700,
@@ -111,6 +113,7 @@ MOUNT_SPECS: list[dict[str, Any]] = [
         "script_name": "RidingPet_Ancient_PPoru.lua",
         "mesh_file": "Motion_Riding_Ancient_PPoru.x",
         "icon_dds": "HQ_Shop_Item_550020.dds",
+        "portrait_atlas": ("DLG_UI_Common_Texture_RidingPet_01.tga", "RIDING_ANCIENT_PORU"),
         "special_move": "RSM_AIR_DASH",
         "special_move_label": "Air Dash",
         "walk_speed": 700,
@@ -137,6 +140,7 @@ MOUNT_SPECS: list[dict[str, Any]] = [
         "script_name": "RidingPet_Scorpion_Type_R.lua",
         "mesh_file": "Motion_Riding_Nasod_Guardian.x",
         "icon_dds": "HQ_Shop_Item_550030.dds",
+        "portrait_atlas": ("DLG_UI_Common_Texture_RidingPet_01.tga", "RIDING_PONGGO"),
         "special_move": "RSM_PASS_DASH",
         "special_move_label": "Pass Dash",
         "walk_speed": 700,
@@ -163,6 +167,7 @@ MOUNT_SPECS: list[dict[str, Any]] = [
         "script_name": "RidingPet_Ice_Hameling.lua",
         "mesh_file": "Motion_Ice_Hameling.x",
         "icon_dds": "HQ_Shop_Item_550040.dds",
+        "portrait_atlas": ("DLG_UI_Common_Texture_RidingPet_01.tga", "RIDING_ICE_HAMELING"),
         "special_move": "RSM_AIR_DASH",
         "special_move_label": "Air Dash",
         "walk_speed": 700,
@@ -863,6 +868,16 @@ def _export_rig_glb(
     return glb, [c.name for c in chosen], m_cnt, img_cnt, nodes
 
 
+def _save_highres_portrait(img: Image.Image, out_path: pathlib.Path, size: int = 128) -> None:
+    """Normalizes an authentic KOM portrait to a crisp 128x128 RGBA PNG for large mobile-first gacha tiles."""
+    rgba = img.convert("RGBA")
+    if rgba.size != (size, size):
+        rgba = rgba.resize((size, size), Image.Resampling.LANCZOS)
+        rgba = rgba.filter(ImageFilter.UnsharpMask(radius=0.8, percent=95, threshold=2))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    rgba.save(out_path, format="PNG", optimize=True)
+
+
 def _export_icon_png(idx: KomIndex, dds_name: str, out_path: pathlib.Path) -> bool:
     if not dds_name:
         return False
@@ -871,11 +886,56 @@ def _export_icon_png(idx: KomIndex, dds_name: str, out_path: pathlib.Path) -> bo
         return False
     try:
         img = Image.open(io.BytesIO(raw)).convert("RGBA")
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        img.save(out_path, format="PNG", optimize=True)
+        _save_highres_portrait(img, out_path, 128)
         return True
     except Exception:
         return False
+
+
+def _export_tet_portrait_png(
+    idx: KomIndex,
+    tga_name: str,
+    rect_key: str,
+    out_path: pathlib.Path,
+    tet_cache: dict[str, dict[str, tuple[int, int, int, int]]],
+    atlas_cache: dict[str, Image.Image],
+) -> bool:
+    """Crops a crystal-free authentic KOG pet/mount portrait from a KOM .tga/.tet UI atlas."""
+    if not tga_name or not rect_key:
+        return False
+    tet_name = re.sub(r"\.(tga|dds)$", ".tet", tga_name, flags=re.I)
+    if tet_name not in tet_cache:
+        rects: dict[str, tuple[int, int, int, int]] = {}
+        raw_tet = idx.read_bytes(tet_name)
+        if raw_tet:
+            txt = raw_tet.decode("utf-8-sig", errors="replace")
+            for m in re.finditer(
+                r'AddRect\s*\(\s*"([^"]+)"\s*,\s*D3DXVECTOR2\s*\(\s*([\d.]+)\s*,\s*([\d.]+)\s*\)\s*,'
+                r'\s*D3DXVECTOR2\s*\(\s*([\d.]+)\s*,\s*([\d.]+)\s*\)\s*,'
+                r'\s*D3DXVECTOR2\s*\(\s*([\d.]+)\s*,\s*([\d.]+)\s*\)\s*,'
+                r'\s*D3DXVECTOR2\s*\(\s*([\d.]+)\s*,\s*([\d.]+)\s*\)',
+                txt,
+            ):
+                xs = [float(m.group(2)), float(m.group(4)), float(m.group(6)), float(m.group(8))]
+                ys = [float(m.group(3)), float(m.group(5)), float(m.group(7)), float(m.group(9))]
+                rects[m.group(1).upper()] = (int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys)))
+        tet_cache[tet_name] = rects
+
+    rect = tet_cache[tet_name].get(rect_key.upper())
+    if not rect:
+        return False
+    if tga_name not in atlas_cache:
+        raw_img = idx.read_bytes(tga_name)
+        if not raw_img:
+            return False
+        atlas_cache[tga_name] = Image.open(io.BytesIO(raw_img)).convert("RGBA")
+    atlas = atlas_cache[tga_name]
+    x0, y0, x1, y1 = rect
+    crop = atlas.crop((max(0, x0), max(0, y0), min(atlas.width, x1 + 1), min(atlas.height, y1 + 1)))
+    if crop.width < 16 or crop.height < 16:
+        return False
+    _save_highres_portrait(crop, out_path, 128)
+    return True
 
 
 def _remap_kac_clip(src_clip: KacClip, src_ksm: KsmFile, dst_idx_by_name: dict[str, int], export_name: str) -> KacClip:
@@ -984,6 +1044,13 @@ def _parse_pet_templets(pet_templet_path: pathlib.Path) -> list[dict[str, Any]]:
         step_max = [int(x) for x in re.findall(r"\d+", emax_m.group(1))] if emax_m else [534240]
         scripts = re.findall(r'"([^"]+\.lua)"', scr_m.group(1)) if scr_m else []
 
+        portrait_atlas: tuple[str, str] | None = None
+        img_m = re.search(r"EVOLUTION_STEP_IMAGE\s*=\s*\{(.*?)\n\s*\}", b, re.S)
+        if img_m:
+            img_pairs = re.findall(r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"', img_m.group(1))
+            if img_pairs:
+                portrait_atlas = (img_pairs[-1][0], img_pairs[-1][1])
+
         # Parse final-stage Attack Skill & Cheer Skill info when English text is present
         atk_name = "Pet Attack"
         atk_desc = "Unleashes a loyal companion attack against nearby foes."
@@ -1015,6 +1082,7 @@ def _parse_pet_templets(pet_templet_path: pathlib.Path) -> list[dict[str, Any]]:
                 "max_evo": int(evo_m.group(1)) if evo_m else 0,
                 "evolution_step_max": step_max,
                 "scripts": scripts,
+                "portrait_atlas": portrait_atlas,
                 "attack_skill_name": atk_name,
                 "attack_skill_desc": atk_desc,
                 "cheer_skill_name": cheer_name,
@@ -1103,6 +1171,8 @@ def build_pet_mount_assets(
 
     needed_oggs: set[str] = set()
     total_glb_bytes = sum(v["glb_bytes"] for v in rider_clips.values())
+    tet_cache: dict[str, dict[str, tuple[int, int, int, int]]] = {}
+    atlas_cache: dict[str, Image.Image] = {}
 
     # 2. Export all 5 authentic Riding Mounts
     mounts_out: list[dict[str, Any]] = []
@@ -1127,8 +1197,12 @@ def build_pet_mount_assets(
         total_glb_bytes += len(glb)
 
         icon_rel = f"companions/icons/mount_{spec['id']}.png"
-        if not _export_icon_png(idx, spec["icon_dds"], out_dir / icon_rel):
-            raise RuntimeError(f"Missing mount icon DDS in KOM: {spec['icon_dds']}")
+        atlas_tga, atlas_key = spec.get("portrait_atlas", ("", ""))
+        exported_icon = _export_tet_portrait_png(
+            idx, atlas_tga, atlas_key, out_dir / icon_rel, tet_cache, atlas_cache
+        )
+        if not exported_icon and not _export_icon_png(idx, spec["icon_dds"], out_dir / icon_rel):
+            raise RuntimeError(f"Missing mount portrait/icon in KOM: {spec['id']}")
 
         all_iids: list[int] = []
         for en in [spec["enum_name"], *spec["alias_enums"]]:
@@ -1182,17 +1256,18 @@ def build_pet_mount_assets(
         primary = PET_ALIAS_TO_PRIMARY.get(en, en)
         merged_item_ids.setdefault(primary, set()).update(iids)
 
-    # Also build icon lookup by primary enum (prefer complete/adult item icon or first KOM-valid icon)
-    icon_by_primary: dict[str, str] = {}
+    # Build crystal-free adult shop portrait lookup (strictly skipping Life Crystal / Cube / Egg overlays)
+    clean_shop_icon_by_primary: dict[str, str] = {}
     for en, iids in pet_item_ids_by_enum.items():
         primary = PET_ALIAS_TO_PRIMARY.get(en, en)
-        if primary in icon_by_primary:
-            continue
         for iid in iids:
             it = item_lua.get(iid)
-            if it and it["shop_image"] and idx.get_entry(it["shop_image"]):
-                icon_by_primary[primary] = it["shop_image"]
-                break
+            if not it or not it["shop_image"] or not idx.get_entry(it["shop_image"]):
+                continue
+            nm = (it.get("name") or "").lower()
+            if "crystal" not in nm and "cube" not in nm and "egg" not in nm:
+                if primary not in clean_shop_icon_by_primary or en.endswith("_F"):
+                    clean_shop_icon_by_primary[primary] = it["shop_image"]
 
     pets_out: list[dict[str, Any]] = []
     seen_primary: set[str] = set()
@@ -1270,20 +1345,19 @@ def build_pet_mount_assets(
             display_name = slug.replace("_", " ").title()
             family = "Companion"
 
-        # Resolve authentic PNG icon (fallback to Pocket Phoru icon only if Item.lua lacks one for an obscure regional event pet)
-        icon_dds = icon_by_primary.get(en)
-        if not icon_dds:
-            # Try family-representative authentic KOM icon
-            if "PHORU" in display_name.upper() or "PPORU" in en:
-                icon_dds = "HQ_Shop_Item_500000.dds"
-            elif "STINKO" in en or "EBONY" in en:
-                icon_dds = "HQ_Shop_Item_500660.dds"
-            else:
-                icon_dds = "HQ_Shop_Item_500010.dds"
-
+        # Export 100% crystal-free 128x128 anime pet portrait:
+        #   1) Clean non-crystal Adult/_F HQ_Shop_Item_*.dds portrait (64x64 full-body art -> 128x128)
+        #   2) Authentic PetTemplet EVOLUTION_STEP_IMAGE[-1] .tet atlas portrait (49x49 -> 128x128)
         icon_rel = f"companions/icons/pet_{slug}.png"
-        if not _export_icon_png(idx, icon_dds, out_dir / icon_rel):
-            _export_icon_png(idx, "HQ_Shop_Item_500000.dds", out_dir / icon_rel)
+        clean_dds = clean_shop_icon_by_primary.get(en)
+        exported_pet_icon = bool(clean_dds and _export_icon_png(idx, clean_dds, out_dir / icon_rel))
+        if not exported_pet_icon and t.get("portrait_atlas"):
+            at_tga, at_key = t["portrait_atlas"]
+            exported_pet_icon = _export_tet_portrait_png(
+                idx, at_tga, at_key, out_dir / icon_rel, tet_cache, atlas_cache
+            )
+        if not exported_pet_icon:
+            raise RuntimeError(f"Zero-fallback portrait guard failed for pet {en} ({slug})")
 
         # Detect flying / hovering pets (e.g. Hatchlings using FLY_WAIT, Pumpkin Fairies, Grim Reaper, Hallow Witch, Uniel/Uniring, Mana/Blood Eater)
         is_flying = any(c.upper().startswith("FLY_") for c in clips) or any(

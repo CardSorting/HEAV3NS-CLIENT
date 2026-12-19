@@ -1,27 +1,101 @@
 /**
- * Mobile-First + Desktop Adaptive UI Controller for Restored 3D Pets & Riding Mounts (`companionUi.ts`).
+ * World-Class Anime Gacha Mobile-First Companion & Mount Gallery (`companionUi.ts`).
  *
  * Powers `#win-companions` (hotkey `U`; quick mount toggle `V`):
- *   - Pets tab: all 54 restored 3D pets, family filters, search, live Summon/Dismiss,
- *     authentic Satiety & Intimacy gauges, Feed action, nickname editing, and 1-tap 3D Pet Commands.
- *   - Mounts tab: all 5 restored 3D mounts, stamina gauge, special-move badge, Ride/Dismount,
- *     and mounted emote/attack previews.
+ *   - Zero pet stats, zero satiety/affinity/stamina bars, zero numeric combat clutter.
+ *   - Mirrors flagship anime gacha companion galleries (Genshin Impact / Honkai: Star Rail /
+ *     Wuthering Waves / Zenless Zone Zero):
+ *       * Large mobile-first crystal-free `128×128` portrait tiles over radiant SSR/SR/R
+ *         celestial aura frames with glowing bottom rarity beams and `✦ ON` active badges.
+ *       * Kinetic horizontal Family Category Ribbon with crisp icons & counts.
+ *       * Right-hand Glass Showcase Inspector Dock featuring an animated orbital portrait
+ *         medallion, 1-tap Summon / Ride CTA, and a thumb-friendly 2×3 Quick Emote pad.
+ *       * Seamless 1-tap card activation: tapping any pet summons it immediately at your
+ *         side in 3D; tapping any mount mounts or hot-swaps onto it immediately.
  */
-import {
-  CompanionState,
-  computeIntimacyPercent,
-  computePetMood,
-  computeSatietyPercent,
-  getPetStepMaxIntimacy,
-} from "../companions/companionState";
-import type { MountCommandType, PetCommandType } from "../companions/types";
+import type { CompanionState } from "../companions/companionState.ts";
+import type { MountCommandType, MountSpec, PetCommandType, PetSpec } from "../companions/types";
 
 export interface CompanionUiCallbacks {
   onLog: (msg: string) => void;
   onClose: () => void;
 }
 
-type CompanionTab = "pets" | "mounts";
+export type CompanionTab = "pets" | "mounts";
+export type GachaVisualTier = "ssr" | "sr" | "r";
+
+export interface PetGalleryEmoteItem {
+  cmd: PetCommandType;
+  icon: string;
+  label: string;
+}
+
+export const PET_GALLERY_EMOTES: readonly PetGalleryEmoteItem[] = [
+  { cmd: "hello", icon: "👋", label: "Hello" },
+  { cmd: "cute", icon: "✨", label: "Cute" },
+  { cmd: "cheer", icon: "📣", label: "Cheer" },
+  { cmd: "happy", icon: "😄", label: "Joy" },
+  { cmd: "sit", icon: "🪑", label: "Sit" },
+  { cmd: "sleep", icon: "💤", label: "Sleep" },
+];
+
+const FAMILY_ICONS: Record<string, string> = {
+  All: "✦",
+  "Nine-Tails": "🦊",
+  Dragon: "🐉",
+  Spirit: "✨",
+  Arcane: "🔮",
+  Forest: "🌳",
+  Martial: "🐼",
+  Nasod: "⚙️",
+  Phoru: "🐾",
+  Seasonal: "🎃",
+  Companion: "🐱",
+};
+
+const TIER_STARS: Record<GachaVisualTier, string> = {
+  ssr: "★★★★★",
+  sr: "★★★★",
+  r: "★★★",
+};
+
+/** Pure aesthetic gacha frame tier for Pets (visual showcase only — zero combat stats). */
+export function getPetGachaTier(pet: Pick<PetSpec, "family" | "id" | "enumName">): GachaVisualTier {
+  const fam = (pet.family || "").toLowerCase();
+  const id = (pet.id || "").toLowerCase();
+  if (
+    fam === "nine-tails" ||
+    fam === "dragon" ||
+    fam === "spirit" ||
+    id.includes("ancient") ||
+    id.includes("death_scythe")
+  ) {
+    return "ssr";
+  }
+  if (fam === "arcane" || fam === "martial" || fam === "nasod" || fam === "forest") {
+    return "sr";
+  }
+  return "r";
+}
+
+/** Pure aesthetic gacha frame tier for Riding Mounts (all 5 KOM mounts are flagship SSR). */
+export function getMountGachaTier(_mount: Pick<MountSpec, "id">): GachaVisualTier {
+  return "ssr";
+}
+
+/** Deterministic pet gallery filter matching family chip & search query. */
+export function filterCompanionPets(
+  pets: readonly PetSpec[],
+  family: string,
+  query: string
+): PetSpec[] {
+  const q = query.trim().toLowerCase();
+  return pets.filter((p) => {
+    if (family !== "All" && p.family !== family) return false;
+    if (q && !p.name.toLowerCase().includes(q) && !p.family.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
 
 function escapeHtml(s: string): string {
   return s
@@ -40,8 +114,11 @@ export class CompanionController {
   private activeTab: CompanionTab = "pets";
   private activeFamily = "All";
   private searchQuery = "";
+  private focusedPetId: string | null = null;
+  private focusedMountId: string | null = null;
   private toast = "";
   private toastErr = false;
+  private toastTimer: number | null = null;
 
   constructor(
     mount: HTMLElement,
@@ -66,7 +143,20 @@ export class CompanionController {
   private setToast(msg: string, isErr = false): void {
     this.toast = msg;
     this.toastErr = isErr;
+    if (this.toastTimer !== null && typeof window !== "undefined") {
+      window.clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
     this.render();
+    if (typeof window !== "undefined" && msg) {
+      this.toastTimer = window.setTimeout(() => {
+        this.toastTimer = null;
+        if (this.toast === msg) {
+          this.toast = "";
+          this.render();
+        }
+      }, 2600);
+    }
   }
 
   private bindEvents(): void {
@@ -87,6 +177,17 @@ export class CompanionController {
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
+      if (target.closest("[data-comp-close]")) {
+        this.cb.onClose();
+        return;
+      }
+
+      if (target.closest("[data-comp-clear-search]")) {
+        this.searchQuery = "";
+        this.render();
+        return;
+      }
+
       const tabBtn = target.closest<HTMLButtonElement>("[data-comp-tab]");
       if (tabBtn?.dataset.compTab) {
         this.activeTab = tabBtn.dataset.compTab as CompanionTab;
@@ -102,13 +203,30 @@ export class CompanionController {
         return;
       }
 
+      // 1-Tap Gacha Pet Portrait Card: focuses in Showcase AND immediately summons in 3D!
       const petCard = target.closest<HTMLButtonElement>("[data-summon-pet]");
       if (petCard?.dataset.summonPet) {
-        const res = this.state.togglePet(petCard.dataset.summonPet);
-        if (res.pet) {
-          const msg = res.summoned
-            ? `Summoned ${res.pet.name} to follow you!`
-            : `Dismissed ${res.pet.name}.`;
+        const pid = petCard.dataset.summonPet;
+        this.focusedPetId = pid;
+        const alreadyActive = this.state.getActivePet()?.id === pid;
+        if (alreadyActive) {
+          this.render();
+        } else {
+          const summoned = this.state.summonPet(pid);
+          if (summoned) {
+            const msg = `Summoned ${summoned.name}!`;
+            this.setToast(msg);
+            this.cb.onLog(`[PET] ${msg}`);
+          }
+        }
+        return;
+      }
+
+      const summonBtn = target.closest<HTMLButtonElement>("[data-pet-summon-focused]");
+      if (summonBtn?.dataset.petSummonFocused) {
+        const summoned = this.state.summonPet(summonBtn.dataset.petSummonFocused);
+        if (summoned) {
+          const msg = `Summoned ${summoned.name}!`;
           this.setToast(msg);
           this.cb.onLog(`[PET] ${msg}`);
         }
@@ -119,20 +237,9 @@ export class CompanionController {
         const prev = this.state.getActivePet();
         this.state.dismissPet();
         if (prev) {
-          this.setToast(`Dismissed ${prev.name}.`);
-          this.cb.onLog(`[PET] Dismissed ${prev.name}.`);
-        }
-        return;
-      }
-
-      if (target.closest("[data-pet-feed]")) {
-        const res = this.state.feedPet(undefined, "special");
-        if (res.ok) {
-          const msg = `Fed ${res.petName} (+${Math.round((res.satietyGain / 4800) * 100)}% Satiety, Affinity ${res.intimacyPct}% · ${res.mood})`;
+          const msg = `Dismissed ${prev.name}.`;
           this.setToast(msg);
           this.cb.onLog(`[PET] ${msg}`);
-        } else {
-          this.setToast(res.reason ?? "Could not feed pet.", true);
         }
         return;
       }
@@ -142,22 +249,28 @@ export class CompanionController {
         const cmd = petCmdBtn.dataset.petCmd as PetCommandType;
         if (this.state.issuePetCommand(cmd)) {
           const pet = this.state.getActivePet();
-          this.setToast(`${pet?.name ?? "Pet"} performed: ${cmd.toUpperCase()}!`);
+          const label = PET_GALLERY_EMOTES.find((x) => x.cmd === cmd)?.label ?? cmd;
+          this.setToast(`${pet?.name ?? "Pet"} · ${label}!`);
         }
         return;
       }
 
+      // 1-Tap Gacha Mount Portrait Card: focuses AND mounts/hot-swaps immediately in 3D!
       const mountCard = target.closest<HTMLButtonElement>("[data-ride-mount]");
       if (mountCard?.dataset.rideMount) {
         const mid = mountCard.dataset.rideMount;
-        const res = this.state.toggleMount(mid);
-        if (res.reason) {
-          this.setToast(res.reason, true);
-          this.cb.onLog(`[MOUNT] ${res.reason}`);
+        this.focusedMountId = mid;
+        const isRidingThis = this.state.isMounted() && this.state.getSelectedMount()?.id === mid;
+        if (isRidingThis) {
+          this.render();
+          return;
+        }
+        const res = this.state.mountUp(mid);
+        if (!res.ok) {
+          this.setToast(res.reason ?? "Cannot mount right now.", true);
+          if (res.reason) this.cb.onLog(`[MOUNT] ${res.reason}`);
         } else if (res.mount) {
-          const msg = res.mounted
-            ? `Mounted ${res.mount.name} (${res.mount.specialMoveLabel})!`
-            : `Dismounted ${res.mount.name}.`;
+          const msg = `Riding ${res.mount.name}!`;
           this.setToast(msg);
           this.cb.onLog(`[MOUNT] ${msg}`);
         }
@@ -165,14 +278,13 @@ export class CompanionController {
       }
 
       if (target.closest("[data-mount-toggle-active]")) {
-        const res = this.state.toggleMount();
+        const targetId = this.focusedMountId ?? this.state.getSelectedMount()?.id;
+        const res = this.state.toggleMount(targetId);
         if (res.reason) {
           this.setToast(res.reason, true);
           this.cb.onLog(`[MOUNT] ${res.reason}`);
         } else if (res.mount) {
-          const msg = res.mounted
-            ? `Mounted ${res.mount.name}!`
-            : `Dismounted ${res.mount.name}.`;
+          const msg = res.mounted ? `Riding ${res.mount.name}!` : `Dismounted ${res.mount.name}.`;
           this.setToast(msg);
           this.cb.onLog(`[MOUNT] ${msg}`);
         }
@@ -184,7 +296,7 @@ export class CompanionController {
         const cmd = mCmdBtn.dataset.mountCmd as MountCommandType;
         if (this.state.issueMountCommand(cmd)) {
           const m = this.state.getSelectedMount();
-          this.setToast(`${m?.name ?? "Mount"}: ${cmd.replace("_", " ").toUpperCase()}!`);
+          this.setToast(`${m?.name ?? "Mount"} · ${cmd === "sit" ? "Resting" : "Flourish"}!`);
         }
         return;
       }
@@ -196,204 +308,269 @@ export class CompanionController {
     const pets = this.state.getAllPets();
     const mounts = this.state.getAllMounts();
 
-    const toastHtml = this.toast
-      ? `<div class="comp-toast ${this.toastErr ? "is-err" : ""}">${escapeHtml(this.toast)}</div>`
-      : "";
+    const searchHtml =
+      this.activeTab === "pets"
+        ? `
+          <div class="cg-search-box">
+            <span class="cg-search-ico" aria-hidden="true">🔍</span>
+            <input id="comp-pet-search" class="cg-search-input" type="search" placeholder="Search pets..." value="${escapeHtml(this.searchQuery)}" aria-label="Search pets" />
+            ${this.searchQuery ? `<button type="button" class="cg-search-clear" data-comp-clear-search="1" aria-label="Clear search">✕</button>` : ""}
+          </div>
+        `
+        : "";
 
     const bodyHtml = !snap.loaded
-      ? `<div class="comp-empty">Loading restored JoySwordCloud Pets &amp; Mounts catalog...</div>`
+      ? `<div class="cg-empty">Loading Companion Gallery...</div>`
       : this.activeTab === "pets"
-        ? this.renderPetsTab()
-        : this.renderMountsTab();
+        ? this.renderPetsGallery()
+        : this.renderMountsGallery();
+
+    const toastHtml = this.toast
+      ? `<div class="cg-toast ${this.toastErr ? "is-err" : ""}" role="status">${escapeHtml(this.toast)}</div>`
+      : "";
 
     this.mount.innerHTML = `
-      <div class="comp-shell">
-        <div class="comp-tabs" role="tablist">
-          <button type="button" class="comp-tab ${this.activeTab === "pets" ? "active" : ""}" data-comp-tab="pets" role="tab" aria-selected="${this.activeTab === "pets"}">
-            🐾 Pets <span class="comp-count">${pets.length}</span>
-          </button>
-          <button type="button" class="comp-tab ${this.activeTab === "mounts" ? "active" : ""}" data-comp-tab="mounts" role="tab" aria-selected="${this.activeTab === "mounts"}">
-            🐎 Mounts <span class="comp-count">${mounts.length}</span>
-          </button>
-          <div class="comp-tab-spacer"></div>
-          <span class="comp-hotkey-hint">Hotkeys: <b>U</b> Panel · <b>V</b> Quick Mount</span>
-        </div>
+      <div class="cg-shell">
+        <header class="cg-topbar">
+          <div class="cg-brand">
+            <span class="cg-brand-star" aria-hidden="true">✦</span>
+            <span class="cg-brand-title">COMPANIONS</span>
+          </div>
+          <nav class="cg-seg-tabs" role="tablist" aria-label="Companion Categories">
+            <button type="button" class="cg-seg-btn ${this.activeTab === "pets" ? "active" : ""}" data-comp-tab="pets" role="tab" aria-selected="${this.activeTab === "pets"}">
+              <span class="cg-seg-ico" aria-hidden="true">🐾</span>
+              <span>Pets</span>
+              <em class="cg-seg-cnt">${pets.length}</em>
+            </button>
+            <button type="button" class="cg-seg-btn ${this.activeTab === "mounts" ? "active" : ""}" data-comp-tab="mounts" role="tab" aria-selected="${this.activeTab === "mounts"}">
+              <span class="cg-seg-ico" aria-hidden="true">🐎</span>
+              <span>Mounts</span>
+              <em class="cg-seg-cnt">${mounts.length}</em>
+            </button>
+          </nav>
+          <div class="cg-top-spacer"></div>
+          ${searchHtml}
+          <button type="button" class="cg-close-btn" data-comp-close="1" aria-label="Close Companions Gallery">✕</button>
+        </header>
+        <div class="cg-stage">${bodyHtml}</div>
         ${toastHtml}
-        <div class="comp-body">${bodyHtml}</div>
       </div>
     `;
   }
 
-  private renderPetsTab(): string {
+  private renderPetsGallery(): string {
     const snap = this.state.getSnapshot();
     const pets = this.state.getAllPets();
     const activePet = snap.activePet;
-    const prog = snap.activePetProgress;
+    const filtered = filterCompanionPets(pets, this.activeFamily, this.searchQuery);
 
-    const families = ["All", ...Array.from(new Set(pets.map((p) => p.family))).sort()];
-    const q = this.searchQuery.trim().toLowerCase();
-    const filtered = pets.filter((p) => {
-      if (this.activeFamily !== "All" && p.family !== this.activeFamily) return false;
-      if (q && !p.name.toLowerCase().includes(q) && !p.family.toLowerCase().includes(q)) return false;
-      return true;
-    });
+    // Resolve Showcase Inspector focus: active pet -> last clicked -> first in list
+    const focused =
+      (this.focusedPetId ? this.state.getPet(this.focusedPetId) : null) ??
+      activePet ??
+      filtered[0] ??
+      pets[0] ??
+      null;
 
-    let activeBanner = "";
-    if (activePet && prog) {
-      const stepMax = getPetStepMaxIntimacy(activePet, prog.evolutionStep);
-      const satPct = computeSatietyPercent(prog.satiety);
-      const intPct = computeIntimacyPercent(prog.intimacy, stepMax);
-      const mood = computePetMood(satPct, intPct);
-      activeBanner = `
-        <div class="comp-spotlight">
-          <img class="comp-spot-icon" src="${this.assetBase}/${activePet.iconPath}" alt="${escapeHtml(activePet.name)}" />
-          <div class="comp-spot-info">
-            <div class="comp-spot-head">
-              <span class="comp-spot-name">${escapeHtml(prog.nickname)}</span>
-              <span class="comp-badge is-mood">${mood}</span>
-              <span class="comp-badge">${activePet.isFlying ? "🪽 Flying" : "🐾 Ground"}</span>
-            </div>
-            <div class="comp-bars">
-              <div class="comp-bar-row">
-                <span>Satiety</span>
-                <div class="comp-bar"><i style="width:${satPct}%;background:linear-gradient(90deg,#22c55e,#86efac)"></i></div>
-                <b>${satPct}%</b>
-              </div>
-              <div class="comp-bar-row">
-                <span>Affinity</span>
-                <div class="comp-bar"><i style="width:${intPct}%;background:linear-gradient(90deg,#ec4899,#f9a8d4)"></i></div>
-                <b>${intPct}%</b>
-              </div>
-            </div>
-            <div class="comp-skill-line">
-              <span>⚔️ <b>${escapeHtml(activePet.attackSkillName)}</b></span>
-              <span>✨ <b>${escapeHtml(activePet.cheerSkillName)}</b></span>
-            </div>
-            <div class="comp-cmd-bar">
-              <button type="button" class="comp-mini-btn is-primary" data-pet-feed="1">🍎 Feed</button>
-              <button type="button" class="comp-mini-btn" data-pet-cmd="hello">👋 Hello</button>
-              <button type="button" class="comp-mini-btn" data-pet-cmd="cute">✨ Cute</button>
-              <button type="button" class="comp-mini-btn" data-pet-cmd="cheer">📣 Cheer</button>
-              <button type="button" class="comp-mini-btn" data-pet-cmd="happy">😄 Joy</button>
-              <button type="button" class="comp-mini-btn" data-pet-cmd="sit">🪑 Sit</button>
-              <button type="button" class="comp-mini-btn" data-pet-cmd="sleep">💤 Sleep</button>
-              <button type="button" class="comp-mini-btn is-danger" data-pet-dismiss="1">Dismiss</button>
-            </div>
-          </div>
-        </div>
-      `;
-    } else {
-      activeBanner = `
-        <div class="comp-spotlight is-empty">
-          <div>Select any of the <b>${pets.length}</b> restored 3D Elsword pets below to summon them at your side in real-time 3D!</div>
-        </div>
-      `;
+    // Family counts for kinetic ribbon
+    const famCounts = new Map<string, number>();
+    famCounts.set("All", pets.length);
+    for (const p of pets) {
+      famCounts.set(p.family, (famCounts.get(p.family) ?? 0) + 1);
     }
+    const families = ["All", ...Array.from(famCounts.keys()).filter((f) => f !== "All").sort()];
 
-    const filterRow = `
-      <div class="comp-controls">
-        <input id="comp-pet-search" class="comp-search" type="search" placeholder="Search pets (Phoru, Miho, Hatchling, Panda, Reaper...)" value="${escapeHtml(this.searchQuery)}" />
-        <div class="comp-chips">
-          ${families
-            .map(
-              (f) =>
-                `<button type="button" class="comp-chip ${this.activeFamily === f ? "active" : ""}" data-pet-family="${escapeHtml(f)}">${escapeHtml(f)}</button>`
-            )
-            .join("")}
-        </div>
+    const ribbonHtml = `
+      <div class="cg-ribbon" role="tablist" aria-label="Pet Families">
+        ${families
+          .map((f) => {
+            const ico = FAMILY_ICONS[f] ?? "✦";
+            const cnt = famCounts.get(f) ?? 0;
+            return `
+              <button type="button" class="cg-pill ${this.activeFamily === f ? "active" : ""}" data-pet-family="${escapeHtml(f)}">
+                <span class="cg-pill-ico" aria-hidden="true">${ico}</span>
+                <span>${escapeHtml(f)}</span>
+                <em>${cnt}</em>
+              </button>
+            `;
+          })
+          .join("")}
       </div>
     `;
 
-    const cards = filtered
+    const cardsHtml = filtered
       .map((p) => {
+        const tier = getPetGachaTier(p);
         const isActive = activePet?.id === p.id;
+        const isFocused = focused?.id === p.id;
         return `
-          <button type="button" class="comp-card ${isActive ? "is-active" : ""}" data-summon-pet="${escapeHtml(p.id)}">
-            <img class="comp-card-icon" src="${this.assetBase}/${p.iconPath}" alt="${escapeHtml(p.name)}" loading="lazy" decoding="async" />
-            <div class="comp-card-meta">
-              <div class="comp-card-name">${escapeHtml(p.name)}</div>
-              <div class="comp-card-sub">${escapeHtml(p.family)} · ${p.isFlying ? "Flying" : "Ground"}</div>
+          <button
+            type="button"
+            class="cg-card tier-${tier}${isActive ? " is-active" : ""}${isFocused ? " is-focused" : ""}"
+            data-summon-pet="${escapeHtml(p.id)}"
+            aria-pressed="${isActive}"
+          >
+            <div class="cg-art-box">
+              <div class="cg-aura" aria-hidden="true"></div>
+              <span class="cg-kind-badge" title="${p.isFlying ? "Flying" : "Ground"}">${p.isFlying ? "🪽" : "🐾"}</span>
+              ${isActive ? `<span class="cg-on-badge">✦ ON</span>` : ""}
+              <img class="cg-portrait" src="${this.assetBase}/${p.iconPath}" alt="${escapeHtml(p.name)}" loading="lazy" decoding="async" />
+              <span class="cg-stars" aria-hidden="true">${TIER_STARS[tier]}</span>
             </div>
-            <span class="comp-card-pill ${isActive ? "is-on" : ""}">${isActive ? "ACTIVE" : "SUMMON"}</span>
+            <div class="cg-nameplate">
+              <span class="cg-name">${escapeHtml(p.name)}</span>
+            </div>
+            <div class="cg-tier-beam" aria-hidden="true"></div>
           </button>
         `;
       })
       .join("");
 
-    return `
-      ${activeBanner}
-      ${filterRow}
-      <div class="comp-grid">${cards || `<div class="comp-empty">No pets match "${escapeHtml(this.searchQuery)}".</div>`}</div>
-    `;
-  }
-
-  private renderMountsTab(): string {
-    const snap = this.state.getSnapshot();
-    const mounts = this.state.getAllMounts();
-    const sel = snap.selectedMount ?? mounts[0] ?? null;
-    const stamPct = Math.round((snap.mountStamina / Math.max(1, snap.mountStaminaMax)) * 100);
-
-    let spotlight = "";
-    if (sel) {
-      spotlight = `
-        <div class="comp-spotlight">
-          <img class="comp-spot-icon" src="${this.assetBase}/${sel.iconPath}" alt="${escapeHtml(sel.name)}" />
-          <div class="comp-spot-info">
-            <div class="comp-spot-head">
-              <span class="comp-spot-name">${escapeHtml(sel.name)}</span>
-              <span class="comp-badge is-mood">⚡ ${escapeHtml(sel.specialMoveLabel)}</span>
-              ${snap.mounted ? `<span class="comp-badge is-riding">RIDING</span>` : ""}
-            </div>
-            <div class="comp-spot-desc">${escapeHtml(sel.description)}</div>
-            <div class="comp-bars">
-              <div class="comp-bar-row">
-                <span>Stamina</span>
-                <div class="comp-bar"><i style="width:${stamPct}%;background:linear-gradient(90deg,#38bdf8,#facc15)"></i></div>
-                <b>${stamPct}%</b>
-              </div>
-            </div>
-            <div class="comp-cmd-bar">
-              <button type="button" class="comp-mini-btn ${snap.mounted ? "is-danger" : "is-primary"}" data-mount-toggle-active="1" ${snap.pvpLocked ? "disabled" : ""}>
-                ${snap.mounted ? "⬇ Dismount (V)" : "🐎 Ride Mount (V)"}
-              </button>
-              ${
-                snap.mounted
-                  ? `
-                <button type="button" class="comp-mini-btn" data-mount-cmd="habit">✨ Habit</button>
-                <button type="button" class="comp-mini-btn" data-mount-cmd="attack_z">⚔️ ${escapeHtml(sel.attacks[0]?.name ?? "Attack Z")}</button>
-                <button type="button" class="comp-mini-btn" data-mount-cmd="attack_x">💥 ${escapeHtml(sel.attacks[1]?.name ?? "Attack X")}</button>
-                <button type="button" class="comp-mini-btn" data-mount-cmd="skill_c">🌟 ${escapeHtml(sel.attacks[2]?.name ?? "Skill C")}</button>
-                <button type="button" class="comp-mini-btn" data-mount-cmd="sit">🪑 Rest</button>
+    let inspectorHtml = `<aside class="cg-inspector is-empty"><div class="cg-empty">Select a companion</div></aside>`;
+    if (focused) {
+      const tier = getPetGachaTier(focused);
+      const isActive = activePet?.id === focused.id;
+      const emotePadHtml = isActive
+        ? `
+          <div class="cg-section-lbl">QUICK EMOTES</div>
+          <div class="cg-emote-pad">
+            ${PET_GALLERY_EMOTES.map(
+              (em) => `
+                <button type="button" class="cg-emote-tile" data-pet-cmd="${em.cmd}">
+                  <span class="cg-emote-ico" aria-hidden="true">${em.icon}</span>
+                  <span class="cg-emote-lbl">${em.label}</span>
+                </button>
               `
-                  : ""
-              }
-            </div>
+            ).join("")}
           </div>
-        </div>
+        `
+        : `<div class="cg-tip-card">Tap any portrait to summon your 3D companion at your side in town.</div>`;
+
+      inspectorHtml = `
+        <aside class="cg-inspector tier-${tier}">
+          <div class="cg-medallion">
+            <div class="cg-medallion-ring" aria-hidden="true"></div>
+            <img class="cg-medallion-img" src="${this.assetBase}/${focused.iconPath}" alt="${escapeHtml(focused.name)}" />
+            ${isActive ? `<span class="cg-medallion-status">✦ ACTIVE</span>` : ""}
+          </div>
+          <div class="cg-insp-stars" aria-hidden="true">${TIER_STARS[tier]}</div>
+          <h2 class="cg-insp-name">${escapeHtml(focused.name)}</h2>
+          <div class="cg-insp-tags">
+            <span class="cg-tag-pill">${FAMILY_ICONS[focused.family] ?? "✦"} ${escapeHtml(focused.family)}</span>
+            <span class="cg-tag-pill">${focused.isFlying ? "🪽 Flying" : "🐾 Ground"}</span>
+          </div>
+          <div class="cg-cta-wrap">
+            ${
+              isActive
+                ? `<button type="button" class="cg-cta is-dismiss" data-pet-dismiss="1">Dismiss Companion</button>`
+                : `<button type="button" class="cg-cta is-summon" data-pet-summon-focused="${escapeHtml(focused.id)}">✦ Summon Companion</button>`
+            }
+          </div>
+          ${emotePadHtml}
+          <div class="cg-foot-hint">Click your 3D pet anytime for the radial emote wheel</div>
+        </aside>
       `;
     }
 
-    const cards = mounts
+    return `
+      <section class="cg-gallery-col">
+        ${ribbonHtml}
+        <div class="cg-grid">${cardsHtml || `<div class="cg-empty">No companions match "${escapeHtml(this.searchQuery)}".</div>`}</div>
+      </section>
+      ${inspectorHtml}
+    `;
+  }
+
+  private renderMountsGallery(): string {
+    const snap = this.state.getSnapshot();
+    const mounts = this.state.getAllMounts();
+    const focused =
+      (this.focusedMountId ? this.state.getMount(this.focusedMountId) : null) ??
+      snap.selectedMount ??
+      mounts[0] ??
+      null;
+
+    const cardsHtml = mounts
       .map((m) => {
+        const tier = getMountGachaTier(m);
         const isRiding = snap.mounted && snap.selectedMount?.id === m.id;
+        const isFocused = focused?.id === m.id;
         return `
-          <button type="button" class="comp-card is-mount ${isRiding ? "is-active" : ""}" data-ride-mount="${escapeHtml(m.id)}" ${snap.pvpLocked ? "disabled" : ""}>
-            <img class="comp-card-icon" src="${this.assetBase}/${m.iconPath}" alt="${escapeHtml(m.name)}" loading="lazy" decoding="async" />
-            <div class="comp-card-meta">
-              <div class="comp-card-name">${escapeHtml(m.name)}</div>
-              <div class="comp-card-sub">${escapeHtml(m.subtitle)} · ${escapeHtml(m.specialMoveLabel)}</div>
-              <div class="comp-card-stats">Walk ${m.walkSpeed} · Dash ${m.runSpeed} · Jump ${m.jumpSpeed}</div>
+          <button
+            type="button"
+            class="cg-card is-mount tier-${tier}${isRiding ? " is-active" : ""}${isFocused ? " is-focused" : ""}"
+            data-ride-mount="${escapeHtml(m.id)}"
+            aria-pressed="${isRiding}"
+            ${snap.pvpLocked ? "disabled" : ""}
+          >
+            <div class="cg-art-box">
+              <div class="cg-aura" aria-hidden="true"></div>
+              <span class="cg-kind-badge" title="${escapeHtml(m.specialMoveLabel)}">⚡</span>
+              ${isRiding ? `<span class="cg-on-badge">✦ RIDING</span>` : ""}
+              <img class="cg-portrait" src="${this.assetBase}/${m.iconPath}" alt="${escapeHtml(m.name)}" loading="lazy" decoding="async" />
+              <span class="cg-stars" aria-hidden="true">${TIER_STARS[tier]}</span>
             </div>
-            <span class="comp-card-pill ${isRiding ? "is-on" : ""}">${isRiding ? "RIDING" : "RIDE"}</span>
+            <div class="cg-nameplate">
+              <span class="cg-name">${escapeHtml(m.name)}</span>
+              <span class="cg-subname">${escapeHtml(m.subtitle)}</span>
+            </div>
+            <div class="cg-tier-beam" aria-hidden="true"></div>
           </button>
         `;
       })
       .join("");
 
+    let inspectorHtml = `<aside class="cg-inspector is-empty"><div class="cg-empty">Select a mount</div></aside>`;
+    if (focused) {
+      const tier = getMountGachaTier(focused);
+      const isRidingThis = snap.mounted && snap.selectedMount?.id === focused.id;
+      const actionPad = isRidingThis
+        ? `
+          <div class="cg-section-lbl">MOUNT ACTIONS</div>
+          <div class="cg-emote-pad is-two">
+            <button type="button" class="cg-emote-tile" data-mount-cmd="habit">
+              <span class="cg-emote-ico" aria-hidden="true">✨</span>
+              <span class="cg-emote-lbl">Flourish</span>
+            </button>
+            <button type="button" class="cg-emote-tile" data-mount-cmd="sit">
+              <span class="cg-emote-ico" aria-hidden="true">🪑</span>
+              <span class="cg-emote-lbl">Rest</span>
+            </button>
+          </div>
+        `
+        : "";
+
+      inspectorHtml = `
+        <aside class="cg-inspector tier-${tier}">
+          <div class="cg-medallion">
+            <div class="cg-medallion-ring" aria-hidden="true"></div>
+            <img class="cg-medallion-img" src="${this.assetBase}/${focused.iconPath}" alt="${escapeHtml(focused.name)}" />
+            ${isRidingThis ? `<span class="cg-medallion-status">✦ RIDING</span>` : ""}
+          </div>
+          <div class="cg-insp-stars" aria-hidden="true">${TIER_STARS[tier]}</div>
+          <h2 class="cg-insp-name">${escapeHtml(focused.name)}</h2>
+          <div class="cg-insp-tags">
+            <span class="cg-tag-pill">🐎 ${escapeHtml(focused.subtitle)}</span>
+            <span class="cg-tag-pill">⚡ ${escapeHtml(focused.specialMoveLabel)}</span>
+          </div>
+          <p class="cg-insp-lore">${escapeHtml(focused.description)}</p>
+          <div class="cg-cta-wrap">
+            <button type="button" class="cg-cta ${isRidingThis ? "is-dismiss" : "is-summon"}" data-mount-toggle-active="1" ${snap.pvpLocked ? "disabled" : ""}>
+              ${isRidingThis ? "⬇ Dismount (V)" : "🐎 Ride Mount (V)"}
+            </button>
+          </div>
+          ${snap.pvpLocked ? `<div class="cg-pvp-lock">Mounts are disabled inside Competitive PvP Arena.</div>` : ""}
+          ${actionPad}
+          <div class="cg-foot-hint">Press <b>V</b> anytime in town for instant Quick Mount</div>
+        </aside>
+      `;
+    }
+
     return `
-      ${spotlight}
-      ${snap.pvpLocked ? `<div class="comp-toast is-err">Riding Mounts are locked inside Competitive PvP Arena.</div>` : ""}
-      <div class="comp-grid is-mounts">${cards}</div>
+      <section class="cg-gallery-col">
+        <div class="cg-grid is-mounts">${cardsHtml}</div>
+      </section>
+      ${inspectorHtml}
     `;
   }
 }

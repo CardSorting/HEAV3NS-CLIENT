@@ -14,13 +14,7 @@
  *     `180ms` (`.is-closing`) so the pet's KAC emote and 3D Skill FX play with 100% clarity.
  *   - Also drives `#el-pet-bubble` — a floating reaction pill above the pet's 3D head.
  */
-import {
-  CompanionState,
-  computeIntimacyPercent,
-  computePetMood,
-  computeSatietyPercent,
-  getPetStepMaxIntimacy,
-} from "../companions/companionState.ts";
+import type { CompanionState } from "../companions/companionState.ts";
 import type { PetCommandType, PetSpec } from "../companions/types";
 import type { PetScreenAnchor } from "../scene/companionManager";
 import {
@@ -35,13 +29,13 @@ export interface PetEmotePopoverCallbacks {
   getActiveHold?: () => "sit" | "sleep" | null;
 }
 
-export type PetRadialActionId = PetCommandType | "feed";
+export type PetRadialActionId = PetCommandType;
 
 export interface PetRadialEmoteSpec {
   id: PetRadialActionId;
   icon: string;
   label: string;
-  category: "emote" | "care" | "stance" | "mood";
+  category: "emote" | "stance" | "mood";
   /** Optional clip keys (lowercase) checked against `pet.clips`; if omitted, always shown. */
   requiredAnyClip?: readonly string[];
   holdKind?: "sit" | "sleep";
@@ -53,34 +47,33 @@ export const PET_REACTION_BUBBLES: Record<PetCommandType, { icon: string; label:
   cute2: { icon: "💖", label: "Charm! ♥" },
   cheer: { icon: "📣", label: "Go, go! ★" },
   happy: { icon: "😄", label: "Yay! ♪" },
-  eat: { icon: "🍎", label: "Yummy! ♥" },
+  eat: { icon: "🍬", label: "Yummy! ♥" },
   sit: { icon: "🪑", label: "Resting..." },
   sleep: { icon: "💤", label: "Zzz..." },
   stand: { icon: "🧍", label: "Ready! ★" },
   afraid: { icon: "😨", label: "Eek!" },
   sad: { icon: "😢", label: "Sniff..." },
   confused: { icon: "❓", label: "Hmm...?" },
-  hungry: { icon: "🍽️", label: "Hungry..." },
-  stuffed: { icon: "😋", label: "So full! ♥" },
+  hungry: { icon: "🥺", label: "Pout..." },
+  stuffed: { icon: "😋", label: "So happy! ♥" },
 };
 
 const MASTER_PET_RADIAL_EMOTES: readonly PetRadialEmoteSpec[] = [
-  // Page 1: Signature Emotes & Care
+  // Page 1: Signature Emotes
   { id: "hello", icon: "👋", label: "Hello", category: "emote" },
   { id: "cute", icon: "✨", label: "Cute", category: "emote" },
   { id: "cheer", icon: "📣", label: "Cheer", category: "emote" },
   { id: "happy", icon: "😄", label: "Joyful", category: "emote", requiredAnyClip: ["happy1", "happy2"] },
-  { id: "feed", icon: "🍎", label: "Feed Treat", category: "care" },
-  // Page 2: Charm, Rest Stances & Expressions
   { id: "cute2", icon: "💖", label: "Charm", category: "emote", requiredAnyClip: ["cute2", "happy2"] },
+  // Page 2: Rest Stances & Expressions
   { id: "sit", icon: "🪑", label: "Sit", category: "stance", holdKind: "sit" },
   { id: "sleep", icon: "💤", label: "Sleep", category: "stance", holdKind: "sleep" },
   { id: "confused", icon: "❓", label: "Confused", category: "mood", requiredAnyClip: ["donotknow"] },
-  { id: "stuffed", icon: "😋", label: "Stuffed", category: "mood", requiredAnyClip: ["stuffed"] },
-  // Page 3: Expressive KOG Moods
+  { id: "stuffed", icon: "😋", label: "Delighted", category: "mood", requiredAnyClip: ["stuffed"] },
   { id: "afraid", icon: "😨", label: "Afraid", category: "mood", requiredAnyClip: ["afraid"] },
+  // Page 3: Extra Moods
   { id: "sad", icon: "😢", label: "Sad", category: "mood", requiredAnyClip: ["sad"] },
-  { id: "hungry", icon: "🍽️", label: "Hungry", category: "mood", requiredAnyClip: ["hungry"] },
+  { id: "hungry", icon: "🥺", label: "Pout", category: "mood", requiredAnyClip: ["hungry"] },
 ];
 
 /**
@@ -373,20 +366,6 @@ export class PetEmotePopoverUi {
     const pet = this.state.getActivePet();
     if (!pet) return;
 
-    if (spec.id === "feed") {
-      const res = this.state.feedPet(undefined, "special");
-      if (res.ok) {
-        this.cb.onLog(
-          `[PET] Fed ${res.petName} (Satiety ${res.satietyPct}% · Affinity ${res.intimacyPct}% · ${res.mood})`
-        );
-      } else {
-        this.showReactionBubble(pet, "eat", "I'm full! ♥");
-        this.cb.onLog(`[PET] ${res.reason ?? "Pet is full!"}`);
-      }
-      this.fadeCloseForAtmosphere();
-      return;
-    }
-
     const activeHold = this.cb.getActiveHold?.() ?? null;
     const cmd: PetCommandType =
       spec.holdKind && activeHold === spec.holdKind ? "stand" : spec.id;
@@ -403,10 +382,6 @@ export class PetEmotePopoverUi {
     if (!pet) return;
 
     const prog = this.state.getPetProgress(pet.id);
-    const stepMax = getPetStepMaxIntimacy(pet, prog.evolutionStep);
-    const satPct = computeSatietyPercent(prog.satiety);
-    const intPct = computeIntimacyPercent(prog.intimacy, stepMax);
-    const mood = computePetMood(satPct, intPct);
     const activeHold = this.cb.getActiveHold?.() ?? null;
 
     const pages = buildPetRadialEmotePages(pet, RADIAL_PAGE_SIZE);
@@ -419,18 +394,15 @@ export class PetEmotePopoverUi {
       .map((item, idx) => {
         const isHeld = Boolean(item.holdKind && activeHold === item.holdKind);
         const iconGlyph = isHeld ? "🧍" : item.icon;
-        let tooltip = `${prog.nickname} · ${item.label}`;
-        if (isHeld) {
-          tooltip = item.holdKind === "sleep" ? `Wake ${prog.nickname}` : `Stand Up (${prog.nickname})`;
-        } else if (item.id === "feed") {
-          tooltip = `Feed ${prog.nickname} (Satiety ${satPct}% · Affinity ${intPct}% · ${mood})`;
-        } else if (item.id === "cheer") {
-          tooltip = `${prog.nickname} · ${pet.cheerSkillName}`;
-        }
+        const tooltip = isHeld
+          ? item.holdKind === "sleep"
+            ? `Wake ${prog.nickname}`
+            : `Stand Up (${prog.nickname})`
+          : `${prog.nickname} · ${item.label}`;
         return `
           <button
             type="button"
-            class="pp-orb${isHeld ? " is-active" : ""}${item.id === "feed" ? " is-equipped" : ""}"
+            class="pp-orb${isHeld ? " is-active" : ""}"
             data-pet-orb="${escapeHtml(item.id)}"
             style="--pp-orb-i:${idx}"
             title="${escapeHtml(tooltip)}"
@@ -450,7 +422,7 @@ export class PetEmotePopoverUi {
         `
         : "";
 
-    const manageHtml = `<button type="button" class="pp-wing-btn is-gold" data-pet-manage="1" title="${escapeHtml(`${prog.nickname} · ${mood} · Satiety ${satPct}% · Open Pets & Mounts (U)`)}" aria-label="Open Pets and Mounts">🐾</button>`;
+    const manageHtml = `<button type="button" class="pp-wing-btn is-gold" data-pet-manage="1" title="${escapeHtml(`${prog.nickname} · Open Companions Gallery (U)`)}" aria-label="Open Companions Gallery">🐾</button>`;
 
     this.mountEl.innerHTML = `
       <div class="pp-radial-stage" role="dialog" aria-label="${escapeHtml(prog.nickname)} Quick Emotes">

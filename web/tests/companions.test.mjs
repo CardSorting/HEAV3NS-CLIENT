@@ -25,6 +25,13 @@ import {
   computeMountedRiderPose,
 } from "../src/companions/mountSeating.ts";
 import {
+  CompanionController,
+  PET_GALLERY_EMOTES,
+  filterCompanionPets,
+  getMountGachaTier,
+  getPetGachaTier,
+} from "../src/ui/companionUi.ts";
+import {
   PET_REACTION_BUBBLES,
   buildPetRadialEmotePages,
 } from "../src/ui/petEmotePopoverUi.ts";
@@ -100,9 +107,12 @@ test("companions_manifest.json restores all 5 mounts, 54 pets, 8 hero Ride_1 cli
 
     const iconFile = path.join(STAGING_DIR, mount.iconPath);
     assert.equal(fs.existsSync(iconFile), true, `Missing mount icon ${mount.iconPath}`);
+    const pngBuf = fs.readFileSync(iconFile);
+    assert.equal(pngBuf.readUInt32BE(16), 128, `Mount portrait ${mount.id} must be 128px wide`);
+    assert.equal(pngBuf.readUInt32BE(20), 128, `Mount portrait ${mount.id} must be 128px tall`);
   }
 
-  // Verify all 54 restored pets have valid GLB, PNG icon, textures, meshes, and clips
+  // Verify all 54 restored pets have valid GLB, crisp 128x128 portrait PNG, textures, meshes, and clips
   for (const pet of m.pets) {
     assert.ok(pet.meshCount >= 1 && pet.imageCount >= 1, `Zero-fallback guard for pet ${pet.id}`);
     assert.ok(pet.clips.length >= 1, `Pet ${pet.id} must have animations`);
@@ -110,6 +120,9 @@ test("companions_manifest.json restores all 5 mounts, 54 pets, 8 hero Ride_1 cli
     assert.equal(fs.existsSync(glbFile), true, `Missing pet GLB ${pet.glbPath}`);
     const iconFile = path.join(STAGING_DIR, pet.iconPath);
     assert.equal(fs.existsSync(iconFile), true, `Missing pet icon ${pet.iconPath}`);
+    const pngBuf = fs.readFileSync(iconFile);
+    assert.equal(pngBuf.readUInt32BE(16), 128, `Pet portrait ${pet.id} must be 128px wide`);
+    assert.equal(pngBuf.readUInt32BE(20), 128, `Pet portrait ${pet.id} must be 128px tall`);
     for (const relSfx of Object.values(pet.sfx ?? {})) {
       if (typeof relSfx === "string") {
         assert.equal(fs.existsSync(path.join(STAGING_DIR, relSfx)), true, `Missing pet SFX ${relSfx}`);
@@ -526,7 +539,7 @@ test("Pet Weightless Radial Emote Halo matches Player Pose Halo layout, paginati
     assert.ok(b && b.icon && b.label, `Missing reaction bubble for ${cmd}`);
   }
 
-  // Full-clip pet (Pocket Phoru) builds curated 5-orb radial pages with pure emotes + Feed and ZERO skill-FX orbs
+  // Full-clip pet (Pocket Phoru) builds curated 5-orb radial pages with pure emotes and ZERO skill-FX or Feed orbs
   const phoru = m.pets.find((p) => p.id === "pporu");
   assert.ok(phoru);
   const pages = buildPetRadialEmotePages(phoru, RADIAL_PAGE_SIZE);
@@ -535,7 +548,8 @@ test("Pet Weightless Radial Emote Halo matches Player Pose Halo layout, paginati
   const flatIds = new Set(pages.flat().map((e) => e.id));
   assert.equal(flatIds.has("attack"), false, "Pet radial halo must not include skill FX attack orb");
   assert.equal(flatIds.has("special"), false, "Pet radial halo must not include special FX orb");
-  assert.ok(pages[0].some((e) => e.id === "hello") && pages[0].some((e) => e.id === "feed"), "Page 1 must include Hello & Feed orbs");
+  assert.equal(flatIds.has("feed"), false, "Pet radial halo must not include Feed/stats orb");
+  assert.ok(pages[0].some((e) => e.id === "hello") && pages[0].some((e) => e.id === "cute"), "Page 1 must include Hello & Cute orbs");
   assert.ok(
     flatIds.has("sit") && flatIds.has("sleep"),
     "Radial halo must include Sit & Sleep stance toggles"
@@ -564,4 +578,54 @@ test("Pet Weightless Radial Emote Halo matches Player Pose Halo layout, paginati
   assert.equal(pMob.placement, "below");
   assert.equal(pMob.left, 10);
   assert.ok(pMob.top >= 10 && pMob.top + 140 <= 380);
+});
+
+test("Anime Gacha Large-Icon Companions Gallery renders ZERO pet/mount stats and preserves .el-window hidden default", () => {
+  const m = loadManifest();
+  const state = new CompanionState(false);
+  state.loadManifest(m);
+  state.summonPet("silverfox_miho");
+  state.mountUp("moby_chariot_rt");
+
+  // All 54 pets and 5 mounts map to clean gacha visual tiers
+  for (const p of m.pets) {
+    assert.ok(["ssr", "sr", "r"].includes(getPetGachaTier(p)), `Invalid tier for pet ${p.id}`);
+  }
+  for (const mt of m.mounts) {
+    assert.equal(getMountGachaTier(mt), "ssr");
+  }
+  assert.equal(PET_GALLERY_EMOTES.length, 6);
+  assert.equal(filterCompanionPets(m.pets, "Nine-Tails", "").length, 4);
+  assert.ok(filterCompanionPets(m.pets, "All", "miho").some((p) => p.id === "silverfox_miho"));
+
+  // Render Pets & Mounts tabs into a headless mount element and verify ZERO stats appear anywhere
+  const fakeMount = {
+    innerHTML: "",
+    addEventListener() {},
+    querySelector() {
+      return null;
+    },
+  };
+  const ctrl = new CompanionController(fakeMount, state, { onLog() {}, onClose() {} });
+
+  const petsHtml = fakeMount.innerHTML;
+  assert.ok(petsHtml.includes("cg-card") && petsHtml.includes("cg-portrait"), "Pets tab must render gacha portrait cards");
+  assert.ok(petsHtml.includes("Silverfox Miho"), "Pets tab must showcase active pet");
+  for (const forbidden of ["Satiety", "Affinity", "data-pet-feed", "Hunting Method", "Encouragement", "comp-bars"]) {
+    assert.equal(petsHtml.includes(forbidden), false, `Pets gallery must NOT render stat clutter '${forbidden}'`);
+  }
+
+  ctrl.setTab("mounts");
+  const mountsHtml = fakeMount.innerHTML;
+  assert.ok(mountsHtml.includes("cg-card is-mount"), "Mounts tab must render large mount gacha cards");
+  assert.ok(mountsHtml.includes("Moby Chariot RT"), "Mounts tab must showcase selected mount");
+  for (const forbidden of ["Stamina", "Walk 700", "Dash 1000", "Jump 1500", "attack_z", "attack_x", "skill_c"]) {
+    assert.equal(mountsHtml.includes(forbidden), false, `Mounts gallery must NOT render stat clutter '${forbidden}'`);
+  }
+
+  // Verify .comp-window CSS never forces display:flex without .open
+  const css = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
+  const compWinRule = css.match(/\.comp-window\s*\{[^}]*\}/);
+  assert.ok(compWinRule, ".comp-window CSS rule must exist");
+  assert.equal(/display\s*:/i.test(compWinRule[0]), false, ".comp-window must not override .el-window display:none");
 });
