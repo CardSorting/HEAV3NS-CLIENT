@@ -618,3 +618,148 @@ test("WindowManagerWidget stacks Bag (I) and Cash Shop (M) as live overlays over
   assert.equal(wm.isWindowOpen("win-sparring"), false);
   assert.deepEqual(events, ["win-sparring", "win-bag", "win-shop", "win-sparring", null]);
 });
+
+test("Interactive Roleplay & Story Rooms Engine: 5 3D moods, 8 story templates, d20 fate rolls, Cast NPC personas & Chronicle", () => {
+  // 1. All 5 live 3D atmosphere moods have calibrated Three.js lighting params
+  assert.equal(ROLEPLAY_MOOD_LIST.length, 5);
+  for (const mood of ROLEPLAY_MOOD_LIST) {
+    assert.ok(ROLEPLAY_MOODS[mood.id], `Missing mood '${mood.id}'`);
+    assert.ok(mood.hemiIntensity > 0 && mood.keyIntensity > 0 && mood.rimIntensity > 0);
+    assert.match(mood.accentHex, /^#[0-9a-f]{6}$/i);
+  }
+
+  // 2. All 8 story templates map to valid themes, moods, authentic stages, and 3 branching choices
+  const sm = JSON.parse(fs.readFileSync(SPARRING_MANIFEST_PATH, "utf8"));
+  const validStageSlugs = new Set(sm.stages.map((s) => s.slug));
+  const validThemes = new Set(ROLEPLAY_THEME_LIST.map((t) => t.id));
+  assert.equal(STORY_TEMPLATES.length, 8);
+  for (const tpl of STORY_TEMPLATES) {
+    assert.ok(validThemes.has(tpl.theme), `Template '${tpl.id}' uses invalid theme '${tpl.theme}'`);
+    assert.ok(ROLEPLAY_MOODS[tpl.mood], `Template '${tpl.id}' uses invalid mood '${tpl.mood}'`);
+    assert.ok(validStageSlugs.has(tpl.stageSlug), `Template '${tpl.id}' stage '${tpl.stageSlug}' missing from manifest`);
+    assert.equal(tpl.choices.length, 3, `Template '${tpl.id}' must define exactly 3 branching choices`);
+  }
+  assert.equal(QUICK_RP_ACTIONS.length, 6);
+  assert.equal(formatStoryRoomCode(102), "EL-102");
+
+  // 3. Tabletop d20 fate roll evaluator covers all 4 narrative tiers
+  assert.equal(evaluateStoryDiceRoll("Elsword", 20, 20).tier, "critical_success");
+  assert.equal(evaluateStoryDiceRoll("Elsword", 20, 14).tier, "success");
+  assert.equal(evaluateStoryDiceRoll("Elsword", 20, 7).tier, "complication");
+  assert.equal(evaluateStoryDiceRoll("Elsword", 20, 2).tier, "dramatic_twist");
+
+  // 4. All 5 Cast NPC personas return authentic in-character replies across greeting, theme, and choice triggers
+  for (const botId of ["low", "edan", "lime", "penensio", "wooden_mushroom"]) {
+    const greet = generateCastNpcReaction(botId, "fantasy", "Hey everyone!", "chat", 0);
+    assert.ok(greet && greet.text.length > 4, `Expected greeting reply from ${botId}`);
+    const choiceReply = generateCastNpcReaction(botId, "drama", "Reveal the informant", "choice", 1);
+    assert.ok(choiceReply && choiceReply.text.length > 4, `Expected choice reply from ${botId}`);
+    const themeReply = generateCastNpcReaction(botId, "slice_of_life", "Passing the tea", "chat", 2);
+    assert.ok(themeReply && themeReply.text.length > 4, `Expected theme reply from ${botId}`);
+  }
+
+  // 5. Overhead #el-head-bubble anchor positions cleanly over the player's 3D card viewport
+  const headAnchor = computeSparringCardHeadAnchor({ left: 100, top: 140, right: 280, bottom: 400, width: 180, height: 260 });
+  assert.equal(headAnchor.visible, true);
+  assert.equal(headAnchor.x, 190);
+  assert.equal(headAnchor.headY, 176);
+  assert.equal(computeSparringCardHeadAnchor(null).visible, false);
+
+  // 6. SparringRoomState Roleplay Director mutations: filtering, bookmarks, templates, mood, privacy, choices, dice & chronicle
+  const st = new SparringRoomState();
+  st.setStages(sm.stages);
+  st.setChannels(sm.channels);
+  st.setPlayerIdentity("Rena", "Wind Sneaker", 65);
+
+  // Seeded rooms all have theme, mood, roomCode, chapter, scenario, choices & chronicle
+  const allRooms = st.getRoleplayRooms();
+  assert.ok(allRooms.length >= 5);
+  for (const r of allRooms) {
+    assert.ok(validThemes.has(r.theme));
+    assert.ok(ROLEPLAY_MOODS[r.mood]);
+    assert.match(r.roomCode, /^EL-\d+$/);
+    assert.ok(r.scenario.length > 10);
+    assert.equal(r.choices.length, 3);
+    assert.ok(r.chronicle.length >= 1);
+  }
+
+  // Filter by theme, room code search, and favorites
+  st.filterTheme = "drama";
+  assert.ok(st.getRoleplayRooms().every((r) => r.theme === "drama"));
+  st.filterTheme = "all";
+
+  const targetRoom = allRooms[0];
+  st.searchQuery = targetRoom.roomCode;
+  assert.equal(st.getRoleplayRooms().length, 1);
+  assert.equal(st.getRoleplayRooms()[0].id, targetRoom.id);
+  st.searchQuery = "";
+
+  assert.equal(st.toggleFavoriteRoom(targetRoom.id), true);
+  st.filterFavoritesOnly = true;
+  assert.deepEqual(
+    st.getRoleplayRooms().map((r) => r.id),
+    [targetRoom.id]
+  );
+  st.filterFavoritesOnly = false;
+
+  // Host creates a room, applies a template, shifts mood/theme/privacy, triggers choice, rolls fate d20 & logs dialogue
+  const created = st.createRoom({
+    title: "Starlit Guild Lounge",
+    theme: "chill",
+    mood: "arcane",
+    scenario: "Lanterns glow softly along the canal.",
+    stageSlug: "eleos_bay",
+    maxPlayers: 4,
+  });
+  assert.equal(created.ok, true);
+  const active = st.getActiveRoom();
+  assert.ok(active);
+  assert.equal(active.theme, "chill");
+  assert.equal(active.mood, "arcane");
+
+  assert.equal(st.setRoomMood("hearthfire").ok, true);
+  assert.equal(active.mood, "hearthfire");
+  assert.equal(st.setRoomTheme("drama").ok, true);
+  assert.equal(active.theme, "drama");
+  assert.equal(st.setRoomPrivacy("secret").ok, true);
+  assert.equal(active.password, "secret");
+
+  assert.equal(st.applyStoryTemplate("tpl_druid_glade").ok, true);
+  assert.equal(active.stageSlug, "elder_druid_pvp");
+  assert.equal(active.mood, "arcane");
+  assert.equal(active.theme, "fantasy");
+
+  const prevChapter = active.chapter;
+  const choiceRes = st.triggerStoryChoice(0);
+  assert.equal(choiceRes.ok, true);
+  assert.equal(active.chapter, prevChapter + 1);
+  assert.ok(active.chronicle.some((e) => e.kind === "choice"));
+
+  const diceRes = st.rollFateDice(20);
+  assert.equal(diceRes.ok, true);
+  assert.ok(diceRes.outcome && diceRes.outcome.roll >= 1 && diceRes.outcome.roll <= 20);
+  assert.ok(active.chronicle.some((e) => e.kind === "dice"));
+
+  assert.equal(st.pushStoryBeat("A mysterious hooded messenger arrives at the arch!").ok, true);
+  assert.ok(active.storyBeats.some((b) => b.includes("hooded messenger")));
+
+  st.recordChronicleDialogue("Rena", "*smiles warmly* Welcome to our story!");
+  assert.ok(active.chronicle.some((e) => e.kind === "dialogue" && e.speaker === "Rena"));
+
+  // 7. Zero legacy "Sparring" / PvP competition labels in Roleplay Rooms UI, HTML, and Camilla NPC dialog
+  const sparringUiSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/sparringUi.ts"), "utf8");
+  const indexHtmlSrc = fs.readFileSync(path.resolve(__dirname, "../index.html"), "utf8");
+  const npcDialogSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/npcDialogUi.ts"), "utf8");
+  for (const forbidden of [
+    "Sparring Area",
+    "Team Death Match",
+    "Competition Channel",
+    "Power Mode",
+    "Sparring Lobby",
+    "Open Sparring",
+  ]) {
+    assert.equal(sparringUiSrc.includes(forbidden), false, `sparringUi.ts must not contain legacy label '${forbidden}'`);
+    assert.equal(indexHtmlSrc.includes(forbidden), false, `index.html must not contain legacy label '${forbidden}'`);
+    assert.equal(npcDialogSrc.includes(forbidden), false, `npcDialogUi.ts must not contain legacy label '${forbidden}'`);
+  }
+});

@@ -193,9 +193,9 @@ export const STORY_TEMPLATES: readonly StoryTemplateSpec[] = [
     title: "Velder Ember Pact",
     theme: "drama",
     mood: "hearthfire",
-    stageSlug: "velder_palace_pvp",
+    stageSlug: "winter_velder",
     scenario:
-      "Torchlight flickers across the palace courtyard as an urgent courier arrives with half a burned letter.",
+      "Torchlight flickers across Winter Velder's snow-dusted plaza as an urgent courier arrives with half a burned letter.",
     choices: [
       "🔥 Read the surviving lines aloud",
       "🚪 Bar the courtyard gates",
@@ -218,12 +218,12 @@ export const STORY_TEMPLATES: readonly StoryTemplateSpec[] = [
   },
   {
     id: "tpl_hamel_stargaze",
-    title: "Hamel Canal Stargazing Lounge",
+    title: "Eleos Bay Stargazing Lounge",
     theme: "chill",
     mood: "arcane",
-    stageSlug: "hamel_water_way",
+    stageSlug: "eleos_bay",
     scenario:
-      "Crystal reflections dance along Hamel's waterways while friends gather for late-night confessions and chill vibes.",
+      "Crystal reflections dance across Eleos Bay while friends gather for late-night confessions and chill vibes.",
     choices: [
       "🌟 Make a wish on the canal lights",
       "💬 Ask a bold truth-or-dare question",

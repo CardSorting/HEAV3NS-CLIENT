@@ -15,7 +15,7 @@ import {
   formatStoryRoomCode,
   STORY_TEMPLATES,
   type DiceRollOutcome,
-} from "./roleplayEngine";
+} from "./roleplayEngine.ts";
 import type {
   CreateSparringRoomInput,
   RoleplayChronicleEntry,
@@ -30,7 +30,7 @@ import type {
   SparringScreenView,
   SparringStageEntry,
   SparringTeam,
-} from "./types";
+} from "./types.ts";
 
 export interface RoleplayThemeSpec {
   id: RoleplayThemeId;
