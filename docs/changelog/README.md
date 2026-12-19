@@ -8,5 +8,5 @@ Versioned and unreleased changelog slices driving root [`CHANGELOG.md`](../../CH
 
 | Slice | Scope | Entries |
 |---|---|---:|
-| [`unreleased.md`](unreleased.md) | Active EC-CLIENT-01 browser-native client milestones (`1d516ed`..`579bbb1`, `2026-12-16`..`2026-12-18`) and deterministic documentation governance. | 15 |
+| [`unreleased.md`](unreleased.md) | Active EC-CLIENT-01 browser-native client milestones (`1d516ed`..`579bbb1`, `2026-12-16`..`2026-12-18`) and deterministic documentation governance. | 16 |
 <!-- AUTOROLL:END -->

@@ -107,6 +107,21 @@
       <span class="zone-pp-bar" aria-hidden="true"><i id="el-pp-fill"></i></span>
     </button>
 
+    <!-- TOWN NPC OVERHEAD NAMEPLATES, [F] TALK PROMPT, DIALOG & SPARRING STAGE BAR -->
+    <div id="el-npc-plates" class="npc-plates-layer" aria-hidden="true"></div>
+    <button id="el-npc-prompt" class="npc-talk-prompt" type="button" hidden></button>
+    <div id="el-npc-dialog" class="npc-dialog-overlay" role="dialog" aria-modal="false" aria-label="NPC Dialogue"></div>
+    <div id="el-sparring-banner" class="sparring-hud-bar" hidden>
+      <span id="el-spar-hud-title" class="spar-hud-title">⚔ Sparring Room</span>
+      <button id="btn-spar-hud-lobby" class="wm-route-btn" type="button">Lobby (T)</button>
+      <button id="btn-spar-hud-leave" class="wm-route-btn g-btn-danger" type="button">← Return to Town</button>
+    </div>
+    <div id="el-guild-hall-banner" class="sparring-hud-bar guild-hall-hud-bar" hidden>
+      <span id="el-gh-hud-title" class="spar-hud-title">🏰 Elrios Guild Hall</span>
+      <button id="btn-gh-hud-open" class="wm-route-btn" type="button">Guild (G)</button>
+      <button id="btn-gh-hud-leave" class="wm-route-btn g-btn-danger" type="button">← Return to Town</button>
+    </div>
+
     <!-- TOP-CENTER: PvP Queue Pill, Match Found Ready Modal & In-Arena Match Scoreboard -->
     <div id="pvp-overlays"></div>
 
@@ -163,6 +178,14 @@
       <button class="el-menu-btn" id="menu-worlds" data-win="win-worlds" title="World Map: Towns, Rest Areas &amp; Velder Ship to Hamel (N)">
         <span class="el-touch-ico">🗺️</span>
         <span class="k">N Map</span>
+      </button>
+      <button class="el-menu-btn" id="menu-sparring" data-win="win-sparring" title="Sparring Channel &amp; Room Creation (T)">
+        <span class="el-touch-ico">⚔️</span>
+        <span class="k">T Spar</span>
+      </button>
+      <button class="el-menu-btn" id="menu-guild" data-win="win-guild" title="Guild &amp; 3D Guild Hall (G)">
+        <span class="el-touch-ico">🏰</span>
+        <span class="k">G Guild</span>
       </button>
       <button class="el-menu-btn el-menu-pvp" id="menu-pvp" data-win="win-pvp" title="Official PvP Queue & Arena Stages (P)" hidden>
         <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP" loading="lazy" decoding="async" />
@@ -237,6 +260,16 @@
           <span class="mdc-emoji" style="font-size:24px;line-height:1;">🗺️</span>
           <span class="mdc-name">World Map</span>
           <span class="mdc-key">N</span>
+        </button>
+        <button class="mob-drawer-card" type="button" data-mob-win="win-sparring">
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">⚔️</span>
+          <span class="mdc-name">Sparring</span>
+          <span class="mdc-key">T</span>
+        </button>
+        <button class="mob-drawer-card" type="button" data-mob-win="win-guild">
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🏰</span>
+          <span class="mdc-name">Guild &amp; Hall</span>
+          <span class="mdc-key">G</span>
         </button>
         <button class="mob-drawer-card mob-drawer-pvp" type="button" data-mob-win="win-pvp" hidden>
           <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP Arena" loading="lazy" decoding="async" />
@@ -318,13 +351,31 @@
     <!-- FULLSCREEN OVERLAY: Original Elsword Character Select & Create Character Lobby -->
     <div id="el-lobby-root" class="lobby-overlay" role="region" aria-label="Character Select and Create Lobby"></div>
 
-    <!-- FLOATING WINDOW: Restored Towns, Rest Areas & Velder Ship to Hamel (N) -->
+    <!-- FLOATING WINDOW: Restored Towns, Rest Areas, Hamel Ship & Guild Hall (N) -->
     <div id="win-worlds" class="el-window wm-window" role="dialog" aria-modal="true" aria-label="World Travel Map">
       <div class="el-win-head">
-        <span>World Travel — Towns, Rest Areas &amp; Hamel Ship (N)</span>
+        <span>World Travel — Towns, Rest Areas, Hamel Ship &amp; Guild Hall (N)</span>
         <button class="el-win-close" data-close="win-worlds" aria-label="Close World Travel">×</button>
       </div>
       <div id="worlds-mount" class="wm-mount"></div>
+    </div>
+
+    <!-- FLOATING WINDOW: Sparring Channel & Custom Room Creation (T) -->
+    <div id="win-sparring" class="el-window wm-window" role="dialog" aria-modal="true" aria-label="Sparring Rooms and Creation">
+      <div class="el-win-head">
+        <span>Sparring Channel — Custom Rooms &amp; Free Training (T)</span>
+        <button class="el-win-close" data-close="win-sparring" aria-label="Close Sparring Rooms">×</button>
+      </div>
+      <div id="sparring-mount" class="wm-mount"></div>
+    </div>
+
+    <!-- FLOATING WINDOW: Elrios Guild & 3D Guild Hall (G) -->
+    <div id="win-guild" class="el-window wm-window" role="dialog" aria-modal="true" aria-label="Guild and Guild Hall">
+      <div class="el-win-head">
+        <span>Elrios Guild &amp; 3D Guild Hall (G)</span>
+        <button class="el-win-close" data-close="win-guild" aria-label="Close Guild Window">×</button>
+      </div>
+      <div id="guild-mount" class="wm-mount"></div>
     </div>
 
     <!-- FLOATING WINDOW: Official Season 2 PvP Queue & 13-Stage Arena Picker (P) -->
@@ -384,7 +435,7 @@
       <div class="el-win-body">
         <div class="el-combo-row"><span>Walk / Double-Tap Dash / Jump</span><b>← · → · ←←/→→ (or Shift) · ↑</b></div>
         <div class="el-combo-row"><span>Camera Field-of-View Zoom</span><b>Mouse Wheel · + / - · 0 Reset</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>N Map · I Bag · M Shop · B Pose · O Net · H Keys · Esc</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>N Map · T Spar · G Guild · F Talk NPC · I Bag · M Shop · B Pose · O Net · H Keys · Esc</b></div>
         <div class="el-win-row" style="margin-top:12px;">
           <button id="btn-toggle-rail" class="el-btn sec">Toggle 2.5D LineMap Rail (`)</button>
         </div>

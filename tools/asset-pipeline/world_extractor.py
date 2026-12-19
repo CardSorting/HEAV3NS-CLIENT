@@ -261,6 +261,20 @@ WORLD_STAGE_SPECS: tuple[WorldStageSpec, ...] = (
         atmosphere_sky_hex="#6eb3f0",
         atmosphere_fog_hex="#9acbf7",
     ),
+    # --- GUILD HALL (1): Authentic Elrios Guild Gathering Square (`WI_SQUARE`) ---
+    WorldStageSpec(
+        world_id=49,
+        world_enum="WI_SQUARE",
+        slug="guild_hall",
+        name="Elrios Guild Hall",
+        short_name="Guild Hall",
+        region="Guild Square",
+        category="guild_hall",
+        world_lua="Square.lua",
+        minimap_key="minimap_ruben_village",
+        atmosphere_sky_hex="#7fd2f2",
+        atmosphere_fog_hex="#b7e5f7",
+    ),
 )
 
 # Authentic KOG minimap textures from local KOM archives
@@ -697,6 +711,7 @@ def build_world_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir:
         "town_count": sum(1 for w in world_records if w["category"] == "town"),
         "rest_area_count": sum(1 for w in world_records if w["category"] == "rest_area"),
         "field_count": sum(1 for w in world_records if w["category"] == "field"),
+        "guild_hall_count": sum(1 for w in world_records if w["category"] == "guild_hall"),
         "total_glb_bytes": total_glb_bytes,
         "minimaps": minimaps,
         "worlds": world_records,

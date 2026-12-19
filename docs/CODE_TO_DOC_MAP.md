@@ -45,6 +45,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `tools/asset-pipeline/combat_framedata_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `tools/asset-pipeline/pvp_arena_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `tools/asset-pipeline/world_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
+| `tools/asset-pipeline/town_npc_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `tools/asset-pipeline/epic_npc_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `tools/asset-pipeline/gear_mesh_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) · [`PM-001`](post-mortems/PM-001-kom-idle-stubs-and-mesh-winding-alpha-defects.md) |
 | `tools/asset-pipeline/cashshop_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
@@ -77,6 +78,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/scene/slashTrace.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |
 | `web/src/scene/worldGroundConformer.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/scene/worldPortals.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
+| `web/src/scene/townNpcManager.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0002`](adr/ADR-0002-graphic-novel-cel-rendering-and-anisotropic-secondary-physics.md) |
 | `web/src/scene/cameraZoom.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/scene/showcaseFraming.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/scene/orientation.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
@@ -190,6 +192,14 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/ui/splashScreen.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/touchDragScroll.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/worldMapUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
+| `web/src/ui/npcDialogUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
+| `web/src/ui/guildUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
+| `web/src/ui/sparringUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
+| `web/src/npcs/types.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
+| `web/src/guild/types.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
+| `web/src/guild/guildState.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
+| `web/src/sparring/types.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
+| `web/src/sparring/sparringRoomState.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/worlds/types.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/worlds/worldCatalogState.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/worlds/worldGraph.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |

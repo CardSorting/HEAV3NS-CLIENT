@@ -14085,6 +14085,295 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
 #el-minimap .el-mm-canvas {
   cursor: pointer;
 }
+
+/* ==========================================================================
+   TOWN NPC OVERHEAD PLATES, [F] PROMPT, DIALOG, GUILD & SPARRING ROOMS
+   ========================================================================== */
+.npc-plates-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+  overflow: hidden;
+}
+.npc-overhead-plate {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 3px 9px 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(253, 224, 71, 0.35);
+  background: rgba(8, 13, 26, 0.72);
+  color: #f8fafc;
+  cursor: pointer;
+  backdrop-filter: blur(5px);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.npc-overhead-plate.is-near,
+.npc-overhead-plate:hover {
+  border-color: #fde047;
+  background: rgba(15, 23, 42, 0.92);
+  box-shadow: 0 4px 16px rgba(250, 204, 21, 0.25);
+}
+.npc-op-title {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+.npc-op-name {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #fef9c3;
+  white-space: nowrap;
+}
+.npc-talk-prompt {
+  position: fixed;
+  bottom: clamp(104px, 17vh, 152px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 47;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(253, 224, 71, 0.85);
+  background: rgba(9, 15, 30, 0.9);
+  color: #f8fafc;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.npc-talk-prompt[hidden] { display: none; }
+.npc-pr-key {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #fde047;
+  color: #0b1120;
+  font-size: 12px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.npc-pr-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+  font-size: 12px;
+}
+.npc-pr-copy small { font-size: 10px; color: #94a3b8; }
+
+.npc-dialog-overlay {
+  position: fixed;
+  bottom: clamp(86px, 13vh, 132px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 52;
+  width: min(560px, 92vw);
+  display: none;
+}
+.npc-dialog-overlay.is-open { display: block; }
+.npc-dlg-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1.5px solid #c5a155;
+  background: rgba(11, 17, 32, 0.95);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(12px);
+}
+.npc-dlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.npc-dlg-who { display: flex; align-items: center; gap: 10px; }
+.npc-dlg-ico { font-size: 22px; }
+.npc-dlg-name { font-size: 15px; font-weight: 900; color: #fef08a; }
+.npc-dlg-title { font-size: 11px; color: #7dd3fc; font-weight: 700; }
+.npc-dlg-close {
+  width: 28px; height: 28px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.08);
+  color: #f8fafc; font-size: 16px; cursor: pointer;
+}
+.npc-dlg-text {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #e2e8f0;
+}
+.npc-dlg-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.npc-svc-btn {
+  padding: 7px 13px;
+  border-radius: 8px;
+  border: 1px solid rgba(125, 211, 252, 0.55);
+  background: rgba(14, 165, 233, 0.22);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.npc-svc-btn.svc-sparring { border-color: #f97316; background: rgba(234, 88, 12, 0.28); }
+.npc-svc-btn.svc-guild { border-color: #facc15; background: rgba(202, 138, 4, 0.28); }
+.npc-svc-btn.svc-bye { border-color: rgba(255,255,255,0.2); background: rgba(255,255,255,0.06); }
+
+.sparring-hud-bar {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 46;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(249, 115, 22, 0.78);
+  background: rgba(11, 17, 32, 0.88);
+  color: #fff;
+  backdrop-filter: blur(10px);
+}
+.sparring-hud-bar[hidden] { display: none; }
+.spar-hud-title { font-size: 12.5px; font-weight: 900; color: #fed7aa; }
+
+.wm-cat-guild_hall { background: rgba(147, 51, 234, 0.88); }
+
+/* Guild & Sparring shared controls inside .wm-mount */
+.g-feedback {
+  padding: 7px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+}
+.g-feedback.is-err {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+}
+.g-body { display: flex; flex-direction: column; gap: 12px; }
+.g-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(6, 10, 20, 0.82);
+  color: #f8fafc;
+  font-size: 12.5px;
+}
+.g-inline-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.g-btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.g-btn { padding: 0 14px; margin-top: 0; }
+.g-btn-danger { border-color: rgba(248, 113, 113, 0.55) !important; background: rgba(220, 38, 38, 0.22) !important; color: #fecaca !important; }
+.g-sec-lbl { font-size: 10px; font-weight: 900; letter-spacing: 0.1em; color: #94a3b8; text-transform: uppercase; }
+.g-lv-pill, .g-sp-pill, .g-grade-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  background: rgba(250, 204, 21, 0.18);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: #fef08a;
+}
+.g-sp-pill { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd; }
+.g-create-panel { display: flex; flex-direction: column; gap: 12px; padding: 10px; border-radius: 12px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(255,255,255,0.12); }
+.g-create-hero h3 { margin: 0 0 4px; color: #fef08a; font-size: 16px; }
+.g-create-hero p { margin: 0; color: #cbd5e1; font-size: 12.5px; }
+.g-emblem-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.g-emblem-btn { width: 42px; height: 42px; border-radius: 10px; border: 1.5px solid rgba(255,255,255,0.18); background: rgba(6,10,20,0.8); font-size: 20px; cursor: pointer; }
+.g-emblem-btn.active { border-color: #fde047; background: rgba(250,204,21,0.2); }
+.g-form-stack { display: flex; flex-direction: column; gap: 8px; }
+.g-overview-head { display: flex; gap: 12px; align-items: center; }
+.g-emblem-lg { width: 56px; height: 56px; border-radius: 14px; border: 2px solid #facc15; background: rgba(6,10,20,0.88); display: flex; align-items: center; justify-content: center; font-size: 28px; flex-shrink: 0; }
+.g-overview-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.g-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.g-name { font-size: 18px; font-weight: 900; color: #fff; }
+.g-exp-track { height: 8px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; }
+.g-exp-track > i { display: block; height: 100%; background: linear-gradient(90deg, #38bdf8, #facc15); }
+.g-exp-sub { font-size: 11px; color: #94a3b8; }
+.g-hall-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 11px 13px; border-radius: 12px; border: 1px solid rgba(168, 85, 247, 0.48); background: linear-gradient(90deg, rgba(88, 28, 135, 0.34), rgba(15, 23, 42, 0.85)); }
+.g-hall-title { font-size: 13.5px; font-weight: 900; color: #e9d5ff; }
+.g-hall-sub { font-size: 11.5px; color: #cbd5e1; }
+.g-notice-box { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 10px; background: rgba(15,23,42,0.62); border: 1px solid rgba(255,255,255,0.1); }
+.g-notice-text { font-size: 12.5px; color: #e2e8f0; }
+.g-member-list, .g-board-list, .spar-room-list { display: flex; flex-direction: column; gap: 8px; }
+.g-member-row, .g-board-card, .spar-list-card { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.12); background: rgba(15,23,42,0.72); }
+.g-member-row.is-me, .g-board-card.is-mine { border-color: rgba(250,204,21,0.5); }
+.g-dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; flex-shrink: 0; }
+.g-dot.on { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+.g-mem-info, .g-board-info, .spar-list-info { flex: 1; min-width: 0; }
+.g-mem-name, .g-board-name, .spar-list-title { font-size: 13px; font-weight: 800; color: #f8fafc; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.g-mem-sub, .g-board-meta, .g-board-tag, .spar-list-meta { font-size: 11.5px; color: #94a3b8; }
+.g-mem-actions { display: flex; gap: 4px; }
+.g-board-emblem { font-size: 24px; width: 38px; text-align: center; }
+.g-badge-mine { font-size: 11px; font-weight: 800; color: #fde047; }
+.g-skill-bar { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: #e2e8f0; }
+.g-skill-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 9px; }
+.g-skill-card { display: flex; flex-direction: column; gap: 7px; padding: 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.13); background: rgba(15,23,42,0.75); }
+.g-skill-card.is-locked { opacity: 0.65; }
+.g-sk-head { display: flex; gap: 9px; align-items: center; }
+.g-sk-ico { font-size: 22px; }
+.g-sk-name { font-size: 13px; font-weight: 800; color: #f8fafc; }
+.g-sk-lv { font-size: 11px; color: #7dd3fc; font-weight: 700; }
+.g-sk-desc { font-size: 11.5px; color: #cbd5e1; flex: 1; }
+.g-chat-feed { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 10px; background: rgba(6,10,20,0.78); border: 1px solid rgba(255,255,255,0.1); }
+.g-chat-line { font-size: 12px; color: #e2e8f0; line-height: 1.35; }
+
+/* Sparring Room Browser, Creation & Lobby */
+.spar-list-thumb, .spar-stage-thumb { width: 88px; height: 50px; object-fit: cover; border-radius: 7px; background: #0b1120; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.16); }
+.spar-num { color: #38bdf8; font-weight: 900; }
+.spar-create-form { display: flex; flex-direction: column; gap: 10px; }
+.spar-pass-inp { max-width: 180px; }
+.spar-rule-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.spar-mini-sel { max-width: 120px; flex: 0 0 auto; }
+.spar-chk { font-size: 12px; color: #e2e8f0; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.spar-stage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 7px; max-height: 200px; overflow-y: auto; padding-right: 4px; }
+.spar-pick-stage { display: flex; flex-direction: column; gap: 4px; padding: 4px; border-radius: 8px; border: 1.5px solid rgba(255,255,255,0.14); background: rgba(15,23,42,0.8); color: #e2e8f0; font-size: 10.5px; font-weight: 700; cursor: pointer; text-align: center; }
+.spar-pick-stage img { width: 100%; height: 52px; object-fit: cover; border-radius: 5px; }
+.spar-pick-stage.active { border-color: #fde047; background: rgba(250,204,21,0.18); color: #fef08a; }
+.spar-room-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.spar-room-title { font-size: 15px; font-weight: 900; color: #fef08a; }
+.spar-room-meta { font-size: 11.5px; color: #94a3b8; }
+.spar-stage-strip { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px; border-radius: 10px; border: 1px solid rgba(56,189,248,0.3); background: rgba(15,23,42,0.78); }
+.spar-stage-info { flex: 1; min-width: 160px; display: flex; flex-direction: column; gap: 4px; }
+.spar-stage-name { font-size: 14px; font-weight: 800; color: #fff; }
+.spar-teams-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.spar-team-col { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.12); background: rgba(6,10,20,0.68); }
+.spar-team-col.team-red { border-color: rgba(239, 68, 68, 0.45); }
+.spar-team-col.team-blue { border-color: rgba(59, 130, 246, 0.45); }
+.spar-team-head { font-size: 11px; font-weight: 900; letter-spacing: 0.08em; color: #cbd5e1; }
+.spar-team-col.team-red .spar-team-head { color: #fca5a5; }
+.spar-team-col.team-blue .spar-team-head { color: #93c5fd; }
+.spar-slot-card { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 9px; border-radius: 8px; background: rgba(15,23,42,0.85); border: 1px solid rgba(255,255,255,0.1); }
+.spar-slot-card.is-me { border-color: rgba(253,224,71,0.55); }
+.spar-slot-name { font-size: 12.5px; font-weight: 800; color: #f8fafc; }
+.spar-slot-sub { font-size: 10.5px; color: #94a3b8; }
+.spar-slot-right { display: flex; align-items: center; gap: 5px; }
+.spar-ready-pill { padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 900; background: rgba(148,163,184,0.2); color: #cbd5e1; }
+.spar-ready-pill.on { background: rgba(34,197,94,0.25); color: #86efac; }
+.spar-slot-empty { padding: 12px; text-align: center; font-size: 11.5px; color: #64748b; border: 1px dashed rgba(255,255,255,0.12); border-radius: 8px; }
+.spar-bot-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.spar-chat-feed { max-height: 110px; }
+.guild-hall-hud-bar {
+  border-color: rgba(168, 85, 247, 0.58);
+  background: linear-gradient(90deg, rgba(46, 16, 101, 0.92), rgba(15, 23, 42, 0.92));
+}
+.imvu-bubble[data-cat="guild"] {
+  border-color: rgba(52, 211, 153, 0.58);
+  background: rgba(6, 78, 59, 0.84);
+}
 @keyframes zonePromptFloat {
   0%, 100% { transform: translate(-50%, 0); }
   50% { transform: translate(-50%, -4px); }

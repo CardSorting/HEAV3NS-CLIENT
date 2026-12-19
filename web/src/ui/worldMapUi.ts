@@ -153,6 +153,7 @@ export class WorldMapController {
       { id: "town", label: "Towns", count: counts.town },
       { id: "rest_area", label: "Rest Areas", count: counts.rest_area },
       { id: "field", label: "Hamel Ship", count: counts.field },
+      { id: "guild_hall", label: "Guild Hall", count: counts.guild_hall },
     ];
 
     const tabsHtml = tabs

@@ -43,22 +43,25 @@ const EXPECTED_REST_AREA_SLUGS = [
   "sander_rest",
 ];
 
-test("worlds_manifest.json exports all 8 Towns, 7 Rest Areas, and Velder Ship to Hamel with zero skipped meshes", () => {
+test("worlds_manifest.json exports all 8 Towns, 7 Rest Areas, Velder Ship to Hamel, and 3D Guild Hall with zero skipped meshes", () => {
   assert.ok(fs.existsSync(MANIFEST_PATH), "staging/assets/worlds_manifest.json must exist");
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
 
-  assert.equal(manifest.world_count, 16);
+  assert.equal(manifest.world_count, 17);
   assert.equal(manifest.town_count, 8);
   assert.equal(manifest.rest_area_count, 7);
   assert.equal(manifest.field_count, 1);
+  assert.equal(manifest.guild_hall_count, 1);
 
   const townSlugs = manifest.worlds.filter((w) => w.category === "town").map((w) => w.slug);
   const restSlugs = manifest.worlds.filter((w) => w.category === "rest_area").map((w) => w.slug);
   const fieldSlugs = manifest.worlds.filter((w) => w.category === "field").map((w) => w.slug);
+  const hallSlugs = manifest.worlds.filter((w) => w.category === "guild_hall").map((w) => w.slug);
 
   assert.deepEqual(townSlugs, EXPECTED_TOWN_SLUGS);
   assert.deepEqual(restSlugs, EXPECTED_REST_AREA_SLUGS);
   assert.deepEqual(fieldSlugs, ["velder_ship_to_hamel"]);
+  assert.deepEqual(hallSlugs, ["guild_hall"]);
 
   for (const world of manifest.worlds) {
     assert.equal(
@@ -89,7 +92,7 @@ test("WorldCatalogState filters categories, resolves slugs/IDs, and tracks activ
   const state = new WorldCatalogState();
   state.loadManifest(manifest);
 
-  assert.deepEqual(state.getCounts(), { all: 16, town: 8, rest_area: 7, field: 1 });
+  assert.deepEqual(state.getCounts(), { all: 17, town: 8, rest_area: 7, field: 1, guild_hall: 1 });
   assert.equal(state.getActiveSlug(), "ruben_village");
 
   state.setCategoryFilter("town");

@@ -413,9 +413,9 @@ export class ChatWidget implements HudWidget {
     host.hidden = !shouldShow;
   }
 
-  private createFeedBubbleDom(entry: ChatBubbleEntry): HTMLElement {
+  private createFeedBubbleDom(entry: ChatBubbleEntry, category: ChatCategory = "normal"): HTMLElement {
     const row = document.createElement("div");
-    row.dataset.cat = "normal";
+    row.dataset.cat = category;
     row.dataset.bubbleId = String(entry.id);
     row.dataset.mood = entry.mood;
     row.className = entry.isEmojiOnly ? "imvu-bubble is-emoji-only" : "imvu-bubble";
@@ -513,8 +513,8 @@ export class ChatWidget implements HudWidget {
   }
 
   public appendChat(line: string, category: ChatCategory = "system"): void {
-    // Only float friendly player chat bubbles on screen — keep technical/system logs out of view!
-    if (category !== "normal") {
+    // Only float friendly player & guild chat bubbles on screen — keep technical/system logs out of view!
+    if (category !== "normal" && category !== "guild") {
       return;
     }
 
@@ -535,7 +535,7 @@ export class ChatWidget implements HudWidget {
     }
 
     // Sync bounded left-hand feed DOM
-    const row = this.createFeedBubbleDom(entry);
+    const row = this.createFeedBubbleDom(entry, category);
     this.chatLog.appendChild(row);
     this.feedBubbleEls.set(entry.id, row);
 
@@ -637,6 +637,8 @@ export class WindowManagerWidget implements HudWidget {
   private readonly disabledWindowIds = new Set<string>();
   private readonly windowIds = [
     "win-worlds",
+    "win-sparring",
+    "win-guild",
     "win-pvp",
     "win-bag",
     "win-skill",
@@ -694,6 +696,8 @@ export class WindowManagerWidget implements HudWidget {
     document.body.classList.toggle(
       "skill-tree-open",
       next === "win-worlds" ||
+        next === "win-sparring" ||
+        next === "win-guild" ||
         next === "win-pvp" ||
         next === "win-skill" ||
         next === "win-shop" ||

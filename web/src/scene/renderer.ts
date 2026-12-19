@@ -40,6 +40,7 @@ import {
 import { RenderTelemetryTracker, type RenderTelemetrySnapshot } from "./rendering/renderTelemetry";
 import { WorldGroundConformer } from "./worldGroundConformer";
 import { WorldPortalVisuals } from "./worldPortals";
+import { TownNpcManager } from "./townNpcManager";
 import type { PortalSide, WorldPortalPoint } from "../worlds/worldGraph";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
 
@@ -81,6 +82,7 @@ export class ElswordRenderer {
   public readonly camera: THREE.PerspectiveCamera;
   public readonly skillFx: SkillFxManager;
   public readonly epicNpc: EpicNpcVisualController;
+  public readonly townNpcs: TownNpcManager;
   public readonly equipmentVisuals: EquipmentVisualManager;
   private readonly lifeRig = new AnimeCharacterLifeRig();
   private readonly springRig = new SecondarySpringPhysicsRig();
@@ -203,6 +205,12 @@ export class ElswordRenderer {
     );
     this.skillFx.setMaxActiveFx(this.qualityProfile.maxActiveFx);
     this.worldPortals = new WorldPortalVisuals(this.scene, this.worldScale);
+    this.townNpcs = new TownNpcManager(
+      this.scene,
+      this.shaderGlobals,
+      this.maxAnisotropy,
+      this.worldScale
+    );
     this.epicNpc = new EpicNpcVisualController(
       this.scene,
       this.shaderGlobals,
@@ -430,6 +438,19 @@ export class ElswordRenderer {
 
   public setPortalApproachHighlight(side: PortalSide | null, progress = 0): void {
     this.worldPortals.setApproachHighlight(side, progress);
+  }
+
+  public async loadWorldTownNpcs(worldSlug: string): Promise<number> {
+    return this.townNpcs.loadWorldNpcs(worldSlug, this.groundConformer);
+  }
+
+  public hitTestTownNpcAtClientPoint(clientX: number, clientY: number) {
+    return this.townNpcs.hitTestNpcAtClientPoint(
+      clientX,
+      clientY,
+      this.camera,
+      this.renderer.domElement.getBoundingClientRect()
+    );
   }
 
   public getCachedWorldGlbCount(): number {
@@ -1274,6 +1295,7 @@ export class ElswordRenderer {
       this.equipmentVisuals.getActiveSlashTraceColor()
     );
     this.worldPortals.update(dt);
+    this.townNpcs.update(dt);
 
     if (this.boutiqueActive) {
       // Exact Off-Center Frustum Boutique Framing: guarantees head-to-foot containment inside the unobstructed Runway!

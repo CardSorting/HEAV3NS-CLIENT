@@ -14,7 +14,7 @@ export type HudWidgetId =
   | "chatBox"
   | "windowManager";
 
-export type ChatCategory = "normal" | "system" | "combat";
+export type ChatCategory = "normal" | "system" | "combat" | "guild";
 
 export interface HudCallbacks {
   onSkill: (slot: number) => void;

@@ -82,13 +82,14 @@ export class WorldCatalogState {
     return all.filter((w) => w.category === this.categoryFilter);
   }
 
-  public getCounts(): { all: number; town: number; rest_area: number; field: number } {
+  public getCounts(): { all: number; town: number; rest_area: number; field: number; guild_hall: number } {
     const all = this.getWorlds();
     return {
       all: all.length,
       town: all.filter((w) => w.category === "town").length,
       rest_area: all.filter((w) => w.category === "rest_area").length,
       field: all.filter((w) => w.category === "field").length,
+      guild_hall: all.filter((w) => w.category === "guild_hall").length,
     };
   }
 
@@ -100,6 +101,8 @@ export class WorldCatalogState {
         return "Rest Area";
       case "field":
         return "Field";
+      case "guild_hall":
+        return "Guild Hall";
     }
   }
 }

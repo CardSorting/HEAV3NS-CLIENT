@@ -61,6 +61,7 @@ export class InputController {
   public onCombatActionBlocked: ((kind: "attack" | "skill" | "awake") => void) | null = null;
   public onToggleLineMap: (() => void) | null = null;
   public onFocusChat: (() => void) | null = null;
+  public onInteractNpc: (() => void) | null = null;
   public onToggleWindow: ((winId: string) => void) | null = null;
   public onCloseWindows: (() => void) | null = null;
 
@@ -105,6 +106,15 @@ export class InputController {
           return;
         } else if (e.code === "KeyN") {
           this.onToggleWindow?.("win-worlds");
+          return;
+        } else if (e.code === "KeyG") {
+          this.onToggleWindow?.("win-guild");
+          return;
+        } else if (e.code === "KeyT") {
+          this.onToggleWindow?.("win-sparring");
+          return;
+        } else if (e.code === "KeyF") {
+          this.onInteractNpc?.();
           return;
         } else if (e.code === "KeyO") {
           this.onToggleWindow?.("win-server");

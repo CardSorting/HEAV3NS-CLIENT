@@ -25,6 +25,7 @@ import {
 } from "./pvp/combatFrameData";
 import { CombatDamageOverlay } from "./pvp/damageNumbers";
 import { EpicNpcBrain } from "./pvp/epicNpc/epicNpcBrain";
+import type { EpicNpcManifest, EpicNpcPose } from "./pvp/epicNpc/types";
 import {
   fetchVerifiedArtifact,
   loadVerifiedManifest,
@@ -52,6 +53,10 @@ import { PvpArenaController } from "./ui/pvpUi";
 import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
 import { SplashScreenController } from "./ui/splashScreen";
 import { WorldMapController } from "./ui/worldMapUi";
+import { GuildController } from "./ui/guildUi";
+import { SparringRoomController } from "./ui/sparringUi";
+import { NpcDialogController } from "./ui/npcDialogUi";
+import type { PvpStageLineMap } from "./pvp/types";
 import type { WorldLineMapData, WorldStageEntry } from "./worlds/types";
 import {
   buildWorldPortals,
@@ -128,6 +133,8 @@ async function bootstrap(): Promise<void> {
       const bagOpen = openWinId === "win-bag";
       modalBlocked =
         openWinId === "win-worlds" ||
+        openWinId === "win-sparring" ||
+        openWinId === "win-guild" ||
         openWinId === "win-pvp" ||
         openWinId === "win-skill" ||
         shopModalOpen ||
@@ -140,10 +147,17 @@ async function bootstrap(): Promise<void> {
         posePickerRef?.close();
         poseController.clearStudioPreview();
       }
+      if (openWinId) {
+        npcDialogRef?.closeDialog(false);
+      }
       if (bagOpen) {
         void lazyAssets.ensure("gear_manifest");
       } else if (openWinId === "win-worlds") {
         void lazyAssets.ensure("worlds_manifest").then(() => worldMapRef?.render());
+      } else if (openWinId === "win-sparring") {
+        void lazyAssets.ensure("sparring_stages").then(() => sparringRef?.render());
+      } else if (openWinId === "win-guild") {
+        guildRef?.render();
       } else if (openWinId === "win-pvp") {
         void lazyAssets.ensure("pvp_arena");
       } else if (openWinId === "win-skill") {
@@ -231,6 +245,9 @@ async function bootstrap(): Promise<void> {
   let skillTreeRef: SkillTreeController | null = null;
   let pvpArenaRef: PvpArenaController | null = null;
   let worldMapRef: WorldMapController | null = null;
+  let guildRef: GuildController | null = null;
+  let sparringRef: SparringRoomController | null = null;
+  let npcDialogRef: NpcDialogController | null = null;
   let cashShopRef: CashShopController | null = null;
   let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
   const characterFactory = createDefaultCharacterFactory();
@@ -479,6 +496,8 @@ async function bootstrap(): Promise<void> {
         pvpEligible,
         restrictionReason: pvpRestrictionReason,
       });
+      guildRef?.state.setPlayerIdentity(char.nickname, char.classTitle, char.level);
+      sparringRef?.state.setPlayerIdentity(char.nickname, char.classTitle, char.level);
 
       const deckSlots = skillTreeRef
         ? skillTreeRef.setActiveClass(char.characterId, char.secondClassId)
@@ -744,6 +763,13 @@ async function bootstrap(): Promise<void> {
         return;
       }
       if (!renderer.hitTestPlayerAtClientPoint(e.clientX, e.clientY)) {
+        // Also support direct click/tap on any 3D Town / Rest Area / Guild Hall NPC!
+        if (!modalBlocked && npcDialogRef) {
+          const hitNpc = renderer.hitTestTownNpcAtClientPoint(e.clientX, e.clientY);
+          if (hitNpc) {
+            npcDialogRef.openDialog(hitNpc);
+          }
+        }
         charTapDown = null;
         return;
       }
@@ -845,6 +871,7 @@ async function bootstrap(): Promise<void> {
   };
 
   let activeEpicBrain: EpicNpcBrain | null = null;
+  let sparringEpicPose: EpicNpcPose | null = null;
   let playerHitstunSecs = 0;
   let arenaHitstopSecs = 0;
   let lastEpicHpUiSync = 0;
@@ -1182,15 +1209,39 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  // Track last visited town so leaving Guild Hall or Sparring Room returns right where you came from
+  let lastTownSlugBeforeSpecial = "ruben_village";
+  const sparringBannerEl = document.getElementById("el-sparring-banner");
+  const sparHudTitleEl = document.getElementById("el-spar-hud-title");
+  const guildHallBannerEl = document.getElementById("el-guild-hall-banner");
+  const guildHallTitleEl = document.getElementById("el-gh-hud-title");
+
   const syncActiveWorldPortals = (
     slug: string,
     linemap: Pick<WorldLineMapData, "segments" | "spawn">
   ) => {
-    activeWorldPortals = buildWorldPortals(
-      slug,
-      linemap,
-      (targetSlug) => worldMapRef?.state.getWorldBySlug(targetSlug)?.name ?? targetSlug
-    );
+    if (slug === "guild_hall") {
+      const retSlug = lastTownSlugBeforeSpecial || "ruben_village";
+      const retName = worldMapRef?.state.getWorldBySlug(retSlug)?.name ?? "Ruben Village";
+      activeWorldPortals = [
+        {
+          side: "west",
+          targetSlug: retSlug,
+          targetName: retName,
+          pos: [8780, 0, 3780],
+          inwardTangent: [1, 0],
+          arrivalPos: [9102, 0, 3780],
+          arrivalInsetCm: 322,
+          arrivalFacingRight: true,
+        },
+      ];
+    } else {
+      activeWorldPortals = buildWorldPortals(
+        slug,
+        linemap,
+        (targetSlug) => worldMapRef?.state.getWorldBySlug(targetSlug)?.name ?? targetSlug
+      );
+    }
     renderer.setWorldPortals(activeWorldPortals);
     activePromptPortal = null;
     if (portalPromptEl) portalPromptEl.hidden = true;
@@ -1201,6 +1252,7 @@ async function bootstrap(): Promise<void> {
     await lazyAssets.ensure("worlds_manifest");
     if (renderer.getActiveWorldKey() === slug) {
       syncActiveWorldPortals(slug, lm);
+      void renderer.loadWorldTownNpcs(slug);
     }
   };
 
@@ -1247,6 +1299,8 @@ async function bootstrap(): Promise<void> {
       if (seq !== zoneTransitionSeq) return;
       document.body.classList.remove("pvp-active");
       renderer.setPvpCombatMode(false);
+      sparringEpicPose = null;
+      renderer.epicNpc.despawn();
       activeStageWorldId = lm.world_id;
       activeStageLineMap = lm.segments;
       activeStageSpawn = resolveWorldEntrySpawn(lm, opts?.entrySide);
@@ -1276,7 +1330,27 @@ async function bootstrap(): Promise<void> {
         world.name
       );
       worldMapRef?.setActiveSlug(world.slug);
+      if (world.slug !== "guild_hall") {
+        lastTownSlugBeforeSpecial = world.slug;
+      }
+      if (guildRef) {
+        guildRef.state.inGuildHall = world.slug === "guild_hall";
+      }
+      if (guildHallBannerEl) {
+        guildHallBannerEl.hidden = world.slug !== "guild_hall";
+      }
+      if (guildHallTitleEl && world.slug === "guild_hall") {
+        const g = guildRef?.state.guild;
+        guildHallTitleEl.textContent = g
+          ? `${g.emblem} ${g.name} · Elrios Guild Hall (Lv.${g.level})`
+          : "🏰 Elrios Guild Hall";
+      }
+      if (sparringRef) {
+        sparringRef.state.inActiveStage = false;
+      }
+      if (sparringBannerEl) sparringBannerEl.hidden = true;
       syncActiveWorldPortals(world.slug, lm);
+      void renderer.loadWorldTownNpcs(world.slug);
       hud.appendChat(
         `[WORLD] ${opts?.entrySide ? "Warped" : "Traveled"} to ${world.name} (${world.region}) — ${meshCount} meshes${fromCache ? " (instant cache)" : ""}, ${lm.segments.length} rails`,
         "system"
@@ -1320,8 +1394,257 @@ async function bootstrap(): Promise<void> {
   lazyAssets.register(
     "worlds_manifest",
     async () => worldMap.ensureLoaded(),
-    "Restored Towns, Rest Areas & Hamel Ship Catalog"
+    "Restored Towns, Rest Areas, Hamel Ship & Guild Hall Catalog"
   );
+
+  // 1. Interactive 3D Town / Rest Area / Guild Hall NPC Dialog & Nameplates
+  const npcDialog = new NpcDialogController(
+    $<HTMLDivElement>("el-npc-plates"),
+    $<HTMLButtonElement>("el-npc-prompt"),
+    $<HTMLDivElement>("el-npc-dialog"),
+    {
+      onTalk(npc) {
+        renderer.townNpcs.triggerInteract(npc.house_id, "talk");
+      },
+      onBye(npc) {
+        renderer.townNpcs.triggerInteract(npc.house_id, "bye");
+      },
+      onOpenService(service, npc) {
+        hud.appendChat(`[NPC] ${npc.name}: Opening ${service.replace("_", " ")}...`, "system");
+        switch (service) {
+          case "sparring":
+            hud.toggleWindow("win-sparring");
+            break;
+          case "guild":
+            hud.toggleWindow("win-guild");
+            break;
+          case "shop":
+            hud.toggleWindow("win-shop");
+            break;
+          case "bag":
+            hud.toggleWindow("win-bag");
+            break;
+          case "world_travel":
+            hud.toggleWindow("win-worlds");
+            break;
+          default:
+            break;
+        }
+      },
+    }
+  );
+  npcDialogRef = npcDialog;
+
+  // 2. Elrios Guild & 3D Guild Hall Controller (`G`)
+  const guildCtrl = new GuildController($<HTMLDivElement>("guild-mount"), {
+    async onEnterGuildHall() {
+      await lazyAssets.ensure("worlds_manifest");
+      const hall = worldMap.state.getWorldBySlug("guild_hall");
+      if (!hall) throw new Error("Guild Hall world missing from worlds_manifest.json");
+      await travelToWorldEntry(hall);
+    },
+    async onLeaveGuildHall() {
+      await lazyAssets.ensure("worlds_manifest");
+      const ret =
+        worldMap.state.getWorldBySlug(lastTownSlugBeforeSpecial) ??
+        worldMap.state.getWorldBySlug("ruben_village");
+      if (ret) await travelToWorldEntry(ret);
+    },
+    onGuildChatMessage(sender, text) {
+      hud.appendChat(`[GUILD] ${sender}: ${text}`, "guild");
+    },
+    onLog(msg) {
+      hud.appendChat(msg, "system");
+    },
+    onClose() {
+      hud.closeWindows();
+    },
+  });
+  guildRef = guildCtrl;
+
+  // 3. Sparring Channel, Custom Room Creation & 3D Stage Launcher (`T`)
+  const sparringCtrl = new SparringRoomController($<HTMLDivElement>("sparring-mount"), {
+    async onLaunchStage({ room, stage }) {
+      const seq = ++zoneTransitionSeq;
+      zoneTransitionInFlight = true;
+      npcDialog.closeDialog(false);
+      renderer.townNpcs.clear();
+      renderer.setWorldPortals([]);
+      activeWorldPortals = [];
+      if (portalPromptEl) portalPromptEl.hidden = true;
+      if (ztKickerEl) ztKickerEl.textContent = `SPARRING ROOM #${room.roomNumber}`;
+      if (ztTitleEl) ztTitleEl.textContent = stage.name;
+      zoneTransitionEl?.classList.add("is-active");
+
+      try {
+        const [lmResp] = await Promise.all([
+          fetch(`/staging/assets/${stage.linemap_path}`),
+          sleepMs(190),
+        ]);
+        if (seq !== zoneTransitionSeq) return;
+        if (!lmResp.ok) throw new Error(`Missing Sparring LineMap (${lmResp.status})`);
+        const stageLm = (await lmResp.json()) as PvpStageLineMap;
+        await renderer.switchWorldStage(
+          `sparring_${stage.slug}`,
+          `/staging/assets/${stage.glb_path}`,
+          stageLm.segments,
+          {
+            isArena: false,
+            atmosphere: {
+              skyColor: stage.atmosphere.sky_color,
+              fogColor: stage.atmosphere.fog_color,
+              fogNear: stage.atmosphere.fog_near,
+              fogFar: stage.atmosphere.fog_far,
+            },
+          }
+        );
+        if (seq !== zoneTransitionSeq) return;
+        sparringEpicPose = null;
+        renderer.epicNpc.despawn();
+        activeStageWorldId = stageLm.world_id;
+        activeStageLineMap = stageLm.segments;
+        activeStageSpawn = [...(stageLm.red_spawns[0]?.pos ?? stageLm.spawn)];
+        const walkYs = stageLm.segments
+          .filter((s) => s.line_type === 0)
+          .flatMap((s) => [s.start[1], s.end[1]]);
+        const minY = walkYs.length > 0 ? Math.min(...walkYs) : stageLm.land_height;
+        activeStageLandHeight = Math.min(stageLm.land_height, minY) - 400;
+        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+        const xs = stageLm.segments.flatMap((s) => [s.start[0], s.end[0]]);
+        const minX = xs.length > 0 ? Math.min(...xs) : -2000;
+        const maxX = xs.length > 0 ? Math.max(...xs) : 2000;
+        hud.setMinimapWorld(
+          minX,
+          maxX,
+          stage.thumbnail_path ? `/staging/assets/${stage.thumbnail_path}` : "/staging/assets/pvp/ui/minimap_arena.png",
+          `Sparring · ${stage.name}`
+        );
+        if (guildHallBannerEl) guildHallBannerEl.hidden = true;
+        setStageHeaderLabels(`Sparring · ${stage.name}`, stage.name.split(" ")[0] ?? "Spar");
+        if (sparHudTitleEl) {
+          sparHudTitleEl.textContent = `⚔ Room #${room.roomNumber} · ${room.title} (${stage.name})`;
+        }
+        if (sparringBannerEl) sparringBannerEl.hidden = false;
+
+        // If the room includes an Official Epic NPC sparring partner (Low/Edan/Lime/Penensio), spawn them on Blue spawn!
+        const epicBot = room.participants.find(
+          (p) => p.isBot && p.botEpicId && p.botEpicId !== "training_dummy"
+        );
+        if (epicBot?.botEpicId) {
+          try {
+            const epicResp = await fetch("/staging/assets/pvp_epic_npcs_manifest.json");
+            if (epicResp.ok && seq === zoneTransitionSeq) {
+              const epicManifest = (await epicResp.json()) as EpicNpcManifest;
+              const matchedNpc = epicManifest.epic_npcs.find((n) => n.id === epicBot.botEpicId);
+              if (matchedNpc && seq === zoneTransitionSeq) {
+                const blueSpawn = stageLm.blue_spawns[0]?.pos ?? [
+                  activeStageSpawn[0] + 550,
+                  activeStageSpawn[1],
+                  activeStageSpawn[2],
+                ];
+                await renderer.epicNpc.spawn(matchedNpc, "/staging/assets");
+                if (seq === zoneTransitionSeq) {
+                  sparringEpicPose = {
+                    npcId: matchedNpc.id,
+                    name: matchedNpc.name,
+                    title: matchedNpc.title,
+                    classTitle: matchedNpc.class_title,
+                    level: matchedNpc.level,
+                    rankCode: matchedNpc.rank_code,
+                    rating: matchedNpc.rating,
+                    pos: [blueSpawn[0], blueSpawn[1], blueSpawn[2]],
+                    tangent: [1, 0, 0],
+                    isRight: false,
+                    onGround: true,
+                    lineIndex: 0,
+                    aiState: "idle",
+                    animClip: "Wait",
+                    animLoop: true,
+                    animTime: 0,
+                    actionSeq: 0,
+                    hp: matchedNpc.max_hp,
+                    maxHp: matchedNpc.max_hp,
+                    mp: 100,
+                    maxMp: 300,
+                    hitFlashSecs: 0,
+                    invulnerableSecs: 0,
+                    kdGauge: 0,
+                    juggleCount: 0,
+                    activeSkillName: "",
+                    activeSkillFxAction: null,
+                    skillCastSeq: 0,
+                  };
+                  renderer.epicNpc.update(sparringEpicPose, 0.016);
+                }
+              }
+            }
+          } catch {
+            // Non-fatal: stage still loads cleanly even if Epic NPC manifest is absent
+          }
+        }
+        hud.appendChat(
+          `[SPARRING] Entered Room #${room.roomNumber} '${room.title}' on ${stage.name} (${stageLm.segments.length} rails)`,
+          "system"
+        );
+        await sleepMs(50);
+        if (seq !== zoneTransitionSeq) return;
+        zoneTransitionEl?.classList.remove("is-active");
+      } finally {
+        if (seq === zoneTransitionSeq) {
+          zoneTransitionEl?.classList.remove("is-active");
+          zoneTransitionInFlight = false;
+        }
+      }
+    },
+    async onReturnToTown() {
+      if (sparringBannerEl) sparringBannerEl.hidden = true;
+      await lazyAssets.ensure("worlds_manifest");
+      const ret =
+        worldMap.state.getWorldBySlug(lastTownSlugBeforeSpecial) ??
+        worldMap.state.getWorldBySlug("ruben_village");
+      if (ret) await travelToWorldEntry(ret);
+    },
+    onLog(msg) {
+      hud.appendChat(msg, "system");
+    },
+    onClose() {
+      hud.closeWindows();
+    },
+  });
+  sparringRef = sparringCtrl;
+  lazyAssets.register(
+    "sparring_stages",
+    async () => sparringCtrl.ensureLoaded(),
+    "Sparring Room 13-Stage Catalog"
+  );
+
+  document.getElementById("btn-spar-hud-lobby")?.addEventListener("click", () => {
+    hud.toggleWindow("win-sparring");
+  });
+  document.getElementById("btn-spar-hud-leave")?.addEventListener("click", () => {
+    sparringCtrl.state.leaveActiveRoom();
+    if (sparringBannerEl) sparringBannerEl.hidden = true;
+    sparringEpicPose = null;
+    renderer.epicNpc.despawn();
+    void lazyAssets.ensure("worlds_manifest").then(() => {
+      const ret =
+        worldMap.state.getWorldBySlug(lastTownSlugBeforeSpecial) ??
+        worldMap.state.getWorldBySlug("ruben_village");
+      if (ret) return travelToWorldEntry(ret);
+    });
+  });
+  document.getElementById("btn-gh-hud-open")?.addEventListener("click", () => {
+    hud.toggleWindow("win-guild");
+  });
+  document.getElementById("btn-gh-hud-leave")?.addEventListener("click", () => {
+    if (guildHallBannerEl) guildHallBannerEl.hidden = true;
+    void lazyAssets.ensure("worlds_manifest").then(() => {
+      const ret =
+        worldMap.state.getWorldBySlug(lastTownSlugBeforeSpecial) ??
+        worldMap.state.getWorldBySlug("ruben_village");
+      if (ret) return travelToWorldEntry(ret);
+    });
+  });
   if (initialSelected) {
     const initEligible = resolveEffectivePvpEligible(
       isCharacterPvpEligible(initialSelected.characterId, initialSelected.secondClassId)
@@ -1352,6 +1675,15 @@ async function bootstrap(): Promise<void> {
       inpChat.focus();
     }
   };
+  input.onInteractNpc = () => {
+    if (!inLobby && !modalBlocked) {
+      if (npcDialog.isOpen()) {
+        npcDialog.closeDialog();
+      } else {
+        npcDialog.openNearby();
+      }
+    }
+  };
   input.onToggleWindow = (winId) => {
     if (inLobby && winId !== "win-server") return;
     if (
@@ -1371,6 +1703,7 @@ async function bootstrap(): Promise<void> {
     hud.toggleWindow(winId);
   };
   input.onCloseWindows = () => {
+    npcDialog.closeDialog();
     posePicker.close();
     inpChat.blur();
     hud.closeWindows();
@@ -1466,8 +1799,14 @@ async function bootstrap(): Promise<void> {
     get worldCatalogCount() {
       return worldMap.getManifest()?.world_count ?? 0;
     },
+    get townNpcCount() {
+      return renderer.townNpcs.getActiveCount();
+    },
     travelToWorld: (slug: string) => worldMap.travelToSlug(slug),
     getWorldsManifest: () => worldMap.getManifest(),
+    guild: guildCtrl,
+    sparring: sparringCtrl,
+    npcDialog,
     poseCount: poseManifest?.total_poses ?? 0,
     lobbyCharacterCount: lobbyManifest.character_count,
     getSplashSnapshot: () => splash.getSnapshot(),
@@ -1642,6 +1981,26 @@ async function bootstrap(): Promise<void> {
             portalPromptEl.hidden = true;
           }
         }
+
+        // Project 3D Town / Rest Area / Guild Hall NPC overhead nameplates & [F] talk prompt
+        const suppressNpcUi =
+          Boolean(activeEpicBrain) ||
+          zoneTransitionInFlight ||
+          modalBlocked ||
+          Boolean(activePromptPortal) ||
+          sparringCtrl.state.inActiveStage;
+        const npcSample = renderer.townNpcs.sampleProximityAndPlates(
+          pose.pos,
+          renderer.camera,
+          window.innerWidth,
+          window.innerHeight
+        );
+        npcDialog.syncFrame(
+          npcSample.nearestInRange,
+          npcSample.plates,
+          (hid) => renderer.townNpcs.getActiveNpcs().find((n) => n.house_id === hid),
+          suppressNpcUi
+        );
       }
     }
 
@@ -1796,6 +2155,11 @@ async function bootstrap(): Promise<void> {
           clash.matchWinner
         );
       }
+    } else if (sparringEpicPose && pose) {
+      // Keep sparring partner facing the player and breathing smoothly on the Blue spawn pad
+      sparringEpicPose.isRight = pose.pos[0] >= sparringEpicPose.pos[0];
+      sparringEpicPose.animTime += dt;
+      renderer.epicNpc.update(sparringEpicPose, dt);
     }
 
     renderer.update(pose, dt, inHitstop);

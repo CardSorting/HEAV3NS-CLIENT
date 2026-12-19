@@ -4,7 +4,7 @@
  */
 import type { LineSegmentInput } from "../wasm/coreBridge";
 
-export type WorldCategory = "town" | "rest_area" | "field";
+export type WorldCategory = "town" | "rest_area" | "field" | "guild_hall";
 
 export type WorldCategoryFilter = "all" | WorldCategory;
 
@@ -73,6 +73,7 @@ export interface WorldsManifest {
   town_count: number;
   rest_area_count: number;
   field_count: number;
+  guild_hall_count?: number;
   total_glb_bytes: number;
   worlds: WorldStageEntry[];
 }
