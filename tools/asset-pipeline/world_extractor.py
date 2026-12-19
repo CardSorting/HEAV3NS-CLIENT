@@ -261,19 +261,21 @@ WORLD_STAGE_SPECS: tuple[WorldStageSpec, ...] = (
         atmosphere_sky_hex="#6eb3f0",
         atmosphere_fog_hex="#9acbf7",
     ),
-    # --- GUILD HALL (1): Authentic Elrios Guild Gathering Square (`WI_SQUARE`) ---
+    # --- GUILD HALL (1): Authentic Elrios Grand Market & Guild Plaza (`WI_SQUARE_MARKET`) ---
+    # Pure 2.5D side-scrolling multi-tier gathering plaza (12 tiers, 0.0-0.5cm 3D floor parity, 56/56 textures)
     WorldStageSpec(
-        world_id=49,
-        world_enum="WI_SQUARE",
+        world_id=163,
+        world_enum="WI_SQUARE_MARKET",
         slug="guild_hall",
         name="Elrios Guild Hall",
         short_name="Guild Hall",
-        region="Guild Square",
+        region="Guild Plaza",
         category="guild_hall",
-        world_lua="Square.lua",
+        world_lua="Square_Market.lua",
         minimap_key="minimap_ruben_village",
         atmosphere_sky_hex="#7fd2f2",
         atmosphere_fog_hex="#b7e5f7",
+        override_spawn=(2000.0, 0.0, 0.0),
     ),
 )
 

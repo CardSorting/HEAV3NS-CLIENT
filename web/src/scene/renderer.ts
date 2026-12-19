@@ -324,6 +324,7 @@ export class ElswordRenderer {
   /** Enables or exits Live 3D Dress-Up Boutique camera framing & 360° turntable rotation. */
   public setBoutiqueMode(active: boolean): void {
     this.boutiqueActive = active;
+    this.townNpcs.setVisible(!active);
     this.fieldZoom.setBoutiqueLocked(active);
     this.boutiqueCachedSafeRect = null;
     this.boutiqueLastRectPollMs = 0;
@@ -441,7 +442,11 @@ export class ElswordRenderer {
   }
 
   public async loadWorldTownNpcs(worldSlug: string): Promise<number> {
-    return this.townNpcs.loadWorldNpcs(worldSlug, this.groundConformer);
+    return this.townNpcs.loadWorldNpcs(
+      worldSlug,
+      this.groundConformer,
+      () => this.activeWorldKey === worldSlug && !this.activeWorldIsArena
+    );
   }
 
   public hitTestTownNpcAtClientPoint(clientX: number, clientY: number) {
@@ -562,6 +567,8 @@ export class ElswordRenderer {
     }
   ): Promise<{ meshCount: number; fromCache: boolean }> {
     const seq = ++this.worldLoadSeq;
+    // Synchronously clear previous stage's Town NPCs so NPCs NEVER leak into arenas, ships, or new zones
+    this.townNpcs.clear();
     let buf = this.worldGlbCache.get(worldKey);
     const fromCache = Boolean(buf);
     if (!buf) {

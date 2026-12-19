@@ -213,6 +213,7 @@ def extract_ksm_embedded_meshes(
         part_name = b.name if b.name else f"KsmMesh_{b.index}"
         xm = XMesh(
             name=part_name,
+            frame_name=f"__bone_idx:{b.index}",
             positions=positions,
             faces=faces,
             normals=normals,

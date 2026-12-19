@@ -44,6 +44,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `tools/asset-pipeline/hero_fx_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |
 | `tools/asset-pipeline/combat_framedata_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `tools/asset-pipeline/pvp_arena_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
+| `tools/asset-pipeline/sparring_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `tools/asset-pipeline/world_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `tools/asset-pipeline/town_npc_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `tools/asset-pipeline/epic_npc_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |

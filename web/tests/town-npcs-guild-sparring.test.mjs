@@ -15,11 +15,15 @@ import {
   SparringRoomState,
   validateSparringTitle,
 } from "../src/sparring/sparringRoomState.ts";
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { WorldGroundConformer } from "../src/scene/worldGroundConformer.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS_DIR = path.resolve(__dirname, "../../staging/assets");
 const NPC_MANIFEST_PATH = path.join(ASSETS_DIR, "town_npcs_manifest.json");
 const PVP_MANIFEST_PATH = path.join(ASSETS_DIR, "pvp_manifest.json");
+const SPARRING_MANIFEST_PATH = path.join(ASSETS_DIR, "sparring_manifest.json");
 
 test("town_npcs_manifest.json exports authentic animated 3D Town, Rest Area & Guild Hall NPCs with valid GLBs and OGG voices", () => {
   assert.ok(fs.existsSync(NPC_MANIFEST_PATH), "staging/assets/town_npcs_manifest.json must exist");
@@ -105,12 +109,116 @@ test("town_npcs_manifest.json exports authentic animated 3D Town, Rest Area & Gu
     }
   }
 
-  // Guild Hall promenade zero-overlap invariant: NPCs stand behind the X=9354 walkable rail
+  // Guild Hall plaza zero-overlap invariant: NPCs stand behind the Z=0 ground rail on Square_Market
   for (const ghNpc of manifest.worlds.guild_hall) {
     assert.ok(
-      ghNpc.pos[0] >= 9480,
-      `Guild Hall NPC ${ghNpc.name} should stand behind X=9354 rail (got X=${ghNpc.pos[0]})`
+      ghNpc.pos[2] >= 140 && ghNpc.pos[1] === 0,
+      `Guild Hall NPC ${ghNpc.name} should stand behind Z=0 ground rail (got pos=${JSON.stringify(ghNpc.pos)})`
     );
+  }
+
+  // Strict authentic KOG ownership invariants:
+  // 1) Ruben Village must have ONLY its authentic 4 DLG_Map_Village houses (zero invented Camilla/Ariel in Ruben river!)
+  const rubenIds = manifest.worlds.ruben_village.map((n) => n.house_id).sort();
+  assert.deepEqual(rubenIds, ["HI_ANNE_HOUSE", "HI_HAGERS_HOUSE", "HI_LOW_TRAINNING_ZONE", "HI_POSTBOX"]);
+  // 2) Worlds without a KOG DLG_Map_Village HouseIDList (velder_ship_to_hamel, feita_rest) must NOT spawn stray NPCs
+  assert.equal((manifest.worlds.velder_ship_to_hamel ?? []).length, 0);
+  assert.equal((manifest.worlds.feita_rest ?? []).length, 0);
+  // 3) Zero unplaced (0,0,0) fallback coordinates anywhere
+  for (const [slug, list] of Object.entries(manifest.worlds)) {
+    for (const pl of list) {
+      assert.ok(
+        !(pl.pos[0] === 0 && pl.pos[1] === 0 && pl.pos[2] === 0),
+        `Unplaced (0,0,0) NPC ${pl.name} in ${slug}`
+      );
+    }
+  }
+});
+
+test("STRICT ANTI-CLIPPING: all 38 skinned/static NPC GLBs stand cleanly at minY >= -0.15m in Wait01 and Sky_island terrain is conformed", async () => {
+  const prevSelf = globalThis.self;
+  const prevCreateBitmap = globalThis.createImageBitmap;
+  if (typeof globalThis.self === "undefined") {
+    globalThis.self = globalThis;
+  }
+  if (typeof globalThis.createImageBitmap === "undefined") {
+    globalThis.createImageBitmap = async () => ({ width: 1, height: 1 });
+  }
+  try {
+    const manifest = JSON.parse(fs.readFileSync(NPC_MANIFEST_PATH, "utf8"));
+    const loader = new GLTFLoader();
+    const parseGlb = (buf) =>
+      new Promise((res, rej) =>
+        loader.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), "", res, rej)
+      );
+    const v = new THREE.Vector3();
+
+    for (const [key, meta] of Object.entries(manifest.models)) {
+      const buf = fs.readFileSync(path.join(ASSETS_DIR, meta.glb_path));
+      const gltf = await parseGlb(buf);
+      const scene = gltf.scene;
+      if (gltf.animations && gltf.animations.length > 0) {
+        const mixer = new THREE.AnimationMixer(scene);
+        const clip =
+          gltf.animations.find((c) => c.name.toLowerCase() === "wait01") ?? gltf.animations[0];
+        mixer.clipAction(clip).play();
+        mixer.update(0.05);
+      }
+      scene.updateMatrixWorld(true);
+      let minY = Infinity;
+      scene.traverse((obj) => {
+        if (obj.isSkinnedMesh) {
+          obj.skeleton.update();
+          const pos = obj.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i);
+            obj.applyBoneTransform(i, v);
+            v.applyMatrix4(obj.matrixWorld);
+            if (v.y < minY) minY = v.y;
+          }
+        } else if (obj.isMesh) {
+          const pos = obj.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+            if (v.y < minY) minY = v.y;
+          }
+        }
+      });
+      assert.ok(
+        minY >= -0.15,
+        `NPC '${key}' clips underground in Wait01 pose (minY=${minY.toFixed(3)}m < -0.15m)`
+      );
+    }
+
+    // Verify WorldGroundConformer keeps floating Sky_island terrain while excluding SkyDomes
+    const root = new THREE.Group();
+    const islandGeo = new THREE.BufferGeometry();
+    islandGeo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(new Float32Array([-5, 54.0, -5, 5, 54.0, -5, 0, 54.0, 5]), 3)
+    );
+    const islandMesh = new THREE.Mesh(islandGeo, new THREE.MeshBasicMaterial());
+    islandMesh.name = "Obj_21_Field_Altera_Rest_Stage_Sky_island_Land_D.Y";
+    root.add(islandMesh);
+
+    const skyGeo = new THREE.BufferGeometry();
+    skyGeo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(new Float32Array([-5, 54.5, -5, 5, 54.5, -5, 0, 54.5, 5]), 3)
+    );
+    const skyMesh = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial());
+    skyMesh.name = "SkyDome_0_FIELD_ALTERA_STAGE0_SKY.Y";
+    root.add(skyMesh);
+
+    const conformer = new WorldGroundConformer();
+    conformer.buildFromWorldRoot(root);
+    const sampled = conformer.sampleSurfaceY(0, 0, 53.95, { maxLiftAboveM: 0.6, maxDropBelowM: 0.6 });
+    assert.ok(sampled !== null && Math.abs(sampled - 54.012) < 0.02, `Expected Sky_island surface ~54.012m, got ${sampled}`);
+  } finally {
+    if (prevSelf === undefined) delete globalThis.self;
+    else globalThis.self = prevSelf;
+    if (prevCreateBitmap === undefined) delete globalThis.createImageBitmap;
+    else globalThis.createImageBitmap = prevCreateBitmap;
   }
 });
 
@@ -168,45 +276,104 @@ test("GuildState enforces GuildData.lua Honor EXP curve, 6-tier ranks, Guild SP 
   assert.equal(st.guild?.name, "Velder Vanguard");
 });
 
-test("SparringRoomState supports custom room creation, password lock, Red/Blue swap, Epic NPC partners & 13 stages", () => {
+test("sparring_manifest.json exports all 16 authentic Sparring maps (incl. Garpai Rock, Sander Oasis & Druid Glade), 4 KOG channels & 3D Wooden Mushroom", () => {
+  assert.ok(fs.existsSync(SPARRING_MANIFEST_PATH), "staging/assets/sparring_manifest.json must exist");
+  const sm = JSON.parse(fs.readFileSync(SPARRING_MANIFEST_PATH, "utf8"));
+  assert.equal(sm.stage_count, 16, "Must export all 16 authentic Sparring stages");
+  assert.equal(sm.channels.length, 4, "Must include all 4 official RoomListData.lua channels");
+  assert.deepEqual(
+    sm.channels.map((c) => c.id),
+    ["PCC_FREE", "PCC_TOURNAMENT", "PCC_PLAY", "PCC_RECRUIT"]
+  );
+
+  // Verify Garpai Rock, Sander Oasis, Druid Forest Glade & Free Training Room GLBs + LineMaps + thumbnails
+  for (const slug of ["garpai_rock", "sander_oasis", "elder_druid_pvp", "training_room", "wally_castle_roof"]) {
+    const st = sm.stages.find((s) => s.slug === slug);
+    assert.ok(st, `Missing Sparring stage '${slug}'`);
+    assert.equal(st.skipped_meshes ?? 0, 0, `Stage '${slug}' must have 0 skipped meshes`);
+    const glbPath = path.join(ASSETS_DIR, st.glb_path);
+    assert.ok(fs.existsSync(glbPath), `Missing stage GLB: ${st.glb_path}`);
+    assert.equal(fs.readFileSync(glbPath).subarray(0, 4).toString("ascii"), "glTF");
+    assert.ok(fs.existsSync(path.join(ASSETS_DIR, st.linemap_path)), `Missing LineMap: ${st.linemap_path}`);
+    assert.ok(fs.existsSync(path.join(ASSETS_DIR, st.thumbnail_path)), `Missing thumbnail: ${st.thumbnail_path}`);
+  }
+  // Verify authentic HOT / NEW map badges from DLG_PVP_Map_List.lua
+  assert.equal(sm.stages.find((s) => s.slug === "wally_castle_roof")?.is_hot, true);
+  assert.equal(sm.stages.find((s) => s.slug === "garpai_rock")?.is_new, true);
+  assert.equal(sm.stages.find((s) => s.slug === "sander_oasis")?.is_new, true);
+
+  // Verify authentic 3D Wooden Mushroom Training Dummy (`Motion_Mushroom.x`)
+  assert.ok(sm.training_dummy, "training_dummy must be exported");
+  const dummyGlb = path.join(ASSETS_DIR, sm.training_dummy.glb_path);
+  assert.ok(fs.existsSync(dummyGlb), "Missing Wooden Mushroom GLB");
+  assert.equal(fs.readFileSync(dummyGlb).subarray(0, 4).toString("ascii"), "glTF");
+  assert.ok(sm.training_dummy.clips.Wait > 0, "Wooden Mushroom must include Wait clip");
+  assert.ok(sm.training_dummy.clips.Damage > 0, "Wooden Mushroom must include Damage clip");
+});
+
+test("SparringRoomState supports 4 KOG channels, 4 modes, 8-slot O/X locking, Item/Power toggles, Random Map, Quick Join & Free Training", () => {
   assert.equal(validateSparringTitle("X").ok, false);
-  assert.equal(validateSparringTitle("1v1 Wally Roof Spar").ok, true);
+  assert.equal(validateSparringTitle("Garpai Rock 1v1 · Power Mode").ok, true);
 
   const st = new SparringRoomState();
-  const pvpManifest = JSON.parse(fs.readFileSync(PVP_MANIFEST_PATH, "utf8"));
-  st.setStages(pvpManifest.stages);
+  const sm = JSON.parse(fs.readFileSync(SPARRING_MANIFEST_PATH, "utf8"));
+  st.setStages(sm.stages);
+  st.setChannels(sm.channels);
   st.setPlayerIdentity("BladeArm", "Blade Master", 65);
-  assert.equal(st.stages.length, 13);
+  assert.equal(st.stages.length, 16);
 
-  // Create password-protected custom Team Match room
+  // Channel filtering works across all 4 official channels
+  st.setActiveChannel("PCC_TOURNAMENT");
+  assert.ok(st.getFilteredRooms().every((r) => r.channelId === "PCC_TOURNAMENT"));
+  st.setActiveChannel("PCC_FREE");
+
+  // Create password-protected custom Team Death Match room with Observer & Intrude
   const created = st.createRoom({
-    title: "Guild 2v2 Practice",
-    mode: "team_match",
-    stageSlug: "hope_bridge",
+    title: "Guild 2v2 Death Match",
+    channelId: "PCC_FREE",
+    mode: "team_death_match",
+    stageSlug: "garpai_rock",
     maxPlayers: 4,
-    killGoal: 5,
-    timeLimitSecs: 300,
+    killGoal: 8,
+    timeLimitSecs: 400,
     password: "elrios",
     itemsEnabled: false,
     normalizedStats: true,
+    allowIntrude: true,
+    observerEnabled: true,
   });
   assert.equal(created.ok, true);
   assert.equal(st.view, "room");
   assert.equal(st.isPlayerHost(), true);
   assert.equal(st.getActiveRoom()?.password, "elrios");
-  assert.equal(st.getActiveRoom()?.stageSlug, "hope_bridge");
+  assert.equal(st.getActiveRoom()?.stageSlug, "garpai_rock");
+  assert.equal(st.getOpenCapacity(st.getActiveRoom()), 4);
 
-  // Switch team & add Official Epic NPC sparring partner
+  // Authentic 8-slot O/X Host Slot Locking: unlock slot #2 (Red 3) -> capacity 4 -> 5, then re-close -> 4
+  assert.equal(st.toggleSlotLock(2).ok, true);
+  assert.equal(st.getOpenCapacity(st.getActiveRoom()), 5);
+  assert.equal(st.toggleSlotLock(2).ok, true);
+  assert.equal(st.getOpenCapacity(st.getActiveRoom()), 4);
+  // Cannot lock occupied slot #0
+  assert.equal(st.toggleSlotLock(0).ok, false);
+
+  // Host live rule controls: Item/Power Mode, Kill Goal stepper, Time Limit stepper, Random stage
+  assert.equal(st.toggleItemMode().ok, true);
+  assert.equal(st.getActiveRoom()?.itemsEnabled, true);
+  assert.equal(st.stepKillGoal(1).ok, true);
+  assert.equal(st.getActiveRoom()?.killGoal, 12);
+  assert.equal(st.stepTimeLimit(-1).ok, true);
+  assert.equal(st.getActiveRoom()?.timeLimitSecs, 300);
+  assert.equal(st.setRoomStage("random").ok, true);
+  assert.ok(st.getStageBySlug("random")?.slug, "Random map must resolve to a valid stage");
+
+  // Switch team & add Wooden Mushroom + Official Epic NPC sparring partner
   assert.equal(st.togglePlayerTeam().ok, true);
   assert.equal(st.getActiveRoom()?.participants.find((p) => p.isPlayer)?.team, "blue");
 
   const botSpec = SPARRING_BOT_PARTNERS[0];
   assert.equal(st.addBotPartner(botSpec.id).ok, true);
   assert.equal(st.getActiveRoom()?.participants.length, 2);
-
-  // Host stage switch & room chat
-  assert.equal(st.setRoomStage("wally_castle_roof").ok, true);
-  assert.equal(st.getActiveRoom()?.stageSlug, "wally_castle_roof");
   assert.equal(st.postRoomChat("GL HF!").ok, true);
 
   // Leave room -> bot keeps room alive -> test wrong vs right password on rejoin
@@ -216,4 +383,15 @@ test("SparringRoomState supports custom room creation, password lock, Red/Blue s
   assert.equal(st.joinRoom(roomId, "wrong").ok, false);
   assert.equal(st.joinRoom(roomId, "elrios").ok, true);
   assert.equal(st.view, "room");
+
+  // 1-click Camilla Free Training auto-spawns Wooden Mushroom on Blue Team
+  const ft = st.createQuickFreeTraining();
+  assert.equal(ft.ok, true);
+  assert.equal(ft.room?.mode, "free_training");
+  assert.equal(ft.room?.stageSlug, "training_room");
+  assert.ok(ft.room?.participants.some((p) => p.botEpicId === "wooden_mushroom"));
+
+  // Quick Join enters an open public room cleanly
+  st.leaveActiveRoom();
+  assert.equal(st.quickJoin().ok, true);
 });

@@ -25,7 +25,7 @@ import {
 } from "./pvp/combatFrameData";
 import { CombatDamageOverlay } from "./pvp/damageNumbers";
 import { EpicNpcBrain } from "./pvp/epicNpc/epicNpcBrain";
-import type { EpicNpcManifest, EpicNpcPose } from "./pvp/epicNpc/types";
+import type { EpicNpcEntry, EpicNpcManifest, EpicNpcPose } from "./pvp/epicNpc/types";
 import {
   fetchVerifiedArtifact,
   loadVerifiedManifest,
@@ -418,7 +418,9 @@ async function bootstrap(): Promise<void> {
   const lobby = new LobbyController($<HTMLDivElement>("el-lobby-root"), {
     onModeChanged(mode) {
       inLobby = mode !== "world";
+      renderer.townNpcs.setVisible(!inLobby && !document.body.classList.contains("boutique-open"));
       if (inLobby) {
+        npcDialogRef?.closeDialog(false);
         hud.closeWindows();
         touchControls.setMenuDrawerOpen(false);
       }
@@ -1032,6 +1034,7 @@ async function bootstrap(): Promise<void> {
         // Spawn Official Epic PvP Hero NPC on Solo Queue / Arena Match at Blue Team spawn!
         posePicker.close();
         renderer.setPvpCombatMode(true);
+        npcDialogRef?.closeDialog(false);
         activeEpicBrain = null;
         playerHitstunSecs = 0;
         arenaHitstopSecs = 0;
@@ -1228,10 +1231,10 @@ async function bootstrap(): Promise<void> {
           side: "west",
           targetSlug: retSlug,
           targetName: retName,
-          pos: [8780, 0, 3780],
+          pos: [180, 0, 0],
           inwardTangent: [1, 0],
-          arrivalPos: [9102, 0, 3780],
-          arrivalInsetCm: 322,
+          arrivalPos: [480, 0, 0],
+          arrivalInsetCm: 300,
           arrivalFacingRight: true,
         },
       ];
@@ -1262,6 +1265,7 @@ async function bootstrap(): Promise<void> {
   ): Promise<void> => {
     const seq = ++zoneTransitionSeq;
     zoneTransitionInFlight = true;
+    npcDialogRef?.closeDialog(false);
     renderer.setPortalApproachHighlight(null, 0);
     if (portalPromptEl) portalPromptEl.hidden = true;
 
@@ -1463,8 +1467,95 @@ async function bootstrap(): Promise<void> {
   guildRef = guildCtrl;
 
   // 3. Sparring Channel, Custom Room Creation & 3D Stage Launcher (`T`)
+  const sparPartnerSelEl = document.getElementById("spar-hud-partner-sel") as HTMLSelectElement | null;
+  let sparringBlueSpawnPos: [number, number, number] = [0, 0, 0];
+
+  const spawnSparringPartnerById = async (
+    partnerId: string,
+    blueSpawn: [number, number, number],
+    expectedSeq: number
+  ): Promise<void> => {
+    sparringEpicPose = null;
+    renderer.epicNpc.despawn();
+    if (!partnerId || partnerId === "none") return;
+
+    let spec: EpicNpcEntry | null = null;
+    if (partnerId === "wooden_mushroom") {
+      const dummy = sparringCtrl.state.trainingDummy;
+      if (dummy) {
+        spec = {
+          id: "wooden_mushroom",
+          npc_enum: "NUI_WOODEN_MUSHROOM",
+          name: dummy.name,
+          title: dummy.title,
+          class_title: "Training Dummy",
+          hero_archetype: "elsword",
+          level: 65,
+          rating: 1000,
+          rank_code: "f",
+          glb_path: dummy.glb_path,
+          glb_bytes: dummy.glb_bytes,
+          glb_sha256: dummy.glb_sha256,
+          portrait_path: null,
+          unit_scale: dummy.unit_scale,
+          walk_speed: 250,
+          run_speed: 450,
+          jump_speed: 800,
+          max_hp: 999999,
+          clips: dummy.clips,
+          signature_skills: [],
+        };
+      }
+    } else {
+      try {
+        const epicResp = await fetch("/staging/assets/pvp_epic_npcs_manifest.json");
+        if (epicResp.ok) {
+          const epicManifest = (await epicResp.json()) as EpicNpcManifest;
+          spec = epicManifest.epic_npcs.find((n) => n.id === partnerId) ?? null;
+        }
+      } catch {
+        spec = null;
+      }
+    }
+
+    if (!spec || expectedSeq !== zoneTransitionSeq) return;
+    await renderer.epicNpc.spawn(spec, "/staging/assets");
+    if (expectedSeq !== zoneTransitionSeq) return;
+    sparringEpicPose = {
+      npcId: spec.id,
+      name: spec.name,
+      title: spec.title,
+      classTitle: spec.class_title,
+      level: spec.level,
+      rankCode: spec.rank_code,
+      rating: spec.rating,
+      pos: [blueSpawn[0], blueSpawn[1], blueSpawn[2]],
+      tangent: [1, 0, 0],
+      isRight: false,
+      onGround: true,
+      lineIndex: 0,
+      aiState: "idle",
+      animClip: "Wait",
+      animLoop: true,
+      animTime: 0,
+      actionSeq: 0,
+      hp: spec.max_hp,
+      maxHp: spec.max_hp,
+      mp: 100,
+      maxMp: 300,
+      hitFlashSecs: 0,
+      invulnerableSecs: 0,
+      kdGauge: 0,
+      juggleCount: 0,
+      activeSkillName: "",
+      activeSkillFxAction: null,
+      skillCastSeq: 0,
+    };
+    renderer.epicNpc.update(sparringEpicPose, 0.016);
+  };
+
   const sparringCtrl = new SparringRoomController($<HTMLDivElement>("sparring-mount"), {
-    async onLaunchStage({ room, stage }) {
+    async onLaunchStage({ room, stage, startSfxPath }) {
       const seq = ++zoneTransitionSeq;
       zoneTransitionInFlight = true;
       npcDialog.closeDialog(false);
@@ -1472,7 +1563,7 @@ async function bootstrap(): Promise<void> {
       renderer.setWorldPortals([]);
       activeWorldPortals = [];
       if (portalPromptEl) portalPromptEl.hidden = true;
-      if (ztKickerEl) ztKickerEl.textContent = `SPARRING ROOM #${room.roomNumber}`;
+      if (ztKickerEl) ztKickerEl.textContent = `SPARRING ROOM #${room.roomNumber} · ${room.itemsEnabled ? "ITEM MODE" : "POWER MODE"}`;
       if (ztTitleEl) ztTitleEl.textContent = stage.name;
       zoneTransitionEl?.classList.add("is-active");
 
@@ -1504,6 +1595,12 @@ async function bootstrap(): Promise<void> {
         activeStageWorldId = stageLm.world_id;
         activeStageLineMap = stageLm.segments;
         activeStageSpawn = [...(stageLm.red_spawns[0]?.pos ?? stageLm.spawn)];
+        const blueSpawn = stageLm.blue_spawns[0]?.pos ?? [
+          activeStageSpawn[0] + 550,
+          activeStageSpawn[1],
+          activeStageSpawn[2],
+        ];
+        sparringBlueSpawnPos = [blueSpawn[0], blueSpawn[1], blueSpawn[2]];
         const walkYs = stageLm.segments
           .filter((s) => s.line_type === 0)
           .flatMap((s) => [s.start[1], s.end[1]]);
@@ -1522,68 +1619,28 @@ async function bootstrap(): Promise<void> {
         if (guildHallBannerEl) guildHallBannerEl.hidden = true;
         setStageHeaderLabels(`Sparring · ${stage.name}`, stage.name.split(" ")[0] ?? "Spar");
         if (sparHudTitleEl) {
-          sparHudTitleEl.textContent = `⚔ Room #${room.roomNumber} · ${room.title} (${stage.name})`;
+          sparHudTitleEl.textContent = `⚔ #${room.roomNumber} · ${room.title} · ${stage.name}`;
         }
         if (sparringBannerEl) sparringBannerEl.hidden = false;
 
-        // If the room includes an Official Epic NPC sparring partner (Low/Edan/Lime/Penensio), spawn them on Blue spawn!
-        const epicBot = room.participants.find(
-          (p) => p.isBot && p.botEpicId && p.botEpicId !== "training_dummy"
-        );
-        if (epicBot?.botEpicId) {
+        // Spawn room's selected 3D sparring partner (Wooden Mushroom dummy OR Official Epic NPC)
+        const botPartner = room.participants.find((p) => p.isBot && p.botEpicId);
+        const partnerId =
+          botPartner?.botEpicId ?? (room.mode === "free_training" ? "wooden_mushroom" : "none");
+        if (sparPartnerSelEl) sparPartnerSelEl.value = partnerId;
+        await spawnSparringPartnerById(partnerId, sparringBlueSpawnPos, seq);
+
+        if (startSfxPath && typeof Audio !== "undefined") {
           try {
-            const epicResp = await fetch("/staging/assets/pvp_epic_npcs_manifest.json");
-            if (epicResp.ok && seq === zoneTransitionSeq) {
-              const epicManifest = (await epicResp.json()) as EpicNpcManifest;
-              const matchedNpc = epicManifest.epic_npcs.find((n) => n.id === epicBot.botEpicId);
-              if (matchedNpc && seq === zoneTransitionSeq) {
-                const blueSpawn = stageLm.blue_spawns[0]?.pos ?? [
-                  activeStageSpawn[0] + 550,
-                  activeStageSpawn[1],
-                  activeStageSpawn[2],
-                ];
-                await renderer.epicNpc.spawn(matchedNpc, "/staging/assets");
-                if (seq === zoneTransitionSeq) {
-                  sparringEpicPose = {
-                    npcId: matchedNpc.id,
-                    name: matchedNpc.name,
-                    title: matchedNpc.title,
-                    classTitle: matchedNpc.class_title,
-                    level: matchedNpc.level,
-                    rankCode: matchedNpc.rank_code,
-                    rating: matchedNpc.rating,
-                    pos: [blueSpawn[0], blueSpawn[1], blueSpawn[2]],
-                    tangent: [1, 0, 0],
-                    isRight: false,
-                    onGround: true,
-                    lineIndex: 0,
-                    aiState: "idle",
-                    animClip: "Wait",
-                    animLoop: true,
-                    animTime: 0,
-                    actionSeq: 0,
-                    hp: matchedNpc.max_hp,
-                    maxHp: matchedNpc.max_hp,
-                    mp: 100,
-                    maxMp: 300,
-                    hitFlashSecs: 0,
-                    invulnerableSecs: 0,
-                    kdGauge: 0,
-                    juggleCount: 0,
-                    activeSkillName: "",
-                    activeSkillFxAction: null,
-                    skillCastSeq: 0,
-                  };
-                  renderer.epicNpc.update(sparringEpicPose, 0.016);
-                }
-              }
-            }
+            const audio = new Audio(`/staging/assets/${startSfxPath}`);
+            audio.volume = 0.65;
+            void audio.play().catch(() => {});
           } catch {
-            // Non-fatal: stage still loads cleanly even if Epic NPC manifest is absent
+            // Non-fatal autoplay block
           }
         }
         hud.appendChat(
-          `[SPARRING] Entered Room #${room.roomNumber} '${room.title}' on ${stage.name} (${stageLm.segments.length} rails)`,
+          `[SPARRING] Entered Room #${room.roomNumber} '${room.title}' on ${stage.name} (${room.itemsEnabled ? "Item Mode" : "Power Mode"}, ${stageLm.segments.length} rails)`,
           "system"
         );
         await sleepMs(50);
@@ -1598,6 +1655,8 @@ async function bootstrap(): Promise<void> {
     },
     async onReturnToTown() {
       if (sparringBannerEl) sparringBannerEl.hidden = true;
+      sparringEpicPose = null;
+      renderer.epicNpc.despawn();
       await lazyAssets.ensure("worlds_manifest");
       const ret =
         worldMap.state.getWorldBySlug(lastTownSlugBeforeSpecial) ??
@@ -1615,8 +1674,31 @@ async function bootstrap(): Promise<void> {
   lazyAssets.register(
     "sparring_stages",
     async () => sparringCtrl.ensureLoaded(),
-    "Sparring Room 13-Stage Catalog"
+    "Authentic 16-Stage Sparring Channel & Wooden Mushroom Catalog"
   );
+
+  sparPartnerSelEl?.addEventListener("change", () => {
+    if (!sparringCtrl.state.inActiveStage) return;
+    void spawnSparringPartnerById(sparPartnerSelEl.value, sparringBlueSpawnPos, zoneTransitionSeq);
+  });
+  document.getElementById("btn-spar-hud-reset")?.addEventListener("click", () => {
+    if (!sparringCtrl.state.inActiveStage) return;
+    pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+    core.resetHitReaction();
+    const refilled = core.stepPlayer({
+      move_x: 0,
+      sprint: false,
+      jump: false,
+      dt: 0.001,
+      refill_mp: true,
+    });
+    if (refilled) pose = refilled;
+    if (sparringEpicPose) {
+      sparringEpicPose.pos = [...sparringBlueSpawnPos];
+      renderer.epicNpc.update(sparringEpicPose, 0.016);
+    }
+    hud.appendChat("[FREE TRAINING] Reset positions, HP, and 300 MP!", "system");
+  });
 
   document.getElementById("btn-spar-hud-lobby")?.addEventListener("click", () => {
     hud.toggleWindow("win-sparring");
@@ -1984,11 +2066,14 @@ async function bootstrap(): Promise<void> {
 
         // Project 3D Town / Rest Area / Guild Hall NPC overhead nameplates & [F] talk prompt
         const suppressNpcUi =
+          inLobby ||
           Boolean(activeEpicBrain) ||
           zoneTransitionInFlight ||
           modalBlocked ||
           Boolean(activePromptPortal) ||
-          sparringCtrl.state.inActiveStage;
+          sparringCtrl.state.inActiveStage ||
+          document.body.classList.contains("boutique-open") ||
+          document.body.classList.contains("pvp-active");
         const npcSample = renderer.townNpcs.sampleProximityAndPlates(
           pose.pos,
           renderer.camera,

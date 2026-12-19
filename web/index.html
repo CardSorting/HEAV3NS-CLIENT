@@ -113,8 +113,17 @@
     <div id="el-npc-dialog" class="npc-dialog-overlay" role="dialog" aria-modal="false" aria-label="NPC Dialogue"></div>
     <div id="el-sparring-banner" class="sparring-hud-bar" hidden>
       <span id="el-spar-hud-title" class="spar-hud-title">⚔ Sparring Room</span>
+      <select id="spar-hud-partner-sel" class="spar-hud-sel" aria-label="Sparring Partner">
+        <option value="wooden_mushroom">🍄 Wooden Mushroom</option>
+        <option value="low">🤖 Low (Lord Knight)</option>
+        <option value="edan">🤖 Edan (Blade Master)</option>
+        <option value="lime">🤖 Lime (Wind Sneaker)</option>
+        <option value="penensio">🤖 Penensio (Rune Slayer)</option>
+        <option value="none">Solo Practice</option>
+      </select>
+      <button id="btn-spar-hud-reset" class="wm-route-btn" type="button" title="Reset Positions & Full MP (Free Training)">↻ Reset</button>
       <button id="btn-spar-hud-lobby" class="wm-route-btn" type="button">Lobby (T)</button>
-      <button id="btn-spar-hud-leave" class="wm-route-btn g-btn-danger" type="button">← Return to Town</button>
+      <button id="btn-spar-hud-leave" class="wm-route-btn g-btn-danger" type="button">← Town</button>
     </div>
     <div id="el-guild-hall-banner" class="sparring-hud-bar guild-hall-hud-bar" hidden>
       <span id="el-gh-hud-title" class="spar-hud-title">🏰 Elrios Guild Hall</span>

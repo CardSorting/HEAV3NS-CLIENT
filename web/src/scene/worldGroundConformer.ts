@@ -29,7 +29,8 @@ function isExcludedMeshName(name: string): boolean {
   const lower = name.toLowerCase();
   return (
     lower.includes("skydome") ||
-    lower.includes("sky_") ||
+    lower.includes("_sky.") ||
+    lower.endsWith("_sky") ||
     lower.includes("cloud") ||
     lower.includes("npc_") ||
     lower.includes("admas") ||

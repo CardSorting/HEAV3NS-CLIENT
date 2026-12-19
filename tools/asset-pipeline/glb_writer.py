@@ -906,21 +906,36 @@ def export_skinned_character_glb(
         gb.nodes.append({"name": part_name, "mesh": midx, "skin": part_skin_idx})
         gb.nodes[root_idx]["children"].append(nidx)
 
-    # 5. Attach rigid weapon mesh directly to its target dummy bone (e.g., Dummy1_Rhand)
+    # 5. Attach rigid weapon/prop mesh directly to its target bone (named dummy bone OR exact KSM `__bone_idx:<N>`)
     # Filter out untextured 24-vert TraceStart/TraceEnd helper cubes.
     for wname, attach_bone, xmeshes in weapon_parts:
+        is_exact_ksm_bone = attach_bone.startswith("__bone_idx:")
         prims = []
         for xm in xmeshes:
             if not any(m.texture for m in xm.materials):
                 continue
-            prims.extend(_mesh_to_primitives(gb, xm, tex_loader, bake_world=True, alpha_blend=False, scale_factor=1.0))
+            # Rigid KSM embedded meshes are already in their owning bone's local space — do NOT double-bake local_matrix!
+            prims.extend(
+                _mesh_to_primitives(
+                    gb,
+                    xm,
+                    tex_loader,
+                    bake_world=not is_exact_ksm_bone,
+                    alpha_blend=False,
+                    scale_factor=1.0,
+                )
+            )
         if not prims:
             continue
         midx = len(gb.meshes)
         gb.meshes.append({"name": wname, "primitives": prims})
         nidx = len(gb.nodes)
         gb.nodes.append({"name": wname, "mesh": midx})
-        parent_j = bone_name_to_joint.get(attach_bone.lower())
+        if is_exact_ksm_bone:
+            bi = int(attach_bone.split(":", 1)[1])
+            parent_j = bi if 0 <= bi < len(ksm.bones) else None
+        else:
+            parent_j = bone_name_to_joint.get(attach_bone.lower())
         parent_node = (bone_node_base + parent_j) if parent_j is not None else root_idx
         gb.nodes[parent_node].setdefault("children", []).append(nidx)
 

@@ -100,6 +100,10 @@ export class TownNpcManager {
     return this.activeNpcs.length;
   }
 
+  public setVisible(visible: boolean): void {
+    this.root.visible = visible;
+  }
+
   private putGlbCache(key: string, buf: ArrayBuffer): void {
     if (this.glbCache.has(key)) this.glbCache.delete(key);
     this.glbCache.set(key, buf);
@@ -139,16 +143,14 @@ export class TownNpcManager {
     this.activeNpcs.length = 0;
   }
 
-  /** Spawns all authentic 3D NPCs for `worldSlug`, snapped onto the real 3D ground surface. */
+  /** Spawns all authentic 3D NPCs for `worldSlug`, snapped cleanly onto their real 3D ground/platform. */
   public async loadWorldNpcs(
     worldSlug: string,
-    groundConformer?: WorldGroundConformer
+    groundConformer?: WorldGroundConformer,
+    canMount?: () => boolean
   ): Promise<number> {
     const seq = ++this.loadSeq;
-    const manifest = await this.ensureManifest();
-    if (seq !== this.loadSeq) return 0;
-
-    // Clear previous world NPCs cleanly
+    // Clear previous world NPCs synchronously BEFORE any await so old NPCs never linger across transitions
     for (const npc of this.activeNpcs) {
       npc.mixer?.stopAllAction();
       this.root.remove(npc.root);
@@ -156,6 +158,10 @@ export class TownNpcManager {
     }
     this.activeNpcs.length = 0;
     this.activeWorldSlug = worldSlug;
+
+    if (canMount && !canMount()) return 0;
+    const manifest = await this.ensureManifest();
+    if (seq !== this.loadSeq || (canMount && !canMount())) return 0;
 
     if (!manifest) return 0;
     const placements = manifest.worlds[worldSlug] ?? [];
@@ -177,8 +183,9 @@ export class TownNpcManager {
       })
     );
 
-    if (seq !== this.loadSeq) return 0;
+    if (seq !== this.loadSeq || (canMount && !canMount())) return 0;
 
+    const measureBox = new THREE.Box3();
     for (const item of loadedEntries) {
       if (!item) continue;
       const { pl, gltf } = item;
@@ -210,11 +217,12 @@ export class TownNpcManager {
       const rawY = pl.pos[1] * this.scale;
       const wz = -pl.pos[2] * this.scale;
 
-      // Conform NPC feet onto the real 3D world floor if available within +-0.85m
+      // Tight micro-conformance (+-0.12m): eliminates sole z-fighting on sloped cobblestone while
+      // NEVER dropping NPCs through their authored elevated `NPC_Balpan` stands or snapping them onto counters!
       const snappedY =
         groundConformer?.sampleSurfaceY(wx, wz, rawY, {
-          maxLiftAboveM: 0.85,
-          maxDropBelowM: 0.85,
+          maxLiftAboveM: 0.12,
+          maxDropBelowM: 0.12,
         }) ?? rawY;
 
       npcRoot.position.set(wx, snappedY, wz);
@@ -244,10 +252,22 @@ export class TownNpcManager {
         if (idleAct) {
           idleAct.setLoop(THREE.LoopRepeat, Infinity);
           idleAct.play();
+          mixer.update(0.016);
         }
       }
 
-      const headHeightM = pl.role === "post" || pl.role === "board" ? 2.1 : 2.15 * sy;
+      // Compute authentic head/top height from real mesh bounds (accurate for tall boards, postboxes & compact Nasods)
+      model.updateMatrixWorld(true);
+      measureBox.setFromObject(model);
+      const measuredTopM =
+        Number.isFinite(measureBox.max.y) && measureBox.max.y > 0.5
+          ? measureBox.max.y
+          : pl.role === "board"
+            ? 5.2
+            : pl.role === "post"
+              ? 3.1
+              : 2.05;
+      const headHeightM = THREE.MathUtils.clamp(measuredTopM, 1.35, 6.2) * sy + 0.22;
       this.root.add(npcRoot);
       this.activeNpcs.push({
         placement: pl,
@@ -325,6 +345,9 @@ export class TownNpcManager {
     viewportW: number,
     viewportH: number
   ): { nearestInRange: TownNpcPlacement | null; plates: ProjectedNpcPlate[] } {
+    if (!this.root.visible || this.activeNpcs.length === 0) {
+      return { nearestInRange: null, plates: [] };
+    }
     let nearest: TownNpcPlacement | null = null;
     let nearestDist = Infinity;
     const plates: ProjectedNpcPlate[] = [];
@@ -393,7 +416,7 @@ export class TownNpcManager {
     camera: THREE.Camera,
     domRect: DOMRect
   ): TownNpcPlacement | null {
-    if (this.activeNpcs.length === 0 || domRect.width <= 0 || domRect.height <= 0) {
+    if (!this.root.visible || this.activeNpcs.length === 0 || domRect.width <= 0 || domRect.height <= 0) {
       return null;
     }
     this.pointerNdc.set(

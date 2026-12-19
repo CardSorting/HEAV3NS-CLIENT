@@ -377,9 +377,14 @@ def _export_npc_mesh_glb(idx: KomIndex, mesh_name: str) -> tuple[bytes, list[str
         ksm_trimmed = dataclasses.replace(ksm, clips=chosen)
         weapon_parts: list[tuple[str, str, list]] = []
         for pname, xms in rigid_parts:
-            # Attach rigid sub-parts to their matching bone name (or root bone)
-            bname = next((b.name for b in ksm.bones if b.name == pname), ksm.bones[0].name if ksm.bones else "Scene_Root")
-            weapon_parts.append((pname, bname, xms))
+            # Attach every KSM rigid sub-mesh directly to its exact owning bone index (`__bone_idx:<N>`)
+            # so unnamed bones (`KsmMesh_14`) and duplicate bone names (`acc`) bind with zero drift or double-transform!
+            attach_target = (
+                xms[0].frame_name
+                if (xms and xms[0].frame_name.startswith("__bone_idx:"))
+                else next((b.name for b in ksm.bones if b.name == pname), ksm.bones[0].name if ksm.bones else "Scene_Root")
+            )
+            weapon_parts.append((pname, attach_target, xms))
 
         glb = export_skinned_character_glb(
             ksm=ksm_trimmed,
@@ -511,18 +516,8 @@ def build_town_npc_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_d
     houses = _parse_houses(script_dir / "Dialog" / "DLG_Map_House.lua")
     rosters = _parse_village_rosters(script_dir / "Dialog" / "DLG_Map_Village.lua")
 
-    # Ensure Ruben Village also includes Camilla & Ariel (commented out in legacy Ruben block,
-    # placed cleanly on Ruben Village's walkable plaza so players can reach Sparring & Guild immediately!)
-    ruben_extra = [
-        ("HI_CAMILLA_PVP_HOUSE", [1450.0, 95.0, 120.0], [0.0, -15.0, 0.0]),
-        ("HI_ARIEL_EVENT_HOUSE", [3450.0, 72.0, 180.0], [0.0, 15.0, 0.0]),
-    ]
-
-    # Ensure Feita Rest mirrors Feita Village's Helen/Glave or town NPCs cleanly
-    if "feita_rest" not in rosters:
-        rosters["feita_rest"] = ["HI_HELLEN_SHOP_HOUSE", "HI_GLAVE_HOUSE", "HI_POSTBOX", "HI_BILLBOARD"]
-
-    # Build placements per world slug
+    # Strict authentic KOG ownership: ONLY spawn NPCs explicitly listed in each world's active
+    # `DLG_Map_Village.lua` HouseIDList (zero invented Ruben/Rest-Area placements!).
     world_placements: dict[str, list[dict]] = {}
     needed_meshes: set[str] = set()
     needed_oggs: set[str] = set()
@@ -539,11 +534,14 @@ def build_town_npc_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_d
             seen_hids.add(hid)
             h = houses[hid]
             cl = h["common_locs"].get(w_enum)
+            # If this NPC uses COMMON_NPC_LOCATION, require an exact entry for THIS world enum
+            # (never fall back to another world's coordinates or (0,0,0)!).
+            if h["common_locs"] and cl is None:
+                continue
             pos = cl["pos"] if cl else h["pos"]
             rot = cl["rot"] if cl else h["rot"]
             area = (cl["join_area"] if (cl and cl["join_area"]) else h["join_area"])
-            # Skip unplaced (0,0,0) universal NPCs if they lacked a COMMON_NPC_LOCATION for this world
-            if pos == [0.0, 0.0, 0.0] and h["common_locs"]:
+            if pos == [0.0, 0.0, 0.0]:
                 continue
             meta = HOUSE_METADATA.get(
                 hid,
@@ -580,43 +578,14 @@ def build_town_npc_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_d
                     "bye_sfx": f"npcs/sfx/{bye_ogg}" if bye_ogg else None,
                 }
             )
-
-        if slug == "ruben_village":
-            for hid, pos, rot in ruben_extra:
-                if hid in seen_hids or hid not in houses:
-                    continue
-                h = houses[hid]
-                meta = HOUSE_METADATA[hid]
-                mkey = _slugify(h["mesh_name"])
-                needed_meshes.add(h["mesh_name"])
-                join_ogg = h["join_oggs"][0] if h["join_oggs"] else None
-                if join_ogg:
-                    needed_oggs.add(join_ogg)
-                entries.append(
-                    {
-                        "house_id": hid,
-                        "npc_key": mkey,
-                        "name": meta["name"],
-                        "title": meta["title"],
-                        "role": meta["role"],
-                        "services": list(meta["services"]),
-                        "greeting": meta["greeting"],
-                        "pos": pos,
-                        "rot_deg": rot,
-                        "scale": h["scale"],
-                        "join_area": 420.0,
-                        "join_sfx": f"npcs/sfx/{join_ogg}" if join_ogg else None,
-                        "bye_sfx": None,
-                    }
-                )
         world_placements[slug] = entries
 
-    # Add curated Guild Hall NPCs along Square_LineMap.lua's Grand Promenade (1.46m behind X=9354 rail, facing -90° toward player & camera)
+    # Add curated Guild Hall NPCs on forensically verified 0-wall-clip open floor tiles of Square_Market (Y=0, Z=160)
     guild_hall_specs = [
-        ("HI_ARIEL_EVENT_HOUSE", [9500.0, 0.0, 1200.0], [0.0, -90.0, 0.0], "Welcome to the Elrios Guild Hall! Manage guild ranks, skills, and hall buffs here."),
-        ("HI_CAMILLA_PVP_HOUSE", [9500.0, 0.0, 200.0], [0.0, -90.0, 0.0], "Want a friendly guild spar? Create a private Sparring Room right from the Guild Hall!"),
-        ("HI_PRIVATE_BANK", [9500.0, 0.0, -700.0], [0.0, -90.0, 0.0], "Guild storage and Cobo Bank services are always open for guild members."),
-        ("HI_BILLBOARD", [9500.0, 0.0, 2100.0], [0.0, -90.0, 0.0], "Post guild notices or recruit new heroes on the Elrios Guild Board."),
+        ("HI_BILLBOARD", [800.0, 0.0, 160.0], [0.0, 0.0, 0.0], "Post guild notices or recruit new heroes on the Elrios Guild Board."),
+        ("HI_ARIEL_EVENT_HOUSE", [1800.0, 0.0, 160.0], [0.0, -8.0, 0.0], "Welcome to the Elrios Guild Hall! Manage guild ranks, skills, and hall buffs here."),
+        ("HI_CAMILLA_PVP_HOUSE", [2600.0, 0.0, 160.0], [0.0, 10.0, 0.0], "Want a friendly guild spar? Create a private Sparring Room right from the Guild Hall!"),
+        ("HI_PRIVATE_BANK", [3200.0, 0.0, 160.0], [0.0, 10.0, 0.0], "Guild storage and Cobo Bank services are always open for guild members."),
     ]
     gh_entries: list[dict] = []
     for hid, pos, rot, greet in guild_hall_specs:
