@@ -1,34 +1,34 @@
 /**
- * Dynamic Adaptive Item Bag & Equipment UI Controller (`InventoryController`).
+ * Unified Mobile-First HoYoverse-Inspired Item Bag & Full-Width Equipped Costume Controller (`InventoryController`).
  *
- * Dynamically switches between two purpose-built renderers based on live window size:
- *   - Desktop (`> 920px` wide & `> 540px` tall): Full 3-column PC Item Bag (`renderInventoryDom`)
- *   - Mobile (`<= 920px` wide or `<= 540px` tall or `body.mobile-ui`): Touch-first "Show, Don't Tell"
- *     mobile application layout (`renderMobileInventoryDom`) with 4 visual category chips, pure icon
- *     grid, icon-first gear paperdoll, and thumb-zone action sheet / side card.
+ * Strictly exposes:
+ *   - `Equipped Costume` (dedicated full-width live 3D preview tab with 360° spin, Zoom, Awaken & 7-slot dock)
+ *   - `Costume`, `Acc`, and `Equip` mobile-first gacha wardrobe tabs
  */
 import type { CashShopDeliveredBagItem } from "../cashshop/types";
-import { renderInventoryDom, type InventoryUiState } from "../inventory/inventoryRenderer";
-import { InventoryState } from "../inventory/inventoryState";
 import {
-  isMobileInventoryViewport,
-  renderMobileInventoryDom,
-  type MobileBagCategory,
-  type MobileInventoryUiState,
-} from "../inventory/mobileInventoryRenderer";
+  renderInventoryDom,
+  type BagCategoryTab,
+  type InventoryUiState,
+} from "../inventory/inventoryRenderer";
+import { InventoryState } from "../inventory/inventoryState";
+import { isMobileInventoryViewport } from "../inventory/mobileInventoryRenderer";
 import {
   getSlotPaperdollLayer,
-  type AccessorySlotId,
   type ComputedCharacterStats,
   type ConsumeMutationResult,
   type EquipSlotId,
   type InventoryItem,
-  type PaperdollLayer,
 } from "../inventory/types";
 
 export interface InventoryCallbacks {
   onStatsChanged: (stats: ComputedCharacterStats) => void;
   onEquipmentChanged?: (equipped: Partial<Record<EquipSlotId, InventoryItem>>) => void;
+  onCostumePreviewModeChange?: (active: boolean) => void;
+  onSpinPreview?: (deltaRad: number) => void;
+  onPreviewZoom?: (zoom: "full" | "closeup") => void;
+  onPreviewAwaken?: (awakened: boolean) => void;
+  onResetPreviewCamera?: () => void;
   onItemConsumed: (res: ConsumeMutationResult) => void;
   onLog: (msg: string) => void;
   onOpenShop: () => void;
@@ -41,22 +41,15 @@ export class InventoryController {
   public readonly state = new InventoryState();
 
   private activeLayout: "desktop" | "mobile";
-  private desktopUi: InventoryUiState = {
-    portraitPane: "bag",
-    gearLayer: "equip",
-    accSlotFilter: "all",
-    viewMode: "grid",
+  private windowOpen = false;
+  private previewModeActive = false;
+
+  private ui: InventoryUiState = {
+    activeCategory: "equipped_costume",
+    slotFilter: "all",
     searchQuery: "",
-    sheetOpen: false,
-    toastMessage: "",
-    toastKind: "info",
-  };
-  private mobileUi: MobileInventoryUiState = {
-    pane: "bag",
-    category: "all",
-    gearLayer: "equip",
-    accSlotFilter: "all",
-    sheetOpen: false,
+    previewZoom: "full",
+    previewAwakened: false,
     toastMessage: "",
     toastKind: "info",
   };
@@ -65,6 +58,7 @@ export class InventoryController {
     this.mountEl = mountEl;
     this.cb = cb;
     this.activeLayout = isMobileInventoryViewport() ? "mobile" : "desktop";
+    this.state.activeTab = "costume";
     this.render();
     this.cb.onStatsChanged(this.state.computeStats());
     this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
@@ -79,22 +73,45 @@ export class InventoryController {
     return this.activeLayout;
   }
 
-  /** Dynamically switches between Desktop and Mobile-First Bag UI when window size crosses breakpoints. */
   public syncLayoutMode(): void {
     const want: "desktop" | "mobile" = isMobileInventoryViewport() ? "mobile" : "desktop";
     if (want !== this.activeLayout) {
       this.activeLayout = want;
-      this.mobileUi.sheetOpen = false;
-      this.desktopUi.sheetOpen = false;
       this.render();
     }
   }
 
+  public setWindowOpen(open: boolean): void {
+    this.windowOpen = open;
+    if (!open) {
+      this.ui.previewZoom = "full";
+      this.ui.previewAwakened = false;
+      this.cb.onPreviewAwaken?.(false);
+    }
+    this.syncPreviewMode();
+    if (open) {
+      this.render();
+    }
+  }
+
+  private syncPreviewMode(): void {
+    const want = this.windowOpen && this.ui.activeCategory === "equipped_costume";
+    if (want !== this.previewModeActive) {
+      this.previewModeActive = want;
+      this.cb.onCostumePreviewModeChange?.(want);
+    }
+  }
+
   private setToast(message: string, kind: "ok" | "err" | "info"): void {
-    this.desktopUi.toastMessage = message;
-    this.desktopUi.toastKind = kind;
-    this.mobileUi.toastMessage = message;
-    this.mobileUi.toastKind = kind;
+    this.ui.toastMessage = message;
+    this.ui.toastKind = kind;
+  }
+
+  private syncCategory(cat: BagCategoryTab): void {
+    this.state.activeTab = cat === "equipped_costume" ? "costume" : cat;
+    this.ui.activeCategory = cat;
+    this.ui.slotFilter = "all";
+    this.syncPreviewMode();
   }
 
   public setActiveHero(heroId: string): Partial<Record<EquipSlotId, InventoryItem>> {
@@ -108,14 +125,16 @@ export class InventoryController {
   public addDeliveredItems(delivered: CashShopDeliveredBagItem[]): void {
     const added = this.state.addDeliveredItems(delivered);
     if (added.length > 0) {
-      this.desktopUi.portraitPane = "bag";
-      this.desktopUi.sheetOpen = false;
-      this.mobileUi.pane = "bag";
-      this.mobileUi.category = added[0].tab === "costume" ? "style" : "all";
-      this.mobileUi.sheetOpen = false;
+      const first = added[0];
+      const nextCat: BagCategoryTab = first.equipSlot
+        ? getSlotPaperdollLayer(first.equipSlot)
+        : first.tab === "costume"
+          ? "costume"
+          : "equip";
+      this.syncCategory(nextCat);
       this.setToast(
         added.length === 1
-          ? `Added ${added[0].name} — tap to Equip!`
+          ? `Added ${first.name} — tap to Equip!`
           : `Added ${added.length} items to Bag!`,
         "ok"
       );
@@ -155,37 +174,36 @@ export class InventoryController {
     return { addedCount: added.length, equippedCount, skippedReasons };
   }
 
-  public useQuickSlotItem(slot: number): ConsumeMutationResult {
-    const item = this.state.getQuickSlotItem(slot);
-    if (!item) return { ok: false, reason: `QuickSlot [${slot}] is empty.` };
-    const res = this.state.useConsumable(item.id);
-    if (res.ok) {
-      this.cb.onItemConsumed(res);
-      this.render();
-    }
-    return res;
-  }
-
   public setEd(ed: number): void {
     this.state.ed = ed;
+  }
+
+  private handleTogglePreviewZoom(): void {
+    this.ui.previewZoom = this.ui.previewZoom === "full" ? "closeup" : "full";
+    this.cb.onPreviewZoom?.(this.ui.previewZoom);
+    this.render();
+  }
+
+  private handleTogglePreviewAwaken(): void {
+    this.ui.previewAwakened = !this.ui.previewAwakened;
+    this.cb.onPreviewAwaken?.(this.ui.previewAwakened);
+    this.render();
+  }
+
+  private handleResetPreviewCamera(): void {
+    this.ui.previewZoom = "full";
+    this.cb.onResetPreviewCamera?.();
     this.render();
   }
 
   private handleEquip(id: string): void {
     const res = this.state.equipItem(id);
     if (res.ok && res.equippedItem && res.stats) {
-      if (res.slot) {
-        const pdLayer = getSlotPaperdollLayer(res.slot);
-        this.desktopUi.gearLayer = pdLayer;
-        this.mobileUi.gearLayer = pdLayer;
-      }
       const swapMsg = res.swappedOutItem ? ` (swapped ${res.swappedOutItem.name})` : "";
       const pdTag = res.slot ? getSlotPaperdollLayer(res.slot) : res.layer;
-      const layerTag = pdTag === "costume" ? "Costume" : pdTag === "accessory" ? "Accessories" : "Equipment";
-      const msg = `Equipped ${res.equippedItem.name} to ${layerTag}${swapMsg}`;
+      const layerTag = pdTag === "costume" ? "Costume" : pdTag === "accessory" ? "Acc" : "Equip";
+      const msg = `Equipped ${res.equippedItem.name} (${layerTag})${swapMsg}`;
       this.setToast(msg, "ok");
-      this.desktopUi.sheetOpen = false;
-      this.mobileUi.sheetOpen = false;
       this.cb.onStatsChanged(res.stats);
       this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
       this.cb.onLog(`[EQUIP] ${msg}`);
@@ -200,8 +218,6 @@ export class InventoryController {
     if (res.count > 0) {
       const msg = `Unequipped ${res.count} accessor${res.count === 1 ? "y" : "ies"} to Bag.`;
       this.setToast(msg, "info");
-      this.desktopUi.sheetOpen = false;
-      this.mobileUi.sheetOpen = false;
       this.cb.onStatsChanged(res.stats);
       this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
       this.cb.onLog(`[EQUIP] ${msg}`);
@@ -214,8 +230,6 @@ export class InventoryController {
     if (res.ok && res.unequippedItem && res.stats) {
       const msg = `Unequipped ${res.unequippedItem.name}`;
       this.setToast(msg, "info");
-      this.desktopUi.sheetOpen = false;
-      this.mobileUi.sheetOpen = false;
       this.cb.onStatsChanged(res.stats);
       this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
       this.cb.onLog(`[EQUIP] ${msg} → Returned to Bag.`);
@@ -225,146 +239,37 @@ export class InventoryController {
     this.render();
   }
 
-  private handleUse(id: string): void {
-    const res = this.state.useConsumable(id);
-    if (res.ok && res.item) {
-      this.setToast(`Used ${res.item.name} (×${res.item.qty} left)`, "ok");
-      this.cb.onItemConsumed(res);
-    } else if (res.reason) {
-      this.setToast(res.reason, "err");
-    }
-    this.render();
-  }
-
   public render(): void {
-    if (this.activeLayout === "mobile") {
-      renderMobileInventoryDom(this.mountEl, this.state, this.mobileUi, {
-        onSelectPane: (pane) => {
-          this.mobileUi.pane = pane;
-          this.mobileUi.sheetOpen = false;
-          this.render();
-        },
-        onSelectCategory: (category: MobileBagCategory) => {
-          this.mobileUi.category = category;
-          if (category !== "acc") this.mobileUi.accSlotFilter = "all";
-          this.mobileUi.sheetOpen = false;
-          this.render();
-        },
-        onSelectGearLayer: (layer: PaperdollLayer) => {
-          this.mobileUi.gearLayer = layer;
-          this.mobileUi.sheetOpen = false;
-          this.render();
-        },
-        onSelectAccSlotFilter: (slot: AccessorySlotId | "all") => {
-          this.mobileUi.accSlotFilter = slot;
-          this.mobileUi.sheetOpen = false;
-          this.render();
-        },
-        onTapEmptyAccSlot: (slot: AccessorySlotId) => {
-          this.mobileUi.pane = "bag";
-          this.mobileUi.category = "acc";
-          this.mobileUi.accSlotFilter = slot;
-          this.mobileUi.sheetOpen = false;
-          this.render();
-        },
-        onClearAllAccessories: () => this.handleClearAllAccessories(),
-        onSelectBagItem: (id) => {
-          this.state.selectBagItem(id);
-          this.mobileUi.sheetOpen = true;
-          this.render();
-        },
-        onSelectEquippedSlot: (slot) => {
-          this.state.selectEquippedSlot(slot);
-          this.mobileUi.sheetOpen = true;
-          this.render();
-        },
-        onTapEmptySlot: (layer: PaperdollLayer) => {
-          this.mobileUi.pane = "bag";
-          this.mobileUi.category = layer === "costume" ? "style" : layer === "accessory" ? "acc" : "gear";
-          this.mobileUi.accSlotFilter = "all";
-          this.mobileUi.sheetOpen = false;
-          this.render();
-        },
-        onEquipItem: (id) => this.handleEquip(id),
-        onUnequipSlot: (slot) => this.handleUnequip(slot),
-        onUseItem: (id) => this.handleUse(id),
-        onOpenShop: () => {
-          this.mobileUi.sheetOpen = false;
-          this.cb.onOpenShop();
-        },
-        onSetSheetOpen: (open) => {
-          this.mobileUi.sheetOpen = open;
-          this.render();
-        },
-        onCloseModal: () => {
-          this.mobileUi.sheetOpen = false;
-          this.cb.onClose();
-        },
-      });
-      return;
-    }
-
-    renderInventoryDom(this.mountEl, this.state, this.desktopUi, {
-      onSelectTab: (tab) => {
-        this.state.activeTab = tab;
-        if (tab !== "accessory") this.desktopUi.accSlotFilter = "all";
-        this.desktopUi.sheetOpen = false;
+    renderInventoryDom(this.mountEl, this.state, this.ui, {
+      onSelectCategory: (cat: BagCategoryTab) => {
+        this.syncCategory(cat);
         this.render();
       },
-      onSelectPortraitPane: (pane) => {
-        this.desktopUi.portraitPane = pane;
-        this.desktopUi.sheetOpen = false;
-        this.render();
-      },
-      onSelectGearLayer: (layer: PaperdollLayer) => {
-        this.desktopUi.gearLayer = layer;
-        this.render();
-      },
-      onSelectAccSlotFilter: (slot: AccessorySlotId | "all") => {
-        this.desktopUi.accSlotFilter = slot;
-        this.render();
-      },
-      onTapEmptyAccSlot: (slot: AccessorySlotId) => {
-        this.state.activeTab = "accessory";
-        this.desktopUi.accSlotFilter = slot;
-        this.desktopUi.portraitPane = "bag";
-        this.desktopUi.sheetOpen = false;
+      onSelectSlotFilter: (slot: EquipSlotId | "all") => {
+        this.ui.slotFilter = slot;
         this.render();
       },
       onClearAllAccessories: () => this.handleClearAllAccessories(),
-      onSetViewMode: (mode) => {
-        this.desktopUi.viewMode = mode;
-        this.render();
-      },
       onSetSearchQuery: (query) => {
-        this.desktopUi.searchQuery = query;
+        this.ui.searchQuery = query;
         this.render();
       },
       onSelectBagItem: (id) => {
         this.state.selectBagItem(id);
-        this.desktopUi.sheetOpen = true;
         this.render();
       },
       onSelectEquippedSlot: (slot) => {
         this.state.selectEquippedSlot(slot);
-        this.desktopUi.sheetOpen = true;
         this.render();
       },
       onEquipItem: (id) => this.handleEquip(id),
       onUnequipSlot: (slot) => this.handleUnequip(slot),
-      onUseItem: (id) => this.handleUse(id),
-      onOpenShop: () => {
-        this.desktopUi.sheetOpen = false;
-        this.cb.onOpenShop();
-      },
-      onSetSheetOpen: (open) => {
-        this.desktopUi.sheetOpen = open;
-        this.render();
-      },
-      onCloseModal: () => {
-        this.desktopUi.sheetOpen = false;
-        this.cb.onClose();
-      },
+      onSpinPreview: (delta) => this.cb.onSpinPreview?.(delta),
+      onTogglePreviewZoom: () => this.handleTogglePreviewZoom(),
+      onTogglePreviewAwaken: () => this.handleTogglePreviewAwaken(),
+      onResetPreviewCamera: () => this.handleResetPreviewCamera(),
+      onOpenShop: () => this.cb.onOpenShop(),
+      onCloseModal: () => this.cb.onClose(),
     });
   }
 }

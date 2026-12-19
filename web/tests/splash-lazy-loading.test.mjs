@@ -177,8 +177,12 @@ test("index.html embeds zero-FOUC #el-splash shell and lazy-loads offscreen HUD 
   assert.ok(html.includes('id="el-splash-retry"'), "index.html must include splash error retry button");
   assert.ok(html.includes("z-index: 9500"), "splash z-index must sit above lobby/modals and below mobile portrait lock (99999)");
 
-  const lazyImgCount = (html.match(/loading="lazy"/g) ?? []).length;
-  assert.ok(lazyImgCount >= 20, `expected >= 20 lazy HUD/drawer images in index.html, got ${lazyImgCount}`);
+  const imgTags = html.match(/<img\b[^>]*>/g) ?? [];
+  assert.ok(imgTags.length >= 10, `expected >= 10 HUD/drawer images in index.html, got ${imgTags.length}`);
+  assert.ok(
+    imgTags.every((tag) => tag.includes('loading="lazy"')),
+    "every <img> in index.html must use loading=\"lazy\""
+  );
 });
 
 test("SkillFxManager registers full FX catalog without eagerly downloading GLBs and preloads per-hero on demand", async () => {

@@ -33,6 +33,12 @@ import {
   type LineMapData,
 } from "./scene/assetLoader";
 import { LazyAssetManager } from "./scene/lazyAssetManager";
+import {
+  INITIAL_RELEASE_POLICY,
+  resolveEffectiveCombatEnabled,
+  resolveEffectivePvpEligible,
+  resolveEffectivePvpRestrictionReason,
+} from "./releaseConfig";
 import { ElswordRenderer } from "./scene/renderer";
 import { createDefaultClassSkillFactory } from "./skills/classSkillFactory";
 import { CashShopController } from "./ui/cashShopUi";
@@ -53,7 +59,6 @@ const bootBadge = $<HTMLSpanElement>("boot-badge");
 const netBadge = $<HTMLButtonElement>("net-badge");
 const poseLine = $<HTMLSpanElement>("pose-line");
 const perfLine = $<HTMLSpanElement>("perf-line");
-const sysMeta = $<HTMLSpanElement>("el-sys-meta");
 const netStats = $<HTMLDivElement>("net-stats");
 const clipBar = $<HTMLDivElement>("clip-bar");
 const inpUser = $<HTMLInputElement>("inp-user");
@@ -85,6 +90,16 @@ async function bootstrap(): Promise<void> {
   });
   syncCombatBlock();
 
+  let shopModalOpen = false;
+  let bagCostumePreviewActive = false;
+  let inventoryRef: InventoryController | null = null;
+  const syncShowcaseCamera = () => {
+    const showcaseActive = shopModalOpen || bagCostumePreviewActive;
+    renderer.setBoutiqueMode(showcaseActive);
+    document.body.classList.toggle("boutique-open", shopModalOpen);
+    document.body.classList.toggle("bag-costume-preview", bagCostumePreviewActive);
+  };
+
   const hud = new ElswordHud({
     onSkill: (hudSlot) => input.triggerHudSlot(hudSlot),
     onAwake: () => input.queueAwake(),
@@ -96,15 +111,14 @@ async function bootstrap(): Promise<void> {
       hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
     },
     onWindowChange: (openWinId) => {
-      const shopOpen = openWinId === "win-shop";
+      shopModalOpen = openWinId === "win-shop";
+      const bagOpen = openWinId === "win-bag";
       modalBlocked =
         openWinId === "win-pvp" ||
         openWinId === "win-skill" ||
-        shopOpen ||
-        openWinId === "win-bag";
-      renderer.setBoutiqueMode(shopOpen);
-      document.body.classList.toggle("boutique-open", shopOpen);
-      if (shopOpen) {
+        shopModalOpen ||
+        bagOpen;
+      if (shopModalOpen) {
         void lazyAssets.ensure("cash_shop");
         void lazyAssets.ensure("gear_manifest");
       } else {
@@ -112,13 +126,18 @@ async function bootstrap(): Promise<void> {
         posePickerRef?.close();
         poseController.clearStudioPreview();
       }
-      if (openWinId === "win-bag") {
+      if (bagOpen) {
         void lazyAssets.ensure("gear_manifest");
       } else if (openWinId === "win-pvp") {
         void lazyAssets.ensure("pvp_arena");
       } else if (openWinId === "win-skill") {
         void lazyAssets.ensure("skill_tree");
       }
+      inventoryRef?.setWindowOpen(bagOpen);
+      if (!bagOpen) {
+        bagCostumePreviewActive = false;
+      }
+      syncShowcaseCamera();
       syncCombatBlock();
     },
   });
@@ -130,6 +149,22 @@ async function bootstrap(): Promise<void> {
     },
     onEquipmentChanged(equipped) {
       void renderer.syncEquippedVisuals(equipped);
+    },
+    onCostumePreviewModeChange(active) {
+      bagCostumePreviewActive = active;
+      syncShowcaseCamera();
+    },
+    onSpinPreview(deltaRad) {
+      renderer.spinBoutiqueCharacter(deltaRad);
+    },
+    onPreviewZoom(zoom) {
+      renderer.setBoutiqueZoom(zoom);
+    },
+    onPreviewAwaken(awakened) {
+      renderer.setBoutiqueAwakened(awakened);
+    },
+    onResetPreviewCamera() {
+      renderer.resetBoutiqueCamera();
     },
     onItemConsumed(res) {
       hud.applyConsumableResult(res);
@@ -144,9 +179,21 @@ async function bootstrap(): Promise<void> {
       hud.closeWindows();
     },
   });
+  inventoryRef = inventory;
   hud.attachInventory(inventory);
 
   touchControls.setWindowOpener((winId) => hud.toggleWindow(winId));
+
+  // Initial-Release PvP & Combat Lock (ADR-0009): enforce at boot before any hero enters world
+  if (!INITIAL_RELEASE_POLICY.combatActionsEnabled) {
+    input.setAttacksAndSkillsDisabled(true);
+    input.setSlotBindings([0, 0, 0, 0, 0, 0, 0, 0]);
+    hud.setCombatActionsEnabled(false, "Initial Release");
+    touchControls.setCombatActionsEnabled(false);
+  }
+  if (!INITIAL_RELEASE_POLICY.pvpQueueEnabled) {
+    hud.setPvpAccessEnabled(false);
+  }
 
   input.onSwapSkillBar = (bar) => {
     hud.syncSkillBarDisplay(bar);
@@ -214,8 +261,7 @@ async function bootstrap(): Promise<void> {
     hud.appendChat(`[UI] Mobile touch gamepad overlay: ${on ? "PINNED ON" : "AUTO"}`, "system");
   });
   document.getElementById("btn-mobile-chat")?.addEventListener("click", () => {
-    const open = document.getElementById("el-chat")?.classList.toggle("mob-open") ?? false;
-    document.getElementById("btn-mobile-chat")?.classList.toggle("active", open);
+    hud.toggleChat();
   });
 
   hud.appendChat("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...", "system");
@@ -300,10 +346,12 @@ async function bootstrap(): Promise<void> {
 
   function applyLiveEquippedSlots(slots: EquippedSlotInfo[]): void {
     if (slots.length !== 8) return;
-    const combatEnabled = activeCharacterProfile ? activeCharacterProfile.capabilities.combatEnabled : true;
+    const combatEnabled = resolveEffectiveCombatEnabled(
+      activeCharacterProfile ? activeCharacterProfile.capabilities.combatEnabled : true
+    );
     hud.applyEquippedSlots(slots);
     touchControls.applyEquippedSlots(slots);
-    // Strict zero-fallback binding: visual-only heroes bind [0..0]; playable heroes bind only recovered skills!
+    // Strict zero-fallback binding: disabled on initial release & visual-only heroes; playable heroes bind only recovered skills!
     input.setSlotBindings(
       combatEnabled
         ? slots.map((s, idx) => (s.recovered && s.recoveredClip ? idx + 1 : 0))
@@ -346,15 +394,18 @@ async function bootstrap(): Promise<void> {
       const profile = characterFactory.create(char.characterId);
       activeCharacterProfile = profile;
       activeSecondClassId = char.secondClassId;
-      const combatEnabled =
+      const combatEnabled = resolveEffectiveCombatEnabled(
         profile.capabilities.combatEnabled &&
-        isCharacterCombatEnabled(char.characterId, char.secondClassId);
-      const pvpEligible =
+          isCharacterCombatEnabled(char.characterId, char.secondClassId)
+      );
+      const pvpEligible = resolveEffectivePvpEligible(
         profile.capabilities.pvpEligible &&
-        isCharacterPvpEligible(char.characterId, char.secondClassId);
-      const pvpRestrictionReason =
+          isCharacterPvpEligible(char.characterId, char.secondClassId)
+      );
+      const pvpRestrictionReason = resolveEffectivePvpRestrictionReason(
         profile.capabilities.pvpRestrictionReason ??
-        getCharacterPvpRestrictionReason(char.characterId, char.secondClassId);
+          getCharacterPvpRestrictionReason(char.characterId, char.secondClassId)
+      );
 
       // Visual-only showcase lock: disable Z/X attacks, skills & awakening while preserving walk/dash/jump,
       // and completely hide the skill bar, skill menu, and PvP button on restricted characters!
@@ -375,13 +426,14 @@ async function bootstrap(): Promise<void> {
       poseController.setActiveHeroAndClass(profile.id, char.secondClassId);
       posePickerRef?.close();
 
-      // Strictly await lazy Ruben world, FX catalog, Skill Tree, and selected hero's 3D field GLB BEFORE closing Lobby!
-      const [worldData, , , heroClips, heroMeta] = await Promise.all([
+      // Strictly await lazy Ruben world and selected hero's 3D field GLB BEFORE closing Lobby!
+      const [worldData, heroClips, heroMeta] = await Promise.all([
         lazyAssets.ensure<{ worldMeshes: number; linemap: LineMapData }>("world_ruben"),
-        lazyAssets.ensure("fx_catalog"),
-        lazyAssets.ensure("skill_tree"),
         renderer.switchPlayableCharacter(profile, char.secondClassId),
         loadHeroCombatMeta(profile),
+        ...(combatEnabled
+          ? [lazyAssets.ensure("fx_catalog"), lazyAssets.ensure("skill_tree")]
+          : []),
       ]);
       activeCombatMeta = heroMeta;
       activeClipNames = heroClips;
@@ -393,8 +445,10 @@ async function bootstrap(): Promise<void> {
         pose = coreRef.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
       }
 
-      // Lazily preload ONLY the active hero's 3D skill FX GLBs + gear manifest in background
-      void renderer.preloadHeroSkillEffects(profile.id);
+      // Lazily preload active hero's 3D skill FX only when combat is enabled; gear manifest stays lazy
+      if (combatEnabled) {
+        void renderer.preloadHeroSkillEffects(profile.id);
+      }
       if (profile.capabilities.supportsGearManifestSwap) {
         void lazyAssets.ensure("gear_manifest").then(() => renderer.syncEquippedVisuals(heroEquipped));
       }
@@ -420,7 +474,9 @@ async function bootstrap(): Promise<void> {
       hud.appendChat(
         pvpEligible
           ? `[PVP] Entered Ruben Village as Lv.${char.level} ${char.nickname} (${char.classTitle}) — PvP Arena Ready`
-          : `[VISUALS ONLY] Entered Ruben Village as Lv.${char.level} ${char.nickname} (${char.classTitle}) — Visual Showcase Only (Z/X, Skills & PvP Disabled)`,
+          : INITIAL_RELEASE_POLICY.initialReleasePvpDisabled
+            ? `[VILLAGE] Entered Ruben Village as Lv.${char.level} ${char.nickname} (${char.classTitle}) — Initial Release (PvP, Z/X & Skills Disabled)`
+            : `[VISUALS ONLY] Entered Ruben Village as Lv.${char.level} ${char.nickname} (${char.classTitle}) — Visual Showcase Only (Z/X, Skills & PvP Disabled)`,
         "system"
       );
     },
@@ -815,7 +871,6 @@ async function bootstrap(): Promise<void> {
     async () => {
       const fxm = await renderer.loadSkillEffects("/staging/assets", null);
       loadedFxManifest = fxm;
-      sysMeta.textContent = `WASM ${(core.byteLength / 1024).toFixed(0)} KB · ${renderer.skillFx.totalCatalogCount} 3D FX (Lazy) · Zero x2.exe`;
       return fxm;
     },
     "3D Skill FX Catalog"
@@ -849,16 +904,17 @@ async function bootstrap(): Promise<void> {
   );
 
   // Schedule lightweight world prerequisites in browser idle slices while user is in Lobby
-  // (Heavy Cash Shop 5.5MB & Gear Manifest 1.67MB & PvP stay strictly on-demand!)
-  lazyAssets.scheduleIdlePrefetch("fx_catalog", 10);
-  lazyAssets.scheduleIdlePrefetch("skill_tree", 20);
+  // (Heavy Cash Shop 5.5MB, Gear Manifest 1.67MB & PvP stay strictly on-demand; FX/Skills skipped while disabled!)
+  if (INITIAL_RELEASE_POLICY.combatActionsEnabled) {
+    lazyAssets.scheduleIdlePrefetch("fx_catalog", 10);
+    lazyAssets.scheduleIdlePrefetch("skill_tree", 20);
+  }
   lazyAssets.scheduleIdlePrefetch("world_ruben", 30);
 
   const bootMs = Math.round(performance.now() - bootStart);
 
   bootBadge.textContent = "READY";
   bootBadge.className = "el-status-pill ok";
-  sysMeta.textContent = `WASM ${(core.byteLength / 1024).toFixed(0)} KB · Lazy Assets · Zero x2.exe`;
   hud.appendChat(
     `[BOOT] HEAV3NS-CLIENT Lobby ready in ${bootMs} ms (Ruben Village, per-hero 3D FX, Gear, PvP & Cash Shop lazy-loaded on demand)`,
     "system"
@@ -1029,20 +1085,21 @@ async function bootstrap(): Promise<void> {
     "PvP Arena & Epic NPC Manifest"
   );
   if (initialSelected) {
-    const initEligible = isCharacterPvpEligible(
-      initialSelected.characterId,
-      initialSelected.secondClassId
+    const initEligible = resolveEffectivePvpEligible(
+      isCharacterPvpEligible(initialSelected.characterId, initialSelected.secondClassId)
     );
     pvpArena.setFighterIdentity(initialSelected.nickname, initialSelected.classTitle, {
       pvpEligible: initEligible,
-      restrictionReason: getCharacterPvpRestrictionReason(
-        initialSelected.characterId,
-        initialSelected.secondClassId
+      restrictionReason: resolveEffectivePvpRestrictionReason(
+        getCharacterPvpRestrictionReason(
+          initialSelected.characterId,
+          initialSelected.secondClassId
+        )
       ),
     });
   }
   document.getElementById("mob-btn-pvp")?.addEventListener("click", () => {
-    if (inLobby) return;
+    if (inLobby || !INITIAL_RELEASE_POLICY.pvpQueueEnabled) return;
     if (activeCharacterProfile && !activeCharacterProfile.capabilities.pvpEligible) return;
     hud.toggleWindow("win-pvp");
   });
@@ -1052,20 +1109,32 @@ async function bootstrap(): Promise<void> {
     hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
   };
   input.onFocusChat = () => {
-    if (!inLobby) inpChat.focus();
+    if (!inLobby) {
+      hud.setChatOpen(true);
+      inpChat.focus();
+    }
   };
   input.onToggleWindow = (winId) => {
     if (inLobby && winId !== "win-server") return;
-    if (winId === "win-skill" && activeCharacterProfile && !activeCharacterProfile.capabilities.combatEnabled) {
+    if (
+      winId === "win-skill" &&
+      (!INITIAL_RELEASE_POLICY.combatActionsEnabled ||
+        (activeCharacterProfile && !activeCharacterProfile.capabilities.combatEnabled))
+    ) {
       return;
     }
-    if (winId === "win-pvp" && activeCharacterProfile && !activeCharacterProfile.capabilities.pvpEligible) {
+    if (
+      winId === "win-pvp" &&
+      (!INITIAL_RELEASE_POLICY.pvpQueueEnabled ||
+        (activeCharacterProfile && !activeCharacterProfile.capabilities.pvpEligible))
+    ) {
       return;
     }
     hud.toggleWindow(winId);
   };
   input.onCloseWindows = () => {
     posePicker.close();
+    hud.setChatOpen(false);
     hud.closeWindows();
   };
 
@@ -1078,28 +1147,52 @@ async function bootstrap(): Promise<void> {
   $<HTMLButtonElement>("btn-udp").onclick = () => {
     net.connectUdpTunnel();
   };
-  const submitChat = () => {
-    const rawMsg = inpChat.value.trim();
+  const sendFriendlyChat = (rawText: string) => {
+    const rawMsg = rawText.trim();
+    if (!rawMsg) return;
     if (rawMsg.startsWith("/")) {
       void poseController.triggerSlashCommand(rawMsg, "village").then((matched) => {
         if (matched) {
-          hud.appendChat(`[POSE] Executed ${rawMsg}`, "system");
+          hud.appendChat(`[POSE] Performed ${rawMsg}`, "system");
           inpChat.value = "";
         } else if (net.sendChat(rawMsg)) {
           inpChat.value = "";
         } else {
-          hud.appendChat(`[POSE] Unknown emote '${rawMsg}'. Try /sit, /stand, /hello, /laugh, /angry, /cry, /no, /bow, /dance.`, "system");
+          const speaker = lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "You";
+          hud.appendChat(`[${speaker}]: ${rawMsg}`, "normal");
+          inpChat.value = "";
         }
       });
       return;
     }
-    if (net.sendChat(inpChat.value)) {
+    if (net.sendChat(rawMsg)) {
       inpChat.value = "";
     } else {
-      hud.appendChat("[CHAT] Open Net (O) and connect to send live KNC 0x0088 chat.", "system");
+      const speaker = lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "You";
+      hud.appendChat(`[${speaker}]: ${rawMsg}`, "normal");
+      inpChat.value = "";
     }
   };
+  const submitChat = () => sendFriendlyChat(inpChat.value);
   $<HTMLButtonElement>("btn-chat").onclick = submitChat;
+  document.querySelectorAll<HTMLButtonElement>("[data-chat-say]").forEach((btn) => {
+    btn.onclick = () => {
+      const text = btn.dataset.chatSay;
+      if (text) sendFriendlyChat(text);
+    };
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-chat-cmd]").forEach((btn) => {
+    btn.onclick = () => {
+      const cmd = btn.dataset.chatCmd;
+      if (!cmd) return;
+      void poseController.triggerSlashCommand(cmd, "village").then((matched) => {
+        if (matched) {
+          hud.appendChat(`[POSE] Performed ${cmd}`, "system");
+          hud.setChatOpen(false);
+        }
+      });
+    };
+  });
   inpChat.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       submitChat();
@@ -1136,6 +1229,7 @@ async function bootstrap(): Promise<void> {
     lobbyCharacterCount: lobbyManifest.character_count,
     getSplashSnapshot: () => splash.getSnapshot(),
     getLazyTelemetry: () => lazyAssets.getTelemetry(),
+    releasePolicy: INITIAL_RELEASE_POLICY,
     getPose: () => pose,
     getPlayerHp: () => hud.getPlayerHp(),
     getPlayerHitstun: () => ({
@@ -1210,8 +1304,11 @@ async function bootstrap(): Promise<void> {
           : 0;
 
       const sampled = input.sample(dt, rmDx);
-      // Defense-in-depth WASM sanitizer: visual-only heroes can never dispatch Z/X, skills, or awakening.
-      if (activeCharacterProfile && !activeCharacterProfile.capabilities.combatEnabled) {
+      // Defense-in-depth WASM sanitizer: initial-release lock & visual-only heroes can never dispatch Z/X, skills, or awakening.
+      if (
+        !INITIAL_RELEASE_POLICY.combatActionsEnabled ||
+        (activeCharacterProfile && !activeCharacterProfile.capabilities.combatEnabled)
+      ) {
         sampled.attack_z = false;
         sampled.attack_x = false;
         sampled.skill_slot = 0;

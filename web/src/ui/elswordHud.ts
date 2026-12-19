@@ -102,6 +102,11 @@ export class ElswordHud {
       if (deskBtn) deskBtn.hidden = !enabled;
       const mobBtn = document.getElementById("mob-btn-pvp");
       if (mobBtn) mobBtn.hidden = !enabled;
+      document
+        .querySelectorAll<HTMLElement>('[data-mob-win="win-pvp"], .mob-drawer-pvp')
+        .forEach((el) => {
+          el.hidden = !enabled;
+        });
     }
   }
 
@@ -163,6 +168,14 @@ export class ElswordHud {
 
   public appendChat(line: string, category: ChatCategory = "system"): void {
     this.bus.emit("chat:append", { line, category });
+  }
+
+  public setChatOpen(open: boolean): boolean {
+    return this.getWidget<import("../hud/widgets/utilityWidgets.ts").ChatWidget>("chatBox")?.setOpen(open) ?? false;
+  }
+
+  public toggleChat(): boolean {
+    return this.getWidget<import("../hud/widgets/utilityWidgets.ts").ChatWidget>("chatBox")?.toggleOpen() ?? false;
   }
 
   public update(pose: PlayerPose, dt: number): void {

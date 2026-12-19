@@ -15,6 +15,7 @@
  *       * Desktop: 3-column showcase with full Show-Don't-Tell PvP pedagogy deck.
  */
 import { isCharacterPvpEligible } from "../characters/heroes/index.ts";
+import { resolveEffectivePvpEligible } from "../releaseConfig.ts";
 import { bindDragScroll } from "../ui/touchDragScroll.ts";
 import { MAX_CHARACTER_SLOTS, PVP_START_LEVEL, type LobbyState } from "./lobbyState.ts";
 import type {
@@ -436,7 +437,9 @@ export function renderLobbyChrome(
     const sel = state.getSelectedCharacter();
     const selSc = state.getSelectedSecondClass();
     const selAccent = selSc?.accent ?? activeTpl.accent;
-    const selEligible = sel ? isCharacterPvpEligible(sel.characterId, sel.secondClassId) : true;
+    const selEligible = sel
+      ? resolveEffectivePvpEligible(isCharacterPvpEligible(sel.characterId, sel.secondClassId))
+      : false;
 
     const gachaCards: string[] = [];
     for (let i = 0; i < state.roster.length; i++) {

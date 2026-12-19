@@ -37,9 +37,15 @@ export class ComboCounterWidget implements HudWidget {
   private lastHitCount = 0;
   private comboChain = 0;
   private comboDecay = 0;
+  private mountedDom = false;
 
   public mount(ctx: HudContext): void {
     this.ctx = ctx;
+    if (!document.getElementById("el-combo")) {
+      this.mountedDom = false;
+      return;
+    }
+    this.mountedDom = true;
     this.comboBox = $<HTMLDivElement>("el-combo");
     this.comboDigits = $<HTMLDivElement>("el-combo-digits");
     this.comboRank = $<HTMLImageElement>("el-combo-rank");
@@ -61,6 +67,7 @@ export class ComboCounterWidget implements HudWidget {
   }
 
   public update(pose: PlayerPose, dt: number): void {
+    if (!this.mountedDom) return;
     if (pose.hit_count > this.lastHitCount) {
       this.comboChain += pose.hit_count - this.lastHitCount;
       this.lastHitCount = pose.hit_count;
@@ -93,9 +100,15 @@ export class CutinWidget implements HudWidget {
   private hasCustomCutinByClip = true;
   private customCutinUrl = "";
   private clipToSkillName = new Map<string, string>();
+  private mountedDom = false;
 
   public mount(ctx: HudContext): void {
     this.ctx = ctx;
+    if (!document.getElementById("el-cutin")) {
+      this.mountedDom = false;
+      return;
+    }
+    this.mountedDom = true;
     this.cutinBox = $<HTMLDivElement>("el-cutin");
     this.cutinArt = $<HTMLImageElement>("el-cutin-art");
     this.cutinTitle = $<HTMLDivElement>("el-cutin-title");
@@ -116,6 +129,7 @@ export class CutinWidget implements HudWidget {
   }
 
   public update(pose: PlayerPose, dt: number): void {
+    if (!this.mountedDom) return;
     if (pose.is_special_active && pose.action_seq !== this.lastCutinSeq) {
       this.lastCutinSeq = pose.action_seq;
       const displayName = this.clipToSkillName.get(pose.anim_clip) ?? pose.active_action_name;

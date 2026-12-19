@@ -11,11 +11,12 @@ import path from "node:path";
 import test from "node:test";
 import { createDefaultCashShopFactory } from "../src/cashshop/cashShopFactory.ts";
 import { CashShopState } from "../src/cashshop/cashShopState.ts";
-import { filterBagItemsByQuery } from "../src/inventory/inventoryRenderer.ts";
+import { BAG_CATEGORY_TABS, filterBagItemsByQuery } from "../src/inventory/inventoryRenderer.ts";
 import { InventoryState } from "../src/inventory/inventoryState.ts";
 import {
   filterMobileBagItems,
   isMobileInventoryViewport,
+  MOBILE_BAG_CATEGORIES,
 } from "../src/inventory/mobileInventoryRenderer.ts";
 import { ACCESSORY_SLOT_IDS } from "../src/inventory/types.ts";
 import { resolveEquipSlot } from "../src/inventory/slotResolver.ts";
@@ -139,7 +140,7 @@ test("filterBagItemsByQuery matches item names, slot labels, and stat chips case
   assert.ok(critMatches.length >= 2);
 });
 
-test("mobile Item Bag dynamically selects viewport mode and consolidates 7 tabs into 4 visual categories", () => {
+test("recreated Item Bag strictly exposes ONLY Costume, Acc, and Equip categories with zero overlap", () => {
   // Desktop viewport -> desktop layout
   assert.equal(isMobileInventoryViewport(1280, 720, false), false);
   assert.equal(isMobileInventoryViewport(1440, 900, false), false);
@@ -150,16 +151,35 @@ test("mobile Item Bag dynamically selects viewport mode and consolidates 7 tabs 
   assert.equal(isMobileInventoryViewport(920, 700, false), true);
   assert.equal(isMobileInventoryViewport(1280, 720, true), true);
 
-  // Consolidated 4-category filter covers 100% of bag items without overlap
+  // Strictly dedicated Equipped Costume tab + Costume, Acc, Equip bag tabs on BOTH Desktop and Mobile
+  assert.deepEqual(
+    BAG_CATEGORY_TABS.map((t) => t.id),
+    ["equipped_costume", "costume", "accessory", "equip"]
+  );
+  assert.deepEqual(
+    BAG_CATEGORY_TABS.map((t) => t.label),
+    ["Equipped Costume", "Costume", "Acc", "Equip"]
+  );
+  assert.deepEqual(
+    MOBILE_BAG_CATEGORIES.map((t) => t.id),
+    ["equipped_costume", "costume", "accessory", "equip"]
+  );
+  assert.deepEqual(
+    MOBILE_BAG_CATEGORIES.map((t) => t.label),
+    ["Equipped Costume", "Costume", "Acc", "Equip"]
+  );
+
+  // Clean 3-way partition covers 100% of starter wearable bag items with ZERO overlap between Acc and Equip
   const inv = new InventoryState();
   const all = inv.getAllBagItems();
-  const style = filterMobileBagItems(all, "style");
-  const gear = filterMobileBagItems(all, "gear");
-  const items = filterMobileBagItems(all, "items");
-  assert.equal(filterMobileBagItems(all, "all").length, all.length);
-  assert.equal(style.length + gear.length + items.length, all.length);
-  assert.ok(gear.every((i) => i.tab === "equip"));
-  assert.ok(items.every((i) => ["consume", "special", "material", "quest"].includes(i.tab)));
+  const costume = filterMobileBagItems(all, "costume");
+  const acc = filterMobileBagItems(all, "accessory");
+  const equip = filterMobileBagItems(all, "equip");
+  assert.equal(costume.length + acc.length + equip.length, all.length);
+  assert.equal(inv.getBagItems("equip").length, equip.length);
+  assert.equal(inv.getBagItems("accessory").length, acc.length);
+  assert.ok(equip.every((i) => i.id === "backup_sword"));
+  assert.ok(acc.every((i) => i.id === "backup_ring"));
 });
 
 test("Authentic 8-Slot Multi-Accessory Management equips all 8 sub-slots simultaneously with ZERO collisions in CashShop & Bag", () => {
@@ -234,7 +254,7 @@ test("Authentic 8-Slot Multi-Accessory Management equips all 8 sub-slots simulta
   assert.equal(added.length, 8);
   // Bag 'accessory' tab filters cleanly to accessory items
   assert.ok(inv.getBagItems("accessory").length >= 8);
-  assert.ok(filterMobileBagItems(inv.getAllBagItems(), "acc").length >= 8);
+  assert.ok(filterMobileBagItems(inv.getAllBagItems(), "accessory").length >= 8);
 
   for (const item of added) {
     const eq = inv.equipItem(item.id);

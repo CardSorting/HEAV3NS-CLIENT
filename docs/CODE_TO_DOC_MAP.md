@@ -59,7 +59,8 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 
 | Module | Primary Documentation | Related ADRs / Post-Mortems |
 |---|---|---|
-| `web/src/main.ts` | [`ARCHITECTURE.md`](ARCHITECTURE.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
+| `web/src/main.ts` | [`ARCHITECTURE.md`](ARCHITECTURE.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) · [`ADR-0009`](adr/ADR-0009-initial-release-pvp-and-combat-disabled.md) |
+| `web/src/releaseConfig.ts` | [`PVP_COMBAT_AND_PHYSICS_SPEC.md`](PVP_COMBAT_AND_PHYSICS_SPEC.md) | [`ADR-0009`](adr/ADR-0009-initial-release-pvp-and-combat-disabled.md) |
 | `web/src/wasm/coreBridge.ts` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/net/wsTransport.ts` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/audio/skillAudio.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |

@@ -3,6 +3,9 @@
 
 Authoritative technical specification consolidating the combat, 2.5D rail topology, Season 2 PvP arena, Epic NPC, and anisotropic soft-tissue secondary physics systems built across commits `7f07775`, `ac510e7`, `0224bd4`, `1a519d9`, `4f8729a`, `647b00e`, `c70578c`, `8b45b7d`, `3522c44`, `2a8861e`, `c6cd644`, `830571c`, `e1d331a`, and `bae665b`.
 
+> [!IMPORTANT]
+> **Initial Release Gate ([`ADR-0009`](adr/ADR-0009-initial-release-pvp-and-combat-disabled.md)):** For the initial release of **HEAV3NS-CLIENT**, **PvP, Z/X attacks, skill activation, awakening, and PvP queue are strictly disabled across all 8 heroes** via `INITIAL_RELEASE_POLICY` (`web/src/releaseConfig.ts`). The combat & PvP subsystems specified below remain preserved and unit-tested in the repository for future release promotion.
+
 ## 1. Roster & Competitive Isolation (`4f8729a`, `830571c`)
 
 | Tier | Heroes & 2nd Classes | Combat / PvP Status | Curated Skills |

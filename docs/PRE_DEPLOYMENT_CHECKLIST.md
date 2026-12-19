@@ -29,6 +29,6 @@ Run sequentially from repository root:
 
 - [ ] Local or edge `elsword-rust` responds on `/v1/tcp-tunnel/:port`, `/v1/udp-tunnel/:port`, and `/v1/pvp/arena/*`.
 - [ ] `node web/tests/live-server-proof.mjs` confirms clean KNC/UDP WebSocket tunnel handshake.
-- [ ] Verify in browser (`http://127.0.0.1:5178/`): 8-hero lobby framing, atomic Cash Shop try-on swaps, PvP arena zero-teleport movement, and strict mobile landscape lock.
+- [ ] Verify in browser (`http://127.0.0.1:5178/`): zero-FOUC boot splash, 8-hero lobby framing, HoYoverse Item Bag & full-width Equipped Costume 3D preview, atomic Cash Shop try-on swaps, strict mobile landscape lock, and **Initial-Release PvP/Combat Lock ([`ADR-0009`](adr/ADR-0009-initial-release-pvp-and-combat-disabled.md))** confirming Z/X attacks, skill activation, awakening, and PvP queue are disabled across all heroes.
 
 See [`CI_INTEGRATION.md`](CI_INTEGRATION.md), [`RELEASING.md`](RELEASING.md), and [`OPERATIONS.md`](OPERATIONS.md) for detailed procedures.

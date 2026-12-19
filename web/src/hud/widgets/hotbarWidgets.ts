@@ -24,12 +24,18 @@ export class SkillHotbarWidget implements HudWidget {
   private clipToSkillName = new Map<string, string>();
   private combatActionsEnabled = true;
   private visualOnlyClassTitle = "";
+  private mountedDom = false;
 
   public setClipDisplayNames(clipToName?: Record<string, string>): void {
     this.clipToSkillName = new Map(Object.entries(clipToName ?? {}));
   }
 
   public mount(ctx: HudContext): void {
+    if (!document.getElementById("el-hotbar")) {
+      this.mountedDom = false;
+      return;
+    }
+    this.mountedDom = true;
     this.swapBarLabel = $<HTMLSpanElement>("swap-bar-label");
     this.skillBarTitle = $<HTMLSpanElement>("skill-bar-title");
     this.skillRowA = $<HTMLDivElement>("skill-row-a");
@@ -52,6 +58,7 @@ export class SkillHotbarWidget implements HudWidget {
   }
 
   public syncSkillBarDisplay(activeBar: "A" | "B"): void {
+    if (!this.mountedDom) return;
     this.swapBarLabel.textContent = activeBar;
     const isA = activeBar === "A";
     this.skillRowA.classList.toggle("active-row", isA);
@@ -95,6 +102,7 @@ export class SkillHotbarWidget implements HudWidget {
   }
 
   public applyEquippedSlots(slots: EquippedSlotInfo[]): void {
+    if (!this.mountedDom) return;
     const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];
     for (const s of slots) {
       if (s.recoveredClip) {
@@ -126,6 +134,7 @@ export class SkillHotbarWidget implements HudWidget {
   }
 
   public update(pose: PlayerPose, _dt: number): void {
+    if (!this.mountedDom) return;
     if (!this.combatActionsEnabled) {
       this.combatLine.textContent = "🔒 Visuals Only · Z/X & Skills Disabled";
       return;

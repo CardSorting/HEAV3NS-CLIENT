@@ -1,70 +1,75 @@
 /**
- * Adaptive Mobile-First + Desktop High-Legibility Item Bag & Equipment DOM Renderer (`renderInventoryDom`).
+ * HoYoverse-Inspired Mobile-First Item Bag & Full-Width Equipped Costume Renderer (`inventoryRenderer.ts`).
  *
- * Engineered for effortless visual identification and WCAG-accessible interaction on both Desktop & Mobile:
- *   - Desktop & Landscape (>= 620px): Generous 3-column layout (Dual-Layer Equipped Paperdoll |
- *     Searchable Grid/List Bag with large 54px sprites & 12.5px labels | Magnified 72px Inspector).
- *   - Portrait (< 620px): Full-width `[Bag | Gear]` segmented switcher + frosted Slide-Up Action Sheet.
- *   - Direct 1-click/1-tap Equip & Unequip, Desktop Double-Click quick Equip/Use/Unequip,
- *     Grid ↔ Detailed List switcher, live Search filter, keyboard Enter/Space support, and scroll preservation.
+ * Tabs:
+ *   1. `Equipped Costume` (`equipped_costume`) — dedicated full-width live 3D showcase stage
+ *      with 360° turntable spin, Zoom/Awaken/Reset controls, and full-width 7-slot Costume dock.
+ *   2. `Costume` (`costume`) — HoYoverse gacha tile grid + slot pills + right-hand Detail/Equip card.
+ *   3. `Acc` (`accessory`) — Compact 8-slot Worn Acc strip + 8-slot filter pills + tile grid + Detail card.
+ *   4. `Equip` (`equip`) — Compact 5-slot Worn Equip strip + slot pills + tile grid + Detail card.
  */
 import type { InventoryState } from "./inventoryState.ts";
 import { formatStatsChips } from "./slotResolver.ts";
 import {
   ACCESSORY_SLOT_DEFS,
   EQUIP_SLOT_DEFS,
-  getSlotLayer,
-  isAccessorySlot,
-  type AccessorySlotId,
-  type AccessoryZone,
   type EquipSlotId,
   type InventoryItem,
-  type InventoryTab,
-  type PaperdollLayer,
 } from "./types.ts";
 
-export type InventoryViewMode = "grid" | "list";
+export type BagCategoryTab = "equipped_costume" | "costume" | "accessory" | "equip";
+
+export const BAG_CATEGORY_TABS: readonly {
+  id: BagCategoryTab;
+  label: string;
+  icon: string;
+}[] = [
+  { id: "equipped_costume", label: "Equipped Costume", icon: "👗" },
+  { id: "costume", label: "Costume", icon: "✨" },
+  { id: "accessory", label: "Acc", icon: "💎" },
+  { id: "equip", label: "Equip", icon: "⚔" },
+];
 
 export interface InventoryUiState {
-  portraitPane: "bag" | "gear";
-  gearLayer: PaperdollLayer;
-  accSlotFilter: AccessorySlotId | "all";
-  viewMode: InventoryViewMode;
+  activeCategory: BagCategoryTab;
+  slotFilter: EquipSlotId | "all";
   searchQuery: string;
-  sheetOpen: boolean;
+  previewZoom: "full" | "closeup";
+  previewAwakened: boolean;
   toastMessage: string;
   toastKind: "ok" | "err" | "info";
 }
 
 export interface InventoryDomActions {
-  onSelectTab: (tab: InventoryTab) => void;
-  onSelectPortraitPane: (pane: "bag" | "gear") => void;
-  onSelectGearLayer: (layer: PaperdollLayer) => void;
-  onSelectAccSlotFilter: (slot: AccessorySlotId | "all") => void;
-  onTapEmptyAccSlot: (slot: AccessorySlotId) => void;
+  onSelectCategory: (cat: BagCategoryTab) => void;
+  onSelectSlotFilter: (slot: EquipSlotId | "all") => void;
   onClearAllAccessories: () => void;
-  onSetViewMode: (mode: InventoryViewMode) => void;
   onSetSearchQuery: (query: string) => void;
   onSelectBagItem: (id: string) => void;
   onSelectEquippedSlot: (slot: EquipSlotId) => void;
   onEquipItem: (id: string) => void;
   onUnequipSlot: (slot: EquipSlotId) => void;
-  onUseItem: (id: string) => void;
+  onSpinPreview: (deltaRad: number) => void;
+  onTogglePreviewZoom: () => void;
+  onTogglePreviewAwaken: () => void;
+  onResetPreviewCamera: () => void;
   onOpenShop: () => void;
-  onSetSheetOpen: (open: boolean) => void;
   onCloseModal: () => void;
 }
 
-const BAG_TABS: readonly { id: InventoryTab; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "costume", label: "Costume" },
-  { id: "accessory", label: "💎 Acc" },
-  { id: "equip", label: "Equip" },
-  { id: "consume", label: "Consume" },
-  { id: "special", label: "Special" },
-  { id: "material", label: "Material" },
-  { id: "quest", label: "Quest" },
-];
+const HERO_TITLES: Record<string, string> = {
+  elsword: "Elsword",
+  aisha: "Aisha",
+  rena: "Rena",
+  raven: "Raven",
+  eve: "Eve",
+  chung: "Chung",
+  ara: "Ara",
+  elesis: "Elesis",
+};
+
+const COSTUME_SLOT_DEFS = EQUIP_SLOT_DEFS.filter((d) => d.group === "costume");
+const GEAR_SLOT_DEFS = EQUIP_SLOT_DEFS.filter((d) => d.group === "gear");
 
 function escapeHtml(s: string): string {
   return s
@@ -79,7 +84,12 @@ function slotLabel(slot?: EquipSlotId): string {
   return EQUIP_SLOT_DEFS.find((d) => d.id === slot)?.label ?? slot;
 }
 
-/** Pure, case-insensitive multi-field filter for live Item Bag search (matches name, desc, slot, or tab). */
+function shortSlotLabel(slot?: EquipSlotId): string {
+  if (!slot) return "";
+  return EQUIP_SLOT_DEFS.find((d) => d.id === slot)?.shortLabel ?? slot;
+}
+
+/** Pure, case-insensitive multi-field filter for live Item Bag search (name, slot, stats). */
 export function filterBagItemsByQuery(items: InventoryItem[], query: string): InventoryItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return items;
@@ -96,32 +106,63 @@ export function filterBagItemsByQuery(items: InventoryItem[], query: string): In
   });
 }
 
-function renderDeltaComparison(bagItem: InventoryItem, currentEquipped: InventoryItem | null): string {
+function getSlotDefsForCategory(cat: Exclude<BagCategoryTab, "equipped_costume">) {
+  if (cat === "costume") return COSTUME_SLOT_DEFS;
+  if (cat === "accessory") return ACCESSORY_SLOT_DEFS;
+  return GEAR_SLOT_DEFS;
+}
+
+function getRarityClass(cat: Exclude<BagCategoryTab, "equipped_costume">): "rarity-gold" | "rarity-violet" | "rarity-azure" {
+  if (cat === "costume") return "rarity-gold";
+  if (cat === "accessory") return "rarity-violet";
+  return "rarity-azure";
+}
+
+function getTierStars(cat: Exclude<BagCategoryTab, "equipped_costume">): string {
+  return cat === "costume" ? "★★★★★" : cat === "accessory" ? "★★★★" : "★★★★";
+}
+
+function renderDeltaPills(bagItem: InventoryItem, currentEquipped: InventoryItem | null): string {
   if (!bagItem.equipSlot) return "";
   if (!currentEquipped) {
-    return `<div class="inv-cmp-row empty">Slot [${slotLabel(bagItem.equipSlot)}] is empty — equipping adds full stats!</div>`;
+    return `<span class="hoyo-delta up">▲ Empty Slot · Full Bonus</span>`;
   }
-  const atkDelta = (bagItem.stats?.physAtk ?? 0) - (currentEquipped.stats?.physAtk ?? 0);
-  const hpDelta = (bagItem.stats?.maxHp ?? 0) - (currentEquipped.stats?.maxHp ?? 0);
-  const defDelta = (bagItem.stats?.physDef ?? 0) - (currentEquipped.stats?.physDef ?? 0);
-  const critDelta = (bagItem.stats?.critPct ?? 0) - (currentEquipped.stats?.critPct ?? 0);
-
   const pills: string[] = [];
-  const pushDelta = (val: number, unit: string) => {
+  const push = (val: number, unit: string) => {
     if (val === 0) return;
-    const cls = val > 0 ? "up" : "down";
-    const sign = val > 0 ? "+" : "";
-    pills.push(`<span class="inv-delta ${cls}">${sign}${val.toLocaleString()} ${unit}</span>`);
+    const up = val > 0;
+    pills.push(
+      `<span class="hoyo-delta ${up ? "up" : "down"}">${up ? "▲ +" : "▼ "}${val.toLocaleString()} ${unit}</span>`
+    );
   };
-  pushDelta(atkDelta, "ATK");
-  pushDelta(hpDelta, "HP");
-  pushDelta(defDelta, "DEF");
-  pushDelta(critDelta, "% CRIT");
+  push((bagItem.stats?.physAtk ?? 0) - (currentEquipped.stats?.physAtk ?? 0), "ATK");
+  push((bagItem.stats?.maxHp ?? 0) - (currentEquipped.stats?.maxHp ?? 0), "HP");
+  push((bagItem.stats?.physDef ?? 0) - (currentEquipped.stats?.physDef ?? 0), "DEF");
+  push((bagItem.stats?.critPct ?? 0) - (currentEquipped.stats?.critPct ?? 0), "% CRIT");
+  return pills.join("");
+}
 
-  return `<div class="inv-cmp-row">
-    <div class="inv-cmp-cur">Swaps out: <b>${escapeHtml(currentEquipped.name)}</b></div>
-    ${pills.length > 0 ? `<div class="inv-cmp-deltas">${pills.join("")}</div>` : ""}
-  </div>`;
+function bindSpinPad(pad: HTMLElement | null, onSpin: (deltaRad: number) => void): void {
+  if (!pad) return;
+  let dragging = false;
+  let lastX = 0;
+  pad.addEventListener("pointerdown", (e) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    dragging = true;
+    lastX = e.clientX;
+    pad.setPointerCapture?.(e.pointerId);
+  });
+  pad.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX;
+    lastX = e.clientX;
+    if (dx !== 0) onSpin(dx * 0.012);
+  });
+  const end = () => {
+    dragging = false;
+  };
+  pad.addEventListener("pointerup", end);
+  pad.addEventListener("pointercancel", end);
 }
 
 export function renderInventoryDom(
@@ -130,12 +171,10 @@ export function renderInventoryDom(
   ui: InventoryUiState,
   actions: InventoryDomActions
 ): void {
-  const prevGearScroll = mountEl.querySelector<HTMLElement>(".inv-gear-scroll")?.scrollTop ?? 0;
-  const prevBagScroll = mountEl.querySelector<HTMLElement>(".inv-grid-scroll")?.scrollTop ?? 0;
-  const prevInspScroll = mountEl.querySelector<HTMLElement>(".inv-insp-scroll")?.scrollTop ?? 0;
+  const prevGridScroll = mountEl.querySelector<HTMLElement>(".hoyo-grid-scroll")?.scrollTop ?? 0;
+  const prevDetailScroll = mountEl.querySelector<HTMLElement>(".hoyo-detail-body")?.scrollTop ?? 0;
 
-  // Preserve search input focus & cursor position while typing live
-  const activeSearch = document.activeElement?.id === "inv-search-input";
+  const activeSearch = document.activeElement?.id === "hoyo-bag-search";
   const prevCaretStart = activeSearch
     ? (document.activeElement as HTMLInputElement).selectionStart
     : null;
@@ -143,476 +182,364 @@ export function renderInventoryDom(
     ? (document.activeElement as HTMLInputElement).selectionEnd
     : null;
 
+  const cat = ui.activeCategory;
   const stats = state.computeStats();
-  const allItems = state.getAllBagItems();
-  const tabItems = state.getBagItems();
-  const accFilteredTabItems =
-    state.activeTab === "accessory" && ui.accSlotFilter !== "all"
-      ? tabItems.filter((it) => it.equipSlot === ui.accSlotFilter)
-      : tabItems;
-  const visibleItems = filterBagItemsByQuery(accFilteredTabItems, ui.searchQuery);
-  const sel = state.getSelectedItem();
+  const heroLabel = HERO_TITLES[state.activeHeroId] ?? state.activeHeroId;
+  const equippedCostumeCount = COSTUME_SLOT_DEFS.filter((d) => Boolean(state.getEquipped(d.id))).length;
 
-  const renderSlotCard = (def: (typeof EQUIP_SLOT_DEFS)[number]): string => {
-    const eq = state.getEquipped(def.id);
-    const isSel = sel.source === "equipped" && sel.slot === def.id;
-    const isAcc = def.group === "accessory";
-    const isActiveFilter = isAcc && state.activeTab === "accessory" && ui.accSlotFilter === def.id;
-    if (!eq) {
-      if (isAcc) {
-        return `<button type="button" class="inv-eq-card empty acc-slot${isActiveFilter ? " active-filter" : ""}" data-empty-acc-slot="${def.id}" aria-label="${def.label}: Empty — filter bag">
-          <div class="inv-eq-ico empty" aria-hidden="true">${def.emptyIcon}</div>
-          <div class="inv-eq-meta">
-            <div class="inv-eq-slot-lbl">${def.label}</div>
-            <div class="inv-eq-item-name dim">Tap to browse</div>
-          </div>
-        </button>`;
-      }
-      return `<div class="inv-eq-card empty" data-eq-slot="${def.id}" aria-label="${def.label}: Empty">
-        <div class="inv-eq-ico empty" aria-hidden="true">${def.emptyIcon}</div>
-        <div class="inv-eq-meta">
-          <div class="inv-eq-slot-lbl">${def.label}</div>
-          <div class="inv-eq-item-name dim">Empty Slot</div>
-        </div>
-      </div>`;
-    }
-    return `<div class="inv-eq-card filled${isSel ? " selected" : ""}${eq.isCashAvatar ? " avatar" : ""}${isAcc ? " acc-slot" : ""}" data-eq-slot="${def.id}" role="button" tabindex="0" aria-pressed="${isSel}" title="${escapeHtml(eq.name)} (${def.label}) — Double-click to Unequip">
-      <div class="inv-eq-ico">
-        <img src="${eq.icon}" alt="${escapeHtml(eq.name)}" />
-      </div>
-      <div class="inv-eq-meta">
-        <div class="inv-eq-slot-lbl">${def.label}${eq.isCashAvatar ? ` <em>CASH</em>` : ""}</div>
-        <div class="inv-eq-item-name">${escapeHtml(eq.name)}</div>
-      </div>
-      <button type="button" class="inv-quick-unequip" data-unequip-slot="${def.id}" title="Unequip ${escapeHtml(eq.name)} to Bag" aria-label="Unequip ${escapeHtml(eq.name)}">✕</button>
-    </div>`;
+  const tabCounts: Record<BagCategoryTab, number> = {
+    equipped_costume: equippedCostumeCount,
+    costume: state.getBagItems("costume").length,
+    accessory: state.getBagItems("accessory").length,
+    equip: state.getBagItems("equip").length,
   };
 
-  const renderSlotGroup = (group: "gear" | "accessory" | "companion" | "costume", title: string): string => {
-    const defs = EQUIP_SLOT_DEFS.filter((d) => d.group === group);
-    return `<div class="inv-slot-group">
-      <div class="inv-group-title">${title}</div>
-      <div class="inv-slot-grid">
-        ${defs.map((def) => renderSlotCard(def)).join("")}
-      </div>
-    </div>`;
-  };
-
-  const renderAccessoryBoard = (): string => {
-    const zones: readonly { id: AccessoryZone; title: string }[] = [
-      { id: "head", title: "Head & Face (3 Slots)" },
-      { id: "body", title: "Body & Aura (2 Slots)" },
-      { id: "combat", title: "Combat Ornaments (3 Slots)" },
-    ];
-    return `<div class="inv-acc-board">
-      <div class="inv-acc-board-head">
-        <span class="inv-acc-meter">💎 <b>${stats.accessoryLayerCount} / 8</b> Accessories Active</span>
-        ${
-          stats.accessoryLayerCount > 0
-            ? `<button type="button" class="inv-acc-clear-btn" data-action="clear-all-acc" title="Unequip all ${stats.accessoryLayerCount} accessories to Bag">↺ Clear All</button>`
-            : ""
-        }
-      </div>
-      ${zones
-        .map((z) => {
-          const defs = ACCESSORY_SLOT_DEFS.filter((d) => d.accessoryZone === z.id);
-          return `<div class="inv-slot-group">
-            <div class="inv-group-title">${z.title}</div>
-            <div class="inv-slot-grid inv-acc-grid">
-              ${defs.map((def) => renderSlotCard(def)).join("")}
-            </div>
-          </div>`;
-        })
-        .join("")}
-    </div>`;
-  };
-
-  const tabsHtml = BAG_TABS.map((t) => {
-    const count =
-      t.id === "all"
-        ? allItems.length
-        : t.id === "accessory"
-          ? allItems.filter((it) => isAccessorySlot(it.equipSlot)).length
-          : allItems.filter((it) => it.tab === t.id).length;
-    const active = state.activeTab === t.id;
-    return `<button type="button" role="tab" aria-selected="${active}" class="inv-tab-pill${active ? " active" : ""}" data-inv-tab="${t.id}">
-      ${t.label}${count > 0 ? `<span class="inv-tab-cnt">${count}</span>` : ""}
+  const tabsHtml = BAG_CATEGORY_TABS.map((t) => {
+    const active = cat === t.id;
+    return `<button type="button" role="tab" aria-selected="${active}" class="hoyo-tab${active ? " active" : ""}" data-cat="${t.id}">
+      <span class="hoyo-tab-ico" aria-hidden="true">${t.icon}</span>
+      <span class="hoyo-tab-lbl">${t.label}</span>
+      <span class="hoyo-tab-cnt">${tabCounts[t.id]}</span>
     </button>`;
   }).join("");
 
-  const accBagFilterBarHtml =
-    state.activeTab === "accessory"
-      ? `<div class="inv-acc-filter-bar" role="tablist" aria-label="Filter accessories by sub-slot">
-          <button type="button" role="tab" aria-selected="${ui.accSlotFilter === "all"}" class="inv-acc-fchip${ui.accSlotFilter === "all" ? " active" : ""}" data-inv-acc-filter="all">All (${tabItems.length})</button>
-          ${ACCESSORY_SLOT_DEFS.map((def) => {
-            const slotId = def.id as AccessorySlotId;
-            const cnt = tabItems.filter((it) => it.equipSlot === slotId).length;
-            const worn = Boolean(state.getEquipped(slotId));
-            const active = ui.accSlotFilter === slotId;
-            return `<button type="button" role="tab" aria-selected="${active}" class="inv-acc-fchip${active ? " active" : ""}${worn ? " worn" : ""}" data-inv-acc-filter="${slotId}">
-              ${def.emptyIcon} ${def.shortLabel}${cnt > 0 ? ` <em>${cnt}</em>` : ""}
-            </button>`;
-          }).join("")}
+  const headerHtml = `
+    <header class="hoyo-header">
+      <div class="hoyo-brand">
+        <span class="hoyo-diamond" aria-hidden="true">◆</span>
+        <span class="hoyo-title">WARDROBE</span>
+        <span class="hoyo-hero-tag">${escapeHtml(heroLabel)}</span>
+      </div>
+      <nav class="hoyo-tabs" role="tablist" aria-label="Item Bag Categories">${tabsHtml}</nav>
+      <div class="hoyo-head-right">
+        <button type="button" class="hoyo-icon-btn shop" data-action="open-shop" title="Open Cash Shop">
+          <span aria-hidden="true">🛒</span><span class="hoyo-btn-txt">Shop</span>
+        </button>
+        <button type="button" class="hoyo-icon-btn close" data-action="close-modal" aria-label="Close Item Bag">✕</button>
+      </div>
+    </header>
+    ${ui.toastMessage ? `<div class="hoyo-toast ${ui.toastKind}">${escapeHtml(ui.toastMessage)}</div>` : ""}
+  `;
+
+  const sel = state.getSelectedItem();
+
+  // =========================================================================
+  // TAB 1: FULL-WIDTH LIVE 3D EQUIPPED COSTUME SHOWCASE
+  // =========================================================================
+  if (cat === "equipped_costume") {
+    const costumeDockHtml = COSTUME_SLOT_DEFS.map((def) => {
+      const eq = state.getEquipped(def.id);
+      const isSel = sel.source === "equipped" && sel.slot === def.id;
+      return `<div class="ibag-dock-slot ${eq ? "filled" : "empty"}${isSel ? " selected" : ""}"
+        data-eq-slot="${def.id}" role="button" tabindex="0"
+        title="${eq ? `${escapeHtml(eq.name)} (Double-click to unequip)` : `${def.label} — Empty (Tap to browse Costumes)`}">
+        <div class="ibag-dock-art">
+          ${eq ? `<img src="${escapeHtml(eq.icon)}" alt="${escapeHtml(eq.name)}" loading="lazy" decoding="async" />` : `<span class="ibag-eq-glyph" aria-hidden="true">${def.emptyIcon}</span>`}
+        </div>
+        <div class="ibag-dock-meta">
+          <div class="ibag-dock-lbl">${def.shortLabel}</div>
+          <div class="ibag-dock-name">${eq ? escapeHtml(eq.name) : "Empty"}</div>
+        </div>
+        ${eq ? `<button type="button" class="ibag-dock-rem" data-quick-unequip="${def.id}" title="Unequip ${escapeHtml(eq.name)}" aria-label="Unequip ${escapeHtml(eq.name)}">✕</button>` : ""}
+      </div>`;
+    }).join("");
+
+    mountEl.innerHTML = `
+      <div class="hoyo-shell is-costume-preview" data-category="equipped_costume">
+        ${headerHtml}
+        <div class="ibag-preview-stage" data-spin-pad="1" aria-label="Full-Width Equipped Costume 3D Preview (Drag to rotate)">
+          <div class="ibag-preview-badge">
+            <span class="ibag-preview-hero">${escapeHtml(heroLabel)}</span>
+            <span class="ibag-preview-sub">Equipped Costume Preview · ${equippedCostumeCount}/${COSTUME_SLOT_DEFS.length} Worn · Drag to Rotate 360°</span>
+          </div>
+          <div class="ibag-preview-tools">
+            <button type="button" class="ibag-tool-btn${ui.previewZoom === "closeup" ? " active" : ""}" data-action="preview-zoom">
+              ${ui.previewZoom === "closeup" ? "🔍 Full View" : "🔎 Close-Up"}
+            </button>
+            <button type="button" class="ibag-tool-btn${ui.previewAwakened ? " active" : ""}" data-action="preview-awaken">
+              🔥 Awaken
+            </button>
+            <button type="button" class="ibag-tool-btn" data-action="preview-reset">↺ Reset</button>
+          </div>
+        </div>
+        <section class="ibag-costume-dock" aria-label="Equipped Costume Slots">
+          <div class="ibag-costume-dock-grid">${costumeDockHtml}</div>
+        </section>
+      </div>
+    `;
+
+    bindSpinPad(mountEl.querySelector<HTMLElement>('[data-spin-pad="1"]'), actions.onSpinPreview);
+    mountEl.querySelectorAll<HTMLButtonElement>("[data-cat]").forEach((btn) => {
+      btn.onclick = () => actions.onSelectCategory(btn.dataset.cat as BagCategoryTab);
+    });
+    mountEl.querySelectorAll<HTMLElement>("[data-eq-slot]").forEach((card) => {
+      const slot = card.dataset.eqSlot as EquipSlotId;
+      card.onclick = (e) => {
+        if ((e.target as HTMLElement).closest("[data-quick-unequip]")) return;
+        if (state.getEquipped(slot)) {
+          actions.onSelectEquippedSlot(slot);
+        } else {
+          actions.onSelectCategory("costume");
+        }
+      };
+      card.ondblclick = () => {
+        if (state.getEquipped(slot)) actions.onUnequipSlot(slot);
+      };
+    });
+    mountEl.querySelectorAll<HTMLButtonElement>("[data-quick-unequip]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        actions.onUnequipSlot(btn.dataset.quickUnequip as EquipSlotId);
+      };
+    });
+    mountEl.querySelector<HTMLButtonElement>('[data-action="preview-zoom"]')?.addEventListener("click", () => {
+      actions.onTogglePreviewZoom();
+    });
+    mountEl.querySelector<HTMLButtonElement>('[data-action="preview-awaken"]')?.addEventListener("click", () => {
+      actions.onTogglePreviewAwaken();
+    });
+    mountEl.querySelector<HTMLButtonElement>('[data-action="preview-reset"]')?.addEventListener("click", () => {
+      actions.onResetPreviewCamera();
+    });
+    mountEl.querySelectorAll<HTMLButtonElement>('[data-action="open-shop"]').forEach((btn) => {
+      btn.onclick = () => actions.onOpenShop();
+    });
+    mountEl.querySelector<HTMLButtonElement>('[data-action="close-modal"]')?.addEventListener("click", () => {
+      actions.onCloseModal();
+    });
+    return;
+  }
+
+  // =========================================================================
+  // TABS 2..4: HOYOVERSE MOBILE-FIRST INVENTORY (Costume | Acc | Equip)
+  // =========================================================================
+  const slotDefs = getSlotDefsForCategory(cat);
+  const rarityCls = getRarityClass(cat);
+  const rawBagItems = state.getBagItems(cat);
+  const slotFiltered =
+    ui.slotFilter !== "all"
+      ? rawBagItems.filter((it) => it.equipSlot === ui.slotFilter)
+      : rawBagItems;
+  const visibleItems = filterBagItemsByQuery(slotFiltered, ui.searchQuery);
+
+  // Compact Worn Strip (shown on Acc and Equip so worn gear is 1-tap away without eating screen space!)
+  const wornStripHtml =
+    cat === "accessory" || cat === "equip"
+      ? `<div class="hoyo-worn-strip" aria-label="Currently Equipped">
+          <div class="hoyo-worn-label">
+            <span>EQUIPPED</span>
+            ${
+              cat === "accessory" && stats.accessoryLayerCount > 0
+                ? `<button type="button" class="hoyo-clear-btn" data-action="clear-all-acc">Clear All</button>`
+                : ""
+            }
+          </div>
+          <div class="hoyo-worn-orbs">
+            ${slotDefs
+              .map((def) => {
+                const eq = state.getEquipped(def.id);
+                const isSel = sel.source === "equipped" && sel.slot === def.id;
+                const isFilt = ui.slotFilter === def.id;
+                return `<button type="button" class="hoyo-orb ${eq ? "filled" : "empty"}${isSel ? " selected" : ""}${isFilt ? " filtered" : ""}"
+                  data-eq-slot="${def.id}" title="${eq ? `${escapeHtml(eq.name)} (${def.label})` : `${def.label} — Empty`}">
+                  <span class="hoyo-orb-art">
+                    ${eq ? `<img src="${escapeHtml(eq.icon)}" alt="${escapeHtml(eq.name)}" loading="lazy" decoding="async" />` : `<span class="hoyo-orb-glyph" aria-hidden="true">${def.emptyIcon}</span>`}
+                  </span>
+                  <span class="hoyo-orb-lbl">${def.shortLabel}</span>
+                </button>`;
+              })
+              .join("")}
+          </div>
         </div>`
       : "";
 
-  const renderBagItemTag = (item: InventoryItem): string => {
-    if (item.equipSlot) {
-      return item.isCashAvatar
-        ? `<span class="inv-cell-tag avatar">${slotLabel(item.equipSlot)}</span>`
-        : `<span class="inv-cell-tag eq">${slotLabel(item.equipSlot)}</span>`;
-    }
-    const shortTab: Record<InventoryTab, string> = {
-      all: "ITEM",
-      equip: "EQUIP",
-      costume: "COSTUME",
-      accessory: "ACC",
-      consume: "USE",
-      special: "SPEC",
-      material: "MAT",
-      quest: "MISC",
-    };
-    return `<span class="inv-cell-tag misc">${shortTab[item.tab] ?? item.tab.toUpperCase()}</span>`;
-  };
+  // Sleek horizontal slot-filter bar + search input
+  const filterRowHtml = `
+    <div class="hoyo-toolbar">
+      <div class="hoyo-pills" role="tablist" aria-label="Slot Filter">
+        <button type="button" class="hoyo-pill${ui.slotFilter === "all" ? " active" : ""}" data-slot-filter="all">All <span>${rawBagItems.length}</span></button>
+        ${slotDefs
+          .map((d) => {
+            const cnt = rawBagItems.filter((it) => it.equipSlot === d.id).length;
+            const active = ui.slotFilter === d.id;
+            return `<button type="button" class="hoyo-pill${active ? " active" : ""}" data-slot-filter="${d.id}">${d.emptyIcon} ${d.shortLabel}${cnt > 0 ? ` <span>${cnt}</span>` : ""}</button>`;
+          })
+          .join("")}
+      </div>
+      <div class="hoyo-search-box">
+        <input id="hoyo-bag-search" class="hoyo-search" type="search" placeholder="Search..." value="${escapeHtml(ui.searchQuery)}" aria-label="Search items" />
+      </div>
+    </div>
+  `;
 
-  let bagContentHtml = "";
-  if (visibleItems.length === 0) {
-    bagContentHtml = ui.searchQuery.trim()
-      ? `<div class="inv-empty-box">
-          <div class="inv-empty-ico">🔍</div>
-          <div class="inv-empty-title">No Matching Items</div>
-          <div class="inv-empty-sub">No items matched "${escapeHtml(ui.searchQuery.trim())}" in this tab.</div>
-          <button type="button" class="inv-btn-gold sm" data-action="clear-search">Clear Search</button>
+  // Iconic HoYoverse Visual Item Tile Grid
+  const gridHtml =
+    visibleItems.length === 0
+      ? `<div class="hoyo-empty">
+          <div class="hoyo-empty-emblem" aria-hidden="true">${cat === "costume" ? "✨" : cat === "accessory" ? "💎" : "⚔"}</div>
+          <div class="hoyo-empty-title">No ${cat === "accessory" ? "Accessories" : cat === "costume" ? "Costumes" : "Equipment"} Found</div>
+          <div class="hoyo-empty-sub">${ui.searchQuery || ui.slotFilter !== "all" ? "Reset your filter to view all items." : "Acquire new styles & gear in the Cash Shop."}</div>
+          <button type="button" class="hoyo-gold-btn" data-action="open-shop">🛒 Browse Cash Shop</button>
         </div>`
-      : `<div class="inv-empty-box">
-          <div class="inv-empty-ico">🎒</div>
-          <div class="inv-empty-title">No Items in This Tab</div>
-          <div class="inv-empty-sub">Visit the Cash Shop (M) to buy Costumes, Weapons, Accessories, and Pets!</div>
-          <button type="button" class="inv-btn-gold sm" data-action="open-shop">Open Cash Shop (M)</button>
+      : `<div class="hoyo-tile-grid" role="listbox" aria-label="Bag items">
+          ${visibleItems
+            .map((item) => {
+              const isSel = sel.source === "bag" && sel.item?.id === item.id;
+              const compat = state.isItemCompatibleWithActiveHero(item);
+              return `<button type="button" class="hoyo-tile ${rarityCls}${isSel ? " selected" : ""}${!compat ? " locked" : ""}"
+                data-bag-id="${escapeHtml(item.id)}" role="option" aria-selected="${isSel}" title="${escapeHtml(item.name)}">
+                <div class="hoyo-tile-stage">
+                  <span class="hoyo-tile-stars" aria-hidden="true">${getTierStars(cat)}</span>
+                  <img src="${escapeHtml(item.icon)}" alt="${escapeHtml(item.name)}" loading="lazy" decoding="async" />
+                  ${!compat ? `<span class="hoyo-tile-lock" title="Hero restricted">🔒</span>` : ""}
+                </div>
+                <div class="hoyo-tile-plate">
+                  <span class="hoyo-tile-slot">${escapeHtml(shortSlotLabel(item.equipSlot) || cat)}</span>
+                  <span class="hoyo-tile-name">${escapeHtml(item.name)}</span>
+                </div>
+              </button>`;
+            })
+            .join("")}
         </div>`;
-  } else if (ui.viewMode === "list") {
-    bagContentHtml = `<div class="inv-list" role="listbox" aria-label="Bag items list">
-      ${visibleItems
-        .map((item) => {
-          const isSel = sel.source === "bag" && sel.item?.id === item.id;
-          const isConsumable = Boolean(item.fullRecovery || item.hpRestore || item.mpRestore);
-          const statSummary = formatStatsChips(item.stats).slice(0, 3).join(" · ");
-          const quickAction = item.equipSlot
-            ? `<button type="button" class="inv-row-cta equip${item.isCashAvatar ? " avatar" : ""}" data-equip-id="${item.id}">Equip</button>`
-            : isConsumable
-              ? `<button type="button" class="inv-row-cta use" data-use-id="${item.id}" ${item.qty <= 0 ? "disabled" : ""}>Use</button>`
-              : "";
-          return `<div class="inv-list-row${isSel ? " selected" : ""}${item.equipSlot ? " equippable" : ""}" data-bag-id="${item.id}" role="option" aria-selected="${isSel}" tabindex="0">
-            <div class="inv-list-ico">
-              <img src="${item.icon}" alt="${escapeHtml(item.name)}" />
-              ${item.qty > 1 ? `<span class="inv-tile-qty">×${item.qty}</span>` : ""}
-            </div>
-            <div class="inv-list-meta">
-              <div class="inv-list-top">
-                <span class="inv-list-name">${escapeHtml(item.name)}</span>
-                ${renderBagItemTag(item)}
-              </div>
-              <div class="inv-list-sub">${escapeHtml(statSummary || item.desc)}</div>
-            </div>
-            ${quickAction}
-          </div>`;
-        })
-        .join("")}
-    </div>`;
-  } else {
-    bagContentHtml = `<div class="inv-grid" role="listbox" aria-label="Bag items grid">
-      ${visibleItems
-        .map((item) => {
-          const isSel = sel.source === "bag" && sel.item?.id === item.id;
-          const hint = item.equipSlot
-            ? `${item.name} (${slotLabel(item.equipSlot)}) — Click to inspect, Double-click to Equip`
-            : `${item.name} — Click to inspect`;
-          return `<button
-            type="button"
-            role="option"
-            aria-selected="${isSel}"
-            class="inv-item-tile${isSel ? " selected" : ""}${item.equipSlot ? " equippable" : ""}${item.isCashAvatar ? " avatar" : ""}"
-            data-bag-id="${item.id}"
-            title="${escapeHtml(hint)}"
-          >
-            <div class="inv-tile-head">
-              ${renderBagItemTag(item)}
-              ${item.qty > 1 ? `<span class="inv-tile-qty-pill">×${item.qty}</span>` : ""}
-            </div>
-            <div class="inv-tile-ico">
-              <img src="${item.icon}" alt="${escapeHtml(item.name)}" />
-            </div>
-            <span class="inv-tile-name">${escapeHtml(item.name)}</span>
-          </button>`;
-        })
-        .join("")}
-    </div>`;
-  }
 
-  let inspectorHtml = "";
+  // Iconic HoYoverse Right-Hand Detail & Action Card
+  let detailHtml = `
+    <aside class="hoyo-detail empty" aria-label="Item Details">
+      <div class="hoyo-detail-empty">
+        <span class="hoyo-diamond lg" aria-hidden="true">◆</span>
+        <p>Select any tile to inspect stats and equip.</p>
+      </div>
+    </aside>
+  `;
+
   if (sel.item) {
-    const it = sel.item;
-    const isEquippedView = sel.source === "equipped" && sel.slot;
-    const isConsumable = Boolean(it.fullRecovery || it.hpRestore || it.mpRestore);
-    const statChips = formatStatsChips(it.stats);
-    const curInSlot = !isEquippedView && it.equipSlot ? state.getEquipped(it.equipSlot) : null;
+    const item = sel.item;
+    const isEquipped = sel.source === "equipped";
+    const compat = state.isItemCompatibleWithActiveHero(item);
+    const currentInSlot = item.equipSlot ? state.getEquipped(item.equipSlot) : null;
+    const itemRarity = item.tab === "costume" ? "rarity-gold" : cat === "accessory" ? "rarity-violet" : "rarity-azure";
+    const itemStars = item.tab === "costume" ? "★★★★★" : "★★★★";
+    const statChips = formatStatsChips(item.stats);
+    const deltasHtml = !isEquipped ? renderDeltaPills(item, currentInSlot) : "";
 
-    let ctaHtml = "";
-    if (isEquippedView && sel.slot) {
-      ctaHtml = `<button type="button" class="inv-btn-warn" data-unequip-slot="${sel.slot}">
-        ↩ Unequip to Bag (${slotLabel(sel.slot)})
-      </button>`;
-    } else if (it.equipSlot) {
-      const isCostume = getSlotLayer(it.equipSlot) === "costume";
-      ctaHtml = `<button type="button" class="inv-btn-gold${isCostume ? " costume" : ""}" data-equip-id="${it.id}">
-        ${isCostume ? "✨" : "⚔"} Equip to ${slotLabel(it.equipSlot)}
-      </button>`;
-    } else if (isConsumable) {
-      ctaHtml = `<button type="button" class="inv-btn-green" data-use-id="${it.id}" ${it.qty <= 0 ? "disabled" : ""}>
-        🧪 Use Now (${it.qty} left)
-      </button>`;
-    } else {
-      ctaHtml = `<div class="inv-info-pill">Utility / Material Item — Stored safely in Bag</div>`;
-    }
-
-    inspectorHtml = `
-      <div class="inv-sheet-grab" aria-hidden="true"><span></span></div>
-      <div class="inv-insp-head">
-        <div class="inv-insp-ico">
-          <img src="${it.icon}" alt="${escapeHtml(it.name)}" />
-        </div>
-        <div class="inv-insp-title-col">
-          <div class="inv-insp-name">${escapeHtml(it.name)}</div>
-          <div class="inv-insp-badges">
-            <span class="inv-badge ${isEquippedView ? "equipped" : "bag"}">${isEquippedView ? "EQUIPPED" : "IN BAG"}</span>
-            ${it.equipSlot ? `<span class="inv-badge slot">${slotLabel(it.equipSlot)}</span>` : ""}
-            ${it.isCashAvatar ? `<span class="inv-badge cash">CASH ITEM</span>` : ""}
-            ${it.qty > 1 ? `<span class="inv-badge qty">QTY ×${it.qty}</span>` : ""}
+    detailHtml = `
+      <aside class="hoyo-detail" aria-label="Item Details">
+        <div class="hoyo-detail-banner ${itemRarity}">
+          <div class="hoyo-detail-head-txt">
+            <div class="hoyo-detail-slot">${isEquipped ? "EQUIPPED · " : ""}${escapeHtml(slotLabel(item.equipSlot))}</div>
+            <div class="hoyo-detail-name">${escapeHtml(item.name)}</div>
+            <div class="hoyo-detail-stars" aria-hidden="true">${itemStars}</div>
+          </div>
+          <div class="hoyo-detail-art">
+            <img src="${escapeHtml(item.icon)}" alt="${escapeHtml(item.name)}" />
           </div>
         </div>
-        <button type="button" class="inv-sheet-close" data-action="close-sheet" aria-label="Close item inspector">✕</button>
-      </div>
-      <div class="inv-insp-scroll">
-        <div class="inv-insp-cta">${ctaHtml}</div>
-        ${!isEquippedView && it.equipSlot ? renderDeltaComparison(it, curInSlot) : ""}
-        ${
-          statChips.length > 0
-            ? `<div class="inv-stat-chips">${statChips.map((c) => `<span>${c}</span>`).join("")}</div>`
-            : ""
-        }
-        <div class="inv-desc-box">${escapeHtml(it.desc)}</div>
-        <div class="inv-kbd-tip">Tip: Double-click any item to Equip / Use / Unequip immediately.</div>
-      </div>
+
+        <div class="hoyo-detail-body">
+          ${
+            statChips.length > 0
+              ? `<div class="hoyo-stat-list">
+                  ${statChips.map((c) => `<div class="hoyo-stat-row"><span>${escapeHtml(c)}</span></div>`).join("")}
+                </div>`
+              : ""
+          }
+          ${deltasHtml ? `<div class="hoyo-delta-row">${deltasHtml}</div>` : ""}
+          ${
+            !isEquipped && currentInSlot
+              ? `<div class="hoyo-swap-note">Replaces: <b>${escapeHtml(currentInSlot.name)}</b></div>`
+              : ""
+          }
+          ${item.desc ? `<p class="hoyo-detail-desc">${escapeHtml(item.desc)}</p>` : ""}
+        </div>
+
+        <div class="hoyo-detail-foot">
+          ${
+            isEquipped && sel.slot
+              ? `<button type="button" class="hoyo-cta danger" data-action="unequip-sel" data-slot="${sel.slot}">Unequip</button>`
+              : compat
+                ? `<button type="button" class="hoyo-cta gold" data-action="equip-sel" data-id="${escapeHtml(item.id)}">${currentInSlot ? "Swap & Equip" : "Equip"}</button>`
+                : `<div class="hoyo-cta locked">${escapeHtml(HERO_TITLES[item.heroId ?? ""] ?? item.heroId ?? "Other")} Only</div>`
+          }
+        </div>
+      </aside>
     `;
   }
 
-  const toastHtml = ui.toastMessage
-    ? `<div class="inv-toast ${ui.toastKind}" role="status" aria-live="polite">${escapeHtml(ui.toastMessage)}</div>`
-    : "";
-
-  mountEl.innerHTML = `<div class="inv-shell pane-${ui.portraitPane}${ui.sheetOpen ? " sheet-open" : ""}" role="dialog" aria-modal="true" aria-label="Item Bag and Equipment">
-    <header class="inv-header">
-      <div class="inv-brand">
-        <img src="/staging/assets/ui/icon_eq_weapon.png" alt="Bag" />
-        <div>
-          <div class="inv-brand-title">ITEM BAG &amp; EQUIPMENT</div>
-          <div class="inv-brand-sub">Slots <b id="inv-count">${allItems.length} / ${state.maxBagSlots}</b> · ED <b id="inv-ed-val">${state.ed.toLocaleString()}</b></div>
-        </div>
+  mountEl.innerHTML = `
+    <div class="hoyo-shell" data-category="${cat}">
+      ${headerHtml}
+      <div class="hoyo-workspace">
+        <main class="hoyo-main">
+          ${wornStripHtml}
+          ${filterRowHtml}
+          <div class="hoyo-grid-scroll">${gridHtml}</div>
+        </main>
+        ${detailHtml}
       </div>
-
-      <div class="inv-portrait-switch" role="tablist" aria-label="Bag or Gear view">
-        <button type="button" class="inv-sw-pill${ui.portraitPane === "bag" ? " active" : ""}" data-pane="bag">🎒 Bag (${allItems.length})</button>
-        <button type="button" class="inv-sw-pill${ui.portraitPane === "gear" ? " active" : ""}" data-pane="gear">🛡 Gear (${stats.equippedCount})</button>
-      </div>
-
-      <div class="inv-head-right">
-        <div class="inv-live-stats" title="Live Total Character Stats">
-          <span>⚔ <b>${stats.physAtk.toLocaleString()}</b></span>
-          <span>❤ <b>${stats.maxHp.toLocaleString()}</b></span>
-        </div>
-        <button type="button" class="inv-shop-shortcut" data-action="open-shop" title="Open Cash Shop (M)" aria-label="Open Cash Shop">🛒</button>
-        <button type="button" class="inv-close-btn" data-action="close" aria-label="Close Item Bag">✕</button>
-      </div>
-    </header>
-
-    ${toastHtml}
-
-    <div class="inv-body">
-      <section class="inv-gear-col" aria-label="Equipped Gear Paperdoll">
-        <div class="inv-hero-strip">
-          <img class="inv-hero-art" src="/staging/assets/ui/standing_elsword.png" alt="Elsword" />
-          <div class="inv-hero-stats">
-            <div><span>Phys Atk</span><b>${stats.physAtk.toLocaleString()}</b></div>
-            <div><span>Max HP</span><b>${stats.maxHp.toLocaleString()}</b></div>
-            <div><span>Phys Def</span><b>${stats.physDef.toLocaleString()}</b></div>
-            <div><span>Crit / Spd</span><b>${stats.critPct}% / ${stats.speedPct}%</b></div>
-          </div>
-        </div>
-        <div class="inv-layer-switch inv-layer-switch-3" role="tablist" aria-label="Equipment, Costume, or Accessory slots">
-          <button type="button" role="tab" aria-selected="${ui.gearLayer === "equip"}" class="inv-layer-pill${ui.gearLayer === "equip" ? " active" : ""}" data-gear-layer="equip">
-            ⚔ Gear (${Math.max(0, stats.equipLayerCount - stats.accessoryLayerCount)})
-          </button>
-          <button type="button" role="tab" aria-selected="${ui.gearLayer === "costume"}" class="inv-layer-pill costume${ui.gearLayer === "costume" ? " active" : ""}" data-gear-layer="costume">
-            ✨ Costume (${stats.costumeLayerCount})
-          </button>
-          <button type="button" role="tab" aria-selected="${ui.gearLayer === "accessory"}" class="inv-layer-pill acc${ui.gearLayer === "accessory" ? " active" : ""}" data-gear-layer="accessory">
-            💎 Acc (${stats.accessoryLayerCount}/8)
-          </button>
-        </div>
-        <div class="inv-gear-scroll">
-          ${
-            ui.gearLayer === "costume"
-              ? renderSlotGroup("costume", "Avatar Costume Layer")
-              : ui.gearLayer === "accessory"
-                ? renderAccessoryBoard()
-                : `${renderSlotGroup("gear", "Combat Armor & Weapon")}
-                   ${renderSlotGroup("companion", "Pet & Mount")}`
-          }
-        </div>
-      </section>
-
-      <section class="inv-bag-col" aria-label="Item Bag Grid">
-        <div class="inv-tabs-bar" role="tablist" aria-label="Bag categories">${tabsHtml}</div>
-        ${accBagFilterBarHtml}
-        <div class="inv-toolbar">
-          <div class="inv-search-wrap">
-            <span class="inv-search-ico" aria-hidden="true">🔍</span>
-            <input
-              id="inv-search-input"
-              type="search"
-              class="inv-search-input"
-              value="${escapeHtml(ui.searchQuery)}"
-              placeholder="Search items, slots, or stats..."
-              aria-label="Search bag items"
-            />
-            ${ui.searchQuery ? `<button type="button" class="inv-search-clear" data-action="clear-search" aria-label="Clear search">✕</button>` : ""}
-          </div>
-          <div class="inv-view-toggle" role="group" aria-label="Bag view mode">
-            <button type="button" class="inv-view-btn${ui.viewMode === "grid" ? " active" : ""}" data-view-mode="grid" aria-pressed="${ui.viewMode === "grid"}" title="Large Icon Grid View">⊞ Grid</button>
-            <button type="button" class="inv-view-btn${ui.viewMode === "list" ? " active" : ""}" data-view-mode="list" aria-pressed="${ui.viewMode === "list"}" title="Detailed List View">☰ List</button>
-          </div>
-        </div>
-        <div class="inv-grid-scroll">${bagContentHtml}</div>
-      </section>
-
-      <div class="inv-sheet-backdrop" data-action="close-sheet"></div>
-      <aside class="inv-inspector" aria-label="Selected Item Details">${inspectorHtml}</aside>
     </div>
-  </div>`;
+  `;
 
-  // Restore exact scroll positions & search caret synchronously
-  const gEl = mountEl.querySelector<HTMLElement>(".inv-gear-scroll");
-  if (gEl) gEl.scrollTop = prevGearScroll;
-  const bEl = mountEl.querySelector<HTMLElement>(".inv-grid-scroll");
-  if (bEl) bEl.scrollTop = prevBagScroll;
-  const iEl = mountEl.querySelector<HTMLElement>(".inv-insp-scroll");
-  if (iEl) iEl.scrollTop = prevInspScroll;
-
-  const searchInput = mountEl.querySelector<HTMLInputElement>("#inv-search-input");
-  if (searchInput) {
-    if (activeSearch) {
-      searchInput.focus();
+  // Restore scroll positions & live search focus
+  const newGrid = mountEl.querySelector<HTMLElement>(".hoyo-grid-scroll");
+  if (newGrid) newGrid.scrollTop = prevGridScroll;
+  const newDetail = mountEl.querySelector<HTMLElement>(".hoyo-detail-body");
+  if (newDetail) newDetail.scrollTop = prevDetailScroll;
+  if (activeSearch) {
+    const inp = mountEl.querySelector<HTMLInputElement>("#hoyo-bag-search");
+    if (inp) {
+      inp.focus();
       if (prevCaretStart !== null && prevCaretEnd !== null) {
-        searchInput.setSelectionRange(prevCaretStart, prevCaretEnd);
+        inp.setSelectionRange(prevCaretStart, prevCaretEnd);
       }
     }
-    searchInput.oninput = () => actions.onSetSearchQuery(searchInput.value);
   }
 
-  // Bind declarative event handlers
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-inv-tab]").forEach((btn) => {
-    btn.onclick = () => {
-      if (bEl) bEl.scrollTop = 0;
-      actions.onSelectTab(btn.dataset.invTab as InventoryTab);
-    };
+  // Event bindings
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-cat]").forEach((btn) => {
+    btn.onclick = () => actions.onSelectCategory(btn.dataset.cat as BagCategoryTab);
   });
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-pane]").forEach((btn) => {
-    btn.onclick = () => actions.onSelectPortraitPane((btn.dataset.pane as "bag" | "gear") ?? "bag");
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-slot-filter]").forEach((btn) => {
+    btn.onclick = () => actions.onSelectSlotFilter(btn.dataset.slotFilter as EquipSlotId | "all");
   });
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-gear-layer]").forEach((btn) => {
-    btn.onclick = () => actions.onSelectGearLayer((btn.dataset.gearLayer as PaperdollLayer) ?? "equip");
+  mountEl.querySelector<HTMLInputElement>("#hoyo-bag-search")?.addEventListener("input", (e) => {
+    actions.onSetSearchQuery((e.target as HTMLInputElement).value);
   });
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-inv-acc-filter]").forEach((btn) => {
-    btn.onclick = () => {
-      if (bEl) bEl.scrollTop = 0;
-      actions.onSelectAccSlotFilter((btn.dataset.invAccFilter ?? "all") as AccessorySlotId | "all");
-    };
-  });
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-empty-acc-slot]").forEach((btn) => {
-    btn.onclick = () => actions.onTapEmptyAccSlot(btn.dataset.emptyAccSlot as AccessorySlotId);
-  });
-  mountEl.querySelector<HTMLButtonElement>('[data-action="clear-all-acc"]')?.addEventListener("click", actions.onClearAllAccessories);
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-view-mode]").forEach((btn) => {
-    btn.onclick = () => actions.onSetViewMode((btn.dataset.viewMode as InventoryViewMode) ?? "grid");
-  });
-  mountEl.querySelectorAll<HTMLElement>("[data-bag-id]").forEach((el) => {
-    const id = el.dataset.bagId ?? "";
-    const item = allItems.find((it) => it.id === id);
-    el.onclick = (e) => {
-      if ((e.target as HTMLElement).closest(".inv-row-cta")) return;
-      actions.onSelectBagItem(id);
-    };
-    el.ondblclick = (e) => {
-      if ((e.target as HTMLElement).closest(".inv-row-cta")) return;
-      if (!item) return;
-      if (item.equipSlot) {
-        actions.onEquipItem(id);
-      } else if (item.fullRecovery || item.hpRestore || item.mpRestore) {
-        actions.onUseItem(id);
-      }
-    };
-    el.onkeydown = (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        actions.onSelectBagItem(id);
-      }
-    };
-  });
-  mountEl.querySelectorAll<HTMLElement>("[data-eq-slot]").forEach((card) => {
-    const slot = card.dataset.eqSlot as EquipSlotId;
-    card.onclick = (e) => {
-      if ((e.target as HTMLElement).closest("button")) return;
-      actions.onSelectEquippedSlot(slot);
-    };
-    card.ondblclick = (e) => {
-      if ((e.target as HTMLElement).closest("button")) return;
+
+  mountEl.querySelectorAll<HTMLElement>("[data-eq-slot]").forEach((orb) => {
+    const slot = orb.dataset.eqSlot as EquipSlotId;
+    orb.onclick = () => {
       if (state.getEquipped(slot)) {
-        actions.onUnequipSlot(slot);
-      }
-    };
-    card.onkeydown = (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
         actions.onSelectEquippedSlot(slot);
+      } else {
+        actions.onSelectSlotFilter(slot);
       }
     };
-  });
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-equip-id]").forEach((btn) => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      actions.onEquipItem(btn.dataset.equipId ?? "");
+    orb.ondblclick = () => {
+      if (state.getEquipped(slot)) actions.onUnequipSlot(slot);
     };
   });
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-unequip-slot]").forEach((btn) => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      actions.onUnequipSlot(btn.dataset.unequipSlot as EquipSlotId);
-    };
+
+  mountEl.querySelectorAll<HTMLElement>("[data-bag-id]").forEach((tile) => {
+    const id = tile.dataset.bagId!;
+    tile.onclick = () => actions.onSelectBagItem(id);
+    tile.ondblclick = () => actions.onEquipItem(id);
   });
-  mountEl.querySelectorAll<HTMLButtonElement>("[data-use-id]").forEach((btn) => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      actions.onUseItem(btn.dataset.useId ?? "");
-    };
+
+  mountEl.querySelector<HTMLButtonElement>('[data-action="equip-sel"]')?.addEventListener("click", (e) => {
+    const id = (e.currentTarget as HTMLButtonElement).dataset.id;
+    if (id) actions.onEquipItem(id);
   });
-  mountEl.querySelectorAll<HTMLElement>('[data-action="clear-search"]').forEach((btn) => {
-    btn.onclick = () => actions.onSetSearchQuery("");
+  mountEl.querySelector<HTMLButtonElement>('[data-action="unequip-sel"]')?.addEventListener("click", (e) => {
+    const slot = (e.currentTarget as HTMLButtonElement).dataset.slot as EquipSlotId | undefined;
+    if (slot) actions.onUnequipSlot(slot);
   });
-  mountEl.querySelectorAll<HTMLElement>('[data-action="open-shop"]').forEach((btn) => {
+  mountEl.querySelector<HTMLButtonElement>('[data-action="clear-all-acc"]')?.addEventListener("click", () => {
+    actions.onClearAllAccessories();
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>('[data-action="open-shop"]').forEach((btn) => {
     btn.onclick = () => actions.onOpenShop();
   });
-  mountEl.querySelectorAll<HTMLElement>('[data-action="close-sheet"]').forEach((el) => {
-    el.onclick = () => actions.onSetSheetOpen(false);
+  mountEl.querySelector<HTMLButtonElement>('[data-action="close-modal"]')?.addEventListener("click", () => {
+    actions.onCloseModal();
   });
-  mountEl.querySelector<HTMLButtonElement>('[data-action="close"]')?.addEventListener("click", actions.onCloseModal);
 }

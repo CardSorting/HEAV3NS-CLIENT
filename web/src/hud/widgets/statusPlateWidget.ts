@@ -31,7 +31,6 @@ export class StatusPlateWidget implements HudWidget {
   private buffArmageddonSec!: HTMLSpanElement;
   private buffAwakening!: HTMLDivElement;
   private buffAwakeningSec!: HTMLSpanElement;
-  private edVal!: HTMLElement;
 
   private maxHp = 11250;
   private curHp = 11250;
@@ -39,9 +38,22 @@ export class StatusPlateWidget implements HudWidget {
   private walkedNotified = false;
   private supportsArmageddonBuff = true;
   private clipToSkillName = new Map<string, string>();
+  private mountedDom = false;
 
   public mount(ctx: HudContext): void {
     this.ctx = ctx;
+
+    this.unsubs.push(
+      ctx.bus.on("stats:changed", ({ stats }) => this.applyStats(stats)),
+      ctx.bus.on("consumable:used", ({ result }) => this.applyConsumable(result)),
+      ctx.bus.on("unit:selected", ({ unit }) => this.applyUnitInfo(unit))
+    );
+
+    if (!document.getElementById("el-status")) {
+      this.mountedDom = false;
+      return;
+    }
+    this.mountedDom = true;
 
     this.awakeBadge = $<HTMLSpanElement>("awake-badge");
     this.charNameEl = $<HTMLSpanElement>("el-char-name");
@@ -64,32 +76,27 @@ export class StatusPlateWidget implements HudWidget {
     this.buffArmageddonSec = $<HTMLSpanElement>("buff-armageddon-sec");
     this.buffAwakening = $<HTMLDivElement>("buff-awakening");
     this.buffAwakeningSec = $<HTMLSpanElement>("buff-awakening-sec");
-    this.edVal = $<HTMLElement>("el-ed-val");
 
     $<HTMLDivElement>("el-beads").onclick = () => ctx.callbacks.onAwake();
-
-    this.unsubs.push(
-      ctx.bus.on("stats:changed", ({ stats }) => this.applyStats(stats)),
-      ctx.bus.on("consumable:used", ({ result }) => this.applyConsumable(result)),
-      ctx.bus.on("unit:selected", ({ unit }) => this.applyUnitInfo(unit))
-    );
   }
 
   public applyStats(stats: ComputedCharacterStats): void {
     const ratio = this.maxHp > 0 ? this.curHp / this.maxHp : 1;
     this.maxHp = Math.max(1, stats.maxHp);
     this.curHp = Math.min(this.maxHp, Math.max(1, Math.round(this.maxHp * ratio)));
-    this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
+    if (this.mountedDom && this.hpText) {
+      this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
+    }
   }
 
   public applyUnitInfo(u: UnitSummary): void {
     const pvpLevel = Math.max(65, u.level || 65);
     this.maxHp = Math.max(1, u.total_hp || 11250);
     this.curHp = this.maxHp;
+    if (!this.mountedDom) return;
     this.charNameEl.textContent = u.nickname;
     this.lvTagEl.textContent = `Lv.${pvpLevel}`;
     this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
-    this.edVal.textContent = u.ed.toLocaleString();
   }
 
   public applyCharacterProfile(
@@ -100,6 +107,7 @@ export class StatusPlateWidget implements HudWidget {
   ): void {
     this.supportsArmageddonBuff = profile.capabilities.supportsArmageddonBuff;
     this.clipToSkillName = new Map(Object.entries(profile.skills.clipToDisplayName));
+    if (!this.mountedDom) return;
     this.charNameEl.textContent = nickname;
     if (this.classTagEl) this.classTagEl.textContent = classTitle;
     this.lvTagEl.textContent = `Lv.${level}`;
@@ -138,6 +146,7 @@ export class StatusPlateWidget implements HudWidget {
     }
     const prev = this.curHp;
     this.curHp = Math.max(0, Math.min(this.maxHp, Math.round(curHp)));
+    if (!this.mountedDom) return;
     const hpPct = Math.max(0, Math.min(100, (this.curHp / Math.max(1, this.maxHp)) * 100));
     this.hpFill.style.width = `${hpPct.toFixed(1)}%`;
     this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
@@ -156,6 +165,7 @@ export class StatusPlateWidget implements HudWidget {
   }
 
   public update(pose: PlayerPose, _dt: number): void {
+    if (!this.mountedDom) return;
     const hpPct = Math.max(0, Math.min(100, (this.curHp / this.maxHp) * 100));
     const mpPct = Math.max(0, Math.min(100, (pose.mp / pose.max_mp) * 100));
     this.hpFill.style.width = `${hpPct.toFixed(1)}%`;

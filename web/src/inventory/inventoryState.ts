@@ -132,74 +132,6 @@ function createStarterEquipped(heroId = "elsword"): Partial<Record<EquipSlotId, 
 function createStarterBagItems(): InventoryItem[] {
   return [
     {
-      id: "hp_pot",
-      tab: "consume",
-      name: "Intermediate HP Potion",
-      icon: "/staging/assets/ui/icon_potion_hp.png",
-      qty: 99,
-      desc: "Restores +3,500 HP instantly from Bag.",
-      hpRestore: 3500,
-      cdSecs: 3,
-    },
-    {
-      id: "mp_pot",
-      tab: "consume",
-      name: "Intermediate MP Potion",
-      icon: "/staging/assets/ui/icon_potion_mp.png",
-      qty: 99,
-      desc: "Restores +100 MP instantly from Bag.",
-      mpRestore: 100,
-      cdSecs: 3,
-    },
-    {
-      id: "complete_pot",
-      tab: "consume",
-      name: "Complete Recovery Potion",
-      icon: "/staging/assets/ui/icon_potion_complete.png",
-      qty: 25,
-      desc: "Restores 100% HP & 300 MP and resets all skill cooldowns.",
-      fullRecovery: true,
-      cdSecs: 1,
-    },
-    {
-      id: "adv_mp_pot",
-      tab: "consume",
-      name: "Advanced Mana Potion",
-      icon: "/staging/assets/ui/icon_potion_mana_adv.png",
-      qty: 50,
-      desc: "Restores +150 MP instantly from Bag.",
-      mpRestore: 150,
-      cdSecs: 3,
-    },
-    {
-      id: "el_shard",
-      tab: "material",
-      name: "El Shard (Mystery)",
-      icon: "/staging/assets/ui/icon_el_shard.png",
-      qty: 15,
-      desc: "Unidentified Ruben El crystal. Channels +50 MP.",
-      mpRestore: 50,
-      cdSecs: 4,
-    },
-    {
-      id: "res_stone",
-      tab: "special",
-      name: "Resurrection Stone",
-      icon: "/staging/assets/ui/icon_resurrection_stone.png",
-      qty: 10,
-      desc: "Revives character with full HP & MP.",
-      fullRecovery: true,
-      cdSecs: 5,
-    },
-    {
-      id: "magic_stone",
-      tab: "material",
-      name: "Magic Stone",
-      icon: "/staging/assets/ui/icon_magic_stone.png",
-      qty: 30,
-      desc: "Socketing stone used to imbue weapons and armor with bonus stats.",
-    },
-    {
       id: "backup_sword",
       tab: "equip",
       name: "Ruben Training Broadsword",
@@ -221,21 +153,13 @@ function createStarterBagItems(): InventoryItem[] {
       heroId: "all",
       stats: { physAtk: 180, critPct: 3 },
     },
-    {
-      id: "quest_letter",
-      tab: "quest",
-      name: "Hagus's Patrol Orders",
-      icon: "/staging/assets/ui/menu_quest.png",
-      qty: 1,
-      desc: "Report to Ruben Village Elder regarding disturbances at the El Tree.",
-    },
   ];
 }
 
 export class InventoryState {
   public readonly maxBagSlots = 72;
   public activeHeroId = "elsword";
-  public activeTab: InventoryTab = "all";
+  public activeTab: InventoryTab = "costume";
   public selectedSource: "bag" | "equipped" = "bag";
   public selectedBagItemId: string | null = "backup_sword";
   public selectedEquipSlot: EquipSlotId | null = null;
@@ -271,7 +195,11 @@ export class InventoryState {
 
   getBagItems(tab: InventoryTab = this.activeTab): InventoryItem[] {
     if (tab === "all") return [...this.bagItems];
+    if (tab === "costume") return this.bagItems.filter((it) => it.tab === "costume");
     if (tab === "accessory") return this.bagItems.filter((it) => isAccessorySlot(it.equipSlot));
+    if (tab === "equip") {
+      return this.bagItems.filter((it) => it.tab === "equip" && !isAccessorySlot(it.equipSlot));
+    }
     return this.bagItems.filter((it) => it.tab === tab);
   }
 

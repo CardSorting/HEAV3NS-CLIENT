@@ -89,73 +89,6 @@
     <!-- TOP-CENTER: PvP Queue Pill, Match Found Ready Modal & In-Arena Match Scoreboard -->
     <div id="pvp-overlays"></div>
 
-    <!-- LEFT-SIDE: Authentic Special Active Anime Cut-In -->
-    <div id="el-cutin" aria-hidden="true">
-      <div class="el-cutin-ribbon">
-        <img id="el-cutin-art" class="el-cutin-art" src="/staging/assets/lobby/cutins_2nd/lord_knight.png" alt="Lord Knight Cut-In" loading="lazy" decoding="async" />
-        <div class="el-cutin-text">
-          <div class="el-cutin-sub">SPECIAL ACTIVE</div>
-          <div id="el-cutin-title" class="el-cutin-title">MEGA SLASH!</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- TOP-LEFT: Authentic Elsword Character Portrait + HP/MP/Awakening + Way of the Sword -->
-    <div id="el-status">
-      <div class="el-portrait-wrap">
-        <img class="el-portrait-img" src="/staging/assets/ui/portrait_elsword.png" alt="Elsword" loading="lazy" decoding="async" />
-        <span id="el-lv-tag" class="el-lv-tag">Lv.65</span>
-        <span id="awake-badge" class="el-awake-badge">AWAKENED</span>
-      </div>
-      <div class="el-bars-col">
-        <div class="el-name-row">
-          <span id="el-char-name" class="el-char-name">Elsword</span>
-          <span class="el-class-tag">Lord Knight</span>
-        </div>
-        <div class="el-gage-frame">
-          <img class="el-gage-bg" src="/staging/assets/ui/gage_bg.png" alt="" loading="lazy" decoding="async" />
-          <div class="el-rage-clip">
-            <img id="el-rage-fill" class="el-rage-fill" src="/staging/assets/ui/rage_fill.png" alt="" loading="lazy" decoding="async" />
-          </div>
-          <div class="el-hp-track">
-            <div id="el-hp-fill" class="el-hp-fill"></div>
-            <div id="el-hp-text" class="el-bar-text">11,250 / 11,250</div>
-          </div>
-          <div class="el-mp-track">
-            <div id="mp-fill" class="el-mp-fill"></div>
-            <div class="el-mp-tick" style="left: 33.3%;"></div>
-            <div class="el-mp-tick" style="left: 66.7%;"></div>
-            <div id="mp-text" class="el-bar-text">300 / 300</div>
-          </div>
-        </div>
-        <div class="el-sub-row">
-          <div id="el-beads" class="el-beads" title="Awakening Beads (Press Left Ctrl to Awaken)">
-            <img id="el-bead-1" class="el-bead" src="/staging/assets/ui/ell_1.png" alt="Bead 1" loading="lazy" decoding="async" />
-            <img id="el-bead-2" class="el-bead" src="/staging/assets/ui/ell_2.png" alt="Bead 2" loading="lazy" decoding="async" />
-            <img id="el-bead-3" class="el-bead" src="/staging/assets/ui/ell_3.png" alt="Bead 3" loading="lazy" decoding="async" />
-          </div>
-          <div class="el-wos-wrap" title="Way of the Sword — Vitality (Blue) / Destruction (Red)">
-            <img class="el-wos-bg" src="/staging/assets/ui/wos_bg.png" alt="" loading="lazy" decoding="async" />
-            <div class="el-wos-fill-wrap">
-              <div id="el-wos-fill" class="el-wos-fill"></div>
-            </div>
-            <div id="el-wos-label" class="el-wos-label">VITALITY</div>
-          </div>
-        </div>
-        <!-- Active Persistent Buff Bar (DLG_BUFF_MANAGER parity: Armageddon Blade 15s/20s, Awakening 30s) -->
-        <div id="el-buff-bar" class="el-buff-bar">
-          <div id="buff-armageddon" class="el-buff-chip" title="Armageddon Blade — Extended 6.3m Sword Aura">
-            <img src="/staging/assets/ui/icon_armageddon_blade.png" alt="Armageddon Blade" loading="lazy" decoding="async" />
-            <span id="buff-armageddon-sec" class="el-buff-sec">15s</span>
-          </div>
-          <div id="buff-awakening" class="el-buff-chip hyper" title="Awakening — +20% Damage & Hyper Skill Effects">
-            <img src="/staging/assets/ui/ell_3.png" alt="Awakening" loading="lazy" decoding="async" />
-            <span id="buff-awakening-sec" class="el-buff-sec">30s</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- TOP-RIGHT: Authentic Ruben Village Minimap & Server Status -->
     <div id="el-minimap">
       <div class="el-mm-header">
@@ -175,117 +108,53 @@
       </div>
     </div>
 
-    <!-- CENTER-RIGHT: Authentic Elsword Combo Digit Counter & Rank -->
-    <div id="el-combo" aria-hidden="true">
-      <div class="el-combo-top">
-        <div id="el-combo-digits" class="el-combo-digits"></div>
-        <img id="el-combo-rank" class="el-combo-rank" src="/staging/assets/ui/combo_c.png" alt="Rank" loading="lazy" decoding="async" />
-      </div>
-      <div id="el-combo-caption" class="el-combo-caption">COMBO!</div>
-      <div class="el-combo-bar-wrap">
-        <img class="el-combo-bar-bg" src="/staging/assets/ui/combo_gage_bg.png" alt="" loading="lazy" decoding="async" />
-        <div id="el-combo-bar-fill" class="el-combo-bar-fill"></div>
-      </div>
-    </div>
+    <!-- ALL-AGES CLEAR CHAT OVERLAY: Friendly Mini Button + Clean Centered Overlay -->
+    <div id="el-chat-backdrop" aria-hidden="true"></div>
+    <button id="el-chat-mini" type="button" aria-label="Open Chat" title="Open Chat (Enter)">
+      <span class="el-chat-mini-ico" aria-hidden="true">💬</span>
+      <span id="el-chat-mini-text" class="el-chat-mini-text">Chat</span>
+      <span id="el-chat-unread" class="el-chat-unread" hidden>0</span>
+    </button>
 
-    <!-- BOTTOM-LEFT: Authentic Elsword Chat Box -->
-    <div id="el-chat">
-      <div class="el-chat-tabs">
-        <button class="el-chat-tab active" data-tab="all">All</button>
-        <button class="el-chat-tab" data-tab="normal">Normal</button>
-        <button class="el-chat-tab" data-tab="party">Party</button>
-        <button class="el-chat-tab" data-tab="guild">Guild</button>
-        <button class="el-chat-tab" data-tab="system">System</button>
+    <section id="el-chat" role="dialog" aria-modal="true" aria-label="Chat">
+      <div class="el-chat-head">
+        <div class="el-chat-brand">
+          <span class="el-chat-head-ico" aria-hidden="true">💬</span>
+          <span class="el-chat-title">Chat</span>
+        </div>
+        <div class="el-chat-tabs" role="tablist" aria-label="Chat View">
+          <button class="el-chat-tab active" type="button" role="tab" aria-selected="true" data-tab="normal">Chat</button>
+          <button class="el-chat-tab" type="button" role="tab" aria-selected="false" data-tab="system">Updates</button>
+        </div>
+        <button id="el-chat-close" class="el-chat-close" type="button" aria-label="Close Chat">✕ Close</button>
       </div>
-      <div id="chat-log"></div>
+
+      <div id="chat-log" role="log" aria-live="polite">
+        <div id="el-chat-empty" class="el-chat-empty">
+          <div class="el-chat-empty-ico" aria-hidden="true">👋</div>
+          <div class="el-chat-empty-title">Welcome to Village Chat!</div>
+          <div class="el-chat-empty-sub">Tap a quick greeting or emote below, or type a message to say hi.</div>
+        </div>
+      </div>
+
+      <div id="el-chat-emotes" class="el-chat-emotes" aria-label="Quick Greetings and Emotes">
+        <button class="el-emote-chip say" type="button" data-chat-say="Hi everyone! 👋">👋 Hi!</button>
+        <button class="el-emote-chip say" type="button" data-chat-say="Love your outfit! ✨">✨ Nice Outfit!</button>
+        <button class="el-emote-chip" type="button" data-chat-cmd="/hello">🙌 Wave</button>
+        <button class="el-emote-chip" type="button" data-chat-cmd="/sit">🪑 Sit</button>
+        <button class="el-emote-chip" type="button" data-chat-cmd="/laugh">😄 Laugh</button>
+        <button class="el-emote-chip" type="button" data-chat-cmd="/dance">💃 Dance</button>
+      </div>
+
       <div class="el-chat-input-row">
-        <input id="inp-chat" placeholder="Press Enter to chat (KNC 0x0088)..." />
-        <button id="btn-chat">Send</button>
+        <input id="inp-chat" placeholder="Type a message..." autocomplete="off" aria-label="Type a message" />
+        <button id="btn-chat" type="button">Send</button>
       </div>
-    </div>
-
-    <!-- BOTTOM-CENTER: PvP Focused 4x2 Skill Slot A/B Bar (A/S/D/C + Q/W/E/R + Space Swap + Ctrl Awaken — QuickSlots Removed) -->
-    <div id="el-hotbar">
-      <!-- Authentic 4x2 Stacked Skill Slot A/B Bar (DLG_GAME_SKILL_SLOT_NEW) -->
-      <div class="el-dock-panel">
-        <div class="el-side-col">
-          <button id="btn-swap-slot" class="el-swap-btn" title="Swap Skill Slot A ↔ B (Space)">
-            <span id="swap-bar-label" style="position:absolute;top:2px;right:3px;font-size:9px;background:rgba(0,0,0,0.72);padding:0 3px;border-radius:3px;">A</span>
-          </button>
-          <button id="btn-awake" class="el-awake-btn" title="Awakening — +50 MP · 30s Aura (Left Ctrl)">
-            <img src="/staging/assets/ui/evolution_icon.png" alt="Awaken" loading="lazy" decoding="async" />
-            <span>CTRL</span>
-          </button>
-        </div>
-
-        <div class="el-bar-group">
-          <div class="el-bar-label" style="gap:8px;">
-            <span id="skill-bar-title">Slot A</span>
-            <span id="combat-line" style="color:#fef08a;">Ready</span>
-          </div>
-          <div class="el-skill-stack" id="skill-grid">
-            <!-- Top Row: Skill Slot B (Slots 5..8 -> Q, W, E, R) -->
-            <div class="el-skill-row inactive-row" id="skill-row-b">
-              <button class="el-sslot" id="btn-sk-5" data-slot="5" data-cost="10" title="Kick — 10 MP · 10s CD">
-                <span class="el-slot-key" id="sk-key-5">Q</span>
-                <img class="el-skill-icon" src="/staging/assets/ui/icon_kick.png" alt="Kick" />
-                <span class="el-slot-sub">10</span>
-                <span class="skill-cd"></span>
-              </button>
-              <button class="el-sslot" id="btn-sk-6" data-slot="6" data-cost="175" title="Fatal Fury — 175 MP · 10s CD">
-                <span class="el-slot-key" id="sk-key-6">W</span>
-                <img class="el-skill-icon" src="/staging/assets/ui/icon_fatal_fury.png" alt="Fatal Fury" />
-                <span class="el-slot-sub">175</span>
-                <span class="skill-cd"></span>
-              </button>
-              <button class="el-sslot" id="btn-sk-7" data-slot="7" data-cost="250" title="Armageddon Blade — 250 MP · 30s CD">
-                <span class="el-slot-key" id="sk-key-7">E</span>
-                <img class="el-skill-icon" src="/staging/assets/ui/icon_armageddon_blade.png" alt="Armageddon Blade" />
-                <span class="el-slot-sub">250</span>
-                <span class="skill-cd"></span>
-              </button>
-              <button class="el-sslot" id="btn-sk-8" data-slot="8" data-cost="200" title="Rising Slash — 200 MP · 10s CD">
-                <span class="el-slot-key" id="sk-key-8">R</span>
-                <img class="el-skill-icon" src="/staging/assets/ui/icon_rising_slash.png" alt="Rising Slash" />
-                <span class="el-slot-sub">200</span>
-                <span class="skill-cd"></span>
-              </button>
-            </div>
-            <!-- Bottom Row: Skill Slot A (Slots 1..4 -> A, S, D, C) -->
-            <div class="el-skill-row active-row" id="skill-row-a">
-              <button class="el-sslot" id="btn-sk-1" data-slot="1" data-cost="100" title="Mega Slash — 100 MP · 5s CD">
-                <span class="el-slot-key" id="sk-key-1">A</span>
-                <img class="el-skill-icon" src="/staging/assets/ui/icon_mega_slash.png" alt="Mega Slash" />
-                <span class="el-slot-sub">100</span>
-                <span class="skill-cd"></span>
-              </button>
-              <button class="el-sslot" id="btn-sk-2" data-slot="2" data-cost="100" title="Assault Slash — 100 MP · 5s CD">
-                <span class="el-slot-key" id="sk-key-2">S</span>
-                <img class="el-skill-icon" src="/staging/assets/ui/icon_assault_slash.png" alt="Assault Slash" />
-                <span class="el-slot-sub">100</span>
-                <span class="skill-cd"></span>
-              </button>
-              <button class="el-sslot" id="btn-sk-3" data-slot="3" data-cost="200" title="Flame Geyser — 200 MP · 10s CD">
-                <span class="el-slot-key" id="sk-key-3">D</span>
-                <img class="el-skill-icon" src="/staging/assets/ui/icon_flame_geyser.png" alt="Flame Geyser" />
-                <span class="el-slot-sub">200</span>
-                <span class="skill-cd"></span>
-              </button>
-              <button class="el-sslot" id="btn-sk-4" data-slot="4" data-cost="250" title="Unlimited Blade — 250 MP · 30s CD">
-                <span class="el-slot-key" id="sk-key-4">C</span>
-                <img class="el-skill-icon" src="/staging/assets/ui/icon_unlimited_blade.png" alt="Unlimited Blade" />
-                <span class="el-slot-sub">250</span>
-                <span class="skill-cd"></span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    </section>
 
     <!-- BOTTOM-RIGHT: Authentic Elsword System Menu Bar (DLG_Menu_Button_New1) -->
     <div id="el-menu-bar">
-      <button class="el-menu-btn el-menu-pvp" id="menu-pvp" data-win="win-pvp" title="Official PvP Queue & Arena Stages (P)">
+      <button class="el-menu-btn el-menu-pvp" id="menu-pvp" data-win="win-pvp" title="Official PvP Queue & Arena Stages (P)" hidden>
         <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP" loading="lazy" decoding="async" />
         <span class="k">P Arena</span>
       </button>
@@ -329,7 +198,7 @@
         <span id="mob-net-dot" class="mob-net-dot"></span>
         <span id="mob-map-name" class="mob-map-name">Ruben</span>
       </button>
-      <button id="mob-btn-pvp" class="mob-top-pill mob-pvp-pill" type="button" data-mob-win="win-pvp" title="Official PvP Queue & Arena Stages (P)">
+      <button id="mob-btn-pvp" class="mob-top-pill mob-pvp-pill" type="button" data-mob-win="win-pvp" title="Official PvP Queue & Arena Stages (P)" hidden>
         ⚔ PvP
       </button>
       <button id="btn-mobile-chat" class="mob-top-ico" type="button" title="Toggle Chat Log (Enter)" aria-label="Chat">
@@ -354,7 +223,7 @@
         <button id="mob-menu-close" class="mob-drawer-close" type="button" aria-label="Close Menu">✕</button>
       </div>
       <div class="mob-drawer-grid">
-        <button class="mob-drawer-card mob-drawer-pvp" type="button" data-mob-win="win-pvp">
+        <button class="mob-drawer-card mob-drawer-pvp" type="button" data-mob-win="win-pvp" hidden>
           <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP Arena" loading="lazy" decoding="async" />
           <span class="mdc-name">PvP Arena</span>
           <span class="mdc-key">P</span>
@@ -419,55 +288,6 @@
           <div id="touch-joy-knob" class="mob-joy-knob" aria-hidden="true"></div>
         </div>
       </div>
-
-      <!-- RIGHT THUMB ZONE: Ergonomic Combat Arc (Z / X + 4-Slot Skill Fan A-S-D-C ↔ Q-W-E-R + SPACE Swap + CTRL Awaken) -->
-      <div class="mob-right-cluster">
-        <!-- 4-Skill Arc (mirrors active Slot A or Slot B with desktop keycaps!) -->
-        <button id="touch-sk-1" class="mob-skill-btn pos-1" type="button" data-cost="100" data-playable-slot="1">
-          <img src="/staging/assets/ui/icon_mega_slash.png" alt="Skill 1" loading="lazy" decoding="async" />
-          <span class="tk-key">A</span>
-          <span class="tk-mp">100</span>
-          <span class="tk-cd"></span>
-        </button>
-        <button id="touch-sk-2" class="mob-skill-btn pos-2" type="button" data-cost="100" data-playable-slot="2">
-          <img src="/staging/assets/ui/icon_assault_slash.png" alt="Skill 2" loading="lazy" decoding="async" />
-          <span class="tk-key">S</span>
-          <span class="tk-mp">100</span>
-          <span class="tk-cd"></span>
-        </button>
-        <button id="touch-sk-3" class="mob-skill-btn pos-3" type="button" data-cost="200" data-playable-slot="3">
-          <img src="/staging/assets/ui/icon_flame_geyser.png" alt="Skill 3" loading="lazy" decoding="async" />
-          <span class="tk-key">D</span>
-          <span class="tk-mp">200</span>
-          <span class="tk-cd"></span>
-        </button>
-        <button id="touch-sk-4" class="mob-skill-btn pos-4" type="button" data-cost="250" data-playable-slot="4">
-          <img src="/staging/assets/ui/icon_unlimited_blade.png" alt="Skill 4" loading="lazy" decoding="async" />
-          <span class="tk-key">C</span>
-          <span class="tk-mp">250</span>
-          <span class="tk-cd"></span>
-        </button>
-
-        <!-- SPACE Bar Swap (A ↔ B) & CTRL Awakening Orb -->
-        <button id="touch-swap" class="mob-util-btn mob-swap-btn" type="button" title="Swap Skill Bar A ↔ B (Space)">
-          <span id="touch-swap-lbl" class="mu-bar">A</span>
-          <span class="mu-key">SPACE</span>
-        </button>
-        <button id="touch-awake" class="mob-util-btn mob-awake-btn" type="button" title="Awakening Aura (Left Ctrl)">
-          <span class="mu-bar">🔥</span>
-          <span class="mu-key">CTRL</span>
-        </button>
-
-        <!-- Primary Right-Thumb Z (Slash) & X (Heavy) Action Buttons -->
-        <button id="touch-x" class="mob-atk-btn mob-atk-x" type="button" aria-label="Heavy Attack (X)">
-          <img src="/staging/assets/ui/icon_x.png" alt="X" loading="lazy" decoding="async" />
-          <span class="ma-lbl">HEAVY</span>
-        </button>
-        <button id="touch-z" class="mob-atk-btn mob-atk-z" type="button" aria-label="Light Attack (Z)">
-          <img src="/staging/assets/ui/icon_z.png" alt="Z" loading="lazy" decoding="async" />
-          <span class="ma-lbl">SLASH</span>
-        </button>
-      </div>
     </div>
 
     <!-- STRICT MOBILE LANDSCAPE-ONLY LOCK GATE (Zero Portrait Bypass) -->
@@ -477,20 +297,6 @@
         <div class="rot-title">Rotate Device to Landscape</div>
         <div class="rot-sub">HEAV3NS is locked to landscape orientation on mobile. Turn your device sideways to play.</div>
         <button id="btn-lock-landscape" class="el-btn" type="button">⛶ Enter Landscape Fullscreen</button>
-      </div>
-    </div>
-
-    <!-- BOTTOM EDGE: Full-Width Authentic Elsword EXP & ED Bar -->
-    <div id="el-exp-bar">
-      <img class="el-exp-badge" src="/staging/assets/ui/exp_label.png" alt="EXP" loading="lazy" decoding="async" />
-      <div class="el-exp-track">
-        <div id="el-exp-fill" class="el-exp-fill"></div>
-        <div id="el-exp-pct" class="el-exp-pct">18.0%</div>
-      </div>
-      <div class="el-exp-meta">
-        <span>ED <b id="el-ed-val">10,000</b></span>
-        <span>Stamina <b>100%</b></span>
-        <span class="dim" id="el-sys-meta">WASM — KB · Zero x2.exe</span>
       </div>
     </div>
 
@@ -553,12 +359,8 @@
       </div>
       <div class="el-win-body">
         <div class="el-combo-row"><span>Walk / Double-Tap Dash / Jump</span><b>← · → · ←←/→→ (or Shift) · ↑</b></div>
-        <div class="el-combo-row"><span>Basic Sword Combos</span><b>Z (Slash) · X (Heavy)</b></div>
-        <div class="el-combo-row"><span>Skill Slot A (Primary)</span><b>A · S · D · C</b></div>
-        <div class="el-combo-row"><span>Skill Slot B / Swap A↔B</span><b>Q · W · E · R · Space</b></div>
-        <div class="el-combo-row"><span>Awakening (Boost)</span><b>Left Ctrl</b></div>
-        <div class="el-combo-row"><span>PvP Ruleset</span><b>Lv.65 · All Skills Unlocked · No QuickSlots</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>P Arena · I Bag · K Skill · M Shop · O Net · Esc</b></div>
+        <div class="el-combo-row"><span>Camera Field-of-View Zoom</span><b>Mouse Wheel · + / - · 0 Reset</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>I Bag · M Shop · B Pose · O Net · H Keys · Esc</b></div>
         <div class="el-win-row" style="margin-top:12px;">
           <button id="btn-toggle-rail" class="el-btn sec">Toggle 2.5D LineMap Rail (`)</button>
         </div>
