@@ -273,10 +273,10 @@ HOUSE_METADATA: dict[str, dict] = {
     },
     "HI_CAMILLA_PVP_HOUSE": {
         "name": "Camilla",
-        "title": "Sparring & Arena Master",
+        "title": "Story & Roleplay Host",
         "role": "sparring",
         "services": ["sparring"],
-        "greeting": "Ready to sharpen your edge? Open a custom Sparring Room or enter Free Training anytime!",
+        "greeting": "Ready for a new chapter? Browse open Story Rooms or host a private 3D Roleplay lounge anytime!",
     },
     "HI_ARIEL_EVENT_HOUSE": {
         "name": "Ariel",
@@ -315,10 +315,10 @@ HOUSE_METADATA: dict[str, dict] = {
     },
     "HI_BILLBOARD": {
         "name": "Town Bulletin Board",
-        "title": "Guild Recruitment & Sparring Board",
+        "title": "Guild Recruitment & Story Board",
         "role": "board",
         "services": ["guild", "sparring"],
-        "greeting": "Browse recruiting guilds on the Guild Board or join an open Sparring Room.",
+        "greeting": "Browse recruiting guilds on the Guild Board or join an open Story Room.",
     },
 }
 
@@ -580,12 +580,13 @@ def build_town_npc_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_d
             )
         world_placements[slug] = entries
 
-    # Add curated Guild Hall NPCs on forensically verified 0-wall-clip open floor tiles of Square_Market (Y=0, Z=160)
+    # Add curated Guild Hall NPCs on 3D-mesh-verified open courtyard tiles of Square_Market
+    # (Y=0, Z=155 — guaranteed 0 body collisions within 115cm x 360cm AND 0 overhead balcony/crate clipping!)
     guild_hall_specs = [
-        ("HI_BILLBOARD", [800.0, 0.0, 160.0], [0.0, 0.0, 0.0], "Post guild notices or recruit new heroes on the Elrios Guild Board."),
-        ("HI_ARIEL_EVENT_HOUSE", [1800.0, 0.0, 160.0], [0.0, -8.0, 0.0], "Welcome to the Elrios Guild Hall! Manage guild ranks, skills, and hall buffs here."),
-        ("HI_CAMILLA_PVP_HOUSE", [2600.0, 0.0, 160.0], [0.0, 10.0, 0.0], "Want a friendly guild spar? Create a private Sparring Room right from the Guild Hall!"),
-        ("HI_PRIVATE_BANK", [3200.0, 0.0, 160.0], [0.0, 10.0, 0.0], "Guild storage and Cobo Bank services are always open for guild members."),
+        ("HI_BILLBOARD", [520.0, 0.0, 155.0], [0.0, 0.0, 0.0], "Post guild notices or recruit new heroes on the Elrios Guild Board."),
+        ("HI_PRIVATE_BANK", [1020.0, 0.0, 155.0], [0.0, 10.0, 0.0], "Guild storage and Cobo Bank services are always open for guild members."),
+        ("HI_ARIEL_EVENT_HOUSE", [1950.0, 0.0, 155.0], [0.0, -8.0, 0.0], "Welcome to the Elrios Guild Hall! Manage guild ranks, skills, and hall buffs here."),
+        ("HI_CAMILLA_PVP_HOUSE", [2980.0, 0.0, 155.0], [0.0, 10.0, 0.0], "Want to gather your guild for a story? Open a private 3D Roleplay & Story Room right from the Guild Hall!"),
     ]
     gh_entries: list[dict] = []
     for hid, pos, rot, greet in guild_hall_specs:

@@ -233,6 +233,63 @@ test("STRICT ANTI-CLIPPING: all 38 skinned/static NPC GLBs stand cleanly at minY
     conformer.buildFromWorldRoot(root);
     const sampled = conformer.sampleSurfaceY(0, 0, 53.95, { maxLiftAboveM: 0.6, maxDropBelowM: 0.6 });
     assert.ok(sampled !== null && Math.abs(sampled - 54.012) < 0.02, `Expected Sky_island surface ~54.012m, got ${sampled}`);
+
+    // STRICT GUILD HALL 3D CLEARANCE INVARIANT:
+    // Load actual guild_hall.glb triangle geometry and prove ZERO NPCs clip into floating balconies,
+    // crates, market tables, or have obstructed front camera sightlines!
+    const ghGltf = await parseGlb(fs.readFileSync(path.join(ASSETS_DIR, "worlds/guild_hall.glb")));
+    ghGltf.scene.updateMatrixWorld(true);
+    const ghTris = [];
+    const v0 = new THREE.Vector3();
+    const v1 = new THREE.Vector3();
+    const v2 = new THREE.Vector3();
+    ghGltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const pos = o.geometry.attributes.position;
+      const idx = o.geometry.index;
+      const count = idx ? idx.count : pos.count;
+      for (let i = 0; i < count; i += 3) {
+        const a = idx ? idx.getX(i) : i;
+        const b = idx ? idx.getX(i + 1) : i + 1;
+        const c = idx ? idx.getX(i + 2) : i + 2;
+        v0.fromBufferAttribute(pos, a).applyMatrix4(o.matrixWorld);
+        v1.fromBufferAttribute(pos, b).applyMatrix4(o.matrixWorld);
+        v2.fromBufferAttribute(pos, c).applyMatrix4(o.matrixWorld);
+        const kz0 = -v0.z * 100;
+        const kz1 = -v1.z * 100;
+        const kz2 = -v2.z * 100;
+        ghTris.push({
+          name: o.name,
+          tMinX: Math.min(v0.x, v1.x, v2.x) * 100,
+          tMaxX: Math.max(v0.x, v1.x, v2.x) * 100,
+          tMinY: Math.min(v0.y, v1.y, v2.y) * 100,
+          tMaxY: Math.max(v0.y, v1.y, v2.y) * 100,
+          tMinZ: Math.min(kz0, kz1, kz2),
+          tMaxZ: Math.max(kz0, kz1, kz2),
+        });
+      }
+    });
+    for (const pl of manifest.worlds.guild_hall) {
+      const [nx, ny, nz] = pl.pos;
+      const bodyHits = new Set();
+      const frontHits = new Set();
+      for (const t of ghTris) {
+        if (t.tMaxX < nx - 110 || t.tMinX > nx + 110) continue;
+        if (t.tMaxY <= ny + 15 || t.tMinY >= ny + 340) continue;
+        if (t.tMaxZ >= nz - 110 && t.tMinZ <= nz + 110) bodyHits.add(t.name);
+        if (t.tMaxZ >= -350 && t.tMinZ <= nz && t.tMinY < ny + 300) frontHits.add(t.name);
+      }
+      assert.equal(
+        bodyHits.size,
+        0,
+        `Guild Hall NPC '${pl.name}' at ${JSON.stringify(pl.pos)} clips into 3D meshes: ${[...bodyHits].join(", ")}`
+      );
+      assert.equal(
+        frontHits.size,
+        0,
+        `Guild Hall NPC '${pl.name}' at ${JSON.stringify(pl.pos)} is obstructed from front camera by: ${[...frontHits].join(", ")}`
+      );
+    }
   } finally {
     if (prevSelf === undefined) delete globalThis.self;
     else globalThis.self = prevSelf;
