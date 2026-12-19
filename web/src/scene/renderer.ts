@@ -256,16 +256,28 @@ export class ElswordRenderer {
     );
   }
 
-  async loadSkillEffects(baseUrl = "/staging/assets"): Promise<FxManifest> {
-    const manifest = await this.skillFx.loadFromManifest(baseUrl);
+  async loadSkillEffects(
+    baseUrl = "/staging/assets",
+    preloadHeroId?: string | null
+  ): Promise<FxManifest> {
+    const manifest = await this.skillFx.loadFromManifest(baseUrl, {
+      preloadHeroId: preloadHeroId ?? null,
+    });
     if (manifest.slash_trace) {
       this.epicNpc.configureSlashTrace(manifest.slash_trace, baseUrl);
     }
     // Attach real extracted DownEffect_ShockWave.X crimson aura mesh to playerRoot when ready
-    if (this.playerRoot && !this.auraObj) {
+    if (this.playerRoot && !this.auraObj && this.skillFx.hasTemplate("shockwave")) {
       this.attachRealAwakeningAura();
     }
     return manifest;
+  }
+
+  async preloadHeroSkillEffects(heroId: string): Promise<void> {
+    await this.skillFx.preloadHeroFx(heroId);
+    if (this.playerRoot && !this.auraObj && this.skillFx.hasTemplate("shockwave")) {
+      this.attachRealAwakeningAura();
+    }
   }
 
   getPlayerWeaponTipWorldPosCm(): [number, number, number] | null {

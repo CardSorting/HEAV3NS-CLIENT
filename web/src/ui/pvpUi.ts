@@ -42,6 +42,9 @@ export class PvpArenaController {
   private pollAccum = 0;
   private heartbeatAccum = 0;
   private isTransitioning = false;
+  private loadPromise: Promise<PvpManifest | null> | null = null;
+  private loadedManifest: PvpManifest | null = null;
+  private readonly modalMount: HTMLElement;
   private pendingEligibility: PvpFighterEligibility = { pvpEligible: true, restrictionReason: null };
 
   constructor(
@@ -50,6 +53,7 @@ export class PvpArenaController {
     cb: PvpControllerCallbacks,
     assetBase = "/staging/assets"
   ) {
+    this.modalMount = modalMount;
     this.cb = cb;
     this.assetBase = assetBase.replace(/\/+$/, "");
     this.renderer = new PvpQueueRenderer(
@@ -122,37 +126,61 @@ export class PvpArenaController {
     );
   }
 
+  public isLoaded(): boolean {
+    return this.state !== null;
+  }
+
+  public getManifest(): PvpManifest | null {
+    return this.loadedManifest;
+  }
+
+  public async ensureLoaded(): Promise<PvpManifest | null> {
+    return this.load();
+  }
+
   public async load(): Promise<PvpManifest | null> {
-    try {
-      const [resp, epicResp] = await Promise.all([
-        fetch(`${this.assetBase}/pvp_manifest.json`),
-        fetch(`${this.assetBase}/pvp_epic_npcs_manifest.json`).catch(() => null),
-      ]);
-      if (!resp.ok) {
-        this.cb.onLog(`[PVP] Failed to load pvp_manifest.json (${resp.status})`);
+    if (this.loadedManifest && this.state) return this.loadedManifest;
+    if (this.loadPromise) return this.loadPromise;
+    if (!this.state) {
+      this.modalMount.innerHTML =
+        `<div class="el-lazy-loading"><span class="el-lazy-spinner" aria-hidden="true"></span><span>Loading PvP Arena stages…</span></div>`;
+    }
+    this.loadPromise = (async () => {
+      try {
+        const [resp, epicResp] = await Promise.all([
+          fetch(`${this.assetBase}/pvp_manifest.json`),
+          fetch(`${this.assetBase}/pvp_epic_npcs_manifest.json`).catch(() => null),
+        ]);
+        if (!resp.ok) {
+          this.cb.onLog(`[PVP] Failed to load pvp_manifest.json (${resp.status})`);
+          this.loadPromise = null;
+          return null;
+        }
+        const manifest = (await resp.json()) as PvpManifest;
+        let epicList: EpicNpcManifest["epic_npcs"] = [];
+        if (epicResp && epicResp.ok) {
+          const epicManifest = (await epicResp.json()) as EpicNpcManifest;
+          epicList = epicManifest.epic_npcs ?? [];
+        }
+        this.state = new PvpState(manifest, true, epicList);
+        this.loadedManifest = manifest;
+        this.state.setFighterEligibility(
+          this.pendingEligibility.pvpEligible,
+          this.pendingEligibility.restrictionReason
+        );
+        this.startTickLoop();
+        this.render();
+        this.cb.onLog(
+          `[PVP] Official Arena ready: ${manifest.official_stage_count} stages + ${epicList.length} Epic PvP NPCs (${epicList.map((e) => e.name).join(", ")}). Press P to queue.`
+        );
+        return manifest;
+      } catch (err) {
+        this.loadPromise = null;
+        this.cb.onLog(`[PVP] Manifest load error: ${String(err)}`);
         return null;
       }
-      const manifest = (await resp.json()) as PvpManifest;
-      let epicList: EpicNpcManifest["epic_npcs"] = [];
-      if (epicResp && epicResp.ok) {
-        const epicManifest = (await epicResp.json()) as EpicNpcManifest;
-        epicList = epicManifest.epic_npcs ?? [];
-      }
-      this.state = new PvpState(manifest, true, epicList);
-      this.state.setFighterEligibility(
-        this.pendingEligibility.pvpEligible,
-        this.pendingEligibility.restrictionReason
-      );
-      this.startTickLoop();
-      this.render();
-      this.cb.onLog(
-        `[PVP] Official Arena ready: ${manifest.official_stage_count} stages + ${epicList.length} Epic PvP NPCs (${epicList.map((e) => e.name).join(", ")}). Press P to queue.`
-      );
-      return manifest;
-    } catch (err) {
-      this.cb.onLog(`[PVP] Manifest load error: ${String(err)}`);
-      return null;
-    }
+    })();
+    return this.loadPromise;
   }
 
   public setFighterIdentity(

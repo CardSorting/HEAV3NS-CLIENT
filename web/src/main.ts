@@ -32,6 +32,7 @@ import {
   type CombatMetaData,
   type LineMapData,
 } from "./scene/assetLoader";
+import { LazyAssetManager } from "./scene/lazyAssetManager";
 import { ElswordRenderer } from "./scene/renderer";
 import { createDefaultClassSkillFactory } from "./skills/classSkillFactory";
 import { CashShopController } from "./ui/cashShopUi";
@@ -41,11 +42,13 @@ import { LobbyController } from "./ui/lobbyUi";
 import { PosePickerUi } from "./ui/posePickerUi";
 import { PvpArenaController } from "./ui/pvpUi";
 import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
+import { SplashScreenController } from "./ui/splashScreen";
 import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
 
 const bootStart = performance.now();
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const splash = new SplashScreenController(document.getElementById("el-splash"), undefined, bootStart);
 const bootBadge = $<HTMLSpanElement>("boot-badge");
 const netBadge = $<HTMLButtonElement>("net-badge");
 const poseLine = $<HTMLSpanElement>("pose-line");
@@ -63,6 +66,7 @@ async function bootstrap(): Promise<void> {
   const viewportEl = $<HTMLCanvasElement>("viewport");
   const renderer = new ElswordRenderer(viewportEl, 0.01);
   const poseController = new IdlePoseController();
+  const lazyAssets = new LazyAssetManager();
   renderer.attachPoseController(poseController);
   let posePickerRef: PosePickerUi | null = null;
 
@@ -100,10 +104,20 @@ async function bootstrap(): Promise<void> {
         openWinId === "win-bag";
       renderer.setBoutiqueMode(shopOpen);
       document.body.classList.toggle("boutique-open", shopOpen);
-      if (!shopOpen) {
+      if (shopOpen) {
+        void lazyAssets.ensure("cash_shop");
+        void lazyAssets.ensure("gear_manifest");
+      } else {
         cashShopRef?.clearPreview3d();
         posePickerRef?.close();
         poseController.clearStudioPreview();
+      }
+      if (openWinId === "win-bag") {
+        void lazyAssets.ensure("gear_manifest");
+      } else if (openWinId === "win-pvp") {
+        void lazyAssets.ensure("pvp_arena");
+      } else if (openWinId === "win-skill") {
+        void lazyAssets.ensure("skill_tree");
       }
       syncCombatBlock();
     },
@@ -183,10 +197,15 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  let resolveWorldReady!: () => void;
-  const worldReadyPromise = new Promise<void>((res) => {
-    resolveWorldReady = res;
-  });
+  let rubenWorldMeshes = 0;
+  let rubenLinemap: LineMapData | null = null;
+  let activeClipNames: string[] = [];
+  let loadedFxManifest: import("./scene/skillFxManager").FxManifest | null = null;
+  let pose: PlayerPose | null = null;
+  let activeStageLandHeight = -400;
+  let activeStageSpawn: [number, number, number] = [0, 0, 0];
+  let activeStageLineMap: LineMapData["segments"] = [];
+  let activeStageWorldId = 0;
 
   document.getElementById("btn-toggle-touch")?.addEventListener("click", () => {
     const on = touchControls.toggleForceTouchMode();
@@ -356,17 +375,28 @@ async function bootstrap(): Promise<void> {
       poseController.setActiveHeroAndClass(profile.id, char.secondClassId);
       posePickerRef?.close();
 
-      // Strictly await world + selected hero's 3D field GLB & root-motion BEFORE closing Lobby!
-      const [, heroClips, heroMeta] = await Promise.all([
-        worldReadyPromise,
+      // Strictly await lazy Ruben world, FX catalog, Skill Tree, and selected hero's 3D field GLB BEFORE closing Lobby!
+      const [worldData, , , heroClips, heroMeta] = await Promise.all([
+        lazyAssets.ensure<{ worldMeshes: number; linemap: LineMapData }>("world_ruben"),
+        lazyAssets.ensure("fx_catalog"),
+        lazyAssets.ensure("skill_tree"),
         renderer.switchPlayableCharacter(profile, char.secondClassId),
         loadHeroCombatMeta(profile),
       ]);
       activeCombatMeta = heroMeta;
+      activeClipNames = heroClips;
       rebuildClipBar(heroClips);
+      if (!pose && coreRef) {
+        activeStageWorldId = worldData.linemap.world_id;
+        activeStageLineMap = worldData.linemap.segments;
+        activeStageSpawn = [...worldData.linemap.spawn];
+        pose = coreRef.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+      }
 
+      // Lazily preload ONLY the active hero's 3D skill FX GLBs + gear manifest in background
+      void renderer.preloadHeroSkillEffects(profile.id);
       if (profile.capabilities.supportsGearManifestSwap) {
-        void renderer.syncEquippedVisuals(heroEquipped);
+        void lazyAssets.ensure("gear_manifest").then(() => renderer.syncEquippedVisuals(heroEquipped));
       }
 
       skillAudio.setActiveCharacterProfile(profile);
@@ -415,22 +445,40 @@ async function bootstrap(): Promise<void> {
   });
 
   lobby.setPoseController(poseController);
-  const lobbyManifestPromise = lobby.load("/staging/assets");
-  const poseManifestPromise = poseController.loadManifest("/staging/assets");
+  splash.setStageActive("wasm", "Compiling elsword_client_core.wasm...");
+  splash.setStageActive("manifests", "Loading staged asset & frame-data manifests...");
+  splash.setStageActive("lobby", "Loading character roster & poses...");
 
-  const [core, manifest, lobbyManifest, poseManifest] = await Promise.all([
-    WasmCoreBridge.load("/wasm/elsword_client_core.wasm"),
+  const wasmPromise = WasmCoreBridge.load("/wasm/elsword_client_core.wasm").then((c) => {
+    splash.setStageDone("wasm", `WASM ready (${(c.byteLength / 1024).toFixed(0)} KB)`);
+    return c;
+  });
+  const manifestsPromise = Promise.all([
     loadVerifiedManifest("/staging/assets"),
-    lobbyManifestPromise,
-    poseManifestPromise,
     combatFrameData.loadFromUrl("/staging/assets/combat_framedata_manifest.json"),
+  ]).then(([m]) => {
+    splash.setStageDone("manifests", "Verified asset & combat frame-data manifests");
+    return m;
+  });
+  const lobbyAndPosePromise = Promise.all([
+    lobby.load("/staging/assets"),
+    poseController.loadManifest("/staging/assets"),
+  ]).then(([lm, pm]) => {
+    splash.setStageDone("lobby", `${lm.character_count} heroes ready in Lobby`);
+    return [lm, pm] as const;
+  });
+
+  const [core, manifest, [lobbyManifest, poseManifest]] = await Promise.all([
+    wasmPromise,
+    manifestsPromise,
+    lobbyAndPosePromise,
   ]);
   coreRef = core;
 
   // Hydrate CharacterFactory with all 8 extracted KOM heroes
   characterFactory.loadManifest(lobbyManifest, "/staging/assets");
 
-  // Preload the CURRENTLY SELECTED roster hero via CharacterFactory (zero blind Elsword preload!)
+  // Resolve initial selected roster hero via CharacterFactory (zero blind Elsword preload!)
   const initialSelected = lobby.state?.getSelectedCharacter();
   activeSecondClassId = initialSelected?.secondClassId;
   const initialProfile = characterFactory.create(
@@ -438,15 +486,13 @@ async function bootstrap(): Promise<void> {
   );
   activeCharacterProfile = initialProfile;
 
-  const [worldBuf, linemapBuf] = await Promise.all([
-    fetchVerifiedArtifact(manifest.artifacts.ruben_village),
-    fetchVerifiedArtifact(manifest.artifacts.ruben_village_linemap),
-  ]);
+  // Wait for the 3D Lobby hero pedestal to finish its first render before dismissing Splash Screen!
+  splash.setStageActive("stage", `Rendering ${initialProfile.name} on 3D Lobby stage...`);
+  await lobby.waitForInitialStageReady();
+  splash.setStageDone("stage", `${initialProfile.name} ready`);
+  splash.dismiss(360);
 
-  const linemap = JSON.parse(new TextDecoder().decode(linemapBuf)) as LineMapData;
-  activeCombatMeta = await loadHeroCombatMeta(initialProfile);
-
-  const initialEquipped = inventory.setActiveHero(initialProfile.id);
+  inventory.setActiveHero(initialProfile.id);
   poseController.setActiveHeroAndClass(initialProfile.id, initialSelected?.secondClassId);
   const posePicker = new PosePickerUi($<HTMLDivElement>("pose-picker-mount"), poseController, {
     onLog(msg) {
@@ -656,26 +702,7 @@ async function bootstrap(): Promise<void> {
     },
     true
   );
-  const [worldMeshes, clipNames, fxManifest] = await Promise.all([
-    renderer.loadWorldGlb(worldBuf),
-    renderer.switchPlayableCharacter(initialProfile, initialSelected?.secondClassId),
-    renderer.loadSkillEffects("/staging/assets"),
-    renderer.loadGearManifest("/staging/assets"),
-  ]);
-  if (initialProfile.capabilities.supportsGearManifestSwap) {
-    void renderer.syncEquippedVisuals(initialEquipped);
-  }
-  skillAudio.setActiveCharacterProfile(initialProfile);
-  syncCoreHeroSkills(initialProfile);
-  if (initialProfile.skills.equippedSlots.length === 8) {
-    hud.applyEquippedSlots(initialProfile.skills.equippedSlots);
-    touchControls.applyEquippedSlots(initialProfile.skills.equippedSlots);
-    input.setSlotBindings(initialProfile.skills.equippedSlots.map((s) => s.playableSlot));
-  }
-  renderer.buildLineMapOverlay(linemap.segments);
-  resolveWorldReady();
-
-  // Unified SP-Free Show-Don't-Tell PvP Skill Deck (Identical on Desktop & Mobile, Strictly Class-Scoped)
+  // Unified SP-Free Show-Don't-Tell PvP Skill Deck (Lazily loaded in idle or on entering world / opening K)
   const skillTree = new SkillTreeController($<HTMLDivElement>("skill-tree-mount"), {
     onEquipChanged(slots) {
       applyLiveEquippedSlots(slots);
@@ -688,16 +715,8 @@ async function bootstrap(): Promise<void> {
     },
   });
   skillTreeRef = skillTree;
-  const stManifest = await skillTree.load(
-    "/staging/assets",
-    initialSelected?.characterId ?? initialProfile.id,
-    initialSelected?.secondClassId
-  );
-  classFactory.loadManifests(stManifest, lobbyManifest, "/staging/assets");
-  // Re-sync initial hero's 2nd-class combo overrides & equipped deck now that ClassFactory is hydrated
-  applyLiveEquippedSlots(skillTree.getActiveEquipSnapshot());
 
-  // Modular Modern Gacha & 3D Dress-Up Boutique Cash Shop (M) synced live to Bag (I) & 8-Hero 3D Rig
+  // Modular Modern Gacha & 3D Dress-Up Boutique Cash Shop (M) — Strictly Lazy-Loaded on Open!
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {
     onDeliverToBag(items) {
       hud.addPurchasedBagItems(items);
@@ -706,7 +725,7 @@ async function bootstrap(): Promise<void> {
       return inventory.addAndEquipDeliveredItems(items);
     },
     onPreview3d(preview) {
-      void renderer.setEquipmentPreviewOverlay(preview);
+      void lazyAssets.ensure("gear_manifest").then(() => renderer.setEquipmentPreviewOverlay(preview));
     },
     onSpinRunway(deltaRad) {
       renderer.spinBoutiqueCharacter(deltaRad);
@@ -742,7 +761,6 @@ async function bootstrap(): Promise<void> {
   });
   cashShopRef = cashShop;
   cashShop.setActiveHero(initialProfile.id);
-  const csManifest = await cashShop.load("/staging/assets");
   input.onUnboundSkillKey = (idx) => {
     const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];
     hud.appendChat(
@@ -751,11 +769,6 @@ async function bootstrap(): Promise<void> {
     );
   };
 
-  let pose: PlayerPose = core.loadLineMap(linemap.world_id, linemap.segments, linemap.spawn);
-  let activeStageLandHeight = -400;
-  let activeStageSpawn: [number, number, number] = [...linemap.spawn];
-  let activeStageLineMap = linemap.segments;
-  let activeStageWorldId = linemap.world_id;
   let activeEpicBrain: EpicNpcBrain | null = null;
   let playerHitstunSecs = 0;
   let arenaHitstopSecs = 0;
@@ -773,18 +786,83 @@ async function bootstrap(): Promise<void> {
     if (mobMapNameEl) mobMapNameEl.textContent = shortName;
   }
 
+  // Register heavy world/FX/UI assets on LazyAssetManager (zero boot blocking!)
+  lazyAssets.register(
+    "world_ruben",
+    async () => {
+      const [worldBuf, linemapBuf] = await Promise.all([
+        fetchVerifiedArtifact(manifest.artifacts.ruben_village),
+        fetchVerifiedArtifact(manifest.artifacts.ruben_village_linemap),
+      ]);
+      const lm = JSON.parse(new TextDecoder().decode(linemapBuf)) as LineMapData;
+      const worldMeshes = await renderer.loadWorldGlb(worldBuf);
+      renderer.buildLineMapOverlay(lm.segments);
+      rubenWorldMeshes = worldMeshes;
+      rubenLinemap = lm;
+      if (!pose) {
+        activeStageWorldId = lm.world_id;
+        activeStageLineMap = lm.segments;
+        activeStageSpawn = [...lm.spawn];
+        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+      }
+      return { worldMeshes, linemap: lm };
+    },
+    "Ruben Village 3D Stage"
+  );
+
+  lazyAssets.register(
+    "fx_catalog",
+    async () => {
+      const fxm = await renderer.loadSkillEffects("/staging/assets", null);
+      loadedFxManifest = fxm;
+      sysMeta.textContent = `WASM ${(core.byteLength / 1024).toFixed(0)} KB · ${renderer.skillFx.totalCatalogCount} 3D FX (Lazy) · Zero x2.exe`;
+      return fxm;
+    },
+    "3D Skill FX Catalog"
+  );
+
+  lazyAssets.register(
+    "skill_tree",
+    async () => {
+      const stManifest = await skillTree.load(
+        "/staging/assets",
+        activeCharacterProfile?.id ?? initialProfile.id,
+        activeSecondClassId
+      );
+      classFactory.loadManifests(stManifest, lobbyManifest, "/staging/assets");
+      applyLiveEquippedSlots(skillTree.getActiveEquipSnapshot());
+      return stManifest;
+    },
+    "Skill Tree Manifest"
+  );
+
+  lazyAssets.register(
+    "gear_manifest",
+    async () => renderer.loadGearManifest("/staging/assets"),
+    "3D Gear & Costume Manifest"
+  );
+
+  lazyAssets.register(
+    "cash_shop",
+    async () => cashShop.ensureLoaded("/staging/assets"),
+    "Cash Shop & Fashion Index"
+  );
+
+  // Schedule lightweight world prerequisites in browser idle slices while user is in Lobby
+  // (Heavy Cash Shop 5.5MB & Gear Manifest 1.67MB & PvP stay strictly on-demand!)
+  lazyAssets.scheduleIdlePrefetch("fx_catalog", 10);
+  lazyAssets.scheduleIdlePrefetch("skill_tree", 20);
+  lazyAssets.scheduleIdlePrefetch("world_ruben", 30);
+
   const bootMs = Math.round(performance.now() - bootStart);
 
   bootBadge.textContent = "READY";
   bootBadge.className = "el-status-pill ok";
-  sysMeta.textContent = `WASM ${(core.byteLength / 1024).toFixed(0)} KB · ${renderer.skillFx.loadedCount} 3D FX · Zero x2.exe`;
+  sysMeta.textContent = `WASM ${(core.byteLength / 1024).toFixed(0)} KB · Lazy Assets · Zero x2.exe`;
   hud.appendChat(
-    `[BOOT] Ruben Village (${worldMeshes} meshes) + ${initialProfile.name} (${clipNames.length} KAC clips, ${renderer.skillFx.loadedCount} real 3D skill FX, ${fxManifest.sfx_count} voice/SFX) ready in ${bootMs} ms`,
+    `[BOOT] HEAV3NS-CLIENT Lobby ready in ${bootMs} ms (Ruben Village, per-hero 3D FX, Gear, PvP & Cash Shop lazy-loaded on demand)`,
     "system"
   );
-
-  // Field KAC clip preview buttons inside Key Config & Options window (H)
-  rebuildClipBar(clipNames);
 
   const net = new ProductionWsTransport(core, {
     onStatus(state, detail) {
@@ -897,10 +975,15 @@ async function bootstrap(): Promise<void> {
         damageOverlay.clear();
         const stats = inventory.state.computeStats();
         syncPlayerArenaHpBar(stats.maxHp, stats.maxHp);
+        const worldData =
+          rubenLinemap !== null
+            ? { linemap: rubenLinemap }
+            : await lazyAssets.ensure<{ worldMeshes: number; linemap: LineMapData }>("world_ruben");
+        const lm = worldData.linemap;
         await renderer.switchWorldStage(
           "ruben_village",
           `/staging/assets/${manifest.artifacts.ruben_village.path}`,
-          linemap.segments,
+          lm.segments,
           {
             atmosphere: {
               skyColor: "#9be2e8",
@@ -912,9 +995,9 @@ async function bootstrap(): Promise<void> {
         );
         document.body.classList.remove("pvp-active");
         renderer.setPvpCombatMode(false);
-        activeStageWorldId = linemap.world_id;
-        activeStageLineMap = linemap.segments;
-        activeStageSpawn = [...linemap.spawn];
+        activeStageWorldId = lm.world_id;
+        activeStageLineMap = lm.segments;
+        activeStageSpawn = [...lm.spawn];
         activeStageLandHeight = -400;
         pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
         setStageHeaderLabels("Ruben Village", "Ruben");
@@ -940,7 +1023,11 @@ async function bootstrap(): Promise<void> {
     }
   );
   pvpArenaRef = pvpArena;
-  const pvpManifest = await pvpArena.load();
+  lazyAssets.register(
+    "pvp_arena",
+    async () => pvpArena.ensureLoaded(),
+    "PvP Arena & Epic NPC Manifest"
+  );
   if (initialSelected) {
     const initEligible = isCharacterPvpEligible(
       initialSelected.characterId,
@@ -1024,24 +1111,40 @@ async function bootstrap(): Promise<void> {
   (window as any).__HEAV3NS__ = {
     bootMs,
     wasmBytes: core.byteLength,
-    worldMeshes,
-    clipNames,
-    fxCount: fxManifest.fx_count,
-    sfxCount: fxManifest.sfx_count,
-    skillTreeCount: stManifest.skill_count,
-    cashShopCount: csManifest.product_count,
-    pvpStageCount: pvpManifest?.stage_count ?? 0,
+    get worldMeshes() {
+      return rubenWorldMeshes;
+    },
+    get clipNames() {
+      return activeClipNames;
+    },
+    get fxCount() {
+      return loadedFxManifest?.fx_count ?? 0;
+    },
+    get sfxCount() {
+      return loadedFxManifest?.sfx_count ?? 0;
+    },
+    get skillTreeCount() {
+      return skillTree.getManifest()?.skill_count ?? 0;
+    },
+    get cashShopCount() {
+      return cashShop.getManifest()?.product_count ?? 0;
+    },
+    get pvpStageCount() {
+      return pvpArena.getManifest()?.stage_count ?? 0;
+    },
     poseCount: poseManifest?.total_poses ?? 0,
     lobbyCharacterCount: lobbyManifest.character_count,
+    getSplashSnapshot: () => splash.getSnapshot(),
+    getLazyTelemetry: () => lazyAssets.getTelemetry(),
     getPose: () => pose,
     getPlayerHp: () => hud.getPlayerHp(),
     getPlayerHitstun: () => ({
       secs: playerHitstunSecs,
-      inHitstun: Boolean(pose.in_hitstun),
-      phase: pose.hit_reaction_phase ?? "none",
-      kdGauge: pose.kd_gauge ?? 0,
-      juggleCount: pose.juggle_count ?? 0,
-      invulnerableSecs: pose.invulnerable_secs ?? 0,
+      inHitstun: Boolean(pose?.in_hitstun),
+      phase: pose?.hit_reaction_phase ?? "none",
+      kdGauge: pose?.kd_gauge ?? 0,
+      juggleCount: pose?.juggle_count ?? 0,
+      invulnerableSecs: pose?.invulnerable_secs ?? 0,
       hitstopSecs: arenaHitstopSecs,
       activeAnimClip: renderer.getAnimationDiagnostics().activeClip,
     }),
@@ -1059,6 +1162,8 @@ async function bootstrap(): Promise<void> {
     getActiveWorldKey: () => renderer.getActiveWorldKey(),
     getRenderTelemetry: () => renderer.getTelemetry(),
     setQualityTier: (tier?: "high" | "balanced" | "mobile-lite") => renderer.setQualityTier(tier),
+    splash,
+    lazyAssets,
     hud,
     input,
     touchControls,
@@ -1088,7 +1193,7 @@ async function bootstrap(): Promise<void> {
     lastT = now;
 
     // Suspend 3D world loop while in Character Select / Create Lobby so only LobbyStage3D renders
-    if (inLobby) {
+    if (inLobby || !pose) {
       requestAnimationFrame(frame);
       return;
     }
@@ -1369,5 +1474,6 @@ async function bootstrap(): Promise<void> {
 bootstrap().catch((err) => {
   bootBadge.textContent = "ERROR";
   bootBadge.className = "el-status-pill";
+  splash.setError(err instanceof Error ? err.message : String(err));
   console.error(err);
 });

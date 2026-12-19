@@ -10905,3 +10905,270 @@ body.skill-tree-open #el-fov-whisper {
     margin-bottom: 6px;
   }
 }
+
+
+/* =========================================================================
+   BOOT SPLASH SCREEN (#el-splash) & LAZY LOADING INDICATORS
+   ========================================================================= */
+.el-splash {
+  overflow: hidden;
+  padding: 20px;
+}
+
+.el-splash-aura {
+  position: absolute;
+  width: min(72vw, 560px);
+  height: min(72vw, 560px);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.22) 0%, rgba(250, 204, 21, 0.08) 42%, transparent 72%);
+  filter: blur(28px);
+  pointer-events: none;
+  animation: elSplashPulse 3.6s ease-in-out infinite;
+}
+
+@keyframes elSplashPulse {
+  0%, 100% { transform: scale(0.95); opacity: 0.72; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+.el-splash-card {
+  position: relative;
+  z-index: 2;
+  width: min(440px, 92vw);
+  padding: 28px 26px 24px;
+  border-radius: 20px;
+  background: rgba(11, 18, 34, 0.84);
+  border: 1px solid rgba(125, 211, 252, 0.26);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.el-splash-emblem {
+  width: 78px;
+  height: 78px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+  filter: drop-shadow(0 0 18px rgba(56, 189, 248, 0.55));
+}
+
+.el-splash-crystal {
+  animation: elCrystalFloat 2.8s ease-in-out infinite;
+}
+
+@keyframes elCrystalFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+
+.el-splash-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  color: #7dd3fc;
+  text-transform: uppercase;
+}
+
+.el-splash-title {
+  font-size: clamp(28px, 5vw, 38px);
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  line-height: 1.05;
+  background: linear-gradient(135deg, #ffffff 0%, #bae6fd 52%, #fde047 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+}
+
+.el-splash-sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: #94a3b8;
+  margin-bottom: 10px;
+}
+
+.el-splash-progress-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.el-splash-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.el-splash-status {
+  color: #e2e8f0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.el-splash-pct {
+  color: #fde047;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.el-splash-bar-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.el-splash-bar-fill {
+  height: 100%;
+  width: 4%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9 0%, #38bdf8 55%, #facc15 100%);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.65);
+  transition: width 0.22s ease-out;
+}
+
+.el-splash-detail {
+  font-size: 11px;
+  color: #94a3b8;
+  min-height: 16px;
+}
+
+.el-splash-stages {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.el-splash-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.72);
+  color: #94a3b8;
+  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+.el-splash-chip.is-active {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(14, 165, 233, 0.18);
+  color: #e0f2fe;
+}
+
+.el-splash-chip.is-done {
+  border-color: rgba(74, 222, 128, 0.55);
+  background: rgba(34, 197, 94, 0.14);
+  color: #bbf7d0;
+}
+
+.el-splash-chip.is-error {
+  border-color: rgba(248, 113, 113, 0.75);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+}
+
+.el-splash-error {
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(127, 29, 29, 0.42);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.el-splash-error[hidden] {
+  display: none;
+}
+
+.el-splash-error-text {
+  font-size: 11.5px;
+  color: #fecaca;
+  word-break: break-word;
+}
+
+.el-splash-retry {
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid #fde047;
+  background: linear-gradient(135deg, #f59e0b, #eab308);
+  color: #090d16;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.el-lazy-loading {
+  width: 100%;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #cbd5e1;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 28px 16px;
+}
+
+.el-lazy-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid rgba(148, 163, 184, 0.25);
+  border-top-color: #38bdf8;
+  animation: elLazySpin 0.75s linear infinite;
+}
+
+@keyframes elLazySpin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-height: 520px) {
+  .el-splash-card {
+    padding: 16px 20px 14px;
+    gap: 5px;
+  }
+  .el-splash-emblem {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 0;
+  }
+  .el-splash-crystal {
+    width: 50px;
+    height: 50px;
+  }
+  .el-splash-sub {
+    margin-bottom: 4px;
+  }
+}

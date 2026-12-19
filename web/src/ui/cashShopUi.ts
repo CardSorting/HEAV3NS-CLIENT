@@ -44,6 +44,8 @@ export class CashShopController {
   private readonly mountEl: HTMLElement;
   private readonly cb: CashShopCallbacks;
   private state: CashShopState | null = null;
+  private loadPromise: Promise<CashShopManifest> | null = null;
+  private loadedManifest: CashShopManifest | null = null;
   private pendingHeroId = "elsword";
   private ui: CashShopUiState = {
     detailSheetOpen: false,
@@ -68,28 +70,59 @@ export class CashShopController {
     this.cb = cb;
   }
 
+  public isLoaded(): boolean {
+    return this.state !== null;
+  }
+
+  public getManifest(): CashShopManifest | null {
+    return this.loadedManifest;
+  }
+
+  async ensureLoaded(baseUrl = "/staging/assets"): Promise<CashShopManifest> {
+    return this.load(baseUrl);
+  }
+
   async load(baseUrl = "/staging/assets"): Promise<CashShopManifest> {
-    const [resp, styleResp] = await Promise.all([
-      fetch(`${baseUrl}/cashshop_manifest.json`),
-      fetch(`${baseUrl}/fashion_style_index.json`).catch(() => null),
-    ]);
-    if (!resp.ok) {
-      throw new Error(`Failed to fetch cashshop_manifest.json (${resp.status})`);
+    if (this.loadedManifest && this.state) {
+      return this.loadedManifest;
     }
-    const manifest = (await resp.json()) as CashShopManifest;
-    let styleIndex: FashionStyleIndex | null = null;
-    if (styleResp && styleResp.ok) {
+    if (this.loadPromise) {
+      return this.loadPromise;
+    }
+    if (!this.state) {
+      this.mountEl.innerHTML =
+        `<div class="el-lazy-loading"><span class="el-lazy-spinner" aria-hidden="true"></span><span>Loading Cash Shop catalog…</span></div>`;
+    }
+    this.loadPromise = (async () => {
       try {
-        styleIndex = (await styleResp.json()) as FashionStyleIndex;
-      } catch {
-        styleIndex = null;
+        const [resp, styleResp] = await Promise.all([
+          fetch(`${baseUrl}/cashshop_manifest.json`),
+          fetch(`${baseUrl}/fashion_style_index.json`).catch(() => null),
+        ]);
+        if (!resp.ok) {
+          throw new Error(`Failed to fetch cashshop_manifest.json (${resp.status})`);
+        }
+        const manifest = (await resp.json()) as CashShopManifest;
+        let styleIndex: FashionStyleIndex | null = null;
+        if (styleResp && styleResp.ok) {
+          try {
+            styleIndex = (await styleResp.json()) as FashionStyleIndex;
+          } catch {
+            styleIndex = null;
+          }
+        }
+        const factory = createDefaultCashShopFactory();
+        this.state = new CashShopState(manifest, factory, baseUrl, styleIndex);
+        this.state.setActiveHero(this.pendingHeroId);
+        this.loadedManifest = manifest;
+        this.render();
+        return manifest;
+      } catch (err) {
+        this.loadPromise = null;
+        throw err;
       }
-    }
-    const factory = createDefaultCashShopFactory();
-    this.state = new CashShopState(manifest, factory, baseUrl, styleIndex);
-    this.state.setActiveHero(this.pendingHeroId);
-    this.render();
-    return manifest;
+    })();
+    return this.loadPromise;
   }
 
   public setActiveHero(heroId: string): void {

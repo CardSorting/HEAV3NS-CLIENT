@@ -26,6 +26,7 @@ export class SkillTreeController {
   private readonly mountEl: HTMLElement;
   private readonly cb: SkillTreeCallbacks;
   private state: SkillTreeState | null = null;
+  private loadPromise: Promise<SkillTreeManifest> | null = null;
   private mobilePreviewOpen = false;
 
   constructor(mountEl: HTMLElement, cb: SkillTreeCallbacks) {
@@ -37,26 +38,40 @@ export class SkillTreeController {
     // Unified responsive layout adapts via CSS without swapping renderers.
   }
 
+  public isLoaded(): boolean {
+    return this.state !== null;
+  }
+
   public async load(
     baseUrl = "/staging/assets",
     initialCharacterId?: string,
     initialSecondClassId?: string
   ): Promise<SkillTreeManifest> {
-    const resp = await fetch(`${baseUrl}/skill_tree_manifest.json`);
-    if (!resp.ok) {
-      throw new Error(`Failed to fetch skill_tree_manifest.json (${resp.status})`);
-    }
-    const manifest = (await resp.json()) as SkillTreeManifest;
-    this.state = new SkillTreeState(
-      manifest,
-      baseUrl,
-      initialCharacterId,
-      initialSecondClassId
-    );
-    this.mobilePreviewOpen = false;
-    this.render();
-    this.cb.onEquipChanged(this.state.buildEquipSnapshot());
-    return manifest;
+    if (this.state) return this.state.manifest;
+    if (this.loadPromise) return this.loadPromise;
+    this.loadPromise = (async () => {
+      try {
+        const resp = await fetch(`${baseUrl}/skill_tree_manifest.json`);
+        if (!resp.ok) {
+          throw new Error(`Failed to fetch skill_tree_manifest.json (${resp.status})`);
+        }
+        const manifest = (await resp.json()) as SkillTreeManifest;
+        this.state = new SkillTreeState(
+          manifest,
+          baseUrl,
+          initialCharacterId,
+          initialSecondClassId
+        );
+        this.mobilePreviewOpen = false;
+        this.render();
+        this.cb.onEquipChanged(this.state.buildEquipSnapshot());
+        return manifest;
+      } catch (err) {
+        this.loadPromise = null;
+        throw err;
+      }
+    })();
+    return this.loadPromise;
   }
 
   public getManifest(): SkillTreeManifest | null {

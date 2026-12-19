@@ -31,6 +31,7 @@ export class LobbyController {
   private serverStatus: "disconnected" | "connecting" | "online" = "disconnected";
   private enteringWorld = false;
   private createMobileTab: LobbyCreateMobileTab = "create";
+  private initialStagePromise: Promise<void> = Promise.resolve();
 
   constructor(rootEl: HTMLElement, cb: LobbyCallbacks) {
     this.rootEl = rootEl;
@@ -91,6 +92,10 @@ export class LobbyController {
     }
   }
 
+  public waitForInitialStageReady(): Promise<void> {
+    return this.initialStagePromise;
+  }
+
   public getStageDiagnostics() {
     return this.stage?.getAnimationDiagnostics() ?? null;
   }
@@ -147,7 +152,11 @@ export class LobbyController {
       }
       this.render();
       this.stage?.start();
-      void this.stage?.showCharacter(this.state.getActivePreviewTemplate(), true);
+      const showPromise =
+        this.stage?.showCharacter(this.state.getActivePreviewTemplate(), true) ?? Promise.resolve();
+      if (this.initialStagePromise === undefined || this.state.screen === "select") {
+        this.initialStagePromise = showPromise.catch(() => undefined);
+      }
     } else {
       this.stage?.stop();
     }

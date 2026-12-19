@@ -190,19 +190,30 @@ export class EquipmentVisualManager {
     this.maxAnisotropy = maxAnisotropy;
   }
 
+  private manifestLoadPromise: Promise<GearManifest | null> | null = null;
+
   async loadManifest(baseUrl = "/staging/assets"): Promise<GearManifest | null> {
+    if (this.manifest) return this.manifest;
+    if (this.manifestLoadPromise) return this.manifestLoadPromise;
     this.baseUrl = baseUrl;
-    try {
-      const resp = await fetch(`${baseUrl}/gear_manifest.json`);
-      if (!resp.ok) return null;
-      this.manifest = (await resp.json()) as GearManifest;
-      if (this.elswordRoot) {
-        void this.syncEquipped(this.lastEquipped);
+    this.manifestLoadPromise = (async () => {
+      try {
+        const resp = await fetch(`${baseUrl}/gear_manifest.json`);
+        if (!resp.ok) {
+          this.manifestLoadPromise = null;
+          return null;
+        }
+        this.manifest = (await resp.json()) as GearManifest;
+        if (this.elswordRoot) {
+          void this.syncEquipped(this.lastEquipped);
+        }
+        return this.manifest;
+      } catch {
+        this.manifestLoadPromise = null;
+        return null;
       }
-      return this.manifest;
-    } catch {
-      return null;
-    }
+    })();
+    return this.manifestLoadPromise;
   }
 
   public applyCharacterProfile(profile: CharacterRuntimeProfile): void {

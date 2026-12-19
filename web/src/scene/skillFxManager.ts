@@ -84,14 +84,31 @@ function buildFrameContext(
   };
 }
 
+const CORE_COMBAT_FX_KEYS = [
+  "shockwave",
+  "mega_slash_dust",
+  "sword_wave",
+  "flame_geyser_land",
+] as const;
+
+export interface FxManifestLoadOptions {
+  /** If provided, preloads only this hero's FX GLBs + universal combat FX. */
+  preloadHeroId?: string | null;
+  /** Set true to eagerly download all FX GLBs immediately (legacy mode). */
+  eagerAll?: boolean;
+}
+
 export class SkillFxManager implements SkillFxRuntimeHost {
   private readonly loader = new GLTFLoader();
   private readonly templates = new Map<string, FxTemplate>();
+  private readonly templateCatalog = new Map<string, { path: string; hero?: string }>();
+  private readonly inflightTemplates = new Map<string, Promise<FxTemplate | null>>();
   private readonly active: ActiveFxInstance[] = [];
   private readonly scheduled: ScheduledCue[] = [];
   private readonly scene: THREE.Scene;
   private readonly shaderGlobals: ElswordShaderGlobals | null;
   private readonly maxAnisotropy: number;
+  private baseUrl = "/staging/assets";
   public readonly slashTrace: SlashTraceRibbon;
   public registry: SkillHandlerRegistry;
   private readonly armageddonBuff = new PersistentArmageddonBladeController();
@@ -109,6 +126,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   private heroAccentRgb: [number, number, number] | null = null;
   public manifest: FxManifest | null = null;
   public loadedCount = 0;
+  public totalCatalogCount = 0;
   private maxActiveFx = 48;
 
   constructor(
@@ -165,15 +183,19 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     }
   }
 
-  private async loadFxEntries(
-    baseUrl: string,
-    entries: Array<[string, { path: string }]>
-  ): Promise<void> {
-    await Promise.all(
-      entries.map(async ([key, meta]) => {
-        if (this.templates.has(key)) return;
-        const glbResp = await fetch(`${baseUrl}/${meta.path}`);
-        if (!glbResp.ok) return;
+  /** Lazily fetches, parses, and caches a single FX GLB template with concurrent deduplication. */
+  public async ensureTemplate(key: string): Promise<FxTemplate | null> {
+    const cached = this.templates.get(key);
+    if (cached) return cached;
+    const inflight = this.inflightTemplates.get(key);
+    if (inflight) return inflight;
+    const meta = this.templateCatalog.get(key);
+    if (!meta) return null;
+
+    const p = (async (): Promise<FxTemplate | null> => {
+      try {
+        const glbResp = await fetch(`${this.baseUrl}/${meta.path}`);
+        if (!glbResp.ok) return null;
         const buf = await glbResp.arrayBuffer();
         const gltf = await this.loader.parseAsync(buf, "");
         const root = gltf.scene;
@@ -192,15 +214,61 @@ export class SkillFxManager implements SkillFxRuntimeHost {
             ? animations.find((a) => a.name.toLowerCase() !== "wait") ?? animations[0]
             : animations[0];
         const duration = primaryClip ? Math.max(0.05, primaryClip.duration) : 0;
-        this.templates.set(key, { root, animations, duration, hasSkin });
-      })
-    );
+        const tpl: FxTemplate = { root, animations, duration, hasSkin };
+        this.templates.set(key, tpl);
+        this.loadedCount = this.templates.size;
+        return tpl;
+      } catch {
+        return null;
+      } finally {
+        this.inflightTemplates.delete(key);
+      }
+    })();
+
+    this.inflightTemplates.set(key, p);
+    return p;
   }
 
-  async loadFromManifest(baseUrl = "/staging/assets"): Promise<FxManifest> {
+  private async loadFxKeys(keys: Iterable<string>): Promise<void> {
+    const jobs: Promise<FxTemplate | null>[] = [];
+    for (const key of keys) {
+      if (!this.templates.has(key) && this.templateCatalog.has(key)) {
+        jobs.push(this.ensureTemplate(key));
+      }
+    }
+    if (jobs.length > 0) {
+      await Promise.all(jobs);
+    }
+  }
+
+  /** Preloads universal combat impact & awakening shockwave FX GLBs (4 lightweight meshes). */
+  public async preloadCoreCombatFx(): Promise<void> {
+    await this.loadFxKeys(CORE_COMBAT_FX_KEYS);
+  }
+
+  /** Preloads only the FX GLBs belonging to `heroId` plus core combat impact FX. */
+  public async preloadHeroFx(heroId: string): Promise<void> {
+    const normHero = heroId.trim().toLowerCase();
+    const keys = new Set<string>(CORE_COMBAT_FX_KEYS);
+    for (const [key, meta] of this.templateCatalog.entries()) {
+      if (meta.hero === normHero) {
+        keys.add(key);
+      }
+    }
+    await this.loadFxKeys(keys);
+    if (this.rhandBone && this.supportsArmageddonBuff && this.templates.has("armageddon_blade")) {
+      this.mountPersistentBuffs();
+    }
+  }
+
+  async loadFromManifest(
+    baseUrl = "/staging/assets",
+    options: FxManifestLoadOptions = {}
+  ): Promise<FxManifest> {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
     const [resp, heroResp] = await Promise.all([
-      fetch(`${baseUrl}/fx_manifest.json`),
-      fetch(`${baseUrl}/hero_fx_manifest.json`).catch(() => null),
+      fetch(`${this.baseUrl}/fx_manifest.json`),
+      fetch(`${this.baseUrl}/hero_fx_manifest.json`).catch(() => null),
     ]);
     if (!resp.ok) {
       throw new Error(`Missing fx_manifest.json (${resp.status})`);
@@ -208,25 +276,39 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     const manifest = (await resp.json()) as FxManifest;
     this.manifest = manifest;
     if (manifest.slash_trace) {
-      this.slashTrace.configure(manifest.slash_trace, baseUrl);
+      this.slashTrace.configure(manifest.slash_trace, this.baseUrl);
     }
 
-    const loadJobs: Promise<void>[] = [this.loadFxEntries(baseUrl, Object.entries(manifest.fx))];
+    for (const [key, meta] of Object.entries(manifest.fx)) {
+      this.templateCatalog.set(key, { path: meta.path, hero: "elsword" });
+    }
+
     if (heroResp && heroResp.ok) {
       const heroManifest = (await heroResp.json()) as {
-        fx?: Record<string, { path: string }>;
+        fx?: Record<string, { path: string; hero?: string }>;
         templets?: Record<string, KogTempletSpec>;
       };
       if (heroManifest.fx) {
-        loadJobs.push(this.loadFxEntries(baseUrl, Object.entries(heroManifest.fx)));
+        for (const [key, meta] of Object.entries(heroManifest.fx)) {
+          const inferredHero = meta.hero ?? key.split("_")[0];
+          this.templateCatalog.set(key, { path: meta.path, hero: inferredHero });
+        }
       }
       if (heroManifest.templets) {
         manifest.templets = { ...(manifest.templets ?? {}), ...heroManifest.templets };
       }
     }
-    await Promise.all(loadJobs);
+
+    this.totalCatalogCount = this.templateCatalog.size;
+
+    if (options.eagerAll) {
+      await this.loadFxKeys(this.templateCatalog.keys());
+    } else if (options.preloadHeroId) {
+      await this.preloadHeroFx(options.preloadHeroId);
+    }
+
     this.loadedCount = this.templates.size;
-    if (this.rhandBone && this.supportsArmageddonBuff) {
+    if (this.rhandBone && this.supportsArmageddonBuff && this.templates.has("armageddon_blade")) {
       this.mountPersistentBuffs();
     }
     return manifest;
@@ -258,8 +340,11 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     }
     if (!this.supportsArmageddonBuff) {
       this.armageddonBuff.dispose();
-    } else if (this.rhandBone && this.templates.size > 0) {
+    } else if (this.rhandBone && this.templates.has("armageddon_blade")) {
       this.mountPersistentBuffs();
+    }
+    if (this.templateCatalog.size > 0) {
+      void this.preloadHeroFx(profile.id);
     }
   }
 
@@ -269,6 +354,19 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
   hasTemplate(key: string): boolean {
     return this.templates.has(key);
+  }
+
+  hasCatalogEntry(key: string): boolean {
+    return this.templateCatalog.has(key);
+  }
+
+  getCatalogKeysForHero(heroId: string): string[] {
+    const normHero = heroId.trim().toLowerCase();
+    const out: string[] = [];
+    for (const [key, meta] of this.templateCatalog.entries()) {
+      if (meta.hero === normHero) out.push(key);
+    }
+    return out;
   }
 
   /** Returns live animated 3D weapon-tip position in KOG cm `(x, y, z)` for bone-aligned hitboxes. */
@@ -520,7 +618,12 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     usesCharacterShader: boolean;
   } | null {
     const tpl = this.templates.get(key);
-    if (!tpl) return null;
+    if (!tpl) {
+      if (this.templateCatalog.has(key)) {
+        void this.ensureTemplate(key);
+      }
+      return null;
+    }
     // Use SkeletonUtils.clone for SkinnedMesh summon rigs (Century/Blader/Guardian) so bone bindings stay valid!
     const clone = tpl.hasSkin ? SkeletonUtils.clone(tpl.root) : tpl.root.clone(true);
     const mats: THREE.MeshBasicMaterial[] = [];
