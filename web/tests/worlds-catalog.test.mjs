@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { WorldCatalogState } from "../src/worlds/worldCatalogState.ts";
 import {
   ELRIOS_WORLD_CHAIN,
+  PORTAL_TRIGGER_RADIUS_CM,
   buildWorldPortals,
   evaluatePortalProximity,
   getAdjacentWorldSlugs,
@@ -181,4 +182,75 @@ test("Elrios world graph stitches all 16 worlds bidirectionally with safe inset 
   );
   const elderWestEntry = resolveWorldEntrySpawn(elderLm, "west");
   assert.ok(elderWestEntry[0] > elderLm.metrics.min_x + 50, "West entry spawn must be inset from edge");
+});
+
+test("STRICT INVARIANTS across ALL 16 worlds: multi-segment safe inset > trigger radius, unit tangents, rail-snapped spawns, and Up-interact warp", () => {
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  const bySlug = new Map(manifest.worlds.map((w) => [w.slug, w]));
+
+  const ptSegDist = (p, a, b) => {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const dz = b[2] - a[2];
+    const l2 = dx * dx + dy * dy + dz * dz;
+    if (l2 < 1e-6) return Math.hypot(p[0] - a[0], p[1] - a[1], p[2] - a[2]);
+    const t = Math.max(
+      0,
+      Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / l2)
+    );
+    return Math.hypot(p[0] - (a[0] + dx * t), p[1] - (a[1] + dy * t), p[2] - (a[2] + dz * t));
+  };
+
+  for (const w of manifest.worlds) {
+    const lm = JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, w.linemap_path), "utf8"));
+    const walk = lm.segments.filter((s) => s.line_type === 0);
+
+    // 1. Center fast-travel spawn must be snapped within 10 cm of a real walkable rail
+    const centerSpawn = resolveWorldEntrySpawn(lm);
+    const minCenterDist = Math.min(...walk.map((s) => ptSegDist(centerSpawn, s.start, s.end)));
+    assert.ok(
+      minCenterDist <= 10.0,
+      `${w.slug} center spawn is floating ${minCenterDist.toFixed(1)} cm off walkable rail`
+    );
+
+    // 2. Every West/East portal must have unit tangent, safe inset > trigger radius, and zero immediate bounce-back
+    const portals = buildWorldPortals(w.slug, lm, (s) => bySlug.get(s)?.name ?? s);
+    for (const p of portals) {
+      const tNorm = Math.hypot(p.inwardTangent[0], p.inwardTangent[1]);
+      assert.ok(Math.abs(tNorm - 1.0) < 0.01, `${w.slug} ${p.side} tangent not unit length: ${tNorm}`);
+
+      const directDist = Math.hypot(
+        p.arrivalPos[0] - p.pos[0],
+        p.arrivalPos[1] - p.pos[1],
+        p.arrivalPos[2] - p.pos[2]
+      );
+      assert.ok(
+        directDist > PORTAL_TRIGGER_RADIUS_CM + 40,
+        `${w.slug} ${p.side} arrival inset too close to exit gate (${directDist.toFixed(1)} cm <= ${PORTAL_TRIGGER_RADIUS_CM + 40} cm)`
+      );
+
+      // Even with 0 cooldown and holding toward the gate, spawning at arrivalPos MUST NOT auto-warp!
+      const atArrival = evaluatePortalProximity(p.arrivalPos, portals, {
+        cooldownSecs: 0,
+        movingLeft: p.side === "west",
+        movingRight: p.side === "east",
+      });
+      assert.equal(
+        atArrival.shouldAutoWarp,
+        false,
+        `${w.slug} ${p.side} arrivalPos triggered immediate bounce-back warp!`
+      );
+
+      // Pressing Up/Interact while inside the prompt radius warps immediately
+      const interact = evaluatePortalProximity(p.arrivalPos, portals, {
+        cooldownSecs: 0,
+        movingLeft: false,
+        movingRight: false,
+        interactPressed: true,
+      });
+      if (interact.nearby?.side === p.side) {
+        assert.equal(interact.shouldAutoWarp, true);
+      }
+    }
+  }
 });

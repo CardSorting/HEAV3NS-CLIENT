@@ -6,7 +6,7 @@
  * category tabs, and instant WebGL2 stage hot-swapping.
  */
 import { WorldCatalogState } from "../worlds/worldCatalogState";
-import { getAdjacentWorldSlugs } from "../worlds/worldGraph";
+import { ELRIOS_WORLD_CHAIN, getAdjacentWorldSlugs } from "../worlds/worldGraph";
 import type {
   WorldCategoryFilter,
   WorldsManifest,
@@ -192,6 +192,26 @@ export class WorldMapController {
     const adj = getAdjacentWorldSlugs(activeSlug);
     const westWorld = adj.west ? this.state.getWorldBySlug(adj.west) : undefined;
     const eastWorld = adj.east ? this.state.getWorldBySlug(adj.east) : undefined;
+
+    const transitNodesHtml = ELRIOS_WORLD_CHAIN.map((slug, idx) => {
+      const w = this.state.getWorldBySlug(slug);
+      if (!w) return "";
+      const isCur = slug === activeSlug;
+      const isAdj = slug === adj.west || slug === adj.east;
+      const connector =
+        idx < ELRIOS_WORLD_CHAIN.length - 1
+          ? `<span class="wm-transit-link${isCur || slug === adj.west ? " is-near" : ""}" aria-hidden="true"></span>`
+          : "";
+      return `<button
+        type="button"
+        class="wm-transit-node wm-tn-${escapeHtml(w.category)}${isCur ? " is-current" : ""}${isAdj ? " is-adjacent" : ""}"
+        data-travel-slug="${escapeHtml(w.slug)}"
+        title="${escapeHtml(`${w.name} (${w.region})`)}">
+        <span class="wm-tn-dot"></span>
+        <span class="wm-tn-lbl">${escapeHtml(w.short_name)}</span>
+      </button>${connector}`;
+    }).join("");
+
     const routeRibbonHtml = activeWorld
       ? `<div class="wm-route-ribbon" aria-label="Connected Elrios Route">
           <button type="button" class="wm-route-btn" ${westWorld ? `data-travel-slug="${escapeHtml(westWorld.slug)}"` : "disabled"}>
@@ -201,7 +221,8 @@ export class WorldMapController {
           <button type="button" class="wm-route-btn" ${eastWorld ? `data-travel-slug="${escapeHtml(eastWorld.slug)}"` : "disabled"}>
             ${eastWorld ? escapeHtml(eastWorld.short_name) : "East Edge"} ▶
           </button>
-        </div>`
+        </div>
+        <div class="wm-transit-strip" role="navigation" aria-label="Continental Elrios Transit Chain">${transitNodesHtml}</div>`
       : "";
 
     this.mount.innerHTML = `

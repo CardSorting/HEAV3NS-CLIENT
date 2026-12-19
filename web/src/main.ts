@@ -1118,12 +1118,21 @@ async function bootstrap(): Promise<void> {
   const portalPromptEl = document.getElementById("el-portal-prompt") as HTMLButtonElement | null;
   const ppDirEl = document.getElementById("el-pp-dir");
   const ppDestEl = document.getElementById("el-pp-dest");
+  const ppFillEl = document.getElementById("el-pp-fill");
 
   let activeWorldPortals: WorldPortalPoint[] = [];
   let activePromptPortal: WorldPortalPoint | null = null;
   let portalCooldownSecs = 0;
+  let zoneTransitionSeq = 0;
   let zoneTransitionInFlight = false;
   let zoneBannerTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Clicking the top-right Minimap canvas opens the World Travel Map (universal MMO shortcut)
+  document.querySelector("#el-minimap .el-mm-canvas")?.addEventListener("click", () => {
+    if (!inLobby && !activeEpicBrain) {
+      hud.toggleWindow("win-worlds");
+    }
+  });
 
   const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -1199,8 +1208,9 @@ async function bootstrap(): Promise<void> {
     world: WorldStageEntry,
     opts?: { entrySide?: PortalSide }
   ): Promise<void> => {
-    if (zoneTransitionInFlight) return;
+    const seq = ++zoneTransitionSeq;
     zoneTransitionInFlight = true;
+    renderer.setPortalApproachHighlight(null, 0);
     if (portalPromptEl) portalPromptEl.hidden = true;
 
     const entryKicker =
@@ -1219,6 +1229,7 @@ async function bootstrap(): Promise<void> {
         fetchWorldLineMapCached(world),
         sleepMs(190),
       ]);
+      if (seq !== zoneTransitionSeq) return;
       const { meshCount, fromCache } = await renderer.switchWorldStage(
         world.slug,
         `/staging/assets/${world.glb_path}`,
@@ -1233,6 +1244,7 @@ async function bootstrap(): Promise<void> {
           },
         }
       );
+      if (seq !== zoneTransitionSeq) return;
       document.body.classList.remove("pvp-active");
       renderer.setPvpCombatMode(false);
       activeStageWorldId = lm.world_id;
@@ -1240,7 +1252,18 @@ async function bootstrap(): Promise<void> {
       activeStageSpawn = resolveWorldEntrySpawn(lm, opts?.entrySide);
       activeStageLandHeight = lm.land_height - 400;
       pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
-      portalCooldownSecs = 1.6;
+      // Orient hero inward into the newly entered zone (West arrival -> face East/+X; East arrival -> face West/-X)
+      if (opts?.entrySide) {
+        const inwardDir: -1 | 1 = opts.entrySide === "west" ? 1 : -1;
+        const oriented = core.stepPlayer({
+          move_x: inwardDir,
+          sprint: false,
+          jump: false,
+          dt: 0.001,
+        });
+        if (oriented) pose = oriented;
+      }
+      portalCooldownSecs = 1.4;
       setStageHeaderLabels(world.name, world.short_name);
       hud.setMinimapWorld(
         lm.metrics.min_x,
@@ -1254,12 +1277,15 @@ async function bootstrap(): Promise<void> {
         `[WORLD] ${opts?.entrySide ? "Warped" : "Traveled"} to ${world.name} (${world.region}) — ${meshCount} meshes${fromCache ? " (instant cache)" : ""}, ${lm.segments.length} rails`,
         "system"
       );
-      await sleepMs(60);
+      await sleepMs(50);
+      if (seq !== zoneTransitionSeq) return;
       zoneTransitionEl?.classList.remove("is-active");
       showZoneArrivalBanner(world);
     } finally {
-      zoneTransitionEl?.classList.remove("is-active");
-      zoneTransitionInFlight = false;
+      if (seq === zoneTransitionSeq) {
+        zoneTransitionEl?.classList.remove("is-active");
+        zoneTransitionInFlight = false;
+      }
     }
   };
 
@@ -1588,14 +1614,17 @@ async function bootstrap(): Promise<void> {
             cooldownSecs: portalCooldownSecs,
             movingLeft: sampled.move_x < 0,
             movingRight: sampled.move_x > 0,
+            interactPressed: Boolean(sampled.jump),
           });
           activePromptPortal = prox.nearby;
+          renderer.setPortalApproachHighlight(prox.nearby?.side ?? null, prox.approachProgress);
           if (portalPromptEl) {
             if (prox.nearby) {
               portalPromptEl.hidden = false;
               portalPromptEl.classList.toggle("side-west", prox.nearby.side === "west");
               if (ppDirEl) ppDirEl.textContent = prox.nearby.side === "west" ? "◀" : "▶";
               if (ppDestEl) ppDestEl.textContent = prox.nearby.targetName;
+              if (ppFillEl) ppFillEl.style.width = `${Math.round(prox.approachProgress * 100)}%`;
             } else {
               portalPromptEl.hidden = true;
             }
@@ -1603,8 +1632,11 @@ async function bootstrap(): Promise<void> {
           if (prox.shouldAutoWarp && prox.nearby) {
             void warpThroughPortal(prox.nearby);
           }
-        } else if (portalPromptEl && !portalPromptEl.hidden) {
-          portalPromptEl.hidden = true;
+        } else {
+          renderer.setPortalApproachHighlight(null, 0);
+          if (portalPromptEl && !portalPromptEl.hidden) {
+            portalPromptEl.hidden = true;
+          }
         }
       }
     }

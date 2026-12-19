@@ -1,20 +1,23 @@
 /**
  * 3D In-World Elrios Warp Gate Beacons (`worldPortals.ts`).
  *
- * Places animated glowing portal rings and vertical energy veils at each world's
- * active West/East LineMap exit gates so players can visually spot town/rest-area
- * warps as they run along the 2.5D rail.
+ * Places animated glowing portal rings, vertical energy veils, and bobbing crystal cores
+ * at each world's active West/East LineMap exit gates, oriented perpendicular to the exact
+ * 2.5D rail tangent (`inwardTangent`) and reacting smoothly to player approach proximity.
  */
 import * as THREE from "three";
-import type { WorldPortalPoint } from "../worlds/worldGraph";
+import type { PortalSide, WorldPortalPoint } from "../worlds/worldGraph";
 
 interface PortalVisualEntry {
+  side: PortalSide;
   group: THREE.Group;
   ring: THREE.Mesh;
   innerRing: THREE.Mesh;
+  core: THREE.Mesh;
   veil: THREE.Mesh;
   halo: THREE.Mesh;
   phase: number;
+  baseY: number;
 }
 
 export class WorldPortalVisuals {
@@ -22,6 +25,8 @@ export class WorldPortalVisuals {
   private readonly entries: PortalVisualEntry[] = [];
   private readonly scale: number;
   private elapsed = 0;
+  private highlightedSide: PortalSide | null = null;
+  private highlightProgress = 0;
 
   constructor(scene: THREE.Scene, scale = 0.01) {
     this.scale = scale;
@@ -38,13 +43,18 @@ export class WorldPortalVisuals {
 
       const group = new THREE.Group();
       group.name = `WarpPortal_${p.side}_${p.targetSlug}`;
-      group.position.set(
-        p.pos[0] * this.scale,
-        p.pos[1] * this.scale + 1.35,
-        p.pos[2] * this.scale
-      );
+      const baseY = p.pos[1] * this.scale + 1.35;
+      group.position.set(p.pos[0] * this.scale, baseY, p.pos[2] * this.scale);
 
-      const ringGeo = new THREE.TorusGeometry(0.92, 0.065, 12, 36);
+      // Align portal face perpendicular to the actual 2.5D rail tangent (tx, tz)
+      const [tx, tz] = p.inwardTangent;
+      const railYaw = Math.atan2(tx, tz);
+
+      const archPivot = new THREE.Group();
+      archPivot.rotation.y = railYaw;
+      group.add(archPivot);
+
+      const ringGeo = new THREE.TorusGeometry(0.94, 0.068, 12, 36);
       const ringMat = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -53,8 +63,7 @@ export class WorldPortalVisuals {
         depthWrite: false,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.rotation.y = Math.PI * 0.5;
-      group.add(ring);
+      archPivot.add(ring);
 
       const innerGeo = new THREE.TorusGeometry(0.68, 0.032, 10, 28);
       const innerMat = new THREE.MeshBasicMaterial({
@@ -65,10 +74,20 @@ export class WorldPortalVisuals {
         depthWrite: false,
       });
       const innerRing = new THREE.Mesh(innerGeo, innerMat);
-      innerRing.rotation.y = Math.PI * 0.5;
-      group.add(innerRing);
+      archPivot.add(innerRing);
 
-      const veilGeo = new THREE.CylinderGeometry(0.74, 0.74, 2.5, 20, 1, true);
+      const coreGeo = new THREE.OctahedronGeometry(0.24, 0);
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: accent,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      archPivot.add(core);
+
+      const veilGeo = new THREE.CylinderGeometry(0.76, 0.76, 2.55, 20, 1, true);
       const veilMat = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -81,7 +100,7 @@ export class WorldPortalVisuals {
       veil.position.y = -0.05;
       group.add(veil);
 
-      const haloGeo = new THREE.RingGeometry(0.5, 1.18, 28);
+      const haloGeo = new THREE.RingGeometry(0.52, 1.22, 28);
       const haloMat = new THREE.MeshBasicMaterial({
         color: accent,
         transparent: true,
@@ -97,32 +116,48 @@ export class WorldPortalVisuals {
 
       this.root.add(group);
       this.entries.push({
+        side: p.side,
         group,
         ring,
         innerRing,
+        core,
         veil,
         halo,
         phase: i * 1.7,
+        baseY,
       });
     }
+  }
+
+  /** Intensifies the approached portal's spin and glow as `progress` rises from 0 to 1. */
+  public setApproachHighlight(side: PortalSide | null, progress = 0): void {
+    this.highlightedSide = side;
+    this.highlightProgress = Math.max(0, Math.min(1, progress));
   }
 
   public update(dt: number): void {
     if (this.entries.length === 0) return;
     this.elapsed += dt;
     for (const e of this.entries) {
+      const boost = e.side === this.highlightedSide ? this.highlightProgress : 0;
       const t = this.elapsed + e.phase;
-      e.ring.rotation.z = t * 0.9;
-      e.innerRing.rotation.z = -t * 1.45;
-      const pulse = 0.94 + Math.sin(t * 2.8) * 0.07;
+      const spinMul = 1 + boost * 2.2;
+      e.ring.rotation.z += dt * 0.9 * spinMul;
+      e.innerRing.rotation.z -= dt * 1.45 * spinMul;
+      e.core.rotation.y += dt * (1.8 + boost * 3.5);
+      e.core.position.y = Math.sin(t * 2.6) * 0.12;
+      const pulse = 0.94 + Math.sin(t * 2.8) * 0.06 + boost * 0.14;
       e.ring.scale.setScalar(pulse);
-      e.halo.scale.setScalar(0.92 + Math.sin(t * 2.2) * 0.1);
+      e.halo.scale.setScalar(0.92 + Math.sin(t * 2.2) * 0.1 + boost * 0.2);
       (e.veil.material as THREE.MeshBasicMaterial).opacity =
-        0.13 + Math.sin(t * 3.1) * 0.05;
+        0.13 + Math.sin(t * 3.1) * 0.04 + boost * 0.16;
+      (e.core.material as THREE.MeshBasicMaterial).opacity = 0.78 + boost * 0.22;
     }
   }
 
   public clear(): void {
+    this.highlightedSide = null;
+    this.highlightProgress = 0;
     for (const e of this.entries) {
       e.group.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {

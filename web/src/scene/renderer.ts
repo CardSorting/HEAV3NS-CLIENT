@@ -39,7 +39,7 @@ import {
 } from "./rendering/qualityProfile";
 import { RenderTelemetryTracker, type RenderTelemetrySnapshot } from "./rendering/renderTelemetry";
 import { WorldPortalVisuals } from "./worldPortals";
-import type { WorldPortalPoint } from "../worlds/worldGraph";
+import type { PortalSide, WorldPortalPoint } from "../worlds/worldGraph";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
 
 export interface WorldAtmosphereOptions {
@@ -99,6 +99,8 @@ export class ElswordRenderer {
   private worldRoot: THREE.Group | null = null;
   private readonly worldGlbCache = new Map<string, ArrayBuffer>();
   private readonly worldGlbPrefetchInFlight = new Map<string, Promise<void>>();
+  private readonly pinnedWorldKeys = new Set<string>(["ruben_village"]);
+  private readonly maxCachedWorldGlbs = 5;
   private activeWorldKey = "ruben_village";
   private activeWorldIsArena = false;
   private worldLoadSeq = 0;
@@ -415,11 +417,48 @@ export class ElswordRenderer {
 
   public setWorldPortals(portals: readonly WorldPortalPoint[]): void {
     this.worldPortals.setPortals(portals);
+    this.pinnedWorldKeys.clear();
+    this.pinnedWorldKeys.add(this.activeWorldKey);
+    for (const p of portals) {
+      this.pinnedWorldKeys.add(p.targetSlug);
+    }
+    this.evictWorldGlbCache();
   }
 
-  /** Silently warms the GLB buffer cache for an adjacent zone so walking through a warp gate is instant. */
+  public setPortalApproachHighlight(side: PortalSide | null, progress = 0): void {
+    this.worldPortals.setApproachHighlight(side, progress);
+  }
+
+  public getCachedWorldGlbCount(): number {
+    return this.worldGlbCache.size;
+  }
+
+  private putWorldGlbCache(worldKey: string, buf: ArrayBuffer): void {
+    if (this.worldGlbCache.has(worldKey)) {
+      this.worldGlbCache.delete(worldKey);
+    }
+    this.worldGlbCache.set(worldKey, buf);
+    this.evictWorldGlbCache();
+  }
+
+  private evictWorldGlbCache(): void {
+    if (this.worldGlbCache.size <= this.maxCachedWorldGlbs) return;
+    for (const key of this.worldGlbCache.keys()) {
+      if (this.worldGlbCache.size <= this.maxCachedWorldGlbs) break;
+      if (this.pinnedWorldKeys.has(key)) continue;
+      this.worldGlbCache.delete(key);
+    }
+  }
+
+  /** Silently warms the LRU GLB buffer cache for an adjacent zone so walking through a warp gate is instant. */
   public prefetchWorldGlb(worldKey: string, glbUrl: string): Promise<void> {
-    if (this.worldGlbCache.has(worldKey)) return Promise.resolve();
+    if (this.worldGlbCache.has(worldKey)) {
+      // Refresh LRU recency
+      const existingBuf = this.worldGlbCache.get(worldKey)!;
+      this.worldGlbCache.delete(worldKey);
+      this.worldGlbCache.set(worldKey, existingBuf);
+      return Promise.resolve();
+    }
     const existing = this.worldGlbPrefetchInFlight.get(worldKey);
     if (existing) return existing;
     const job = (async () => {
@@ -428,7 +467,7 @@ export class ElswordRenderer {
         if (!resp.ok) return;
         const buf = await resp.arrayBuffer();
         if (!this.worldGlbCache.has(worldKey)) {
-          this.worldGlbCache.set(worldKey, buf);
+          this.putWorldGlbCache(worldKey, buf);
         }
       } catch {
         // Best-effort prefetch; on-demand switchWorldStage will retry if needed
@@ -448,9 +487,7 @@ export class ElswordRenderer {
     isArenaOverride?: boolean
   ): Promise<number> {
     const seq = expectedSeq ?? ++this.worldLoadSeq;
-    if (!this.worldGlbCache.has(worldKey)) {
-      this.worldGlbCache.set(worldKey, buffer.slice(0));
-    }
+    this.putWorldGlbCache(worldKey, buffer.slice(0));
     const gltf = await this.loader.parseAsync(buffer, "");
     if (seq !== this.worldLoadSeq) return 0;
 
@@ -507,7 +544,7 @@ export class ElswordRenderer {
         throw new Error(`Failed to fetch stage GLB '${worldKey}': ${glbUrl} (${resp.status})`);
       }
       buf = await resp.arrayBuffer();
-      this.worldGlbCache.set(worldKey, buf);
+      this.putWorldGlbCache(worldKey, buf);
     }
     if (seq !== this.worldLoadSeq) {
       return { meshCount: 0, fromCache };
