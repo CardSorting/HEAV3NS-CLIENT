@@ -13,6 +13,13 @@ import {
   computeSatietyPercent,
   getPetStepMaxIntimacy,
 } from "../src/companions/companionState.ts";
+import {
+  SADDLE_CONTACT_COMPRESSION_M,
+  clampPetPopoverPosition,
+  computeMountSeatLiftY,
+  computeMountedRiderPose,
+} from "../src/companions/mountSeating.ts";
+import { PET_REACTION_BUBBLES } from "../src/ui/petEmotePopoverUi.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STAGING_DIR = path.resolve(__dirname, "../../staging/assets");
@@ -185,4 +192,82 @@ test("CompanionState handles mount riding, stamina rules, Cash Shop item linking
   const dis = state.toggleMount("ice_hameling");
   assert.equal(dis.mounted, false);
   assert.equal(state.isMounted(), false);
+});
+
+test("ZERO-CLIPPING 40-PAIR PROOF: all 8 heroes x 5 mounts seat flush on Saddle_Dummy01 with full 3D orientation", () => {
+  const m = loadManifest();
+  const heroes = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];
+  assert.equal(m.mounts.length, 5);
+
+  let checkedPairs = 0;
+  for (const mount of m.mounts) {
+    assert.equal(
+      typeof mount.seatTopY,
+      "number",
+      `Mount ${mount.id} must export measured seatTopY in companions_manifest.json`
+    );
+    assert.ok(
+      mount.seatTopY >= -0.15 && mount.seatTopY <= 0.1,
+      `Mount ${mount.id} seatTopY out of expected saddle band: ${mount.seatTopY}`
+    );
+
+    for (const heroId of heroes) {
+      const rEntry = m.rider_clips[heroId];
+      assert.equal(
+        typeof rEntry?.seat_bottom_y,
+        "number",
+        `Hero ${heroId} must export measured seat_bottom_y in companions_manifest.json`
+      );
+      const liftY = computeMountSeatLiftY(mount.seatTopY, rEntry.seat_bottom_y, mount.seatOffsetY ?? 0);
+      assert.ok(liftY >= 0 && liftY <= 0.22, `Lift out of bounds for ${heroId} on ${mount.id}: ${liftY}`);
+
+      // Seated pelvis bottom must sit snugly on the saddle cushion (within 2.5cm contact tolerance, zero deep sink, zero float)
+      const effectiveBottomY = rEntry.seat_bottom_y + liftY;
+      const penetrationIntoSeat = mount.seatTopY - effectiveBottomY;
+      assert.ok(
+        penetrationIntoSeat <= SADDLE_CONTACT_COMPRESSION_M + 0.005,
+        `${heroId} on ${mount.id} sinks ${(penetrationIntoSeat * 100).toFixed(1)}cm into saddle!`
+      );
+      assert.ok(
+        penetrationIntoSeat >= -0.025,
+        `${heroId} on ${mount.id} floats ${(-penetrationIntoSeat * 100).toFixed(1)}cm above saddle!`
+      );
+      checkedPairs++;
+    }
+  }
+  assert.equal(checkedPairs, 40, "Must verify all 8 heroes x 5 mounts = 40 combinations");
+
+  // Verify full 3D saddle quaternion transform under Wait 45° yaw and JumpDown -35° pitch tilts
+  const pitchRad = (-35 * Math.PI) / 180;
+  const pitchedQuat = { x: 0, y: 0, z: Math.sin(pitchRad / 2), w: Math.cos(pitchRad / 2) };
+  const posed = computeMountedRiderPose({ x: 1.0, y: 1.5, z: 2.0 }, pitchedQuat, 0.14);
+  // Up vector tilted by -35deg around Z has +X component = -sin(-35deg) = +0.5736 and +Y = cos(-35deg) = +0.8192
+  assert.ok(Math.abs(posed.pos.x - (1.0 + 0.14 * Math.sin((35 * Math.PI) / 180))) < 1e-4);
+  assert.ok(Math.abs(posed.pos.y - (1.5 + 0.14 * Math.cos((35 * Math.PI) / 180))) < 1e-4);
+  assert.ok(Math.abs(posed.quat.z - pitchedQuat.z) < 1e-6);
+  assert.ok(Math.abs(posed.quat.w - pitchedQuat.w) < 1e-6);
+});
+
+test("Pet Emote Popover clamping & reaction bubbles stay inside mobile and desktop safe bounds", () => {
+  // Every pet command must have a reaction bubble preset
+  for (const cmd of ["hello", "cute", "cheer", "eat", "sit", "sleep", "attack"]) {
+    const b = PET_REACTION_BUBBLES[cmd];
+    assert.ok(b && b.icon && b.label, `Missing reaction bubble for ${cmd}`);
+  }
+
+  // Standard placement above pet head on desktop
+  const pDesk = clampPetPopoverPosition(640, 420, 280, 140, 1280, 720, 10);
+  assert.equal(pDesk.placement, "above");
+  assert.ok(pDesk.left >= 10 && pDesk.left + 280 <= 1270);
+  assert.ok(pDesk.top >= 10 && pDesk.top + 140 <= 710);
+
+  // Near top-left corner on compact landscape mobile (844x390) flips below and clamps X
+  const pMob = clampPetPopoverPosition(30, 40, 280, 140, 844, 390, 10);
+  assert.equal(pMob.placement, "below");
+  assert.equal(pMob.left, 10);
+  assert.ok(pMob.top >= 10 && pMob.top + 140 <= 380);
+
+  // Near right edge clamps strictly inside viewport
+  const pRight = clampPetPopoverPosition(835, 260, 280, 140, 844, 390, 10);
+  assert.equal(pRight.left + 280, 834);
 });

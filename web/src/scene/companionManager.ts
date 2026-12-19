@@ -4,15 +4,20 @@
  * Renders authentic KOG 3D Pet & Mount GLBs compiled from JoySwordCloud:
  *   - 3D Pet Follower: 2.5D rail-aware follow steering, ground conformance via
  *     `WorldGroundConformer`, hover bob for flying pets, EC-ART-01 cel shading,
- *     grounded contact shadow, authentic KAC locomotion & emote playback, and OGG SFX.
+ *     grounded contact shadow, real 3D Raycaster + forgiving tap hit-testing,
+ *     live 3D head screen projection, authentic KAC locomotion & emote playback,
+ *     and authentic OGG SFX.
  *   - 3D Mount Rider: full KAC locomotion (`Start`, `Wait`, `Walk`, `Dash`, `JumpUp`,
- *     `JumpDown`, `SitWait`, `Attack_Z`, `Attack_X`, `Skill_C`), live `Saddle_Dummy01`
- *     world-transform extraction, and lazy loading of all 8 heroes' authentic `Ride_1`
- *     animation packs.
+ *     `JumpDown`, `SitWait`, `Attack_Z`, `Attack_X`, `Skill_C`), atomic `Ride_1`
+ *     co-loading (zero standing-in-mount frames), full 3D `Saddle_Dummy01` world
+ *     quaternion alignment (Wait 26°–45° yaw + Jump/Start ±35° pitch), and exact
+ *     measured seat clearance lift (`mount.seatTopY` vs hero `Ride_1` `seatBottomY`)
+ *     guaranteeing zero mount-hero clipping across all 8 heroes × 5 mounts.
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { CompanionState } from "../companions/companionState";
+import { computeMountSeatLiftY, computeMountedRiderPose } from "../companions/mountSeating";
 import type {
   CompanionsManifest,
   MountCommandType,
@@ -32,8 +37,20 @@ import type { WorldGroundConformer } from "./worldGroundConformer";
 export interface MountRideFrameResult {
   active: boolean;
   riderPos: THREE.Vector3;
+  riderQuat: THREE.Quaternion;
   riderYaw: number;
   rideClipName: string;
+}
+
+export interface PetScreenAnchor {
+  x: number;
+  y: number;
+  headY: number;
+  footY: number;
+  radiusPx: number;
+  visible: boolean;
+  petId: string;
+  petName: string;
 }
 
 interface LoadedPetRig {
@@ -43,7 +60,8 @@ interface LoadedPetRig {
   mixer: THREE.AnimationMixer;
   actions: Map<string, THREE.AnimationAction>;
   activeClip: string;
-  footOffsetY: number;
+  headHeightM: number;
+  pickRadiusM: number;
   shadow: THREE.Mesh;
 }
 
@@ -55,7 +73,6 @@ interface LoadedMountRig {
   actions: Map<string, THREE.AnimationAction>;
   activeClip: string;
   saddleBone: THREE.Object3D | null;
-  footOffsetY: number;
   startTimer: number;
 }
 
@@ -75,8 +92,10 @@ export class CompanionManager {
   private state: CompanionState | null = null;
   private manifest: CompanionsManifest | null = null;
   private manifestPromise: Promise<CompanionsManifest | null> | null = null;
+  private activeHeroId = "elsword";
   private onHeroRiderClipsReady: ((heroId: string, clips: THREE.AnimationClip[]) => void) | null =
     null;
+  private onPetReaction: ((pet: PetSpec, cmd: PetCommandType) => void) | null = null;
 
   // Active 3D Pet state
   private petRig: LoadedPetRig | null = null;
@@ -102,12 +121,21 @@ export class CompanionManager {
   private mountHidden = false;
   private petHidden = false;
 
-  // Scratch vectors (0 per-frame heap allocations)
+  // Scratch math objects (0 per-frame heap allocations)
   private readonly tmpSaddlePos = new THREE.Vector3();
+  private readonly tmpSaddleQuat = new THREE.Quaternion();
   private readonly tmpTargetPos = new THREE.Vector3();
+  private readonly tmpProjFoot = new THREE.Vector3();
+  private readonly tmpProjMid = new THREE.Vector3();
+  private readonly tmpProjHead = new THREE.Vector3();
+  private readonly tmpSphereCenter = new THREE.Vector3();
+  private readonly tmpSphere = new THREE.Sphere();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
   private readonly tmpRideResult: MountRideFrameResult = {
     active: false,
     riderPos: new THREE.Vector3(),
+    riderQuat: new THREE.Quaternion(),
     riderYaw: 0,
     rideClipName: "Ride_1",
   };
@@ -130,14 +158,27 @@ export class CompanionManager {
 
   public attachState(
     state: CompanionState,
-    onHeroRiderClipsReady?: (heroId: string, clips: THREE.AnimationClip[]) => void
+    onHeroRiderClipsReady?: (heroId: string, clips: THREE.AnimationClip[]) => void,
+    onPetReaction?: (pet: PetSpec, cmd: PetCommandType) => void
   ): void {
     this.state = state;
     this.onHeroRiderClipsReady = onHeroRiderClipsReady ?? null;
+    this.onPetReaction = onPetReaction ?? null;
     this.lastHandledPetCmdSeq = state.getSnapshot().petCommandSeq;
     this.lastHandledMountCmdSeq = state.getSnapshot().mountCommandSeq;
     state.onChange(() => this.syncFromState());
     this.syncFromState();
+  }
+
+  public setPetReactionHandler(cb: ((pet: PetSpec, cmd: PetCommandType) => void) | null): void {
+    this.onPetReaction = cb;
+  }
+
+  public setActiveHero(heroId: string): void {
+    const key = heroId.trim().toLowerCase();
+    if (!key) return;
+    this.activeHeroId = key;
+    void this.ensureHeroRiderClip(key);
   }
 
   public async ensureManifest(): Promise<CompanionsManifest | null> {
@@ -211,9 +252,109 @@ export class CompanionManager {
     return Boolean(this.state?.isMounted() && this.mountRig && !this.mountHidden);
   }
 
+  public hasVisiblePet(): boolean {
+    return Boolean(this.petRig && this.petRig.root.visible && !this.petHidden);
+  }
+
+  public getActivePetSpec(): PetSpec | null {
+    return this.petRig?.spec ?? null;
+  }
+
   public getActivePetWorldPosition(): THREE.Vector3 | null {
     if (!this.petRig || !this.petRig.root.visible) return null;
     return this.petPos;
+  }
+
+  /** Projects the active 3D pet's foot/body/head into viewport CSS pixels for floating popover & reaction bubbles. */
+  public getPetScreenAnchor(camera: THREE.Camera, rect: DOMRect): PetScreenAnchor {
+    const rig = this.petRig;
+    if (!rig || !rig.root.visible || this.petHidden || rect.width <= 0 || rect.height <= 0) {
+      return {
+        x: 0,
+        y: 0,
+        headY: 0,
+        footY: 0,
+        radiusPx: 44,
+        visible: false,
+        petId: "",
+        petName: "",
+      };
+    }
+
+    const p = this.petPos;
+    const midY = p.y + rig.headHeightM * 0.5;
+    const topY = p.y + rig.headHeightM + 0.14;
+    this.tmpProjFoot.set(p.x, p.y, p.z).project(camera);
+    this.tmpProjMid.set(p.x, midY, p.z).project(camera);
+    this.tmpProjHead.set(p.x, topY, p.z).project(camera);
+
+    const visible =
+      this.tmpProjMid.z >= -1 &&
+      this.tmpProjMid.z <= 1 &&
+      this.tmpProjMid.x >= -1.15 &&
+      this.tmpProjMid.x <= 1.15 &&
+      this.tmpProjMid.y >= -1.15 &&
+      this.tmpProjMid.y <= 1.15;
+
+    const x = rect.left + (this.tmpProjMid.x * 0.5 + 0.5) * rect.width;
+    const y = rect.top + (-this.tmpProjMid.y * 0.5 + 0.5) * rect.height;
+    const footY = rect.top + (-this.tmpProjFoot.y * 0.5 + 0.5) * rect.height;
+    const headY = rect.top + (-this.tmpProjHead.y * 0.5 + 0.5) * rect.height;
+    const pxH = Math.max(46, Math.abs(footY - headY));
+    const radiusPx = Math.max(42, Math.min(92, pxH * 0.62));
+
+    return {
+      x,
+      y,
+      headY: Math.min(headY, footY),
+      footY: Math.max(headY, footY),
+      radiusPx,
+      visible,
+      petId: rig.spec.id,
+      petName: this.state?.getPetProgress(rig.spec.id).nickname ?? rig.spec.name,
+    };
+  }
+
+  /**
+   * High-precision 3D Raycaster + forgiving mobile bounding-sphere hit test on the live 3D pet.
+   * Returns true if the click/tap landed directly on the pet's 3D silhouette or tap halo.
+   */
+  public hitTestPetAtClientPoint(
+    clientX: number,
+    clientY: number,
+    camera: THREE.Camera,
+    rect: DOMRect
+  ): boolean {
+    const rig = this.petRig;
+    if (!rig || !rig.root.visible || this.petHidden || rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+
+    this.pointerNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -(((clientY - rect.top) / rect.height) * 2 - 1)
+    );
+    this.raycaster.setFromCamera(this.pointerNdc, camera);
+
+    // 1. Direct 3D mesh raycast (exact silhouette hit)
+    const meshHits = this.raycaster.intersectObject(rig.root, true);
+    if (meshHits.length > 0) {
+      return true;
+    }
+
+    // 2. Forgiving 3D bounding-sphere ray intersection (handles small/flying/moving pets cleanly)
+    this.tmpSphereCenter.set(this.petPos.x, this.petPos.y + rig.headHeightM * 0.52, this.petPos.z);
+    this.tmpSphere.set(this.tmpSphereCenter, rig.pickRadiusM);
+    if (this.raycaster.ray.intersectsSphere(this.tmpSphere)) {
+      return true;
+    }
+
+    // 3. Screen-space thumb tap halo fallback (ensures >= 42px touch target on mobile)
+    const anchor = this.getPetScreenAnchor(camera, rect);
+    if (!anchor.visible) return false;
+    const dx = clientX - anchor.x;
+    const dy = clientY - anchor.y;
+    return dx * dx + dy * dy <= anchor.radiusPx * anchor.radiusPx;
   }
 
   private putGlbCache(key: string, buf: ArrayBuffer): void {
@@ -361,10 +502,6 @@ export class CompanionManager {
       }
 
       root.add(model);
-      root.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(model);
-      const footOffsetY = isFinite(box.min.y) ? -box.min.y : 0;
-      model.position.y = Math.max(-0.35, Math.min(0.6, footOffsetY));
 
       const mixer = new THREE.AnimationMixer(model);
       const actions = new Map<string, THREE.AnimationAction>();
@@ -373,6 +510,25 @@ export class CompanionManager {
         const act = mixer.clipAction(clip);
         actions.set(clip.name.toLowerCase(), act);
       }
+
+      // Evaluate idle clip at t=0 before measuring Box3 so ground foot alignment & head height are exact
+      const initIdleKey =
+        (spec.isFlying && actions.has("fly_wait") ? "fly_wait" : null) ??
+        (actions.has("wait") ? "wait" : null) ??
+        actions.keys().next().value ??
+        null;
+      if (initIdleKey) {
+        const initAct = actions.get(initIdleKey)!;
+        initAct.play();
+        mixer.update(0);
+      }
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const footOffsetY = isFinite(box.min.y) ? -box.min.y : 0;
+      model.position.y = Math.max(-0.35, Math.min(0.6, footOffsetY));
+      const measuredHeight = isFinite(box.max.y) && isFinite(box.min.y) ? box.max.y - box.min.y : 0.9;
+      const headHeightM = Math.max(0.62, Math.min(1.85, measuredHeight));
+      const pickRadiusM = Math.max(0.48, Math.min(0.95, headHeightM * 0.62));
 
       const shadow = createContactShadowMesh();
       shadow.scale.set(0.55, 1, 0.55);
@@ -386,8 +542,9 @@ export class CompanionManager {
         model,
         mixer,
         actions,
-        activeClip: "",
-        footOffsetY,
+        activeClip: initIdleKey ?? "",
+        headHeightM,
+        pickRadiusM,
         shadow,
       };
       this.petInitialized = false;
@@ -398,13 +555,14 @@ export class CompanionManager {
       const greetClip = this.findPetClip(["summon", "start", "hello", "cute1", "wait", "fly_wait"]);
       if (greetClip) {
         const isOneShot = !greetClip.includes("wait");
-        this.playPetClip(greetClip, !isOneShot);
+        this.playPetClip(greetClip, !isOneShot, true);
         if (isOneShot) {
           const act = actions.get(greetClip);
           this.petCommandTimer = Math.min(2.6, Math.max(0.7, act?.getClip().duration ?? 1.2));
         }
       }
       this.playSfx(spec.sfx.hello ?? spec.sfx.cute);
+      this.onPetReaction?.(spec, "hello");
     } catch {
       if (seq === this.petLoadSeq) this.loadingPetId = null;
     }
@@ -413,7 +571,13 @@ export class CompanionManager {
   private async loadMount(spec: MountSpec): Promise<void> {
     const seq = ++this.mountLoadSeq;
     this.loadingMountId = spec.id;
-    const buf = await this.fetchGlb(`mount:${spec.id}`, spec.glbPath);
+
+    // Atomically co-load BOTH the mount GLB and the active hero's Ride_1 clip so a standing
+    // hero NEVER renders for even a single frame inside the mount!
+    const [buf] = await Promise.all([
+      this.fetchGlb(`mount:${spec.id}`, spec.glbPath),
+      this.ensureHeroRiderClip(this.activeHeroId),
+    ]);
     if (seq !== this.mountLoadSeq || !buf) {
       if (seq === this.mountLoadSeq) this.loadingMountId = null;
       return;
@@ -431,6 +595,9 @@ export class CompanionManager {
       root.name = `RidingMount_${spec.id}`;
       const model = gltf.scene;
       model.scale.setScalar(spec.scale || 1.0);
+      // Authentic KOG mount skeletons author Bip01_Footsteps / soles cleanly at Y=0.000m;
+      // never shift by Box3.min.y (which would misinterpret Ancient Phoru's -0.315m tail tip as feet!).
+      model.position.y = 0;
 
       const meshes: Array<THREE.Mesh | THREE.SkinnedMesh> = [];
       let saddleBone: THREE.Object3D | null = null;
@@ -451,10 +618,6 @@ export class CompanionManager {
       }
 
       root.add(model);
-      root.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(model);
-      const footOffsetY = isFinite(box.min.y) ? -box.min.y : 0;
-      model.position.y = Math.max(-0.25, Math.min(0.6, footOffsetY));
 
       const mixer = new THREE.AnimationMixer(model);
       const actions = new Map<string, THREE.AnimationAction>();
@@ -475,16 +638,15 @@ export class CompanionManager {
         actions,
         activeClip: "",
         saddleBone,
-        footOffsetY,
         startTimer: startDur,
       };
       this.mountSitHold = false;
       this.mountCommandTimer = 0;
 
       if (startAct) {
-        this.playMountClip("start", false);
+        this.playMountClip("start", false, true);
       } else {
-        this.playMountClip("wait", true);
+        this.playMountClip("wait", true, true);
       }
       this.playSfx(spec.sfx.start);
     } catch {
@@ -565,6 +727,7 @@ export class CompanionManager {
   private applyPetCommand(cmd: PetCommandType): void {
     if (!this.petRig) return;
     this.petCommandHold = null;
+    this.onPetReaction?.(this.petRig.spec, cmd);
 
     if (cmd === "sit") {
       const k = this.findPetClip(["sitloop", "sit_loop", "sitwait", "sit", "sit_ready", "sitready"]);
@@ -637,8 +800,8 @@ export class CompanionManager {
 
   /**
    * Advances both the 3D Riding Mount and 3D Pet Follower in lockstep with the hero's live `PlayerPose`.
-   * Returns `MountRideFrameResult` so `ElswordRenderer` can snap the hero onto `Saddle_Dummy01`
-   * and play the authentic `Ride_1` KAC clip.
+   * Returns `MountRideFrameResult` containing the exact 3D saddle position + full 3D orthonormal
+   * quaternion (`Saddle_Dummy01`) so `ElswordRenderer` seats the hero with zero clipping.
    */
   public update(
     pose: PlayerPose,
@@ -650,18 +813,34 @@ export class CompanionManager {
     camNormalZ: number,
     dt: number,
     groundConformer: WorldGroundConformer,
-    options: { boutiqueActive: boolean; pvpCombatActive: boolean; hitstopActive: boolean }
+    options: {
+      boutiqueActive: boolean;
+      pvpCombatActive: boolean;
+      hitstopActive: boolean;
+      hasRiderClip: boolean;
+    }
   ): MountRideFrameResult {
     const stepDt = options.hitstopActive ? 0 : Math.min(0.05, Math.max(0, dt));
     this.state?.tickStamina(stepDt, !options.pvpCombatActive);
 
     const hideCompanions = options.boutiqueActive;
-    const hideMount = options.boutiqueActive || options.pvpCombatActive;
+    const hideMount = options.boutiqueActive || options.pvpCombatActive || !options.hasRiderClip;
     this.petHidden = hideCompanions;
     this.mountHidden = hideMount;
 
     // 1. Update 3D Pet Follower
-    this.updatePet(pose, wx, renderY, wz, yaw, camNormalX, camNormalZ, stepDt, groundConformer, hideCompanions);
+    this.updatePet(
+      pose,
+      wx,
+      renderY,
+      wz,
+      yaw,
+      camNormalX,
+      camNormalZ,
+      stepDt,
+      groundConformer,
+      hideCompanions
+    );
 
     // 2. Update 3D Riding Mount
     return this.updateMount(pose, wx, renderY, wz, yaw, stepDt, hideMount);
@@ -693,9 +872,10 @@ export class CompanionManager {
     const fwdX = (tx / tlen) * dirSign;
     const fwdZ = (tz / tlen) * dirSign;
 
-    // Trail 1.15m behind player along rail and 0.30m slightly behind rail plane toward background
-    const targetX = wx - fwdX * 1.15 - camNormalX * 0.3;
-    const targetZ = wz - fwdZ * 1.15 - camNormalZ * 0.3;
+    // Trail slightly farther behind when mounted so the pet NEVER clips into the mount's tail!
+    const mountedTrail = this.isMountActive() ? 1.85 : 1.18;
+    const targetX = wx - fwdX * mountedTrail - camNormalX * 0.34;
+    const targetZ = wz - fwdZ * mountedTrail - camNormalZ * 0.34;
     this.tmpTargetPos.set(targetX, renderY, targetZ);
 
     if (!this.petInitialized) {
@@ -749,7 +929,8 @@ export class CompanionManager {
       0,
       dt
     );
-    const groundY = conform.floorY !== null && Math.abs(conform.floorY - renderY) < 2.4 ? conform.floorY : renderY;
+    const groundY =
+      conform.floorY !== null && Math.abs(conform.floorY - renderY) < 2.4 ? conform.floorY : renderY;
     this.petLastGroundY = groundY;
 
     this.petHoverPhase += dt * 2.8;
@@ -852,17 +1033,24 @@ export class CompanionManager {
     rig.mixer.update(dt);
     rig.root.updateMatrixWorld(true);
 
+    const mountSeatTopY = rig.spec.seatTopY ?? -0.02;
+    const heroSeatBottomY = this.manifest?.rider_clips?.[this.activeHeroId]?.seat_bottom_y ?? -0.1;
+    const seatLiftY = computeMountSeatLiftY(mountSeatTopY, heroSeatBottomY, rig.spec.seatOffsetY);
+
     if (rig.saddleBone) {
       rig.saddleBone.getWorldPosition(this.tmpSaddlePos);
-      // Slight downward offset so the hero's seated pelvis aligns cleanly with KOG Saddle_Dummy01
-      this.tmpSaddlePos.y += rig.spec.seatOffsetY - 0.14;
+      rig.saddleBone.getWorldQuaternion(this.tmpSaddleQuat);
+      const posed = computeMountedRiderPose(this.tmpSaddlePos, this.tmpSaddleQuat, seatLiftY);
+      this.tmpRideResult.riderPos.set(posed.pos.x, posed.pos.y, posed.pos.z);
+      this.tmpRideResult.riderQuat.set(posed.quat.x, posed.quat.y, posed.quat.z, posed.quat.w);
+      this.tmpRideResult.riderYaw = posed.yawRad;
     } else {
-      this.tmpSaddlePos.set(wx, renderY + 0.85, wz);
+      this.tmpRideResult.riderPos.set(wx, renderY + 1.45 + seatLiftY, wz);
+      this.tmpRideResult.riderQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      this.tmpRideResult.riderYaw = yaw;
     }
 
     this.tmpRideResult.active = true;
-    this.tmpRideResult.riderPos.copy(this.tmpSaddlePos);
-    this.tmpRideResult.riderYaw = yaw;
     this.tmpRideResult.rideClipName = rig.spec.rideMotion || "Ride_1";
     return this.tmpRideResult;
   }

@@ -10,6 +10,7 @@ export interface RiderClipManifestEntry {
   glb_sha256: string;
   clip_name: string;
   duration_sec: number;
+  seat_bottom_y?: number;
 }
 
 export interface MountAttackSpec {
@@ -36,6 +37,7 @@ export interface MountSpec {
   saddleBone: string;
   rideMotion: string;
   scale: number;
+  seatTopY?: number;
   seatOffsetY: number;
   walkSpeed: number;
   runSpeed: number;

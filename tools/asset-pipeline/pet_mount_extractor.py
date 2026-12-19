@@ -20,6 +20,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import math
 import pathlib
 import re
 import struct
@@ -430,6 +431,201 @@ def _verify_glb(glb_bytes: bytes) -> tuple[int, int, int, list[str]]:
     )
 
 
+def _glb_read_accessor(gltf: dict[str, Any], bin_buf: bytes, acc_idx: int) -> list[Any]:
+    acc = gltf["accessors"][acc_idx]
+    bv = gltf["bufferViews"][acc["bufferView"]]
+    off = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+    cnt = acc["count"]
+    ncomp = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}[acc["type"]]
+    fmt_c = {5126: "f", 5123: "H", 5125: "I", 5121: "B"}[acc["componentType"]]
+    stride = bv.get("byteStride", struct.calcsize(f"<{ncomp}{fmt_c}"))
+    out = []
+    for i in range(cnt):
+        vals = struct.unpack_from(f"<{ncomp}{fmt_c}", bin_buf, off + i * stride)
+        out.append(vals[0] if ncomp == 1 else vals)
+    return out
+
+
+def _mat4_mul_col(a: list[float], b: list[float]) -> list[float]:
+    r = [0.0] * 16
+    for col in range(4):
+        for row in range(4):
+            r[col * 4 + row] = (
+                a[0 * 4 + row] * b[col * 4 + 0]
+                + a[1 * 4 + row] * b[col * 4 + 1]
+                + a[2 * 4 + row] * b[col * 4 + 2]
+                + a[3 * 4 + row] * b[col * 4 + 3]
+            )
+    return r
+
+
+def _trs_to_mat4(t: tuple[float, ...], q: tuple[float, ...], s: tuple[float, ...]) -> list[float]:
+    x, y, z, w = q
+    x2, y2, z2 = x + x, y + y, z + z
+    xx, xy, xz = x * x2, x * y2, x * z2
+    yy, yz, zz = y * y2, y * z2, z * z2
+    wx, wy, wz = w * x2, w * y2, w * z2
+    sx, sy, sz = s
+    return [
+        (1.0 - (yy + zz)) * sx, (xy + wz) * sx, (xz - wy) * sx, 0.0,
+        (xy - wz) * sy, (1.0 - (xx + zz)) * sy, (yz + wx) * sy, 0.0,
+        (xz + wy) * sz, (yz - wx) * sz, (1.0 - (xx + yy)) * sz, 0.0,
+        t[0], t[1], t[2], 1.0,
+    ]
+
+
+def _glb_parse_and_pose(
+    glb_bytes: bytes,
+    clip_name: str | None = None,
+    external_anim_glb: bytes | None = None,
+) -> tuple[dict[str, Any], bytes, list[list[float]]]:
+    jlen = struct.unpack_from("<I", glb_bytes, 12)[0]
+    gltf = json.loads(glb_bytes[20 : 20 + jlen].decode("utf-8"))
+    blen = struct.unpack_from("<I", glb_bytes, 20 + jlen)[0]
+    bin_buf = glb_bytes[28 + jlen : 28 + jlen + blen]
+
+    anim_ov: dict[int, dict[str, tuple[float, ...]]] = {}
+    if clip_name:
+        src_gltf, src_bin = gltf, bin_buf
+        node_map: dict[int, int] | None = None
+        if external_anim_glb is not None:
+            ejlen = struct.unpack_from("<I", external_anim_glb, 12)[0]
+            src_gltf = json.loads(external_anim_glb[20 : 20 + ejlen].decode("utf-8"))
+            eblen = struct.unpack_from("<I", external_anim_glb, 20 + ejlen)[0]
+            src_bin = external_anim_glb[28 + ejlen : 28 + ejlen + eblen]
+            dst_by_name = {n.get("name", "").lower(): i for i, n in enumerate(gltf.get("nodes", [])) if n.get("name")}
+            node_map = {
+                i: dst_by_name[n.get("name", "").lower()]
+                for i, n in enumerate(src_gltf.get("nodes", []))
+                if n.get("name", "").lower() in dst_by_name
+            }
+        anim = next((a for a in src_gltf.get("animations", []) if a.get("name", "").lower() == clip_name.lower()), None)
+        if anim:
+            for ch in anim["channels"]:
+                tgt = ch["target"]
+                ni = tgt.get("node")
+                p = tgt.get("path")
+                if ni is None or p not in ("translation", "rotation", "scale"):
+                    continue
+                dst_ni = node_map.get(ni) if node_map is not None else ni
+                if dst_ni is None:
+                    continue
+                vals = _glb_read_accessor(src_gltf, src_bin, anim["samplers"][ch["sampler"]]["output"])
+                if vals:
+                    anim_ov.setdefault(dst_ni, {})[p] = vals[0]
+
+    nodes = gltf.get("nodes", [])
+    parents = [-1] * len(nodes)
+    for i, n in enumerate(nodes):
+        for ch in n.get("children", []):
+            parents[ch] = i
+    world: list[list[float] | None] = [None] * len(nodes)
+
+    def get_w(i: int) -> list[float]:
+        w_existing = world[i]
+        if w_existing is not None:
+            return w_existing
+        node = nodes[i]
+        ov = anim_ov.get(i)
+        if ov is not None:
+            loc = _trs_to_mat4(
+                ov.get("translation", tuple(node.get("translation", (0.0, 0.0, 0.0)))),
+                ov.get("rotation", tuple(node.get("rotation", (0.0, 0.0, 0.0, 1.0)))),
+                ov.get("scale", tuple(node.get("scale", (1.0, 1.0, 1.0)))),
+            )
+        elif "matrix" in node:
+            loc = list(node["matrix"])
+        else:
+            loc = _trs_to_mat4(
+                tuple(node.get("translation", (0.0, 0.0, 0.0))),
+                tuple(node.get("rotation", (0.0, 0.0, 0.0, 1.0))),
+                tuple(node.get("scale", (1.0, 1.0, 1.0))),
+            )
+        world[i] = loc if parents[i] == -1 else _mat4_mul_col(get_w(parents[i]), loc)
+        return world[i]  # type: ignore[return-value]
+
+    return gltf, bin_buf, [get_w(i) for i in range(len(nodes))]
+
+
+def _glb_extract_posed_verts(gltf: dict[str, Any], bin_buf: bytes, world_mats: list[list[float]]) -> list[tuple[float, float, float]]:
+    verts: list[tuple[float, float, float]] = []
+    for ni, node in enumerate(gltf.get("nodes", [])):
+        if "mesh" not in node:
+            continue
+        mesh = gltf["meshes"][node["mesh"]]
+        skin_idx = node.get("skin")
+        joint_mats: list[list[float]] | None = None
+        if skin_idx is not None:
+            skin = gltf["skins"][skin_idx]
+            ibms = _glb_read_accessor(gltf, bin_buf, skin["inverseBindMatrices"])
+            joint_mats = [_mat4_mul_col(world_mats[j], list(ibms[k])) for k, j in enumerate(skin["joints"])]
+        for prim in mesh["primitives"]:
+            pos = _glb_read_accessor(gltf, bin_buf, prim["attributes"]["POSITION"])
+            if joint_mats is not None and "JOINTS_0" in prim["attributes"]:
+                jnts = _glb_read_accessor(gltf, bin_buf, prim["attributes"]["JOINTS_0"])
+                wgts = _glb_read_accessor(gltf, bin_buf, prim["attributes"]["WEIGHTS_0"])
+                for vi, (px, py, pz) in enumerate(pos):
+                    jj, ww = jnts[vi], wgts[vi]
+                    vx = vy = vz = 0.0
+                    for k in range(4):
+                        w = ww[k]
+                        if w == 0:
+                            continue
+                        jm = joint_mats[jj[k]]
+                        vx += w * (jm[0] * px + jm[4] * py + jm[8] * pz + jm[12])
+                        vy += w * (jm[1] * px + jm[5] * py + jm[9] * pz + jm[13])
+                        vz += w * (jm[2] * px + jm[6] * py + jm[10] * pz + jm[14])
+                    verts.append((vx, vy, vz))
+            else:
+                wm = world_mats[ni]
+                for px, py, pz in pos:
+                    verts.append((
+                        wm[0] * px + wm[4] * py + wm[8] * pz + wm[12],
+                        wm[1] * px + wm[5] * py + wm[9] * pz + wm[13],
+                        wm[2] * px + wm[6] * py + wm[10] * pz + wm[14],
+                    ))
+    return verts
+
+
+def _measure_mount_seat_top_y(mount_glb: bytes, saddle_bone: str) -> float:
+    """Measures the exact highest mount surface directly beneath Saddle_Dummy01 across Wait & Dash."""
+    best = -0.25
+    for clip_name in ("Wait", "Dash"):
+        gltf, bin_buf, w_mats = _glb_parse_and_pose(mount_glb, clip_name)
+        s_idx = next((i for i, n in enumerate(gltf["nodes"]) if n.get("name", "").lower() == saddle_bone.lower()), None)
+        if s_idx is None:
+            continue
+        sw = w_mats[s_idx]
+        sx, sy, sz = sw[12], sw[13], sw[14]
+
+        def norm3(v: tuple[float, float, float]) -> tuple[float, float, float]:
+            l = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) or 1.0
+            return (v[0] / l, v[1] / l, v[2] / l)
+
+        ax = norm3((sw[0], sw[1], sw[2]))
+        ay = norm3((sw[4], sw[5], sw[6]))
+        az = norm3((sw[8], sw[9], sw[10]))
+        for vx, vy, vz in _glb_extract_posed_verts(gltf, bin_buf, w_mats):
+            dx, dy, dz = vx - sx, vy - sy, vz - sz
+            lx = dx * ax[0] + dy * ax[1] + dz * ax[2]
+            ly = dx * ay[0] + dy * ay[1] + dz * ay[2]
+            lz = dx * az[0] + dy * az[1] + dz * az[2]
+            if abs(lx) < 0.20 and abs(lz) < 0.18 and -0.80 < ly < 0.45:
+                if ly > best:
+                    best = ly
+    return round(best, 4)
+
+
+def _measure_hero_ride_seat_bottom_y(hero_field_glb_path: pathlib.Path, ride_glb: bytes) -> float:
+    """Measures the exact seated pelvis-bottom Y of a hero in Ride_1 beneath Bip01."""
+    if not hero_field_glb_path.exists():
+        return -0.10
+    gltf, bin_buf, w_mats = _glb_parse_and_pose(hero_field_glb_path.read_bytes(), "Ride_1", ride_glb)
+    verts = _glb_extract_posed_verts(gltf, bin_buf, w_mats)
+    seat_ys = [v[1] for v in verts if abs(v[0]) < 0.18 and abs(v[2]) < 0.18 and v[1] > -0.35]
+    return round(min(seat_ys), 4) if seat_ys else -0.10
+
+
 def _convert_xof_scene_to_ksm_parts(
     raw: bytes,
     tex_overrides: dict[str, str],
@@ -633,12 +829,14 @@ def _export_hero_rider_clips(idx: KomIndex, out_dir: pathlib.Path) -> dict[str, 
         )
         rel = f"companions/rider_clips/ride_{hero_id}.glb"
         (out_dir / rel).write_bytes(glb)
+        seat_bottom_y = _measure_hero_ride_seat_bottom_y(out_dir / "lobby" / f"field_{hero_id}.glb", glb)
         result[hero_id] = {
             "glb_path": rel,
             "glb_bytes": len(glb),
             "glb_sha256": _sha256(glb),
             "clip_name": "Ride_1",
             "duration_sec": round(export_clip.duration_seconds, 3),
+            "seat_bottom_y": seat_bottom_y,
         }
     return result
 
@@ -808,6 +1006,8 @@ def build_pet_mount_assets(
         if saddle_bone is None:
             raise RuntimeError(f"Mount {spec['id']} ({spec['mesh_file']}) missing Saddle_Dummy01 bone!")
 
+        seat_top_y = _measure_mount_seat_top_y(glb, saddle_bone)
+
         rel_glb = f"companions/mounts/{spec['id']}.glb"
         (out_dir / rel_glb).write_bytes(glb)
         total_glb_bytes += len(glb)
@@ -839,6 +1039,7 @@ def build_pet_mount_assets(
                 "saddleBone": saddle_bone,
                 "rideMotion": spec["ride_motion"],
                 "scale": spec["scale"],
+                "seatTopY": seat_top_y,
                 "seatOffsetY": spec["seat_offset_y"],
                 "walkSpeed": spec["walk_speed"],
                 "runSpeed": spec["run_speed"],

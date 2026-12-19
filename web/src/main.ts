@@ -56,6 +56,7 @@ import { WorldMapController } from "./ui/worldMapUi";
 import { GuildController } from "./ui/guildUi";
 import { CompanionState } from "./companions/companionState";
 import { CompanionController } from "./ui/companionUi";
+import { PetEmotePopoverUi } from "./ui/petEmotePopoverUi";
 import { SparringRoomController } from "./ui/sparringUi";
 import { NpcDialogController } from "./ui/npcDialogUi";
 import type { PvpStageLineMap } from "./pvp/types";
@@ -97,6 +98,7 @@ async function bootstrap(): Promise<void> {
   let worldMapRef: WorldMapController | null = null;
   let guildRef: GuildController | null = null;
   let companionRef: CompanionController | null = null;
+  let petEmotePopoverRef: PetEmotePopoverUi | null = null;
   let sparringRef: SparringRoomController | null = null;
   let npcDialogRef: NpcDialogController | null = null;
   let cashShopRef: CashShopController | null = null;
@@ -181,6 +183,7 @@ async function bootstrap(): Promise<void> {
       }
       if (openWinId) {
         npcDialogRef?.closeDialog(false);
+        petEmotePopoverRef?.close();
       }
       if (bagOpen) {
         void lazyAssets.ensure("gear_manifest");
@@ -767,9 +770,10 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  // Direct Click / Tap on the 3D Hero (in Village or Cash Shop 3D Runway) toggles the Semicircular Pose Wheel!
+  // Direct Click / Tap on the 3D Pet (Quick Emote Popover) or 3D Hero (Semicircular Pose Wheel) or 3D Town NPC!
   // Uses strict pointerdown->pointerup tap discrimination (<=10px travel, <=420ms) so 360° turntable spin drags never misfire.
   let charTapDown: { id: number; x: number; y: number; t: number } | null = null;
+  let petTapDown: { id: number; x: number; y: number; t: number } | null = null;
   const isCharacterTapSurface = (target: EventTarget | null): boolean => {
     const el = target as HTMLElement | null;
     if (!el) return false;
@@ -785,12 +789,24 @@ async function bootstrap(): Promise<void> {
       if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
       if (activePinchPointers.size >= 2 || performance.now() < suppressHeroTapUntil) {
         charTapDown = null;
+        petTapDown = null;
         return;
       }
       if (!isCharacterTapSurface(e.target)) {
         charTapDown = null;
+        petTapDown = null;
         return;
       }
+      // Priority 1: Direct 3D Pet Companion click/tap (opens floating Pet Quick Emote Popover!)
+      if (!modalBlocked && !shopModalOpen && renderer.hitTestPetAtClientPoint(e.clientX, e.clientY)) {
+        petTapDown = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+        charTapDown = null;
+        return;
+      }
+      if (petEmotePopoverRef?.isOpen()) {
+        petEmotePopoverRef.close();
+      }
+      petTapDown = null;
       if (!renderer.hitTestPlayerAtClientPoint(e.clientX, e.clientY)) {
         // Also support direct click/tap on any 3D Town / Rest Area / Guild Hall NPC!
         if (!modalBlocked && npcDialogRef) {
@@ -809,6 +825,20 @@ async function bootstrap(): Promise<void> {
   window.addEventListener(
     "pointerup",
     (e) => {
+      if (petTapDown && petTapDown.id === e.pointerId) {
+        const down = petTapDown;
+        petTapDown = null;
+        if (inLobby || modalBlocked || pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+        if (activePinchPointers.size >= 2 || performance.now() < suppressHeroTapUntil) return;
+        const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+        const elapsed = performance.now() - down.t;
+        if (dist <= 10 && elapsed <= 420 && renderer.hitTestPetAtClientPoint(e.clientX, e.clientY)) {
+          posePicker.close();
+          npcDialogRef?.closeDialog(false);
+          petEmotePopoverRef?.toggle(renderer.getPetScreenAnchor());
+        }
+        return;
+      }
       const down = charTapDown;
       if (!down || down.id !== e.pointerId) return;
       charTapDown = null;
@@ -823,11 +853,34 @@ async function bootstrap(): Promise<void> {
     },
     true
   );
+  // Desktop right-click directly on the 3D Pet triggers an instant cute/cheer emote + heart bubble!
+  viewportEl.addEventListener("contextmenu", (e) => {
+    if (inLobby || modalBlocked || shopModalOpen || pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+    if (renderer.hitTestPetAtClientPoint(e.clientX, e.clientY)) {
+      e.preventDefault();
+      petEmotePopoverRef?.triggerQuickEmote();
+    }
+  });
+  let lastPetHoverCheckMs = 0;
+  viewportEl.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse") return;
+    const nowMs = performance.now();
+    if (nowMs - lastPetHoverCheckMs < 48) return;
+    lastPetHoverCheckMs = nowMs;
+    if (inLobby || modalBlocked || shopModalOpen || !renderer.companions.hasVisiblePet()) {
+      viewportEl.classList.remove("pet-hover");
+      return;
+    }
+    viewportEl.classList.toggle("pet-hover", renderer.hitTestPetAtClientPoint(e.clientX, e.clientY));
+  });
   window.addEventListener(
     "pointercancel",
     (e) => {
       if (charTapDown && charTapDown.id === e.pointerId) {
         charTapDown = null;
+      }
+      if (petTapDown && petTapDown.id === e.pointerId) {
+        petTapDown = null;
       }
     },
     true
@@ -1053,6 +1106,7 @@ async function bootstrap(): Promise<void> {
         posePicker.close();
         renderer.setPvpCombatMode(true);
         companionState.setPvpLocked(true);
+        petEmotePopoverRef?.close();
         const spawnMarkers = [
           ...stageLineMap.red_spawns.map((s) => ({ pos: s.pos, team: "red" as const })),
           ...stageLineMap.blue_spawns.map((s) => ({ pos: s.pos, team: "blue" as const })),
@@ -1082,6 +1136,7 @@ async function bootstrap(): Promise<void> {
         posePicker.close();
         renderer.setPvpCombatMode(true);
         companionState.setPvpLocked(true);
+        petEmotePopoverRef?.close();
         npcDialogRef?.closeDialog(false);
         activeEpicBrain = null;
         playerHitstunSecs = 0;
@@ -1516,7 +1571,7 @@ async function bootstrap(): Promise<void> {
   });
   guildRef = guildCtrl;
 
-  // 2b. Restored 3D Pets & Riding Mounts Controller (`U` / Quick Mount `V`)
+  // 2b. Restored 3D Pets & Riding Mounts Controller (`U` / Quick Mount `V`) + Floating 3D Pet Emote Popover
   const companionCtrl = new CompanionController(
     $<HTMLDivElement>("companions-mount"),
     companionState,
@@ -1530,6 +1585,25 @@ async function bootstrap(): Promise<void> {
     }
   );
   companionRef = companionCtrl;
+
+  const petEmotePopover = new PetEmotePopoverUi(
+    document.getElementById("el-pet-popover"),
+    document.getElementById("el-pet-bubble"),
+    companionState,
+    {
+      onOpenCompanions() {
+        companionCtrl.setTab("pets");
+        hud.toggleWindow("win-companions");
+      },
+      onLog(msg) {
+        hud.appendChat(msg, "system");
+      },
+    }
+  );
+  petEmotePopoverRef = petEmotePopover;
+  renderer.companions.setPetReactionHandler((pet, cmd) => {
+    petEmotePopover.showReactionBubble(pet, cmd);
+  });
 
   // 3. Sparring Channel, Custom Room Creation & 3D Stage Launcher (`T`)
   const sparPartnerSelEl = document.getElementById("spar-hud-partner-sel") as HTMLSelectElement | null;
@@ -1877,6 +1951,7 @@ async function bootstrap(): Promise<void> {
   };
   input.onCloseWindows = () => {
     npcDialog.closeDialog();
+    petEmotePopoverRef?.close();
     posePicker.close();
     inpChat.blur();
     hud.closeTopWindow();
@@ -1935,6 +2010,12 @@ async function bootstrap(): Promise<void> {
             : `[PET] ${res.reason ?? "Summon a pet first (U)."}`,
           "system"
         );
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/sit" && companionState.isMounted()) {
+        companionState.issueMountCommand("sit");
+        hud.appendChat(`[MOUNT] ${companionState.getSelectedMount()?.name ?? "Mount"} is resting!`, "system");
         inpChat.value = "";
         return;
       }
@@ -2413,6 +2494,7 @@ async function bootstrap(): Promise<void> {
       ? sparringCtrl.getPlayerHeadAnchor()
       : renderer.getPlayerScreenAnchor();
     hud.syncHeadBubble(headAnchor, dt);
+    petEmotePopover.updateAnchor(renderer.getPetScreenAnchor(), dt);
     touchControls.update(pose);
 
     if (now - lastNetSync >= 200) {

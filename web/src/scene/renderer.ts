@@ -41,7 +41,7 @@ import { RenderTelemetryTracker, type RenderTelemetrySnapshot } from "./renderin
 import { WorldGroundConformer } from "./worldGroundConformer";
 import { WorldPortalVisuals } from "./worldPortals";
 import { TownNpcManager } from "./townNpcManager";
-import { CompanionManager } from "./companionManager";
+import { CompanionManager, type PetScreenAnchor } from "./companionManager";
 import type { PortalSide, WorldPortalPoint } from "../worlds/worldGraph";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
 
@@ -748,7 +748,7 @@ export class ElswordRenderer {
         this.registerExternalClips(this.activeCharacterId, cachedPoseClips);
       }
     }
-    void this.companions.ensureHeroRiderClip(this.activeCharacterId);
+    this.companions.setActiveHero(this.activeCharacterId);
     const idleClip = this.actions.has("Wait") ? "Wait" : (this.actions.has("Wait2") ? "Wait2" : this.clipNames[0] ?? "");
     if (idleClip) {
       this.playClip(idleClip, true, true);
@@ -970,9 +970,18 @@ export class ElswordRenderer {
       return { x: 0, y: 0, headY: 0, footY: 0, charHeightPx: 0, radiusPx: 120, visible: false };
     }
     const p = this.playerRoot.position;
-    this.tmpProjFoot.set(p.x, p.y, p.z).project(this.camera);
-    this.tmpProjChest.set(p.x, p.y + 0.92, p.z).project(this.camera);
-    this.tmpProjHead.set(p.x, p.y + 1.68, p.z).project(this.camera);
+    const isMounted = !this.boutiqueActive && this.companions.isMountActive();
+    if (isMounted) {
+      // In Ride_1, playerRoot.position is centered on Bip01/Saddle_Dummy01 (~1.6–1.9m above ground);
+      // head crown sits ~0.95m above Bip01 and boots sit ~0.55m below Bip01.
+      this.tmpProjFoot.set(p.x, p.y - 0.55, p.z).project(this.camera);
+      this.tmpProjChest.set(p.x, p.y + 0.32, p.z).project(this.camera);
+      this.tmpProjHead.set(p.x, p.y + 0.96, p.z).project(this.camera);
+    } else {
+      this.tmpProjFoot.set(p.x, p.y, p.z).project(this.camera);
+      this.tmpProjChest.set(p.x, p.y + 0.92, p.z).project(this.camera);
+      this.tmpProjHead.set(p.x, p.y + 1.68, p.z).project(this.camera);
+    }
 
     const visible = this.tmpProjChest.z >= -1 && this.tmpProjChest.z <= 1;
     const x = rect.left + (this.tmpProjChest.x * 0.5 + 0.5) * rect.width;
@@ -996,6 +1005,18 @@ export class ElswordRenderer {
     const topY = Math.min(a.headY, a.footY) - 24;
     const botY = Math.max(a.headY, a.footY) + 16;
     return clientX >= a.x - halfW && clientX <= a.x + halfW && clientY >= topY && clientY <= botY;
+  }
+
+  /** Projects the active 3D Pet Companion's head/body into viewport CSS pixels. */
+  public getPetScreenAnchor(): PetScreenAnchor {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return this.companions.getPetScreenAnchor(this.camera, rect);
+  }
+
+  /** Direct 3D Raycaster + forgiving bounding-sphere hit test on the live 3D Pet Companion. */
+  public hitTestPetAtClientPoint(clientX: number, clientY: number): boolean {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return this.companions.hitTestPetAtClientPoint(clientX, clientY, this.camera, rect);
   }
 
   /** Diagnostic snapshot of live skeletal playback for automated idle/motion verification. */
@@ -1104,18 +1125,19 @@ export class ElswordRenderer {
     const yaw = compute25DCharacterYaw(pose.tangent, pose.is_right);
 
     let poseHandledClip = false;
+    const hasRiderClip = this.actions.has("Ride_1");
     const mountRideActive =
       !this.boutiqueActive &&
       !this.pvpCombatActive &&
       !this.activeWorldIsArena &&
+      hasRiderClip &&
       this.companions.isMountActive();
 
     if (mountRideActive) {
       this.equipmentVisuals.setWeaponPoseHidden(true);
-      if (this.actions.has("Ride_1")) {
-        poseHandledClip = true;
-        this.playClip("Ride_1", true, false, 0, 1.0, 0.08);
-      }
+      poseHandledClip = true;
+      // Fast 0.02s snap into Ride_1 prevents standing-leg blend frames inside the mount saddle
+      this.playClip("Ride_1", true, false, 0, 1.0, 0.02);
     } else if (this.hitstunClip) {
       this.equipmentVisuals.setWeaponPoseHidden(false);
       const resolvedHit = this.resolveClipName(this.hitstunClip, false) ?? this.resolveClipName("DamageSmallFront", false);
@@ -1244,6 +1266,7 @@ export class ElswordRenderer {
         boutiqueActive: this.boutiqueActive,
         pvpCombatActive: this.pvpCombatActive || this.activeWorldIsArena,
         hitstopActive,
+        hasRiderClip,
       }
     );
 
@@ -1253,16 +1276,19 @@ export class ElswordRenderer {
 
     if (this.playerRoot) {
       if (rideState.active && !this.boutiqueActive) {
+        // Apply exact Saddle_Dummy01 position + full 3D orthonormal orientation (yaw + pitch + roll)
         this.playerRoot.position.copy(rideState.riderPos);
-        this.playerRoot.rotation.y = rideState.riderYaw;
+        this.playerRoot.quaternion.copy(rideState.riderQuat);
       } else {
         this.playerRoot.position.set(wx, renderY, wz);
+        // Explicitly zero pitch/roll on dismount or Boutique so mount tilt NEVER lingers on foot
+        this.playerRoot.quaternion.identity();
         if (this.boutiqueActive) {
           // Face the hero toward the Fitting Room camera + user 360° turntable spin!
-          this.playerRoot.rotation.y = Math.atan2(-nz, nx) + this.boutiqueYawOffset;
+          this.playerRoot.rotation.set(0, Math.atan2(-nz, nx) + this.boutiqueYawOffset, 0);
         } else {
           // Orient hero's local +X forward axis strictly along the 2.5D LineMap rail tangent
-          this.playerRoot.rotation.y = yaw;
+          this.playerRoot.rotation.set(0, yaw, 0);
         }
       }
       this.playerRoot.updateMatrixWorld(true);
@@ -1272,7 +1298,7 @@ export class ElswordRenderer {
         speedMps: this.boutiqueActive ? 0 : speedMps,
         velYMps: this.boutiqueActive ? 0 : velYMps,
         onGround: this.boutiqueActive ? true : pose.on_ground,
-        rootYawRad: this.playerRoot.rotation.y,
+        rootYawRad: rideState.active && !this.boutiqueActive ? rideState.riderYaw : this.playerRoot.rotation.y,
         clipName: this.activeClip,
       });
     }
@@ -1402,9 +1428,15 @@ export class ElswordRenderer {
         this.camera.fov = rig.fovDeg;
         this.camera.updateProjectionMatrix();
       }
-      this.lastCameraDist = rig.camDist;
-      this.tmpTargetCam.set(wx + nx * rig.camDist, renderY + rig.camY, wz + nz * rig.camDist);
-      this.tmpTargetLook.set(wx, renderY + rig.lookY, wz);
+      const mountCamDist = !isArena && !this.pvpCombatActive && rideState.active ? 1.1 : 0;
+      const mountCamLift = !isArena && !this.pvpCombatActive && rideState.active ? 0.48 : 0;
+      this.lastCameraDist = rig.camDist + mountCamDist;
+      this.tmpTargetCam.set(
+        wx + nx * (rig.camDist + mountCamDist),
+        renderY + rig.camY + mountCamLift,
+        wz + nz * (rig.camDist + mountCamDist)
+      );
+      this.tmpTargetLook.set(wx, renderY + rig.lookY + mountCamLift, wz);
     }
 
     if (!this.camInit) {
