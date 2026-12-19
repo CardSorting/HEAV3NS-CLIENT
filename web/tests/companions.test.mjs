@@ -26,9 +26,11 @@ import {
 } from "../src/companions/mountSeating.ts";
 import {
   CompanionController,
+  PET_GALLERY_CATEGORIES,
   PET_GALLERY_EMOTES,
   filterCompanionPets,
   getMountGachaTier,
+  getPetCategory,
   getPetGachaTier,
 } from "../src/ui/companionUi.ts";
 import {
@@ -595,7 +597,18 @@ test("Anime Gacha Large-Icon Companions Gallery renders ZERO pet/mount stats and
     assert.equal(getMountGachaTier(mt), "ssr");
   }
   assert.equal(PET_GALLERY_EMOTES.length, 6);
-  assert.equal(filterCompanionPets(m.pets, "Nine-Tails", "").length, 4);
+  assert.deepEqual(PET_GALLERY_CATEGORIES, ["All", "Mascots", "Mythic", "Arcane", "Event"]);
+  // Verify all 54 pets partition cleanly across the 4 consolidated collections (19 + 13 + 12 + 10 = 54)
+  const catTotals = new Map();
+  for (const p of m.pets) {
+    const c = getPetCategory(p);
+    catTotals.set(c, (catTotals.get(c) ?? 0) + 1);
+  }
+  assert.equal(catTotals.get("Mascots"), 19);
+  assert.equal(catTotals.get("Mythic"), 13);
+  assert.equal(catTotals.get("Arcane"), 12);
+  assert.equal(catTotals.get("Event"), 10);
+  assert.equal(filterCompanionPets(m.pets, "Mythic", "").length, 13);
   assert.ok(filterCompanionPets(m.pets, "All", "miho").some((p) => p.id === "silverfox_miho"));
 
   // Render Pets & Mounts tabs into a headless mount element and verify ZERO stats appear anywhere

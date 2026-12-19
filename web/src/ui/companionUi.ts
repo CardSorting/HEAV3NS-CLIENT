@@ -23,6 +23,15 @@ export interface CompanionUiCallbacks {
 
 export type CompanionTab = "pets" | "mounts";
 export type GachaVisualTier = "ssr" | "sr" | "r";
+export type PetGalleryCategory = "All" | "Mascots" | "Mythic" | "Arcane" | "Event";
+
+export const PET_GALLERY_CATEGORIES: readonly PetGalleryCategory[] = [
+  "All",
+  "Mascots",
+  "Mythic",
+  "Arcane",
+  "Event",
+];
 
 export interface PetGalleryEmoteItem {
   cmd: PetCommandType;
@@ -39,18 +48,12 @@ export const PET_GALLERY_EMOTES: readonly PetGalleryEmoteItem[] = [
   { cmd: "sleep", icon: "💤", label: "Sleep" },
 ];
 
-const FAMILY_ICONS: Record<string, string> = {
+const CATEGORY_ICONS: Record<PetGalleryCategory, string> = {
   All: "✦",
-  "Nine-Tails": "🦊",
-  Dragon: "🐉",
-  Spirit: "✨",
+  Mascots: "🐾",
+  Mythic: "✨",
   Arcane: "🔮",
-  Forest: "🌳",
-  Martial: "🐼",
-  Nasod: "⚙️",
-  Phoru: "🐾",
-  Seasonal: "🎃",
-  Companion: "🐱",
+  Event: "🎃",
 };
 
 const TIER_STARS: Record<GachaVisualTier, string> = {
@@ -58,6 +61,15 @@ const TIER_STARS: Record<GachaVisualTier, string> = {
   sr: "★★★★",
   r: "★★★",
 };
+
+/** Consolidates all 10 raw pet families into 4 intuitive, balanced anime gacha collections. */
+export function getPetCategory(pet: Pick<PetSpec, "family">): Exclude<PetGalleryCategory, "All"> {
+  const fam = (pet.family || "").toLowerCase();
+  if (fam === "nine-tails" || fam === "dragon" || fam === "spirit") return "Mythic";
+  if (fam === "arcane" || fam === "forest" || fam === "nasod") return "Arcane";
+  if (fam === "seasonal") return "Event";
+  return "Mascots";
+}
 
 /** Pure aesthetic gacha frame tier for Pets (visual showcase only — zero combat stats). */
 export function getPetGachaTier(pet: Pick<PetSpec, "family" | "id" | "enumName">): GachaVisualTier {
@@ -83,16 +95,24 @@ export function getMountGachaTier(_mount: Pick<MountSpec, "id">): GachaVisualTie
   return "ssr";
 }
 
-/** Deterministic pet gallery filter matching family chip & search query. */
+/** Deterministic pet gallery filter matching consolidated category chip & search query. */
 export function filterCompanionPets(
   pets: readonly PetSpec[],
-  family: string,
+  category: string,
   query: string
 ): PetSpec[] {
   const q = query.trim().toLowerCase();
   return pets.filter((p) => {
-    if (family !== "All" && p.family !== family) return false;
-    if (q && !p.name.toLowerCase().includes(q) && !p.family.toLowerCase().includes(q)) return false;
+    const cat = getPetCategory(p);
+    if (category !== "All" && cat !== category) return false;
+    if (
+      q &&
+      !p.name.toLowerCase().includes(q) &&
+      !p.family.toLowerCase().includes(q) &&
+      !cat.toLowerCase().includes(q)
+    ) {
+      return false;
+    }
     return true;
   });
 }
@@ -372,29 +392,27 @@ export class CompanionController {
       pets[0] ??
       null;
 
-    // Family counts for kinetic ribbon
-    const famCounts = new Map<string, number>();
-    famCounts.set("All", pets.length);
+    // Consolidated 5-category counts (All + 4 intuitive collections)
+    const catCounts = new Map<PetGalleryCategory, number>();
+    catCounts.set("All", pets.length);
     for (const p of pets) {
-      famCounts.set(p.family, (famCounts.get(p.family) ?? 0) + 1);
+      const c = getPetCategory(p);
+      catCounts.set(c, (catCounts.get(c) ?? 0) + 1);
     }
-    const families = ["All", ...Array.from(famCounts.keys()).filter((f) => f !== "All").sort()];
 
     const ribbonHtml = `
-      <div class="cg-ribbon" role="tablist" aria-label="Pet Families">
-        ${families
-          .map((f) => {
-            const ico = FAMILY_ICONS[f] ?? "✦";
-            const cnt = famCounts.get(f) ?? 0;
-            return `
-              <button type="button" class="cg-pill ${this.activeFamily === f ? "active" : ""}" data-pet-family="${escapeHtml(f)}">
+      <div class="cg-ribbon" role="tablist" aria-label="Pet Categories">
+        ${PET_GALLERY_CATEGORIES.map((c) => {
+          const ico = CATEGORY_ICONS[c];
+          const cnt = catCounts.get(c) ?? 0;
+          return `
+              <button type="button" class="cg-pill ${this.activeFamily === c ? "active" : ""}" data-pet-family="${escapeHtml(c)}">
                 <span class="cg-pill-ico" aria-hidden="true">${ico}</span>
-                <span>${escapeHtml(f)}</span>
+                <span>${escapeHtml(c)}</span>
                 <em>${cnt}</em>
               </button>
             `;
-          })
-          .join("")}
+        }).join("")}
       </div>
     `;
 
@@ -429,6 +447,7 @@ export class CompanionController {
     let inspectorHtml = `<aside class="cg-inspector is-empty"><div class="cg-empty">Select a companion</div></aside>`;
     if (focused) {
       const tier = getPetGachaTier(focused);
+      const cat = getPetCategory(focused);
       const isActive = activePet?.id === focused.id;
       const emotePadHtml = isActive
         ? `
@@ -456,7 +475,7 @@ export class CompanionController {
           <div class="cg-insp-stars" aria-hidden="true">${TIER_STARS[tier]}</div>
           <h2 class="cg-insp-name">${escapeHtml(focused.name)}</h2>
           <div class="cg-insp-tags">
-            <span class="cg-tag-pill">${FAMILY_ICONS[focused.family] ?? "✦"} ${escapeHtml(focused.family)}</span>
+            <span class="cg-tag-pill">${CATEGORY_ICONS[cat]} ${escapeHtml(cat)}</span>
             <span class="cg-tag-pill">${focused.isFlying ? "🪽 Flying" : "🐾 Ground"}</span>
           </div>
           <div class="cg-cta-wrap">
