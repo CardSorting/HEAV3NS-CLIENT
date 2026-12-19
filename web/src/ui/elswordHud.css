@@ -13122,16 +13122,155 @@ body.bag-costume-preview #win-bag {
   word-break: break-word;
 }
 
-/* Floating Quick Greetings & Emote Chips (only interactive when toggled open) */
+/* Floating Categorized Emoji, Quick Greetings & 3D Pose Tray (only interactive when toggled open) */
 .imvu-emote-tray {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 18, 32, 0.9);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   pointer-events: auto;
 }
 
 .imvu-emote-tray[hidden] {
   display: none;
+}
+
+.imvu-emote-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.imvu-emote-tab {
+  flex: 1;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.imvu-emote-tab.active {
+  background: rgba(245, 216, 143, 0.22);
+  border-color: rgba(245, 216, 143, 0.65);
+}
+
+.imvu-emote-grid[data-mode="emoji"] {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 156px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.imvu-emote-grid[data-mode="pills"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.imvu-emoji-cell {
+  height: 36px;
+  border-radius: 10px;
+  border: none;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.14s ease;
+}
+
+.imvu-emoji-cell:hover,
+.imvu-emoji-cell:active {
+  background: rgba(245, 216, 143, 0.24);
+  transform: scale(1.14);
+}
+
+.imvu-speech-status {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffffff;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.imvu-speech-status[hidden] {
+  display: none;
+}
+
+.imvu-speech-status.is-listening {
+  border-color: rgba(248, 113, 113, 0.8);
+  background: rgba(127, 29, 29, 0.88);
+}
+
+.imvu-speech-status.is-listening::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f87171;
+  box-shadow: 0 0 8px #ef4444;
+  animation: imvuMicPulse 1.1s ease-in-out infinite;
+}
+
+.imvu-speech-status.is-error {
+  border-color: rgba(251, 191, 36, 0.72);
+  background: rgba(69, 26, 3, 0.9);
+  color: #fef3c7;
+}
+
+.imvu-mic-btn.is-listening {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.38);
+  animation: imvuMicPulse 1.1s ease-in-out infinite;
+}
+
+.imvu-mic-btn.is-unsupported {
+  opacity: 0.45;
+}
+
+.imvu-bubble.is-emoji-only .imvu-text {
+  font-size: 26px;
+  line-height: 1.18;
+  letter-spacing: 2px;
+}
+
+.imvu-head-item.is-emoji-only {
+  padding: 8px 16px;
+  font-size: 28px;
+  line-height: 1.12;
+  letter-spacing: 2px;
+}
+
+@keyframes imvuMicPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.82;
+  }
 }
 
 .imvu-emote-btn {
@@ -13281,7 +13420,23 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
 }
 
 .imvu-head-item.is-entering {
-  animation: imvuHeadItemPop 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: imvuHeadItemPop 0.26s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.imvu-repeat-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+  vertical-align: middle;
+  background: linear-gradient(135deg, #fbbf24, #f59e0b);
+  color: #0f172a;
+  box-shadow: 0 2px 6px rgba(245, 158, 11, 0.35);
 }
 
 .imvu-head-item[data-depth="1"] {
@@ -13331,7 +13486,9 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
 
 @media (prefers-reduced-motion: reduce) {
   .imvu-bubble,
-  .imvu-head-item.is-entering {
+  .imvu-head-item.is-entering,
+  .imvu-mic-btn.is-listening,
+  .imvu-speech-status.is-listening::before {
     animation: none !important;
   }
   .imvu-head-bubble,

@@ -7,9 +7,19 @@ import {
   BUBBLE_FADE_OUT_SECS,
   ChatBubbleEngine,
   computeOverheadBubbleLayout,
+  hasLayoutChanged,
   type ChatBubbleEntry,
   type SmoothedHeadState,
 } from "../chatBubbleEngine.ts";
+import {
+  CURATED_EMOJIS,
+  EmojiRecentsStore,
+  insertEmojiAtCursor,
+  QUICK_POSE_COMMANDS,
+  QUICK_SAY_PHRASES,
+  type EmojiPickerTab,
+} from "../emojiCatalog.ts";
+import { SpeechToTextController, type SpeechStatusSnapshot } from "../speechToText.ts";
 import type { ChatCategory, HudContext, HudWidget } from "../types.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -18,14 +28,24 @@ export class ChatWidget implements HudWidget {
   public readonly id = "chatBox" as const;
 
   public readonly engine = new ChatBubbleEngine();
+  public readonly emojiRecents = new EmojiRecentsStore();
   private chatBox: HTMLElement | null = null;
   private chatLog!: HTMLDivElement;
   private chatInput: HTMLInputElement | null = null;
   private emoteTray: HTMLElement | null = null;
+  private emoteGrid: HTMLElement | null = null;
   private emoteBtn: HTMLButtonElement | null = null;
+  private micBtn: HTMLButtonElement | null = null;
+  private speechStatusEl: HTMLElement | null = null;
+  private speechController: SpeechToTextController | null = null;
+  private speechHideTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeEmoteTab: EmojiPickerTab = "emoji";
+  private quickHandlers: { onQuickSay?: (text: string) => void; onQuickCmd?: (cmd: string) => void } = {};
   private headBubbleStackEl: HTMLElement | null = null;
+  private readonly feedBubbleEls = new Map<number, HTMLElement>();
   private readonly headBubbleEls = new Map<number, HTMLElement>();
   private headSmoothState: SmoothedHeadState | null = null;
+  private lastAppliedLayout: { x: number; y: number; tailOffsetPx: number; visible: boolean } | null = null;
   private cachedStackW = 180;
   private cachedStackH = 44;
   private lastDimmed = false;
@@ -37,23 +57,110 @@ export class ChatWidget implements HudWidget {
     this.chatLog = $<HTMLDivElement>("chat-log");
     this.chatInput = document.getElementById("inp-chat") as HTMLInputElement | null;
     this.emoteTray = document.getElementById("el-chat-emotes");
+    this.emoteGrid = document.getElementById("el-emote-grid");
     this.emoteBtn = document.getElementById("btn-chat-emotes") as HTMLButtonElement | null;
+    this.micBtn = document.getElementById("btn-chat-mic") as HTMLButtonElement | null;
+    this.speechStatusEl = document.getElementById("el-speech-status");
     this.headBubbleStackEl = document.getElementById("el-head-bubble");
 
-    this.emoteBtn?.addEventListener("click", () => {
-      if (!this.emoteTray) return;
-      const nextHidden = !this.emoteTray.hidden;
-      this.emoteTray.hidden = nextHidden;
-      this.emoteBtn?.classList.toggle("active", !nextHidden);
+    if (this.emoteBtn) {
+      const onEmoteToggle = () => {
+        if (!this.emoteTray) return;
+        const nextHidden = !this.emoteTray.hidden;
+        this.emoteTray.hidden = nextHidden;
+        this.emoteBtn?.classList.toggle("active", !nextHidden);
+        if (!nextHidden) {
+          this.renderEmoteGrid();
+        }
+      };
+      this.emoteBtn.addEventListener("click", onEmoteToggle);
+      this.unsubs.push(() => this.emoteBtn?.removeEventListener("click", onEmoteToggle));
+    }
+
+    if (this.emoteTray) {
+      const tabBtns = Array.from(
+        this.emoteTray.querySelectorAll<HTMLButtonElement>(".imvu-emote-tab[data-emote-tab]")
+      );
+      for (const btn of tabBtns) {
+        const onTabClick = () => {
+          const tab = btn.dataset.emoteTab as EmojiPickerTab | undefined;
+          if (!tab) return;
+          this.activeEmoteTab = tab;
+          for (const other of tabBtns) {
+            const isSel = other === btn;
+            other.classList.toggle("active", isSel);
+            other.setAttribute("aria-selected", String(isSel));
+          }
+          this.renderEmoteGrid();
+        };
+        btn.addEventListener("click", onTabClick);
+        this.unsubs.push(() => btn.removeEventListener("click", onTabClick));
+      }
+      this.renderEmoteGrid();
+    }
+
+    // Browser-native Speech-to-Text integration
+    this.speechController = new SpeechToTextController({
+      onTranscript: (mergedText) => {
+        if (!this.chatInput) return;
+        this.chatInput.value = mergedText;
+        this.chatInput.scrollLeft = this.chatInput.scrollWidth;
+        this.syncFeedDimState(false);
+      },
+      onStatusChange: (snap) => this.renderSpeechStatus(snap),
     });
 
-    this.chatInput?.addEventListener("focus", () => {
-      this.engine.setInputFocused(true);
-      this.syncFeedDimState(false);
-    });
-    this.chatInput?.addEventListener("blur", () => {
-      this.engine.setInputFocused(false);
-    });
+    if (this.micBtn) {
+      if (!this.speechController.isSupported()) {
+        this.micBtn.classList.add("is-unsupported");
+        this.micBtn.title = "Voice typing is not supported in this browser";
+      }
+      const onMicToggle = () => {
+        this.speechController?.toggle(this.chatInput?.value ?? "");
+      };
+      this.micBtn.addEventListener("click", onMicToggle);
+      this.unsubs.push(() => this.micBtn?.removeEventListener("click", onMicToggle));
+    }
+
+    if (this.chatInput) {
+      const onFocus = () => {
+        this.engine.setInputFocused(true);
+        this.syncFeedDimState(false);
+      };
+      const onBlur = () => {
+        this.engine.setInputFocused(false);
+      };
+      this.chatInput.addEventListener("focus", onFocus);
+      this.chatInput.addEventListener("blur", onBlur);
+      this.unsubs.push(() => {
+        this.chatInput?.removeEventListener("focus", onFocus);
+        this.chatInput?.removeEventListener("blur", onBlur);
+      });
+    }
+
+    if (this.headBubbleStackEl && typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver((entries) => {
+        const rect = entries[0]?.contentRect;
+        if (!rect || (rect.width === 0 && rect.height === 0)) return;
+        this.cachedStackW = Math.max(96, Math.round(rect.width));
+        this.cachedStackH = Math.max(38, Math.round(rect.height));
+        this.lastAppliedLayout = null;
+      });
+      ro.observe(this.headBubbleStackEl);
+      this.unsubs.push(() => ro.disconnect());
+    }
+
+    if (typeof window !== "undefined") {
+      const invalidateLayout = () => {
+        this.lastAppliedLayout = null;
+      };
+      window.addEventListener("resize", invalidateLayout, { passive: true });
+      this.unsubs.push(() => window.removeEventListener("resize", invalidateLayout));
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", invalidateLayout, { passive: true });
+        this.unsubs.push(() => window.visualViewport?.removeEventListener("resize", invalidateLayout));
+      }
+    }
 
     this.unsubs.push(
       ctx.bus.on("chat:append", ({ line, category }) => this.appendChat(line, category))
@@ -76,10 +183,142 @@ export class ChatWidget implements HudWidget {
     return this.setOpen(!this.visible);
   }
 
+  public setQuickHandlers(handlers: {
+    onQuickSay?: (text: string) => void;
+    onQuickCmd?: (cmd: string) => void;
+  }): void {
+    this.quickHandlers = handlers;
+  }
+
+  public stopSpeech(): void {
+    this.speechController?.stop();
+  }
+
   public closeEmoteTray(): void {
     if (this.emoteTray) {
       this.emoteTray.hidden = true;
       this.emoteBtn?.classList.remove("active");
+    }
+  }
+
+  private renderSpeechStatus(snap: SpeechStatusSnapshot): void {
+    if (this.speechHideTimer) {
+      clearTimeout(this.speechHideTimer);
+      this.speechHideTimer = null;
+    }
+
+    const isListening = snap.state === "listening";
+    this.micBtn?.classList.toggle("is-listening", isListening);
+    this.micBtn?.setAttribute("aria-pressed", String(isListening));
+
+    const el = this.speechStatusEl;
+    if (!el) return;
+
+    if (snap.state === "idle" || !snap.message) {
+      el.hidden = true;
+      el.classList.remove("is-listening", "is-error");
+      el.textContent = "";
+      return;
+    }
+
+    el.hidden = false;
+    el.classList.toggle("is-listening", isListening);
+    el.classList.toggle("is-error", snap.state === "error" || snap.state === "unsupported");
+    el.textContent = snap.message;
+
+    if (snap.state === "error" || snap.state === "unsupported") {
+      this.speechHideTimer = setTimeout(() => {
+        if (this.speechStatusEl) {
+          this.speechStatusEl.hidden = true;
+        }
+        this.speechHideTimer = null;
+      }, 4000);
+    }
+  }
+
+  private insertEmoji(emoji: string): void {
+    this.emojiRecents.record(emoji);
+    const input = this.chatInput;
+    if (input) {
+      const { value, caret } = insertEmojiAtCursor(
+        input.value,
+        input.selectionStart,
+        input.selectionEnd,
+        emoji
+      );
+      input.value = value;
+      input.focus();
+      try {
+        input.setSelectionRange(caret, caret);
+      } catch {
+        // Ignore on unsupported input states
+      }
+      this.syncFeedDimState(false);
+    }
+    if (this.activeEmoteTab === "recent") {
+      this.renderEmoteGrid();
+    }
+  }
+
+  private renderEmoteGrid(): void {
+    const grid = this.emoteGrid;
+    if (!grid) return;
+    grid.replaceChildren();
+    grid.dataset.mode =
+      this.activeEmoteTab === "emoji" || this.activeEmoteTab === "recent" ? "emoji" : "pills";
+
+    if (this.activeEmoteTab === "recent") {
+      for (const emoji of this.emojiRecents.list()) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "imvu-emoji-cell";
+        btn.textContent = emoji;
+        btn.title = `Insert ${emoji}`;
+        btn.onclick = () => this.insertEmoji(emoji);
+        grid.appendChild(btn);
+      }
+      return;
+    }
+
+    if (this.activeEmoteTab === "emoji") {
+      for (const item of CURATED_EMOJIS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "imvu-emoji-cell";
+        btn.textContent = item.emoji;
+        btn.title = `${item.label} (${item.shortcode})`;
+        btn.setAttribute("aria-label", item.label);
+        btn.onclick = () => this.insertEmoji(item.emoji);
+        grid.appendChild(btn);
+      }
+      return;
+    }
+
+    if (this.activeEmoteTab === "quick") {
+      for (const item of QUICK_SAY_PHRASES) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "imvu-emote-btn say";
+        btn.textContent = `${item.emoji} ${item.label}`;
+        btn.onclick = () => {
+          this.quickHandlers.onQuickSay?.(item.text);
+          this.closeEmoteTray();
+        };
+        grid.appendChild(btn);
+      }
+      return;
+    }
+
+    for (const item of QUICK_POSE_COMMANDS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "imvu-emote-btn";
+      btn.textContent = `${item.emoji} ${item.label}`;
+      btn.onclick = () => {
+        this.quickHandlers.onQuickCmd?.(item.cmd);
+        this.closeEmoteTray();
+      };
+      grid.appendChild(btn);
     }
   }
 
@@ -89,11 +328,25 @@ export class ChatWidget implements HudWidget {
     this.chatLog?.classList.toggle("is-idle-dimmed", dimmed);
   }
 
+  private syncRepeatBadge(container: HTMLElement, repeatCount: number): void {
+    let badge = container.querySelector<HTMLElement>(".imvu-repeat-badge");
+    if (repeatCount <= 1) {
+      badge?.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "imvu-repeat-badge";
+      container.appendChild(badge);
+    }
+    badge.textContent = `×${repeatCount}`;
+  }
+
   private createFeedBubbleDom(entry: ChatBubbleEntry): HTMLElement {
     const row = document.createElement("div");
     row.dataset.cat = "normal";
     row.dataset.bubbleId = String(entry.id);
-    row.className = "imvu-bubble";
+    row.className = entry.isEmojiOnly ? "imvu-bubble is-emoji-only" : "imvu-bubble";
     row.style.setProperty("--sender-hue", String(entry.senderHue));
 
     const avatar = document.createElement("span");
@@ -114,6 +367,7 @@ export class ChatWidget implements HudWidget {
 
     content.append(nameEl, textEl);
     row.append(avatar, content);
+    this.syncRepeatBadge(textEl, entry.repeatCount);
     return row;
   }
 
@@ -137,12 +391,17 @@ export class ChatWidget implements HudWidget {
       let el = this.headBubbleEls.get(b.id);
       if (!el) {
         el = document.createElement("div");
-        el.className = "imvu-head-item is-entering";
+        el.className = b.isEmojiOnly ? "imvu-head-item is-entering is-emoji-only" : "imvu-head-item is-entering";
         el.dataset.bubbleId = String(b.id);
-        el.textContent = b.text;
+        const textSpan = document.createElement("span");
+        textSpan.className = "imvu-head-text";
+        textSpan.textContent = b.text;
+        el.appendChild(textSpan);
+        el.addEventListener("animationend", () => el?.classList.remove("is-entering"), { once: true });
         host.appendChild(el);
         this.headBubbleEls.set(b.id, el);
       }
+      this.syncRepeatBadge(el, b.repeatCount);
       const depthFromNewest = stack.length - 1 - i;
       el.dataset.depth = String(depthFromNewest);
       el.classList.toggle("has-tail", depthFromNewest === 0);
@@ -151,9 +410,10 @@ export class ChatWidget implements HudWidget {
 
     host.classList.toggle("has-bubbles", stack.length > 0);
     if (stack.length > 0) {
-      // Measure once on structural mutation (NEVER per-frame!)
-      this.cachedStackW = Math.max(96, host.offsetWidth || 180);
-      this.cachedStackH = Math.max(38, host.offsetHeight || 44);
+      // Fallback initial measurement when ResizeObserver hasn't fired yet
+      if (host.offsetWidth > 0) this.cachedStackW = Math.max(96, host.offsetWidth);
+      if (host.offsetHeight > 0) this.cachedStackH = Math.max(38, host.offsetHeight);
+      this.lastAppliedLayout = null;
     }
   }
 
@@ -163,18 +423,32 @@ export class ChatWidget implements HudWidget {
       return;
     }
 
-    const entry = this.engine.pushMessage(line);
-    if (!entry) return;
+    const pushed = this.engine.pushMessage(line);
+    if (!pushed) return;
+    const { entry, coalesced } = pushed;
 
     this.syncFeedDimState(false);
+
+    if (coalesced) {
+      const existingFeedEl = this.feedBubbleEls.get(entry.id);
+      const textEl = existingFeedEl?.querySelector<HTMLElement>(".imvu-text");
+      if (textEl) {
+        this.syncRepeatBadge(textEl, entry.repeatCount);
+      }
+      this.syncHeadBubbleStackDom();
+      return;
+    }
 
     // Sync bounded left-hand feed DOM
     const row = this.createFeedBubbleDom(entry);
     this.chatLog.appendChild(row);
-    const keepIds = new Set(this.engine.getFeed().map((b) => String(b.id)));
-    for (const child of Array.from(this.chatLog.children) as HTMLElement[]) {
-      if (child.dataset.bubbleId && !keepIds.has(child.dataset.bubbleId)) {
-        child.remove();
+    this.feedBubbleEls.set(entry.id, row);
+
+    const keepIds = new Set(this.engine.getFeed().map((b) => b.id));
+    for (const [id, el] of this.feedBubbleEls.entries()) {
+      if (!keepIds.has(id)) {
+        el.remove();
+        this.feedBubbleEls.delete(id);
       }
     }
     this.chatLog.scrollTop = this.chatLog.scrollHeight;
@@ -196,24 +470,24 @@ export class ChatWidget implements HudWidget {
     const stack = this.engine.getHeadStack();
     if (tickRes.expiredHeadIds.length > 0) {
       this.syncHeadBubbleStackDom();
-    } else if (stack.length > 0) {
-      // Update fade-out class cleanly without touching DOM structure
-      for (const b of stack) {
-        const el = this.headBubbleEls.get(b.id);
-        if (el) {
-          el.classList.toggle("is-fading", b.remainingSecs <= BUBBLE_FADE_OUT_SECS);
-        }
+    } else if (tickRes.newlyFadingHeadIds.length > 0) {
+      for (const id of tickRes.newlyFadingHeadIds) {
+        this.headBubbleEls.get(id)?.classList.add("is-fading");
       }
     }
 
     if (stack.length === 0) {
-      host.classList.remove("visible");
+      if (this.lastAppliedLayout?.visible !== false) {
+        host.classList.remove("visible");
+        this.lastAppliedLayout = { x: 0, y: 0, tailOffsetPx: 0, visible: false };
+      }
       this.headSmoothState = null;
       return;
     }
 
-    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
-    const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    const vw = vv?.width ?? (typeof window !== "undefined" ? window.innerWidth : 1280);
+    const vh = vv?.height ?? (typeof window !== "undefined" ? window.innerHeight : 720);
     const layout = computeOverheadBubbleLayout(
       anchor,
       { width: this.cachedStackW, height: this.cachedStackH },
@@ -223,18 +497,35 @@ export class ChatWidget implements HudWidget {
     );
     this.headSmoothState = layout.nextState;
 
-    host.classList.toggle("visible", layout.visible);
-    if (layout.visible) {
-      host.style.transform = `translate3d(calc(${layout.x}px - 50%), calc(${layout.y}px - 100%), 0)`;
-      host.style.setProperty("--tail-x", `${layout.tailOffsetPx}px`);
+    if (hasLayoutChanged(this.lastAppliedLayout, layout)) {
+      host.classList.toggle("visible", layout.visible);
+      if (layout.visible) {
+        host.style.transform = `translate3d(calc(${layout.x}px - 50%), calc(${layout.y}px - 100%), 0)`;
+        host.style.setProperty("--tail-x", `${layout.tailOffsetPx}px`);
+      }
+      this.lastAppliedLayout = {
+        x: layout.x,
+        y: layout.y,
+        tailOffsetPx: layout.tailOffsetPx,
+        visible: layout.visible,
+      };
     }
   }
 
   public dispose(): void {
+    if (this.speechHideTimer) {
+      clearTimeout(this.speechHideTimer);
+      this.speechHideTimer = null;
+    }
+    this.speechController?.dispose();
+    this.speechController = null;
     for (const off of this.unsubs) off();
     this.unsubs = [];
     this.engine.clear();
+    this.feedBubbleEls.clear();
     this.headBubbleEls.clear();
+    this.headSmoothState = null;
+    this.lastAppliedLayout = null;
   }
 }
 

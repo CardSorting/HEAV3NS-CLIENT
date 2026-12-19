@@ -182,6 +182,17 @@ export class ElswordHud {
     this.getWidget<import("../hud/widgets/utilityWidgets.ts").ChatWidget>("chatBox")?.syncHeadBubble(anchor, dt);
   }
 
+  public setChatQuickHandlers(handlers: {
+    onQuickSay: (text: string) => void;
+    onQuickCmd: (cmd: string) => void;
+  }): void {
+    this.getWidget<import("../hud/widgets/utilityWidgets.ts").ChatWidget>("chatBox")?.setQuickHandlers(handlers);
+  }
+
+  public stopSpeechToText(): void {
+    this.getWidget<import("../hud/widgets/utilityWidgets.ts").ChatWidget>("chatBox")?.stopSpeech();
+  }
+
   public update(pose: PlayerPose, dt: number): void {
     for (const widget of this.widgets) {
       widget.update?.(pose, dt);

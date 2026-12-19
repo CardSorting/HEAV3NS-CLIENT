@@ -1,16 +1,20 @@
 /**
  * Deterministic IMVU-Style Chat Bubble Engine (`chatBubbleEngine.ts`).
  *
- * Pure, DOM-free core providing strict mathematical & lifecycle guarantees:
- *   1. Input sanitization: strips control chars, collapses whitespace, enforces 160-char cap.
- *   2. Dynamic reading duration: scales `4.2s..8.5s` by message length.
- *   3. Bounded multi-bubble overhead stack (`<= 3` simultaneous bubbles rising above player head)
- *      and bounded left-hand feed (`<= 6` bubbles) with zero unbounded growth.
- *   4. Critically-damped 2D screen-space head tracking with automatic teleport snap (`> 220px`),
- *      viewport safe-rect clamping, and exact dynamic tail-pointer offset (`tailOffsetPx`) so
- *      the speech tail ALWAYS points at the player's 3D head even at screen edges.
- *   5. Deterministic idle-dimming for the left-hand feed after `12s` of quiet.
+ * Pure, DOM-free core providing strict mathematical, Unicode, and lifecycle guarantees:
+ *   1. Unicode-safe sanitization: strips control/zero-width chars, collapses whitespace,
+ *      and enforces a 160 code-point cap without ever splitting UTF-16 emoji surrogate pairs.
+ *   2. Duplicate-burst coalescing & sliding-window rate guard: identical `(sender, text)`
+ *      within `1.2s` coalesces (`repeatCount++`, refreshed timer) instead of spamming duplicates,
+ *      and bursts are bounded to `<= 5` distinct messages per `3.0s`.
+ *   3. Dynamic reading duration: scales `4.2s..8.5s` by message length.
+ *   4. Bounded multi-bubble overhead stack (`<= 3` bubbles) & left-hand feed (`<= 6` bubbles).
+ *   5. Critically-damped 2D screen-space head tracking with teleport snap (`> 220px`),
+ *      viewport safe-rect clamping, exact dynamic tail-pointer offset (`tailOffsetPx`),
+ *      and sub-pixel dirty-check (`hasLayoutChanged`) for zero DOM writes when idle.
  */
+
+import { expandEmojiShortcodes, isEmojiOnlyMessage } from "./emojiCatalog.ts";
 
 export const MAX_CHAT_MESSAGE_LEN = 160;
 export const MAX_FEED_BUBBLES = 6;
@@ -18,6 +22,9 @@ export const MAX_HEAD_BUBBLES = 3;
 export const FEED_IDLE_DIM_SECS = 12.0;
 export const BUBBLE_FADE_OUT_SECS = 0.65;
 export const HEAD_ANCHOR_TELEPORT_PX = 220;
+export const DUPLICATE_COALESCE_WINDOW_SECS = 1.2;
+export const BURST_WINDOW_SECS = 3.0;
+export const MAX_DISTINCT_BURST_MESSAGES = 5;
 
 export interface ChatBubbleEntry {
   readonly id: number;
@@ -25,9 +32,16 @@ export interface ChatBubbleEntry {
   readonly avatarChar: string;
   readonly senderHue: number;
   readonly text: string;
+  readonly isEmojiOnly: boolean;
   readonly durationSecs: number;
+  repeatCount: number;
   ageSecs: number;
   remainingSecs: number;
+}
+
+export interface PushMessageResult {
+  entry: ChatBubbleEntry;
+  coalesced: boolean;
 }
 
 export interface HeadAnchorInput {
@@ -58,19 +72,17 @@ export interface SmoothedHeadState {
 }
 
 export interface OverheadBubbleLayout {
-  /** GPU-composited X center coordinate in viewport px. */
   x: number;
-  /** GPU-composited Y bottom coordinate in viewport px (above head). */
   y: number;
-  /** Tail horizontal offset relative to bubble center so tail points at the 3D head. */
   tailOffsetPx: number;
-  /** Whether the player is in front of the camera and inside valid bounds. */
   visible: boolean;
-  /** Updated spring state for next frame. */
   nextState: SmoothedHeadState;
 }
 
-/** Strips ASCII/Unicode control chars, collapses whitespace, and enforces `maxLen`. */
+/**
+ * Strips ASCII/Unicode control & zero-width chars, collapses whitespace, and enforces
+ * `maxLen` by Unicode code points so surrogate-pair emojis are NEVER split in half.
+ */
 export function sanitizeChatMessage(raw: string, maxLen = MAX_CHAT_MESSAGE_LEN): string {
   if (typeof raw !== "string") return "";
   const cleaned = raw
@@ -78,15 +90,17 @@ export function sanitizeChatMessage(raw: string, maxLen = MAX_CHAT_MESSAGE_LEN):
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned) return "";
-  return cleaned.length > maxLen ? cleaned.slice(0, maxLen).trimEnd() : cleaned;
+  const codePoints = Array.from(cleaned);
+  if (codePoints.length <= maxLen) return cleaned;
+  return codePoints.slice(0, maxLen).join("").trimEnd();
 }
 
-/** Parses `[Sender]: message` into sanitized `{ sender, text }` with safe defaults. */
+/** Parses `[Sender]: message` (including multi-line / `\r\n` payloads & `:shortcodes:`) into sanitized `{ sender, text }`. */
 export function parseChatLine(line: string): { sender: string; text: string } | null {
   const match = /^\s*\[([^\]]+)\]:\s*([\s\S]*)$/.exec(line);
   const rawSender = match ? match[1] : "You";
   const rawBody = match ? match[2] : line;
-  const text = sanitizeChatMessage(rawBody, MAX_CHAT_MESSAGE_LEN);
+  const text = sanitizeChatMessage(expandEmojiShortcodes(rawBody), MAX_CHAT_MESSAGE_LEN);
   if (!text) return null;
   const sender = sanitizeChatMessage(rawSender, 28) || "You";
   return { sender, text };
@@ -94,7 +108,7 @@ export function parseChatLine(line: string): { sender: string; text: string } | 
 
 /** Deterministic reading duration in seconds: short greetings linger 4.2s, long sentences up to 8.5s. */
 export function computeBubbleDurationSecs(text: string): number {
-  const len = Math.max(0, text.trim().length);
+  const len = Array.from(text.trim()).length;
   return Math.max(4.2, Math.min(8.5, Number((4.0 + len * 0.045).toFixed(2))));
 }
 
@@ -107,6 +121,22 @@ export function hashSenderHue(sender: string): number {
     h = Math.imul(h, 16777619);
   }
   return Math.abs(h) % 360;
+}
+
+/** Sub-pixel dirty check so idle frames perform strictly ZERO DOM transform/variable writes. */
+export function hasLayoutChanged(
+  prev: { x: number; y: number; tailOffsetPx: number; visible: boolean } | null,
+  next: { x: number; y: number; tailOffsetPx: number; visible: boolean },
+  epsilonPx = 0.05
+): boolean {
+  if (!prev) return true;
+  if (prev.visible !== next.visible) return true;
+  if (!next.visible) return false;
+  return (
+    Math.abs(prev.x - next.x) >= epsilonPx ||
+    Math.abs(prev.y - next.y) >= epsilonPx ||
+    Math.abs(prev.tailOffsetPx - next.tailOffsetPx) >= epsilonPx
+  );
 }
 
 function stepCriticallyDamped1D(
@@ -126,12 +156,11 @@ function stepCriticallyDamped1D(
 }
 
 /**
- * Computes exact GPU-composited `(x, y)` coordinates and `--tail-x` pointer offset for an
- * overhead speech bubble stack:
- *   - Smoothly follows the 3D head via a critically-damped spring (`omega = 24 rad/s`, zero overshoot)
- *   - Snaps instantaneously on camera cut / stage teleport (`distance > 220px`)
- *   - Clamps strictly inside the viewport safe rect using actual bubble dimensions
- *   - Computes `tailOffsetPx` so the downward tail keeps pointing at the player's head at screen edges!
+ * Computes exact GPU-composited `(x, y)` coordinates and `--tail-x` pointer offset:
+ *   - Smooth critically-damped follow (`omega = 24 rad/s`, zero overshoot)
+ *   - Instantaneous teleport snap (`distance > 220px`)
+ *   - Strict viewport safe-rect clamping using actual bubble dimensions
+ *   - Exact `tailOffsetPx` so the tail always aims at the 3D head even at screen edges
  */
 export function computeOverheadBubbleLayout(
   anchor: HeadAnchorInput,
@@ -206,41 +235,80 @@ export function computeOverheadBubbleLayout(
 
 export class ChatBubbleEngine {
   private nextId = 1;
+  private clockSecs = 0;
   private readonly feed: ChatBubbleEntry[] = [];
   private readonly headStack: ChatBubbleEntry[] = [];
+  private readonly recentDistinctTimestamps: number[] = [];
   private feedIdleSecs = 0;
   private inputFocused = false;
 
-  public pushMessage(line: string): ChatBubbleEntry | null {
+  /**
+   * Pushes a player chat message with deterministic duplicate-burst coalescing & rate guarding.
+   * Returns `null` if the message is empty or rejected by the burst rate guard.
+   */
+  public pushMessage(line: string): PushMessageResult | null {
     const parsed = parseChatLine(line);
     if (!parsed) return null;
 
+    // 1. Coalesce identical rapid-fire duplicate from the same speaker within 1.2s
+    const latestHead = this.headStack[this.headStack.length - 1];
+    const latestFeed = this.feed[this.feed.length - 1];
+    if (
+      latestHead &&
+      latestHead.sender === parsed.sender &&
+      latestHead.text === parsed.text &&
+      latestHead.ageSecs <= DUPLICATE_COALESCE_WINDOW_SECS + 1e-6
+    ) {
+      latestHead.repeatCount += 1;
+      latestHead.remainingSecs = latestHead.durationSecs;
+      latestHead.ageSecs = 0;
+      if (latestFeed && latestFeed.id === latestHead.id) {
+        latestFeed.repeatCount = latestHead.repeatCount;
+        latestFeed.ageSecs = 0;
+      }
+      this.feedIdleSecs = 0;
+      return { entry: latestHead, coalesced: true };
+    }
+
+    // 2. Sliding-window burst guard: max 5 distinct messages per 3.0s
+    while (
+      this.recentDistinctTimestamps.length > 0 &&
+      this.clockSecs - this.recentDistinctTimestamps[0] > BURST_WINDOW_SECS
+    ) {
+      this.recentDistinctTimestamps.shift();
+    }
+    if (this.recentDistinctTimestamps.length >= MAX_DISTINCT_BURST_MESSAGES) {
+      return null;
+    }
+    this.recentDistinctTimestamps.push(this.clockSecs);
+
     const durationSecs = computeBubbleDurationSecs(parsed.text);
+    const firstChar = Array.from(parsed.sender)[0] ?? "★";
     const entry: ChatBubbleEntry = {
       id: this.nextId++,
       sender: parsed.sender,
-      avatarChar: (parsed.sender[0] ?? "★").toUpperCase(),
+      avatarChar: firstChar.toUpperCase(),
       senderHue: hashSenderHue(parsed.sender),
       text: parsed.text,
+      isEmojiOnly: isEmojiOnlyMessage(parsed.text),
       durationSecs,
+      repeatCount: 1,
       ageSecs: 0,
       remainingSecs: durationSecs,
     };
 
-    // Push into bounded left-hand feed
     this.feed.push({ ...entry });
     while (this.feed.length > MAX_FEED_BUBBLES) {
       this.feed.shift();
     }
 
-    // Push into bounded overhead multi-bubble stack (newest closest to head!)
     this.headStack.push({ ...entry });
     while (this.headStack.length > MAX_HEAD_BUBBLES) {
       this.headStack.shift();
     }
 
     this.feedIdleSecs = 0;
-    return entry;
+    return { entry, coalesced: false };
   }
 
   public setInputFocused(focused: boolean): void {
@@ -252,19 +320,28 @@ export class ChatBubbleEngine {
 
   /**
    * Advances deterministic bubble lifetimes by `dt` seconds.
-   * Returns `{ expiredHeadIds, isFeedDimmed }` so DOM layer only mutates when state changes.
+   * Returns `{ expiredHeadIds, newlyFadingHeadIds, isFeedDimmed }` for minimal DOM updates.
    */
-  public tick(dt: number): { expiredHeadIds: number[]; isFeedDimmed: boolean } {
+  public tick(dt: number): {
+    expiredHeadIds: number[];
+    newlyFadingHeadIds: number[];
+    isFeedDimmed: boolean;
+  } {
     const safeDt = Math.max(0, Math.min(0.25, dt));
+    this.clockSecs += safeDt;
     const expiredHeadIds: number[] = [];
+    const newlyFadingHeadIds: number[] = [];
 
     for (let i = this.headStack.length - 1; i >= 0; i--) {
       const b = this.headStack[i];
+      const wasFading = b.remainingSecs <= BUBBLE_FADE_OUT_SECS;
       b.ageSecs += safeDt;
       b.remainingSecs -= safeDt;
       if (b.remainingSecs <= 0) {
         expiredHeadIds.push(b.id);
         this.headStack.splice(i, 1);
+      } else if (!wasFading && b.remainingSecs <= BUBBLE_FADE_OUT_SECS) {
+        newlyFadingHeadIds.push(b.id);
       }
     }
 
@@ -280,6 +357,7 @@ export class ChatBubbleEngine {
 
     return {
       expiredHeadIds,
+      newlyFadingHeadIds,
       isFeedDimmed: this.isFeedDimmed(),
     };
   }
@@ -299,6 +377,7 @@ export class ChatBubbleEngine {
   public clear(): void {
     this.feed.length = 0;
     this.headStack.length = 0;
+    this.recentDistinctTimestamps.length = 0;
     this.feedIdleSecs = 0;
   }
 }

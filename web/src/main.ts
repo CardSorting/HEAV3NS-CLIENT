@@ -42,6 +42,7 @@ import {
 import { ElswordRenderer } from "./scene/renderer";
 import { createDefaultClassSkillFactory } from "./skills/classSkillFactory";
 import { CashShopController } from "./ui/cashShopUi";
+import { expandEmojiShortcodes } from "./hud/emojiCatalog";
 import { ElswordHud } from "./ui/elswordHud";
 import { InventoryController } from "./ui/inventoryUi";
 import { LobbyController } from "./ui/lobbyUi";
@@ -1165,39 +1166,28 @@ async function bootstrap(): Promise<void> {
       });
       return;
     }
-    if (net.sendChat(rawMsg)) {
+    const expandedMsg = expandEmojiShortcodes(rawMsg);
+    if (net.sendChat(expandedMsg)) {
       inpChat.value = "";
     } else {
       const speaker = lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "You";
-      hud.appendChat(`[${speaker}]: ${rawMsg}`, "normal");
+      hud.appendChat(`[${speaker}]: ${expandedMsg}`, "normal");
       inpChat.value = "";
     }
   };
-  const submitChat = () => sendFriendlyChat(inpChat.value);
+  const submitChat = () => {
+    hud.stopSpeechToText();
+    sendFriendlyChat(inpChat.value);
+  };
   $<HTMLButtonElement>("btn-chat").onclick = submitChat;
-  document.querySelectorAll<HTMLButtonElement>("[data-chat-say]").forEach((btn) => {
-    btn.onclick = () => {
-      const text = btn.dataset.chatSay;
-      if (text) {
-        sendFriendlyChat(text);
-        const tray = document.getElementById("el-chat-emotes");
-        if (tray) tray.hidden = true;
-        document.getElementById("btn-chat-emotes")?.classList.remove("active");
-      }
-    };
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-chat-cmd]").forEach((btn) => {
-    btn.onclick = () => {
-      const cmd = btn.dataset.chatCmd;
-      if (!cmd) return;
-      void poseController.triggerSlashCommand(cmd, "village").then((matched) => {
-        if (matched) {
-          const tray = document.getElementById("el-chat-emotes");
-          if (tray) tray.hidden = true;
-          document.getElementById("btn-chat-emotes")?.classList.remove("active");
-        }
-      });
-    };
+  hud.setChatQuickHandlers({
+    onQuickSay: (text) => {
+      hud.stopSpeechToText();
+      sendFriendlyChat(text);
+    },
+    onQuickCmd: (cmd) => {
+      void poseController.triggerSlashCommand(cmd, "village");
+    },
   });
   inpChat.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {

@@ -115,18 +115,22 @@
     <div id="el-chat" class="imvu-chat" role="region" aria-label="Village Chat">
       <div id="chat-log" class="imvu-bubble-feed" role="log" aria-live="polite"></div>
 
-      <div id="el-chat-emotes" class="imvu-emote-tray" hidden aria-label="Quick Greetings and Emotes">
-        <button class="imvu-emote-btn say" type="button" data-chat-say="Hi everyone! 👋">👋 Hi!</button>
-        <button class="imvu-emote-btn say" type="button" data-chat-say="Love your outfit! ✨">✨ Nice Outfit!</button>
-        <button class="imvu-emote-btn" type="button" data-chat-cmd="/hello">🙌 Wave</button>
-        <button class="imvu-emote-btn" type="button" data-chat-cmd="/sit">🪑 Sit</button>
-        <button class="imvu-emote-btn" type="button" data-chat-cmd="/laugh">😄 Laugh</button>
-        <button class="imvu-emote-btn" type="button" data-chat-cmd="/dance">💃 Dance</button>
+      <div id="el-chat-emotes" class="imvu-emote-tray" hidden aria-label="Emoji, Quick Greetings and Emotes">
+        <div class="imvu-emote-tabs" role="tablist" aria-label="Emoji Categories">
+          <button class="imvu-emote-tab active" type="button" role="tab" data-emote-tab="emoji" aria-selected="true" title="Emojis">😊</button>
+          <button class="imvu-emote-tab" type="button" role="tab" data-emote-tab="recent" aria-selected="false" title="Recent Emojis">🕒</button>
+          <button class="imvu-emote-tab" type="button" role="tab" data-emote-tab="quick" aria-selected="false" title="Quick Greetings">💬</button>
+          <button class="imvu-emote-tab" type="button" role="tab" data-emote-tab="poses" aria-selected="false" title="3D Poses">🎭</button>
+        </div>
+        <div id="el-emote-grid" class="imvu-emote-grid" role="tabpanel"></div>
       </div>
 
+      <div id="el-speech-status" class="imvu-speech-status" hidden role="status" aria-live="polite"></div>
+
       <div class="imvu-input-bar">
-        <button id="btn-chat-emotes" class="imvu-ico-btn" type="button" aria-label="Quick Emotes" title="Quick Greetings &amp; Emotes">😊</button>
-        <input id="inp-chat" maxlength="160" placeholder="Say hi..." autocomplete="off" aria-label="Type a chat message" />
+        <button id="btn-chat-emotes" class="imvu-ico-btn" type="button" aria-label="Emojis and Emotes" title="Emojis, Quick Greetings &amp; Poses">😊</button>
+        <button id="btn-chat-mic" class="imvu-ico-btn imvu-mic-btn" type="button" aria-label="Voice Typing (Speech to Text)" title="Speak to type">🎤</button>
+        <input id="inp-chat" maxlength="160" placeholder="Say hi or tap 🎤..." autocomplete="off" aria-label="Type or speak a chat message" />
         <button id="btn-chat" class="imvu-send-btn" type="button">Send</button>
       </div>
     </div>
