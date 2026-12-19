@@ -124,6 +124,23 @@ export class ElswordHud {
     this.getWidget<WindowManagerWidget>("windowManager")?.toggleWindow(id);
   }
 
+  public getOpenWindowId(): string | null {
+    return this.getWidget<WindowManagerWidget>("windowManager")?.getOpenWindowId() ?? null;
+  }
+
+  public isWindowOpen(id: string): boolean {
+    return this.getWidget<WindowManagerWidget>("windowManager")?.isWindowOpen(id) ?? false;
+  }
+
+  public hasSparringOverlay(): boolean {
+    const wm = this.getWidget<WindowManagerWidget>("windowManager");
+    return Boolean(wm && wm.getBaseWindowId() === "win-sparring" && wm.getOverlayWindowId() !== null);
+  }
+
+  public closeTopWindow(): void {
+    this.getWidget<WindowManagerWidget>("windowManager")?.closeTopWindow();
+  }
+
   public setMinimapWorld(
     minX: number,
     maxX: number,

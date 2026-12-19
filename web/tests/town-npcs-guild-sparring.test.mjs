@@ -15,6 +15,13 @@ import {
   SparringRoomState,
   validateSparringTitle,
 } from "../src/sparring/sparringRoomState.ts";
+import {
+  computeCardScissorRect,
+  computeSparringCardFraming,
+  resolveSparringAvatarAsset,
+} from "../src/sparring/sparringRoom3DStage.ts";
+import { HudEventBus } from "../src/hud/hudEventBus.ts";
+import { WindowManagerWidget } from "../src/hud/widgets/utilityWidgets.ts";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { WorldGroundConformer } from "../src/scene/worldGroundConformer.ts";
@@ -443,4 +450,107 @@ test("SparringRoomState supports 4 KOG channels, 4 modes, 8-slot O/X locking, It
   assert.equal(qj.ok, true);
   assert.equal(qj.room?.mode, "team_death_match");
   assert.equal(qj.room?.itemsEnabled, true);
+});
+
+test("SparringRoom3DStage scissor-rect math, framing bounds & all 13 hero/bot 3D GLBs resolve with zero fallbacks", () => {
+  // 1. WebGL bottom-up scissor conversion + viewport clamping
+  const canvasRect = { left: 0, top: 0, right: 1280, bottom: 720, width: 1280, height: 720 };
+  const cardTopLeft = { left: 30, top: 60, right: 250, bottom: 320, width: 220, height: 260 };
+  const sc = computeCardScissorRect(cardTopLeft, canvasRect);
+  assert.ok(sc);
+  assert.equal(sc.x, 30);
+  assert.equal(sc.y, 720 - 320); // WebGL origin is bottom-left!
+  assert.equal(sc.width, 220);
+  assert.equal(sc.height, 260);
+  assert.ok(Math.abs(sc.aspect - 220 / 260) < 1e-6);
+
+  // Offscreen / collapsed card returns null
+  assert.equal(
+    computeCardScissorRect({ left: 1300, top: 10, right: 1400, bottom: 200, width: 100, height: 190 }, canvasRect),
+    null
+  );
+  assert.equal(
+    computeCardScissorRect({ left: 20, top: 20, right: 24, bottom: 24, width: 4, height: 4 }, canvasRect),
+    null
+  );
+
+  // 2. Full-body vertical card framing for heroes & shorter Wooden Mushroom dummy
+  const heroFrame = computeSparringCardFraming(0, 2.05, 0.72, 32);
+  assert.ok(heroFrame.distance >= 3.2 && heroFrame.distance <= 8.5);
+  assert.ok(heroFrame.lookY > 0.8 && heroFrame.lookY < 1.3);
+  const dummyFrame = computeSparringCardFraming(0, 1.55, 0.72, 32);
+  assert.ok(dummyFrame.distance >= 2.6 && dummyFrame.distance < heroFrame.distance);
+
+  // 3. Every playable hero (8) + Epic NPC (4) + Wooden Mushroom (1) resolves to a real glTF binary on disk
+  for (const heroId of ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"]) {
+    const resolved = resolveSparringAvatarAsset({ isPlayer: true, isBot: false, heroId });
+    assert.equal(resolved.kind, "player");
+    const abs = path.join(ASSETS_DIR, resolved.glbRelPath);
+    assert.ok(fs.existsSync(abs), `Missing 3D player avatar GLB for ${heroId}: ${resolved.glbRelPath}`);
+    assert.equal(fs.readFileSync(abs).subarray(0, 4).toString("ascii"), "glTF");
+  }
+  for (const epicId of ["low", "edan", "lime", "penensio"]) {
+    const resolved = resolveSparringAvatarAsset({ isPlayer: false, isBot: true, heroId: "elsword", botEpicId: epicId });
+    assert.equal(resolved.kind, "epic_npc");
+    const abs = path.join(ASSETS_DIR, resolved.glbRelPath);
+    assert.ok(fs.existsSync(abs), `Missing 3D Epic NPC GLB for ${epicId}: ${resolved.glbRelPath}`);
+    assert.equal(fs.readFileSync(abs).subarray(0, 4).toString("ascii"), "glTF");
+  }
+  const dummy = resolveSparringAvatarAsset({ isPlayer: false, isBot: true, heroId: "elsword", botEpicId: "wooden_mushroom" });
+  assert.equal(dummy.kind, "dummy");
+  assert.ok(fs.existsSync(path.join(ASSETS_DIR, dummy.glbRelPath)));
+
+  // 4. CSS regression guard: no mint edge bleed on .els-pcard and overlay Bag/Shop sit above #win-sparring
+  const css = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
+  const cardRule = css.match(/\.els-pcard\s*\{([^}]+)\}/);
+  assert.ok(cardRule, ".els-pcard CSS rule must exist");
+  assert.equal(/#a4e3d7/i.test(cardRule[1]), false, ".els-pcard must not bleed mint #a4e3d7 behind Close/Hero cards");
+  assert.match(css, /#win-bag\.is-sparring-overlay[\s\S]*?z-index:\s*82/);
+  assert.match(css, /#win-shop\.is-sparring-overlay[\s\S]*?z-index:\s*82/);
+});
+
+test("WindowManagerWidget stacks Bag (I) and Cash Shop (M) as live overlays over Sparring Room without closing the room", () => {
+  const bus = new HudEventBus();
+  const events = [];
+  const wm = new WindowManagerWidget();
+  // Inject minimal context directly without requiring a browser DOM
+  wm.ctx = {
+    bus,
+    getInventory: () => null,
+    callbacks: {
+      onWindowChange: (id) => events.push(id),
+    },
+  };
+
+  // Open Sparring Room
+  wm.toggleWindow("win-sparring");
+  assert.equal(wm.getBaseWindowId(), "win-sparring");
+  assert.equal(wm.getOverlayWindowId(), null);
+  assert.equal(wm.isWindowOpen("win-sparring"), true);
+
+  // Open Bag (I) inside Sparring Room -> stacks as overlay, Sparring stays open!
+  wm.toggleWindow("win-bag");
+  assert.equal(wm.getBaseWindowId(), "win-sparring");
+  assert.equal(wm.getOverlayWindowId(), "win-bag");
+  assert.equal(wm.isWindowOpen("win-sparring"), true);
+  assert.equal(wm.isWindowOpen("win-bag"), true);
+
+  // Switch straight from Bag overlay to Cash Shop / Stylist (M) overlay -> Sparring still open!
+  wm.toggleWindow("win-shop");
+  assert.equal(wm.getBaseWindowId(), "win-sparring");
+  assert.equal(wm.getOverlayWindowId(), "win-shop");
+  assert.equal(wm.isWindowOpen("win-sparring"), true);
+
+  // Close top window (Esc / Close button on Shop) -> closes ONLY overlay, returning cleanly to Sparring Room!
+  wm.closeTopWindow();
+  assert.equal(wm.getBaseWindowId(), "win-sparring");
+  assert.equal(wm.getOverlayWindowId(), null);
+  assert.equal(wm.isWindowOpen("win-sparring"), true);
+  assert.equal(wm.isWindowOpen("win-shop"), false);
+
+  // Second closeTopWindow() closes Sparring Room completely
+  wm.closeTopWindow();
+  assert.equal(wm.getBaseWindowId(), null);
+  assert.equal(wm.isWindowOpen("win-sparring"), false);
+  assert.deepEqual(events, ["win-sparring", "win-bag", "win-shop", "win-sparring", null]);
 });

@@ -94,6 +94,14 @@ export class InventoryController {
     }
   }
 
+  /** When Bag opens as a docked overlay over the 4v4 Sparring Room, jump straight to the interactive Costume list. */
+  public ensureWardrobeTabForOverlay(): void {
+    if (this.ui.activeCategory === "equipped_costume") {
+      this.syncCategory("costume");
+      this.render();
+    }
+  }
+
   private syncPreviewMode(): void {
     const want = this.windowOpen && this.ui.activeCategory === "equipped_costume";
     if (want !== this.previewModeActive) {

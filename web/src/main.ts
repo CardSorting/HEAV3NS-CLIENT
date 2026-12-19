@@ -112,10 +112,13 @@ async function bootstrap(): Promise<void> {
   let bagCostumePreviewActive = false;
   let inventoryRef: InventoryController | null = null;
   const syncShowcaseCamera = () => {
-    const showcaseActive = shopModalOpen || bagCostumePreviewActive;
+    const sparringOverlay = hud.hasSparringOverlay();
+    // When Bag/Shop opens as a docked overlay over the 4v4 Sparring Room, the live 3D preview
+    // runs directly inside the player's Sparring card (no redundant village boutique camera!).
+    const showcaseActive = !sparringOverlay && (shopModalOpen || bagCostumePreviewActive);
     renderer.setBoutiqueMode(showcaseActive);
-    document.body.classList.toggle("boutique-open", shopModalOpen);
-    document.body.classList.toggle("bag-costume-preview", bagCostumePreviewActive);
+    document.body.classList.toggle("boutique-open", shopModalOpen && !sparringOverlay);
+    document.body.classList.toggle("bag-costume-preview", bagCostumePreviewActive && !sparringOverlay);
   };
 
   const hud = new ElswordHud({
@@ -131,7 +134,10 @@ async function bootstrap(): Promise<void> {
     onWindowChange: (openWinId) => {
       shopModalOpen = openWinId === "win-shop";
       const bagOpen = openWinId === "win-bag";
+      const sparringVisible = hud.isWindowOpen("win-sparring");
+      const sparringOverlay = hud.hasSparringOverlay();
       modalBlocked =
+        sparringVisible ||
         openWinId === "win-worlds" ||
         openWinId === "win-sparring" ||
         openWinId === "win-guild" ||
@@ -144,6 +150,7 @@ async function bootstrap(): Promise<void> {
         void lazyAssets.ensure("gear_manifest");
       } else {
         cashShopRef?.clearPreview3d();
+        sparringRef?.setPlayerPreviewOverlay(null);
         posePickerRef?.close();
         poseController.clearStudioPreview();
       }
@@ -163,7 +170,11 @@ async function bootstrap(): Promise<void> {
       } else if (openWinId === "win-skill") {
         void lazyAssets.ensure("skill_tree");
       }
+      sparringRef?.setWindowVisible(sparringVisible);
       inventoryRef?.setWindowOpen(bagOpen);
+      if (bagOpen && sparringOverlay) {
+        inventoryRef?.ensureWardrobeTabForOverlay();
+      }
       if (!bagOpen) {
         bagCostumePreviewActive = false;
       }
@@ -179,6 +190,7 @@ async function bootstrap(): Promise<void> {
     },
     onEquipmentChanged(equipped) {
       void renderer.syncEquippedVisuals(equipped);
+      sparringRef?.syncPlayerEquipped(equipped);
     },
     onCostumePreviewModeChange(active) {
       bagCostumePreviewActive = active;
@@ -186,12 +198,14 @@ async function bootstrap(): Promise<void> {
     },
     onSpinPreview(deltaRad) {
       renderer.spinBoutiqueCharacter(deltaRad);
+      if (hud.isWindowOpen("win-sparring")) sparringRef?.spinPlayerCard(deltaRad);
     },
     onPreviewZoom(zoom) {
       renderer.setBoutiqueZoom(zoom);
     },
     onPreviewAwaken(awakened) {
       renderer.setBoutiqueAwakened(awakened);
+      if (hud.isWindowOpen("win-sparring")) sparringRef?.setPlayerAwakened(awakened);
     },
     onResetPreviewCamera() {
       renderer.resetBoutiqueCamera();
@@ -206,7 +220,7 @@ async function bootstrap(): Promise<void> {
       hud.toggleWindow("win-shop");
     },
     onClose() {
-      hud.closeWindows();
+      hud.closeTopWindow();
     },
   });
   inventoryRef = inventory;
@@ -500,6 +514,8 @@ async function bootstrap(): Promise<void> {
       });
       guildRef?.state.setPlayerIdentity(char.nickname, char.classTitle, char.level);
       sparringRef?.state.setPlayerIdentity(char.nickname, char.classTitle, char.level, char.characterId);
+      sparringRef?.setPlayerProfile(profile, heroEquipped);
+      sparringRef?.render();
 
       const deckSlots = skillTreeRef
         ? skillTreeRef.setActiveClass(char.characterId, char.secondClassId)
@@ -829,18 +845,24 @@ async function bootstrap(): Promise<void> {
     },
     onPreview3d(preview) {
       void lazyAssets.ensure("gear_manifest").then(() => renderer.setEquipmentPreviewOverlay(preview));
+      sparringRef?.setPlayerPreviewOverlay(preview);
     },
     onSpinRunway(deltaRad) {
       renderer.spinBoutiqueCharacter(deltaRad);
+      if (hud.isWindowOpen("win-sparring")) sparringRef?.spinPlayerCard(deltaRad);
     },
     onCameraZoom(zoom) {
       renderer.setBoutiqueZoom(zoom);
     },
     onAwakenPreview(awakened) {
       renderer.setBoutiqueAwakened(awakened);
+      if (hud.isWindowOpen("win-sparring")) sparringRef?.setPlayerAwakened(awakened);
     },
     onPosePreview(mode) {
       renderer.forceClipPreview(mode === "action" ? "ComboZ1" : null);
+      if (hud.isWindowOpen("win-sparring") && mode === "action") {
+        sparringRef?.stage3d.playPlayerReadyPose();
+      }
     },
     onOpenPosePicker() {
       posePicker.toggle("studio", renderer.getPlayerScreenAnchor());
@@ -859,7 +881,7 @@ async function bootstrap(): Promise<void> {
       hud.toggleWindow("win-bag");
     },
     onClose() {
-      hud.closeWindows();
+      hud.closeTopWindow();
     },
   });
   cashShopRef = cashShop;
@@ -1663,6 +1685,12 @@ async function bootstrap(): Promise<void> {
         worldMap.state.getWorldBySlug("ruben_village");
       if (ret) await travelToWorldEntry(ret);
     },
+    onOpenOutfits() {
+      hud.toggleWindow("win-bag");
+    },
+    onOpenShop() {
+      hud.toggleWindow("win-shop");
+    },
     onLog(msg) {
       hud.appendChat(msg, "system");
     },
@@ -1671,6 +1699,7 @@ async function bootstrap(): Promise<void> {
     },
   });
   sparringRef = sparringCtrl;
+  sparringCtrl.setPlayerProfile(initialProfile, inventory.state.getAllEquipped());
   lazyAssets.register(
     "sparring_stages",
     async () => sparringCtrl.ensureLoaded(),
@@ -1788,7 +1817,7 @@ async function bootstrap(): Promise<void> {
     npcDialog.closeDialog();
     posePicker.close();
     inpChat.blur();
-    hud.closeWindows();
+    hud.closeTopWindow();
   };
 
   $<HTMLButtonElement>("btn-connect").onclick = () => {

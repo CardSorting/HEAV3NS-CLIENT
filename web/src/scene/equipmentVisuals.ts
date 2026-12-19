@@ -360,6 +360,15 @@ export class EquipmentVisualManager {
     this.mounted.clear();
   }
 
+  /** Cleanly unmounts all 3D gear meshes, mixers, glow handles, and particle emitters without discarding cached GLB buffers. */
+  public dispose(): void {
+    this.syncSeq += 1;
+    this.clearAllMounted();
+    this.elswordRoot = null;
+    this.bonesByName.clear();
+    this.defaultParts.clear();
+  }
+
   private unmountSlot(slotKey: string): void {
     const existing = this.mounted.get(slotKey);
     if (!existing) return;

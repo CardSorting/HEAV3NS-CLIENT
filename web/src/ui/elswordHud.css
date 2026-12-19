@@ -14798,9 +14798,17 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
   background: radial-gradient(circle at 22% 20%, #f98c97 0%, #ea5b6d 55%, #cf4056 100%);
   display: flex;
   flex-direction: column;
-  padding: 8px 14px 12px;
-  gap: 8px;
+  padding: 8px 14px 8px;
+  gap: 7px;
   box-sizing: border-box;
+}
+.els-room-3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
 }
 .els-room-bg-art {
   position: absolute;
@@ -14904,14 +14912,17 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
   position: relative;
   border-radius: 12px;
   overflow: hidden;
-  border: 3px solid #ffffff;
-  background: #a4e3d7;
+  border: 2.5px solid rgba(255, 255, 255, 0.95);
+  background: transparent;
   box-shadow: 0 5px 14px rgba(0, 0, 0, 0.32);
   padding: 0;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   min-height: 0;
+}
+.els-pcard-filled.is-me {
+  box-shadow: 0 0 0 2px #fde047, 0 6px 16px rgba(0, 0, 0, 0.42);
 }
 .els-pcard-empty { cursor: pointer; }
 .els-pcard-empty:hover:not(:disabled) { filter: brightness(1.06); transform: translateY(-2px); }
@@ -14920,43 +14931,81 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: fill;
+  display: block;
 }
-.els-pcard-hero {
+.els-pcard-3d-viewport {
   position: relative;
   z-index: 1;
-  width: 78%;
-  max-height: 62%;
-  margin: auto auto 4px;
-  object-fit: contain;
-  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45));
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  cursor: grab;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-.els-pcard-dummy-ico {
+.els-pcard-3d-viewport:active { cursor: grabbing; }
+.els-pcard-3d-loading {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.62);
+  color: #f8fafc;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  transition: opacity 0.2s ease;
+}
+.els-pcard-3d-viewport.is-3d-ready .els-pcard-3d-loading {
+  opacity: 0;
+  pointer-events: none;
+}
+.els-pcard-footer-stack {
   position: relative;
-  z-index: 1;
-  margin: auto;
-  font-size: 56px;
-  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.4));
+  z-index: 6;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
 }
 .els-pcard-leader {
   position: relative;
   z-index: 2;
-  width: 76%;
-  max-width: 142px;
+  width: 72%;
+  max-width: 138px;
   height: auto;
-  margin: 0 auto -6px;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+  margin: -10px auto -5px;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
 }
 .els-pcard-plate {
   position: relative;
   z-index: 2;
-  margin: 4px 6px 6px;
-  padding: 5px 7px;
+  margin: 3px 6px 6px;
+  padding: 4px 7px;
   border-radius: 7px;
-  background: rgba(12, 14, 20, 0.9);
+  background: rgba(12, 14, 20, 0.92);
   border: 2px solid #facc15;
   color: #fff;
 }
+.els-pcard-plate-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.els-pcard-wardrobe {
+  border: 1px solid rgba(250, 204, 21, 0.7);
+  background: linear-gradient(180deg, #4f46e5, #312e81);
+  color: #fff;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 5px;
+  cursor: pointer;
+}
+.els-pcard-wardrobe:hover { filter: brightness(1.18); border-color: #fde047; }
 .els-pcard-name-row, .els-pcard-sub-row {
   display: flex;
   align-items: center;
@@ -15034,6 +15083,29 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
   font-weight: 900;
 }
 .els-bo-val.is-time { background: #fb923c; color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,0.45); }
+.els-bo-val.is-game { background: #dbeafe; color: #1e3a8a; }
+.els-bo-toggles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  padding-top: 2px;
+}
+.els-bo-pill {
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1.5px solid #a16207;
+  background: rgba(255, 255, 255, 0.72);
+  color: #475569;
+  font-size: 10.5px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.els-bo-pill.is-on {
+  background: linear-gradient(180deg, #fef08a 0%, #facc15 100%);
+  border-color: #854d0e;
+  color: #1e293b;
+}
+.els-bo-pill:disabled { opacity: 0.55; cursor: default; }
 .els-team-switch-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -15083,15 +15155,18 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
 }
 .els-map-label {
   position: absolute;
-  top: 4px;
-  left: 6px;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 5px 7px 8px;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.72) 0%, transparent 100%);
   z-index: 2;
   font-size: 13px;
   font-weight: 900;
   color: #ffd08a;
   text-shadow: -1.2px -1.2px 0 #1f1308, 1.2px -1.2px 0 #1f1308, -1.2px 1.2px 0 #1f1308, 1.2px 1.2px 0 #1f1308;
 }
-.els-map-thumb { width: 100%; height: 100%; object-fit: cover; }
+.els-map-thumb { width: 100%; height: 100%; object-fit: cover; object-position: center; }
 .els-all-random-art {
   display: flex;
   flex-direction: column;
@@ -15119,41 +15194,79 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
 .els-all-random-art.is-mini b { font-size: 20px; -webkit-text-stroke: 1.2px #0f172a; }
 .els-all-random-art.is-mini span { font-size: 14px; -webkit-text-stroke: 1px #0f172a; }
 
-.els-room-chat-dock {
-  position: absolute;
-  left: 14px;
-  bottom: 10px;
-  z-index: 6;
+/* Bottom-Right Authentic Elsword Room Utility Dock (Zero Overlap with Exit!) */
+.els-room-dock {
+  position: relative;
+  z-index: 8;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.74);
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
-.els-chat-toggle {
-  padding: 5px 12px;
+.els-dock-hint {
+  font-size: 11px;
+  font-weight: 800;
+  color: rgba(254, 249, 195, 0.92);
+  white-space: nowrap;
+}
+.els-dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.els-dock-btn {
+  padding: 4px 11px;
   border-radius: 999px;
-  border: 2px solid #fff;
-  background: rgba(15, 23, 42, 0.88);
-  color: #fef08a;
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+  color: #f8fafc;
   font-size: 11.5px;
   font-weight: 900;
   cursor: pointer;
+  white-space: nowrap;
+}
+.els-dock-btn:hover { filter: brightness(1.14); border-color: #fde047; }
+.els-dock-btn.is-accent {
+  background: linear-gradient(180deg, #6366f1 0%, #4338ca 100%);
+  border-color: #c7d2fe;
+}
+.els-dock-btn.is-shop {
+  background: linear-gradient(180deg, #ec4899 0%, #be185d 100%);
+  border-color: #fbcfe8;
+}
+.els-dock-btn.is-active {
+  background: linear-gradient(180deg, #f59e0b 0%, #b45309 100%);
+  border-color: #fef08a;
+  color: #fff;
 }
 .els-chat-pop {
   position: absolute;
-  left: 0;
-  bottom: 34px;
-  width: 340px;
+  right: 8px;
+  bottom: 42px;
+  width: min(360px, 90vw);
   padding: 8px;
   border-radius: 10px;
-  background: rgba(15, 23, 42, 0.95);
+  background: rgba(15, 23, 42, 0.96);
   border: 2px solid #facc15;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  z-index: 15;
 }
 .els-room-toast {
   position: absolute;
   top: 44px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 10;
+  z-index: 12;
   padding: 6px 14px;
   border-radius: 8px;
   background: rgba(15, 23, 42, 0.92);
@@ -15164,11 +15277,40 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
 }
 .els-room-toast.is-err { border-color: #f87171; color: #fecaca; }
 
+/* Floating In-Room Outfit & Stylist Overlays above `#win-sparring` (Live 3D Card Visible on Left!) */
+#win-bag.is-sparring-overlay {
+  z-index: 82 !important;
+  position: fixed !important;
+  left: auto !important;
+  right: 14px !important;
+  top: 46px !important;
+  bottom: 52px !important;
+  transform: none !important;
+  width: min(600px, 56vw) !important;
+  max-width: 94vw !important;
+  height: auto !important;
+  max-height: calc(100vh - 98px) !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72), 0 0 0 2px rgba(250, 204, 21, 0.78) !important;
+}
+#win-shop.is-sparring-overlay {
+  z-index: 82 !important;
+  pointer-events: none !important;
+}
+#win-shop.is-sparring-overlay .cs-boutique-stage > *:not(.cs-runway) {
+  pointer-events: auto !important;
+}
+#win-shop.is-sparring-overlay .cs-runway {
+  background: transparent !important;
+  pointer-events: none !important;
+}
+#win-shop.is-sparring-overlay .cs-runway > *:not([data-spin-pad="1"]) {
+  pointer-events: auto !important;
+}
 /* Create Room & Select Map Modals */
 .els-modal-backdrop {
   position: absolute;
   inset: 0;
-  z-index: 20;
+  z-index: 25;
   background: rgba(0, 0, 0, 0.56);
   display: flex;
   align-items: center;

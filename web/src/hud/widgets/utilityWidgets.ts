@@ -634,7 +634,9 @@ export class WindowManagerWidget implements HudWidget {
 
   private ctx!: HudContext;
   private openWindowId: string | null = null;
+  private overlayWindowId: string | null = null;
   private readonly disabledWindowIds = new Set<string>();
+  private readonly sparringOverlayAllowed = new Set<string>(["win-bag", "win-shop"]);
   private readonly windowIds = [
     "win-worlds",
     "win-sparring",
@@ -657,18 +659,33 @@ export class WindowManagerWidget implements HudWidget {
       btn.onclick = () => this.toggleWindow(btn.dataset.win!);
     });
     document.querySelectorAll<HTMLButtonElement>(".el-win-close[data-close]").forEach((btn) => {
-      btn.onclick = () => this.closeWindows();
+      btn.onclick = () => this.closeTopWindow();
     });
   }
 
   public getOpenWindowId(): string | null {
+    return this.overlayWindowId ?? this.openWindowId;
+  }
+
+  public getBaseWindowId(): string | null {
     return this.openWindowId;
+  }
+
+  public getOverlayWindowId(): string | null {
+    return this.overlayWindowId;
+  }
+
+  public isWindowOpen(id: string): boolean {
+    return this.openWindowId === id || this.overlayWindowId === id;
   }
 
   public setWindowDisabled(id: string, disabled: boolean): void {
     if (disabled) {
       this.disabledWindowIds.add(id);
-      if (this.openWindowId === id) {
+      if (this.overlayWindowId === id) {
+        this.overlayWindowId = null;
+        this.applyWindowDomState();
+      } else if (this.openWindowId === id) {
         this.closeWindows();
       }
     } else {
@@ -684,41 +701,71 @@ export class WindowManagerWidget implements HudWidget {
     }
   }
 
+  private applyWindowDomState(): void {
+    const top = this.overlayWindowId ?? this.openWindowId;
+    const isSparringOverlay = this.openWindowId === "win-sparring" && this.overlayWindowId !== null;
+
+    for (const wid of this.windowIds) {
+      const el = typeof document !== "undefined" ? document.getElementById(wid) : null;
+      if (!el) continue;
+      const isOpen = wid === this.openWindowId || wid === this.overlayWindowId;
+      el.classList.toggle("open", isOpen);
+      el.classList.toggle("is-sparring-overlay", isSparringOverlay && wid === this.overlayWindowId);
+    }
+    if (typeof document !== "undefined") {
+      document.body.classList.toggle("sparring-wardrobe-overlay", isSparringOverlay);
+      document.body.classList.toggle(
+        "skill-tree-open",
+        top === "win-worlds" ||
+          top === "win-sparring" ||
+          top === "win-guild" ||
+          top === "win-pvp" ||
+          top === "win-skill" ||
+          top === "win-shop" ||
+          top === "win-bag"
+      );
+      document.querySelectorAll<HTMLButtonElement>(".el-menu-btn[data-win]").forEach((btn) => {
+        btn.classList.toggle(
+          "active",
+          btn.dataset.win === this.openWindowId || btn.dataset.win === this.overlayWindowId
+        );
+      });
+    }
+    if (top === "win-bag") this.ctx.getInventory()?.render();
+    this.ctx.bus.emit("window:changed", { openWindowId: top });
+    this.ctx.callbacks.onWindowChange?.(top);
+  }
+
   public toggleWindow(id: string): void {
     if (this.disabledWindowIds.has(id)) {
       return;
     }
-    const next = this.openWindowId === id ? null : id;
-    this.openWindowId = next;
-    for (const wid of this.windowIds) {
-      $(wid).classList.toggle("open", wid === next);
+    // Live In-Room Outfit Swapping: when Sparring Room (`#win-sparring`) is open,
+    // Bag (`#win-bag`) and Cash Shop / Stylist (`#win-shop`) float ABOVE the room
+    // so the player can change outfits while watching their 3D card update live!
+    if (this.openWindowId === "win-sparring" && this.sparringOverlayAllowed.has(id)) {
+      this.overlayWindowId = this.overlayWindowId === id ? null : id;
+      this.applyWindowDomState();
+      return;
     }
-    document.body.classList.toggle(
-      "skill-tree-open",
-      next === "win-worlds" ||
-        next === "win-sparring" ||
-        next === "win-guild" ||
-        next === "win-pvp" ||
-        next === "win-skill" ||
-        next === "win-shop" ||
-        next === "win-bag"
-    );
-    document.querySelectorAll<HTMLButtonElement>(".el-menu-btn[data-win]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.win === next);
-    });
-    if (next === "win-bag") this.ctx.getInventory()?.render();
-    this.ctx.bus.emit("window:changed", { openWindowId: next });
-    this.ctx.callbacks.onWindowChange?.(next);
+    this.overlayWindowId = null;
+    this.openWindowId = this.openWindowId === id ? null : id;
+    this.applyWindowDomState();
+  }
+
+  /** Closes only the active wardrobe overlay if one is stacked over `#win-sparring`, otherwise closes all windows. */
+  public closeTopWindow(): void {
+    if (this.overlayWindowId !== null) {
+      this.overlayWindowId = null;
+      this.applyWindowDomState();
+      return;
+    }
+    this.closeWindows();
   }
 
   public closeWindows(): void {
+    this.overlayWindowId = null;
     this.openWindowId = null;
-    for (const wid of this.windowIds) {
-      $(wid).classList.remove("open");
-    }
-    document.body.classList.remove("skill-tree-open");
-    document.querySelectorAll(".el-menu-btn").forEach((btn) => btn.classList.remove("active"));
-    this.ctx.bus.emit("window:changed", { openWindowId: null });
-    this.ctx.callbacks.onWindowChange?.(null);
+    this.applyWindowDomState();
   }
 }

@@ -21,7 +21,10 @@
  *      - Bottom-left Map card (`Randomize All` / real stage DDS thumbnail, `btn_map_select.png`, `btn_exit.png`)
  *        opening the authentic 16-stage Map Picker modal!
  */
+import type { CharacterRuntimeProfile } from "../characters/types";
+import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import type { PvpManifest } from "../pvp/types";
+import { SparringRoom3DStage } from "../sparring/sparringRoom3DStage";
 import {
   KOG_DEFAULT_ROOM_TITLES,
   SPARRING_BOT_PARTNERS,
@@ -41,6 +44,8 @@ import type {
 export interface SparringUiCallbacks {
   onLaunchStage: (payload: SparringLaunchPayload) => Promise<void>;
   onReturnToTown: () => Promise<void>;
+  onOpenOutfits?: () => void;
+  onOpenShop?: () => void;
   onLog: (msg: string) => void;
   onClose: () => void;
 }
@@ -60,11 +65,13 @@ function formatTimeSecs(secs: number): string {
 
 export class SparringRoomController {
   public readonly state = new SparringRoomState();
+  public readonly stage3d: SparringRoom3DStage;
   private readonly mount: HTMLElement;
   private readonly cb: SparringUiCallbacks;
   private readonly assetBase: string;
   private manifestPromise: Promise<SparringManifest | null> | null = null;
   private manifestLoaded = false;
+  private windowVisible = false;
 
   // Create Room modal & Select Map modal overlay states
   private createModalOpen = false;
@@ -93,8 +100,68 @@ export class SparringRoomController {
     this.mount = mount;
     this.cb = cb;
     this.assetBase = assetBase;
+    this.stage3d = new SparringRoom3DStage(assetBase);
     this.bindEvents();
     this.render();
+  }
+
+  /** Controls GPU loop lifecycle — suspends 3D card rendering completely when `#win-sparring` is closed. */
+  public setWindowVisible(visible: boolean): void {
+    this.windowVisible = visible;
+    if (!visible) {
+      this.stage3d.stop();
+      return;
+    }
+    this.syncStage3D();
+  }
+
+  /** Syncs active player hero profile + equipped wardrobe into the live 3D Sparring Room card. */
+  public setPlayerProfile(
+    profile: CharacterRuntimeProfile | null,
+    equipped?: Partial<Record<EquipSlotId, InventoryItem>>
+  ): void {
+    this.stage3d.setPlayerProfile(profile);
+    if (equipped) {
+      this.stage3d.syncPlayerEquipped(equipped);
+    }
+  }
+
+  /** Instant live 3D outfit sync whenever the player equips/unequips items in Bag or Cash Shop. */
+  public syncPlayerEquipped(equipped: Partial<Record<EquipSlotId, InventoryItem>>): void {
+    this.stage3d.syncPlayerEquipped(equipped);
+  }
+
+  /** Live Cash Shop / Zenith Fashion Stylist try-on overlay directly inside the player's 3D room card! */
+  public setPlayerPreviewOverlay(
+    preview: Partial<Record<EquipSlotId, InventoryItem>> | null
+  ): void {
+    this.stage3d.setPlayerPreviewOverlay(preview);
+  }
+
+  public setPlayerAwakened(awakened: boolean): void {
+    this.stage3d.setPlayerAwakened(awakened);
+    if (this.state.view === "room") {
+      this.render();
+    }
+  }
+
+  public spinPlayerCard(deltaRad: number): void {
+    this.stage3d.spinPlayerCard(deltaRad);
+  }
+
+  private syncStage3D(): void {
+    const active = this.state.getActiveRoom();
+    if (!this.windowVisible || this.state.view !== "room" || !active) {
+      this.stage3d.stop();
+      return;
+    }
+    const roomEl = this.mount.querySelector<HTMLElement>(".els-spar-room");
+    if (!roomEl) {
+      this.stage3d.stop();
+      return;
+    }
+    this.stage3d.attachToRoomElement(roomEl);
+    this.stage3d.syncParticipants(active.participants);
   }
 
   public async ensureLoaded(): Promise<SparringManifest | null> {
@@ -459,6 +526,53 @@ export class SparringRoomController {
         return;
       }
 
+      const roomModeStep = target.closest<HTMLButtonElement>("[data-spar-room-mode-step]");
+      if (roomModeStep?.dataset.sparRoomModeStep) {
+        const active = this.state.getActiveRoom();
+        if (active) {
+          const modes: SparringMode[] = ["team_match", "team_death_match", "survival", "free_training"];
+          const curIdx = Math.max(0, modes.indexOf(active.mode));
+          const delta = Number(roomModeStep.dataset.sparRoomModeStep);
+          const nextMode = modes[(curIdx + delta + modes.length) % modes.length]!;
+          this.state.setRoomMode(nextMode);
+          this.render();
+        }
+        return;
+      }
+
+      if (target.closest("[data-spar-toggle-norm]")) {
+        this.state.toggleNormalizedStats();
+        this.render();
+        return;
+      }
+
+      if (target.closest("[data-spar-toggle-intrude]")) {
+        this.state.toggleIntrude();
+        this.render();
+        return;
+      }
+
+      if (target.closest("[data-spar-open-outfits]")) {
+        this.cb.onOpenOutfits?.();
+        return;
+      }
+
+      if (target.closest("[data-spar-open-shop]")) {
+        this.cb.onOpenShop?.();
+        return;
+      }
+
+      if (target.closest("[data-spar-trigger-pose]")) {
+        this.stage3d.playPlayerReadyPose();
+        return;
+      }
+
+      if (target.closest("[data-spar-toggle-awaken]")) {
+        this.stage3d.setPlayerAwakened(!this.stage3d.isPlayerAwakened());
+        this.render();
+        return;
+      }
+
       const roomKillStep = target.closest<HTMLButtonElement>("[data-spar-room-kill-step]");
       if (roomKillStep?.dataset.sparRoomKillStep) {
         this.state.stepKillGoal(Number(roomKillStep.dataset.sparRoomKillStep) as -1 | 1);
@@ -528,6 +642,23 @@ export class SparringRoomController {
         this.render();
       }
     });
+
+    // Interactive 360° 3D Avatar Turntable Drag + Tap-to-Pose on any occupied Sparring Card!
+    this.mount.addEventListener("pointerdown", (e) => {
+      const target = e.target as HTMLElement | null;
+      const vp = target?.closest<HTMLElement>(".els-pcard-3d-viewport[data-slot-idx]");
+      if (!vp) return;
+      const idx = Number(vp.dataset.slotIdx);
+      if (this.stage3d.beginCardDrag(idx, e.clientX)) {
+        vp.setPointerCapture?.(e.pointerId);
+      }
+    });
+    this.mount.addEventListener("pointermove", (e) => {
+      this.stage3d.moveCardDrag(e.clientX);
+    });
+    const finishDrag = () => this.stage3d.endCardDrag();
+    this.mount.addEventListener("pointerup", finishDrag);
+    this.mount.addEventListener("pointercancel", finishDrag);
   }
 
   public render(): void {
@@ -537,8 +668,10 @@ export class SparringRoomController {
     }
     if (this.state.view === "room" && active) {
       this.mount.innerHTML = this.renderAuthentic4v4Room(active);
+      this.syncStage3D();
       return;
     }
+    this.stage3d.stop();
     this.mount.innerHTML = this.renderAuthenticSparringLobby();
   }
 
@@ -746,28 +879,31 @@ export class SparringRoomController {
       }
       const heroKey = (occ.heroId || "elsword").toLowerCase();
       const cardBg = this.uiUrl(`card_bg_${heroKey}`, "sparring/ui/card_bg_elsword.png");
-      const heroPortrait =
-        occ.botEpicId === "wooden_mushroom"
-          ? ""
-          : `${this.assetBase}/lobby/btn_${heroKey}.png`;
 
       return `
-        <div class="els-pcard els-pcard-filled ${occ.isPlayer ? "is-me" : ""}">
+        <div class="els-pcard els-pcard-filled ${occ.isPlayer ? "is-me" : ""}" data-slot-card="${slotIdx}">
           <img class="els-pcard-bg" src="${cardBg}" alt="" />
-          ${
-            occ.botEpicId === "wooden_mushroom"
-              ? `<div class="els-pcard-dummy-ico">🍄</div>`
-              : `<img class="els-pcard-hero" src="${heroPortrait}" alt="${escapeHtml(occ.nickname)}" />`
-          }
-          ${occ.isHost ? `<img class="els-pcard-leader" src="${badgeLeader}" alt="Room Leader" />` : ""}
-          <div class="els-pcard-plate">
-            <div class="els-pcard-name-row">
-              <span class="els-pcard-nick">${escapeHtml(occ.nickname)}</span>
-              <span class="els-pcard-rank">S</span>
-            </div>
-            <div class="els-pcard-sub-row">
-              <span class="els-pcard-cls">Lv.${occ.level} ${escapeHtml(occ.classTitle)}</span>
-              ${isHost && !occ.isPlayer ? `<button type="button" class="els-pcard-kick" data-spar-kick="${occ.id}" title="Kick">✕</button>` : ""}
+          <div class="els-pcard-3d-viewport" data-slot-idx="${slotIdx}" title="Drag horizontally to spin 360° · Click for Ready Pose">
+            <span class="els-pcard-3d-loading" aria-hidden="true">Loading 3D…</span>
+          </div>
+          <div class="els-pcard-footer-stack">
+            ${occ.isHost ? `<img class="els-pcard-leader" src="${badgeLeader}" alt="Room Leader" />` : ""}
+            <div class="els-pcard-plate">
+              <div class="els-pcard-name-row">
+                <span class="els-pcard-nick">${escapeHtml(occ.nickname)}</span>
+                <div class="els-pcard-plate-acts">
+                  ${
+                    occ.isPlayer
+                      ? `<button type="button" class="els-pcard-wardrobe" data-spar-open-outfits title="Change Outfit / Equipment (I)">👗</button>`
+                      : ""
+                  }
+                  <span class="els-pcard-rank">S</span>
+                </div>
+              </div>
+              <div class="els-pcard-sub-row">
+                <span class="els-pcard-cls">Lv.${occ.level} ${escapeHtml(occ.classTitle)}</span>
+                ${isHost && !occ.isPlayer ? `<button type="button" class="els-pcard-kick" data-spar-kick="${occ.id}" title="Kick">✕</button>` : ""}
+              </div>
             </div>
           </div>
         </div>`;
@@ -807,6 +943,12 @@ export class SparringRoomController {
           <div class="els-comic-card els-battle-options">
             <div class="els-bo-title">Battle Options</div>
             <div class="els-bo-row">
+              <span class="els-bo-label">Game</span>
+              <button type="button" class="els-arr-btn" data-spar-room-mode-step="-1" ${!isHost ? "disabled" : ""}><img src="${arrLeft}" alt="◀" /></button>
+              <span class="els-bo-val is-game">${escapeHtml(meta.shortLabel)}</span>
+              <button type="button" class="els-arr-btn" data-spar-room-mode-step="1" ${!isHost ? "disabled" : ""}><img src="${arrRight}" alt="▶" /></button>
+            </div>
+            <div class="els-bo-row">
               <span class="els-bo-label">Mode</span>
               <button type="button" class="els-arr-btn" data-spar-toggle-items ${!isHost ? "disabled" : ""}><img src="${arrLeft}" alt="◀" /></button>
               <span class="els-bo-val">${room.itemsEnabled ? "Item" : "Power"}</span>
@@ -823,6 +965,14 @@ export class SparringRoomController {
               <button type="button" class="els-arr-btn" data-spar-room-time-step="-1" ${!isHost || room.mode === "free_training" ? "disabled" : ""}><img src="${arrLeft}" alt="◀" /></button>
               <span class="els-bo-val is-time">${formatTimeSecs(room.timeLimitSecs)}</span>
               <button type="button" class="els-arr-btn" data-spar-room-time-step="1" ${!isHost || room.mode === "free_training" ? "disabled" : ""}><img src="${arrRight}" alt="▶" /></button>
+            </div>
+            <div class="els-bo-toggles">
+              <button type="button" class="els-bo-pill ${room.normalizedStats ? "is-on" : ""}" data-spar-toggle-norm ${!isHost ? "disabled" : ""} title="Toggle Normalized PvP Stats">
+                Norm: ${room.normalizedStats ? "ON" : "OFF"}
+              </button>
+              <button type="button" class="els-bo-pill ${room.allowIntrude ? "is-on" : ""}" data-spar-toggle-intrude ${!isHost ? "disabled" : ""} title="Toggle Join-in-Progress (Intrude)">
+                Intrude: ${room.allowIntrude ? "ON" : "OFF"}
+              </button>
             </div>
 
             <div class="els-team-switch-row">
@@ -864,9 +1014,16 @@ export class SparringRoomController {
           </div>
         </div>
 
-        <!-- COMPACT ROOM CHAT DRAWER TOGGLE -->
-        <div class="els-room-chat-dock ${this.chatOpen ? "is-open" : ""}">
-          <button type="button" class="els-chat-toggle" data-spar-toggle-chat>💬 Room Chat (${room.chat.length})</button>
+        <!-- BOTTOM-RIGHT AUTHENTIC ELSWORD ROOM UTILITY DOCK (Outfits, Stylist, Pose, Awaken, Chat) -->
+        <div class="els-room-dock ${this.chatOpen ? "is-chat-open" : ""}">
+          <span class="els-dock-hint">3D Preview · Drag card to spin 360°</span>
+          <div class="els-dock-actions">
+            <button type="button" class="els-dock-btn is-accent" data-spar-open-outfits title="Open Wardrobe & Item Bag (I) — Live 3D Outfit Swap">🎒 Outfits (I)</button>
+            <button type="button" class="els-dock-btn is-shop" data-spar-open-shop title="Open Cash Shop & Fashion Stylist (M) — Live 3D Try-On">👗 Stylist (M)</button>
+            <button type="button" class="els-dock-btn" data-spar-trigger-pose title="Play Heroic Ready Stance">✨ Pose</button>
+            <button type="button" class="els-dock-btn ${this.stage3d.isPlayerAwakened() ? "is-active" : ""}" data-spar-toggle-awaken title="Toggle Awakening Hyper-Mesh Preview">🔥 Awaken</button>
+            <button type="button" class="els-dock-btn ${this.chatOpen ? "is-active" : ""}" data-spar-toggle-chat title="Toggle Room Chat">💬 Chat (${room.chat.length})</button>
+          </div>
           ${
             this.chatOpen
               ? `
