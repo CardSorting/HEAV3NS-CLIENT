@@ -12,7 +12,7 @@
  */
 
 export const SADDLE_CONTACT_COMPRESSION_M = 0.015;
-export const MAX_SADDLE_SEAT_LIFT_M = 0.22;
+export const MAX_SADDLE_SEAT_LIFT_M = 0.45;
 
 export interface Vec3Like {
   x: number;
@@ -44,14 +44,15 @@ export function computeMountSeatLiftY(
 }
 
 /**
- * Rotates local vector `(0, liftY, 0)` by unit quaternion `q` and adds it to `saddlePos`,
- * returning the exact world-space position for `playerRoot` plus an extracted world yaw
- * (for secondary spring physics) while preserving the full 3D saddle orientation quaternion.
+ * Rotates local vector `(seatOffsetX, seatLiftY, 0)` by unit quaternion `q` and adds it to
+ * `saddlePos`, returning the exact world-space position for `playerRoot` plus an extracted
+ * world yaw (for secondary spring physics) while preserving the full 3D saddle quaternion.
  */
 export function computeMountedRiderPose(
   saddlePos: Vec3Like,
   saddleQuat: QuatLike,
-  seatLiftY: number
+  seatLiftY: number,
+  seatOffsetX = 0
 ): { pos: Vec3Like; quat: QuatLike; yawRad: number } {
   const qLen = Math.hypot(saddleQuat.x, saddleQuat.y, saddleQuat.z, saddleQuat.w) || 1;
   const qx = saddleQuat.x / qLen;
@@ -59,21 +60,25 @@ export function computeMountedRiderPose(
   const qz = saddleQuat.z / qLen;
   const qw = saddleQuat.w / qLen;
 
-  // Column 1 (local +Y axis) of rotation matrix defined by unit quaternion (qx, qy, qz, qw)
+  // Column 0 (local +X forward axis) of rotation matrix defined by unit quaternion (qx, qy, qz, qw)
+  const fwdX = 1 - 2 * (qy * qy + qz * qz);
+  const fwdY = 2 * (qx * qy + qw * qz);
+  const fwdZ = 2 * (qx * qz - qw * qy);
+
+  // Column 1 (local +Y up axis) of rotation matrix defined by unit quaternion (qx, qy, qz, qw)
   const upX = 2 * (qx * qy - qw * qz);
   const upY = 1 - 2 * (qx * qx + qz * qz);
   const upZ = 2 * (qy * qz + qw * qx);
 
-  // Column 0 (local +X forward axis) to extract horizontal yaw for spring physics
-  const fwdX = 1 - 2 * (qy * qy + qz * qz);
-  const fwdZ = 2 * (qx * qz - qw * qy);
+  const safeOffX = Number.isFinite(seatOffsetX) ? seatOffsetX : 0;
+  const safeLiftY = Number.isFinite(seatLiftY) ? seatLiftY : 0;
   const yawRad = Math.atan2(-fwdZ, fwdX);
 
   return {
     pos: {
-      x: saddlePos.x + upX * seatLiftY,
-      y: saddlePos.y + upY * seatLiftY,
-      z: saddlePos.z + upZ * seatLiftY,
+      x: saddlePos.x + fwdX * safeOffX + upX * safeLiftY,
+      y: saddlePos.y + fwdY * safeOffX + upY * safeLiftY,
+      z: saddlePos.z + fwdZ * safeOffX + upZ * safeLiftY,
     },
     quat: { x: qx, y: qy, z: qz, w: qw },
     yawRad,

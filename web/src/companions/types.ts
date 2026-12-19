@@ -13,6 +13,23 @@ export interface RiderClipManifestEntry {
   seat_bottom_y?: number;
 }
 
+export interface CompanionFxSpec {
+  id: string;
+  sourceMesh: string;
+  glbPath: string;
+  glbBytes: number;
+  glbSha256: string;
+  meshCount: number;
+  imageCount: number;
+  animCount: number;
+  clips: string[];
+  motion: "projectile" | "burst" | string;
+  scale: number;
+  durationSec: number;
+  tintHex: string;
+  additive: boolean;
+}
+
 export interface MountAttackSpec {
   key: "Z" | "X" | "C" | string;
   name: string;
@@ -38,7 +55,9 @@ export interface MountSpec {
   rideMotion: string;
   scale: number;
   seatTopY?: number;
+  seatOffsetX?: number;
   seatOffsetY: number;
+  skillFxKey?: string;
   walkSpeed: number;
   runSpeed: number;
   jumpSpeed: number;
@@ -76,6 +95,7 @@ export interface PetSpec {
   attackSkillDesc: string;
   cheerSkillName: string;
   cheerSkillDesc: string;
+  skillFxKey?: string;
   sfx: Partial<Record<"hello" | "cute" | "cheer" | "attack" | "eat", string>>;
   itemIds: number[];
 }
@@ -86,15 +106,33 @@ export interface CompanionsManifest {
   world_scale: number;
   mount_count: number;
   pet_count: number;
+  fx_count?: number;
   rider_clip_count: number;
   sfx_count: number;
   total_glb_bytes: number;
   rider_clips: Record<string, RiderClipManifestEntry>;
+  fx?: Record<string, CompanionFxSpec>;
   mounts: MountSpec[];
   pets: PetSpec[];
 }
 
-export type PetCommandType = "hello" | "cute" | "cheer" | "sit" | "sleep" | "eat" | "attack";
+export type PetCommandType =
+  | "hello"
+  | "cute"
+  | "cute2"
+  | "cheer"
+  | "happy"
+  | "sit"
+  | "sleep"
+  | "stand"
+  | "eat"
+  | "attack"
+  | "special"
+  | "afraid"
+  | "sad"
+  | "confused"
+  | "hungry"
+  | "stuffed";
 export type MountCommandType = "habit" | "attack_z" | "attack_x" | "skill_c" | "sit";
 export type PetMood = "Special" | "Happy" | "Content" | "Hungry";
 

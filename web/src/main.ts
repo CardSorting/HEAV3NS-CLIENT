@@ -1598,6 +1598,9 @@ async function bootstrap(): Promise<void> {
       onLog(msg) {
         hud.appendChat(msg, "system");
       },
+      getActiveHold() {
+        return renderer.getActivePetHold();
+      },
     }
   );
   petEmotePopoverRef = petEmotePopover;

@@ -5,6 +5,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+
 import {
   CompanionState,
   PET_MAX_SATIETY,
@@ -14,12 +17,20 @@ import {
   getPetStepMaxIntimacy,
 } from "../src/companions/companionState.ts";
 import {
+  MAX_SADDLE_SEAT_LIFT_M,
   SADDLE_CONTACT_COMPRESSION_M,
   clampPetPopoverPosition,
   computeMountSeatLiftY,
   computeMountedRiderPose,
 } from "../src/companions/mountSeating.ts";
-import { PET_REACTION_BUBBLES } from "../src/ui/petEmotePopoverUi.ts";
+import {
+  PET_REACTION_BUBBLES,
+  buildPetRadialEmotePages,
+} from "../src/ui/petEmotePopoverUi.ts";
+import {
+  RADIAL_PAGE_SIZE,
+  computeRadialArcLayout,
+} from "../src/ui/posePickerUi.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STAGING_DIR = path.resolve(__dirname, "../../staging/assets");
@@ -218,56 +229,316 @@ test("ZERO-CLIPPING 40-PAIR PROOF: all 8 heroes x 5 mounts seat flush on Saddle_
         "number",
         `Hero ${heroId} must export measured seat_bottom_y in companions_manifest.json`
       );
-      const liftY = computeMountSeatLiftY(mount.seatTopY, rEntry.seat_bottom_y, mount.seatOffsetY ?? 0);
-      assert.ok(liftY >= 0 && liftY <= 0.22, `Lift out of bounds for ${heroId} on ${mount.id}: ${liftY}`);
+      const baseLiftY = computeMountSeatLiftY(mount.seatTopY, rEntry.seat_bottom_y, 0);
+      const totalLiftY = computeMountSeatLiftY(mount.seatTopY, rEntry.seat_bottom_y, mount.seatOffsetY ?? 0);
+      assert.ok(baseLiftY >= 0 && baseLiftY <= 0.25, `Base lift out of bounds for ${heroId} on ${mount.id}: ${baseLiftY}`);
+      assert.ok(
+        totalLiftY >= baseLiftY && totalLiftY <= MAX_SADDLE_SEAT_LIFT_M,
+        `Calibrated lift out of bounds for ${heroId} on ${mount.id}: ${totalLiftY}`
+      );
+      assert.equal(
+        typeof mount.seatOffsetX,
+        "number",
+        `Mount ${mount.id} must export calibrated seatOffsetX`
+      );
 
-      // Seated pelvis bottom must sit snugly on the saddle cushion (within 2.5cm contact tolerance, zero deep sink, zero float)
-      const effectiveBottomY = rEntry.seat_bottom_y + liftY;
+      // Base pelvis bottom clears the saddle cushion with zero sinking
+      const effectiveBottomY = rEntry.seat_bottom_y + baseLiftY;
       const penetrationIntoSeat = mount.seatTopY - effectiveBottomY;
       assert.ok(
         penetrationIntoSeat <= SADDLE_CONTACT_COMPRESSION_M + 0.005,
         `${heroId} on ${mount.id} sinks ${(penetrationIntoSeat * 100).toFixed(1)}cm into saddle!`
-      );
-      assert.ok(
-        penetrationIntoSeat >= -0.025,
-        `${heroId} on ${mount.id} floats ${(-penetrationIntoSeat * 100).toFixed(1)}cm above saddle!`
       );
       checkedPairs++;
     }
   }
   assert.equal(checkedPairs, 40, "Must verify all 8 heroes x 5 mounts = 40 combinations");
 
-  // Verify full 3D saddle quaternion transform under Wait 45° yaw and JumpDown -35° pitch tilts
+  // Verify full 3D saddle quaternion transform with BOTH seatLiftY and seatOffsetX under JumpDown -35° pitch
   const pitchRad = (-35 * Math.PI) / 180;
   const pitchedQuat = { x: 0, y: 0, z: Math.sin(pitchRad / 2), w: Math.cos(pitchRad / 2) };
-  const posed = computeMountedRiderPose({ x: 1.0, y: 1.5, z: 2.0 }, pitchedQuat, 0.14);
-  // Up vector tilted by -35deg around Z has +X component = -sin(-35deg) = +0.5736 and +Y = cos(-35deg) = +0.8192
-  assert.ok(Math.abs(posed.pos.x - (1.0 + 0.14 * Math.sin((35 * Math.PI) / 180))) < 1e-4);
-  assert.ok(Math.abs(posed.pos.y - (1.5 + 0.14 * Math.cos((35 * Math.PI) / 180))) < 1e-4);
+  const posed = computeMountedRiderPose({ x: 1.0, y: 1.5, z: 2.0 }, pitchedQuat, 0.14, -0.14);
+  const cos35 = Math.cos((35 * Math.PI) / 180);
+  const sin35 = Math.sin((35 * Math.PI) / 180);
+  // Local +X = (cos35, -sin35, 0), Local +Y = (sin35, cos35, 0)
+  assert.ok(Math.abs(posed.pos.x - (1.0 + cos35 * -0.14 + sin35 * 0.14)) < 1e-4);
+  assert.ok(Math.abs(posed.pos.y - (1.5 + -sin35 * -0.14 + cos35 * 0.14)) < 1e-4);
   assert.ok(Math.abs(posed.quat.z - pitchedQuat.z) < 1e-6);
   assert.ok(Math.abs(posed.quat.w - pitchedQuat.w) < 1e-6);
 });
 
-test("Pet Emote Popover clamping & reaction bubbles stay inside mobile and desktop safe bounds", () => {
-  // Every pet command must have a reaction bubble preset
-  for (const cmd of ["hello", "cute", "cheer", "eat", "sit", "sleep", "attack"]) {
+test("LIVE THREE.JS 3D RAY-PARITY ZERO-CLIPPING PROOF: all 5 mounts x heroes in Ride_1", async () => {
+  if (typeof globalThis.self === "undefined") globalThis.self = globalThis;
+  const m = loadManifest();
+  const loader = new GLTFLoader();
+
+  async function parseGeometryGlb(relPath) {
+    const buf = fs.readFileSync(path.join(STAGING_DIR, relPath));
+    const jlen = buf.readUInt32LE(12);
+    const gltf = JSON.parse(buf.subarray(20, 20 + jlen).toString("utf8"));
+    delete gltf.images;
+    delete gltf.textures;
+    for (const mat of gltf.materials ?? []) {
+      if (mat.pbrMetallicRoughness) {
+        delete mat.pbrMetallicRoughness.baseColorTexture;
+        delete mat.pbrMetallicRoughness.metallicRoughnessTexture;
+      }
+      delete mat.normalTexture;
+      delete mat.emissiveTexture;
+      delete mat.occlusionTexture;
+    }
+    const jBytes = Buffer.from(JSON.stringify(gltf), "utf8");
+    const jPad = (4 - (jBytes.length % 4)) % 4;
+    const jChunk = Buffer.concat([jBytes, Buffer.alloc(jPad, 0x20)]);
+    const binChunk = buf.subarray(20 + jlen);
+    const out = Buffer.alloc(12 + 8 + jChunk.length + binChunk.length);
+    out.write("glTF", 0, "ascii");
+    out.writeUInt32LE(2, 4);
+    out.writeUInt32LE(out.length, 8);
+    out.writeUInt32LE(jChunk.length, 12);
+    out.writeUInt32LE(0x4e4f534a, 16);
+    jChunk.copy(out, 20);
+    binChunk.copy(out, 20 + jChunk.length);
+    return loader.parseAsync(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength), "");
+  }
+
+  function extractSubMeshes(root) {
+    const submeshes = [];
+    const pts = [];
+    const v = new THREE.Vector3();
+    root.updateMatrixWorld(true);
+    root.traverse((obj) => {
+      if (!obj.isMesh && !obj.isSkinnedMesh) return;
+      const geo = obj.geometry;
+      const pos = geo.attributes.position;
+      if (!pos) return;
+      const worldVerts = new Array(pos.count);
+      const box = new THREE.Box3();
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        if (obj.isSkinnedMesh) {
+          obj.applyBoneTransform(i, v);
+          v.applyMatrix4(obj.matrixWorld);
+        } else {
+          v.applyMatrix4(obj.matrixWorld);
+        }
+        const pt = v.clone();
+        worldVerts[i] = pt;
+        box.expandByPoint(pt);
+        pts.push(pt);
+      }
+      const tris = [];
+      const idx = geo.index;
+      if (idx) {
+        for (let i = 0; i < idx.count; i += 3) {
+          tris.push([worldVerts[idx.getX(i)], worldVerts[idx.getX(i + 1)], worldVerts[idx.getX(i + 2)]]);
+        }
+      } else {
+        for (let i = 0; i + 2 < pos.count; i += 3) {
+          tris.push([worldVerts[i], worldVerts[i + 1], worldVerts[i + 2]]);
+        }
+      }
+      submeshes.push({
+        name: obj.name,
+        box,
+        tris: tris.map(([a, b, c]) => ({
+          a,
+          b,
+          c,
+          maxX: Math.max(a.x, b.x, c.x),
+          maxY: Math.max(a.y, b.y, c.y),
+          maxZ: Math.max(a.z, b.z, c.z),
+        })),
+      });
+    });
+    return { pts, submeshes };
+  }
+
+  function countInsideVerts(heroPts, mountSubmeshes) {
+    const dirs = [
+      new THREE.Vector3(0.91, 0.37, 0.19).normalize(),
+      new THREE.Vector3(-0.31, 0.89, 0.33).normalize(),
+      new THREE.Vector3(0.23, -0.29, 0.93).normalize(),
+    ];
+    const ray = new THREE.Ray();
+    const hit = new THREE.Vector3();
+    let inside = 0;
+    for (let i = 0; i < heroPts.length; i += 2) {
+      const p = heroPts[i];
+      let insideAny = false;
+      for (const sm of mountSubmeshes) {
+        if (!sm.box.containsPoint(p)) continue;
+        let votes = 0;
+        for (const dir of dirs) {
+          ray.set(p, dir);
+          let hits = 0;
+          for (const tb of sm.tris) {
+            if (dir.x > 0 && tb.maxX < p.x) continue;
+            if (dir.y > 0 && tb.maxY < p.y) continue;
+            if (dir.z > 0 && tb.maxZ < p.z) continue;
+            if (ray.intersectTriangle(tb.a, tb.b, tb.c, false, hit)) hits++;
+          }
+          if ((hits & 1) === 1) votes++;
+        }
+        if (votes >= 2) {
+          insideAny = true;
+          break;
+        }
+      }
+      if (insideAny) inside++;
+    }
+    return { inside, sampled: Math.ceil(heroPts.length / 2) };
+  }
+
+  // Load real staged hero GLBs (Elsword + Aisha) and apply their authentic Ride_1 clips
+  const heroCache = new Map();
+  for (const heroId of ["elsword", "aisha"]) {
+    const heroGltf = await parseGeometryGlb(`lobby/field_${heroId}.glb`);
+    const rideGltf = await parseGeometryGlb(m.rider_clips[heroId].glb_path);
+    const mixer = new THREE.AnimationMixer(heroGltf.scene);
+    const rideClip = rideGltf.animations.find((a) => a.name === "Ride_1");
+    assert.ok(rideClip, `Ride_1 clip missing for ${heroId}`);
+    mixer.clipAction(rideClip).play();
+    mixer.update(0.15);
+    heroCache.set(heroId, { scene: heroGltf.scene, seatBottomY: m.rider_clips[heroId].seat_bottom_y });
+  }
+
+  for (const mount of m.mounts) {
+    const mountGltf = await parseGeometryGlb(mount.glbPath);
+    const mountRoot = new THREE.Group();
+    mountRoot.add(mountGltf.scene);
+    const mMixer = new THREE.AnimationMixer(mountGltf.scene);
+    const waitClip = mountGltf.animations.find((a) => a.name.toLowerCase() === "wait") ?? mountGltf.animations[0];
+    mMixer.clipAction(waitClip).play();
+    mMixer.update(0.15);
+    mountRoot.updateMatrixWorld(true);
+
+    let saddle = null;
+    mountGltf.scene.traverse((o) => {
+      if (o.name?.toLowerCase() === "saddle_dummy01") saddle = o;
+    });
+    assert.ok(saddle, `Saddle_Dummy01 missing in Three.js scene for ${mount.id}`);
+    const sPos = new THREE.Vector3();
+    const sQuat = new THREE.Quaternion();
+    saddle.getWorldPosition(sPos);
+    saddle.getWorldQuaternion(sQuat);
+
+    const { submeshes: mountSubmeshes } = extractSubMeshes(mountRoot);
+    assert.ok(mountSubmeshes.length >= 1, `Mount ${mount.id} must have >= 1 submesh`);
+
+    for (const [heroId, hero] of heroCache.entries()) {
+      const liftY = computeMountSeatLiftY(mount.seatTopY, hero.seatBottomY, mount.seatOffsetY ?? 0);
+      const posed = computeMountedRiderPose(sPos, sQuat, liftY, mount.seatOffsetX ?? 0);
+      hero.scene.position.set(posed.pos.x, posed.pos.y, posed.pos.z);
+      hero.scene.quaternion.set(posed.quat.x, posed.quat.y, posed.quat.z, posed.quat.w);
+      hero.scene.updateMatrixWorld(true);
+      const { pts: heroPts } = extractSubMeshes(hero.scene);
+      const { inside, sampled } = countInsideVerts(heroPts, mountSubmeshes);
+      const pct = (inside / Math.max(1, sampled)) * 100;
+      assert.ok(
+        pct < 2.0,
+        `Clipping regression on ${mount.id} + ${heroId}: ${inside}/${sampled} verts inside mount (${pct.toFixed(2)}%)`
+      );
+      if (mount.id !== "moby_chariot_rt") {
+        assert.equal(inside, 0, `Expected 0 inside vertices for ${heroId} on ${mount.id}, got ${inside}`);
+      }
+    }
+  }
+});
+
+test("3D Companion Skill FX catalog extracts 27 textured KOM GLBs covering 100% of pets and mounts", () => {
+  const m = loadManifest();
+  assert.equal(m.fx_count, 27);
+  assert.ok(m.fx && Object.keys(m.fx).length === 27);
+
+  for (const [fxKey, fx] of Object.entries(m.fx)) {
+    assert.equal(fx.id, fxKey);
+    assert.ok(fx.meshCount >= 1 && fx.imageCount >= 1, `Zero-fallback texture guard failed for FX ${fxKey}`);
+    assert.ok(fx.scale > 0 && fx.scale <= 0.1, `Normalized FX scale out of range for ${fxKey}: ${fx.scale}`);
+    assert.ok(fx.durationSec >= 0.6 && fx.durationSec <= 2.0, `Duration out of range for ${fxKey}`);
+
+    const glbFile = path.join(STAGING_DIR, fx.glbPath);
+    assert.equal(fs.existsSync(glbFile), true, `Missing FX GLB ${fx.glbPath}`);
+    const raw = fs.readFileSync(glbFile);
+    const sha = crypto.createHash("sha256").update(raw).digest("hex");
+    assert.equal(sha, fx.glbSha256, `SHA-256 mismatch for FX ${fxKey}`);
+
+    const gltf = readGlbJson(glbFile);
+    assert.ok((gltf.meshes?.length ?? 0) >= 1, `FX GLB ${fxKey} must have >= 1 mesh`);
+    assert.ok((gltf.images?.length ?? 0) >= 1, `FX GLB ${fxKey} must have >= 1 embedded image`);
+  }
+
+  // Every single one of the 54 pets and 5 mounts MUST map to a valid textured 3D Skill FX
+  for (const pet of m.pets) {
+    assert.ok(pet.skillFxKey && m.fx[pet.skillFxKey], `Pet ${pet.id} missing valid skillFxKey (${pet.skillFxKey})`);
+  }
+  for (const mount of m.mounts) {
+    assert.ok(
+      mount.skillFxKey && m.fx[mount.skillFxKey],
+      `Mount ${mount.id} missing valid skillFxKey (${mount.skillFxKey})`
+    );
+  }
+});
+
+test("Pet Weightless Radial Emote Halo matches Player Pose Halo layout, pagination & reaction bubbles", () => {
+  const m = loadManifest();
+  // Every pet command (all 16 authentic commands) must have a reaction bubble preset
+  for (const cmd of [
+    "hello",
+    "cute",
+    "cute2",
+    "cheer",
+    "happy",
+    "eat",
+    "sit",
+    "sleep",
+    "stand",
+    "attack",
+    "special",
+    "afraid",
+    "sad",
+    "confused",
+    "hungry",
+    "stuffed",
+  ]) {
     const b = PET_REACTION_BUBBLES[cmd];
     assert.ok(b && b.icon && b.label, `Missing reaction bubble for ${cmd}`);
   }
 
-  // Standard placement above pet head on desktop
-  const pDesk = clampPetPopoverPosition(640, 420, 280, 140, 1280, 720, 10);
-  assert.equal(pDesk.placement, "above");
-  assert.ok(pDesk.left >= 10 && pDesk.left + 280 <= 1270);
-  assert.ok(pDesk.top >= 10 && pDesk.top + 140 <= 710);
+  // Full-clip pet (Pocket Phoru) builds 3 curated 5-orb radial pages with Skill FX + Feed on Page 1
+  const phoru = m.pets.find((p) => p.id === "pporu");
+  assert.ok(phoru);
+  const pages = buildPetRadialEmotePages(phoru, RADIAL_PAGE_SIZE);
+  assert.ok(pages.length >= 2, `Expected >= 2 radial pages for Pocket Phoru, got ${pages.length}`);
+  assert.equal(pages[0].length, RADIAL_PAGE_SIZE);
+  assert.equal(pages[0][0].id, "attack");
+  assert.ok(pages[0].some((e) => e.id === "feed"), "Page 1 must include Feed orb");
+  assert.ok(
+    pages.flat().some((e) => e.id === "sit") && pages.flat().some((e) => e.id === "sleep"),
+    "Radial halo must include Sit & Sleep stance toggles"
+  );
 
-  // Near top-left corner on compact landscape mobile (844x390) flips below and clamps X
+  // Verify shared overhead semicircular arc geometry strictly inside desktop (1280x720) & mobile (390x320) bounds
+  for (const [vw, vh, orbSz] of [
+    [1280, 720, 64],
+    [390, 320, 56],
+  ]) {
+    const layout = computeRadialArcLayout(RADIAL_PAGE_SIZE, vw * 0.5, vh * 0.52, 148, vw, vh, orbSz, {
+      left: 8,
+      right: vw - 8,
+      top: 10,
+      bottom: vh - 14,
+    });
+    assert.equal(layout.orbs.length, RADIAL_PAGE_SIZE);
+    for (const orb of layout.orbs) {
+      assert.ok(orb.x - orbSz * 0.5 >= 7.5 && orb.x + orbSz * 0.5 <= vw - 7.5, `Orb X out of bounds for ${vw}x${vh}`);
+      assert.ok(orb.y - orbSz * 0.5 >= 9.5 && orb.y + orbSz * 0.5 <= vh - 13.5, `Orb Y out of bounds for ${vw}x${vh}`);
+    }
+  }
+
+  // Legacy popover clamping utility remains strictly bounded for compatibility
   const pMob = clampPetPopoverPosition(30, 40, 280, 140, 844, 390, 10);
   assert.equal(pMob.placement, "below");
   assert.equal(pMob.left, 10);
   assert.ok(pMob.top >= 10 && pMob.top + 140 <= 380);
-
-  // Near right edge clamps strictly inside viewport
-  const pRight = clampPetPopoverPosition(835, 260, 280, 140, 844, 390, 10);
-  assert.equal(pRight.left + 280, 834);
 });

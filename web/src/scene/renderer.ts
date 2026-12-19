@@ -1007,6 +1007,11 @@ export class ElswordRenderer {
     return clientX >= a.x - halfW && clientX <= a.x + halfW && clientY >= topY && clientY <= botY;
   }
 
+  /** Returns the active pet's current looped stance hold ("sit" | "sleep" | null) for the Pet Radial Halo. */
+  public getActivePetHold(): "sit" | "sleep" | null {
+    return this.companions.getActivePetHold();
+  }
+
   /** Projects the active 3D Pet Companion's head/body into viewport CSS pixels. */
   public getPetScreenAnchor(): PetScreenAnchor {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1126,12 +1131,11 @@ export class ElswordRenderer {
 
     let poseHandledClip = false;
     const hasRiderClip = this.actions.has("Ride_1");
-    const mountRideActive =
-      !this.boutiqueActive &&
-      !this.pvpCombatActive &&
-      !this.activeWorldIsArena &&
-      hasRiderClip &&
-      this.companions.isMountActive();
+    const mountRideActive = this.companions.wantsMountActive(
+      hasRiderClip,
+      this.boutiqueActive,
+      this.pvpCombatActive || this.activeWorldIsArena
+    );
 
     if (mountRideActive) {
       this.equipmentVisuals.setWeaponPoseHidden(true);

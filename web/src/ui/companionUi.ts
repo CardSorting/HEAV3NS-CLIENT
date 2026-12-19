@@ -271,12 +271,14 @@ export class CompanionController {
             </div>
             <div class="comp-cmd-bar">
               <button type="button" class="comp-mini-btn is-primary" data-pet-feed="1">🍎 Feed</button>
-              <button type="button" class="comp-mini-btn" data-pet-cmd="hello">👋 Hello</button>
+              <button type="button" class="comp-mini-btn" data-pet-cmd="attack">⚡ Skill FX</button>
+              <button type="button" class="comp-mini-btn" data-pet-cmd="special">🌟 Special FX</button>
               <button type="button" class="comp-mini-btn" data-pet-cmd="cute">✨ Cute</button>
               <button type="button" class="comp-mini-btn" data-pet-cmd="cheer">📣 Cheer</button>
+              <button type="button" class="comp-mini-btn" data-pet-cmd="hello">👋 Hello</button>
+              <button type="button" class="comp-mini-btn" data-pet-cmd="happy">😄 Joy</button>
               <button type="button" class="comp-mini-btn" data-pet-cmd="sit">🪑 Sit</button>
               <button type="button" class="comp-mini-btn" data-pet-cmd="sleep">💤 Sleep</button>
-              <button type="button" class="comp-mini-btn" data-pet-cmd="attack">⚡ Skill</button>
               <button type="button" class="comp-mini-btn is-danger" data-pet-dismiss="1">Dismiss</button>
             </div>
           </div>

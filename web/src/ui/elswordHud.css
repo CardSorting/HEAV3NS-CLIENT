@@ -16553,10 +16553,11 @@ body.bag-costume-preview #win-bag.is-sparring-overlay {
   .comp-card-icon { width: 34px; height: 34px; }
 }
 
-/* ── 3D Pet Click-to-Emote Floating Popover & Reaction Bubble ────────────────── */
+/* ── 3D Pet Click-to-Emote Weightless Radial Halo & Reaction Bubble ─────────── */
 #viewport.pet-hover { cursor: pointer; }
+.pet-halo-mount { z-index: 4255; }
 .pet-reaction-bubble {
-  position: fixed; top: 0; left: 0; z-index: 48; pointer-events: none;
+  position: fixed; top: 0; left: 0; z-index: 4240; pointer-events: none;
   display: inline-flex; align-items: center; gap: 5px;
   padding: 5px 11px; border-radius: 999px;
   background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.88));
@@ -16572,64 +16573,3 @@ body.bag-costume-preview #win-bag.is-sparring-overlay {
   100% { opacity: 1; scale: 1; }
 }
 .pet-bub-ico { font-size: 13px; line-height: 1; }
-
-.pet-emote-popover {
-  position: fixed; top: 0; left: 0; z-index: 56;
-  width: min(286px, calc(100vw - 20px));
-  padding: 10px; border-radius: 14px;
-  background: linear-gradient(155deg, rgba(9, 15, 29, 0.95), rgba(18, 28, 48, 0.93));
-  border: 1px solid rgba(125, 211, 252, 0.52);
-  box-shadow: 0 14px 36px rgba(2, 6, 23, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
-  backdrop-filter: blur(12px);
-  color: #f1f5f9;
-  will-change: transform;
-}
-.pet-emote-popover[hidden] { display: none; }
-.pet-pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.pet-pop-ico {
-  width: 36px; height: 36px; border-radius: 8px; object-fit: contain; flex-shrink: 0;
-  background: rgba(2, 6, 23, 0.7); border: 1px solid rgba(148, 163, 184, 0.3); padding: 2px;
-}
-.pet-pop-meta { flex: 1; min-width: 0; }
-.pet-pop-name {
-  display: flex; align-items: center; gap: 5px;
-  font-size: 12.5px; font-weight: 800; color: #f8fafc;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.pet-pop-mood {
-  padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 800;
-  background: rgba(250, 204, 21, 0.2); color: #fde047; border: 1px solid rgba(250, 204, 21, 0.38);
-}
-.pet-pop-stats { font-size: 10.5px; color: #94a3b8; margin-top: 1px; }
-.pet-pop-stats b { color: #e2e8f0; }
-.pet-pop-close {
-  width: 24px; height: 24px; border-radius: 7px; border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(15, 23, 42, 0.72); color: #cbd5e1; font-size: 11px; cursor: pointer; flex-shrink: 0;
-}
-.pet-pop-close:hover { background: rgba(239, 68, 68, 0.25); color: #fecaca; }
-.pet-pop-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
-.pet-pop-btn {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  padding: 6px 4px; border-radius: 9px; cursor: pointer;
-  border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(15, 23, 42, 0.78); color: #f8fafc;
-  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
-}
-.pet-pop-btn:hover { border-color: rgba(125, 211, 252, 0.72); background: rgba(30, 41, 59, 0.94); transform: translateY(-1px); }
-.pet-pop-btn:active { transform: scale(0.96); }
-.pet-pop-btn.is-feed { background: linear-gradient(135deg, rgba(16, 185, 129, 0.26), rgba(56, 189, 248, 0.2)); border-color: rgba(52, 211, 153, 0.55); }
-.pet-pop-btn-ico { font-size: 15px; line-height: 1; }
-.pet-pop-btn-lbl { font-size: 10px; font-weight: 700; color: #e2e8f0; }
-.pet-pop-foot {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(148, 163, 184, 0.18);
-}
-.pet-pop-link {
-  padding: 3px 8px; border-radius: 7px; border: 1px solid rgba(56, 189, 248, 0.45);
-  background: rgba(14, 165, 233, 0.18); color: #bae6fd; font-size: 10.5px; font-weight: 700; cursor: pointer;
-}
-.pet-pop-link:hover { background: rgba(14, 165, 233, 0.32); color: #ffffff; }
-.pet-pop-tip { font-size: 9.5px; color: #64748b; }
-
-@media (max-width: 760px), (max-height: 540px) {
-  .pet-pop-tip { display: none; }
-}
