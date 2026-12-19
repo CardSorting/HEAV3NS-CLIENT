@@ -5010,6 +5010,7 @@ body.mobile-ui .inv-kbd-tip { display: none; }
 body.lobby-mode #el-status,
 body.lobby-mode #el-minimap,
 body.lobby-mode #el-chat,
+body.lobby-mode #el-head-bubble,
 body.lobby-mode #el-chat-mini,
 body.lobby-mode #el-chat-backdrop,
 body.lobby-mode #el-hotbar,
@@ -8269,6 +8270,7 @@ body.boutique-open #el-status,
 body.boutique-open #el-status-plate,
 body.boutique-open #el-minimap,
 body.boutique-open #el-chat,
+body.boutique-open #el-head-bubble,
 body.boutique-open #el-chat-mini,
 body.boutique-open #el-chat-backdrop,
 body.boutique-open #el-hotbar,
@@ -11953,6 +11955,7 @@ body.bag-costume-preview #el-status,
 body.bag-costume-preview #el-status-plate,
 body.bag-costume-preview #el-minimap,
 body.bag-costume-preview #el-chat,
+body.bag-costume-preview #el-head-bubble,
 body.bag-costume-preview #el-chat-mini,
 body.bag-costume-preview #el-chat-backdrop,
 body.bag-costume-preview #el-hotbar,
@@ -12997,432 +13000,343 @@ body.bag-costume-preview #win-bag {
 
 
 /* =========================================================================
-   ALL-AGES CLEAN CENTERED CHAT OVERLAY (#el-chat-mini + #el-chat)
+   IMVU-STYLE LEFT-HAND FLOATING CHAT BUBBLES (Zero Modal, Non-Blocking)
    ========================================================================= */
-#el-chat-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 44;
-  background: rgba(5, 9, 18, 0.62);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease;
-}
-
-#el-chat-backdrop.open {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* Friendly Floating Chat Button */
-#el-chat-mini {
-  position: fixed;
-  left: calc(14px + env(safe-area-inset-left, 0px));
-  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-  z-index: 26;
-  display: inline-flex;
-  align-items: center;
+#el-chat.imvu-chat {
+  position: fixed !important;
+  left: calc(14px + env(safe-area-inset-left, 0px)) !important;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
+  top: auto !important;
+  right: auto !important;
+  transform: none !important;
+  z-index: 25 !important;
+  width: min(330px, 44vw) !important;
+  max-height: 46dvh !important;
+  height: auto !important;
+  display: flex !important;
+  flex-direction: column;
+  justify-content: flex-end;
   gap: 8px;
-  max-width: min(320px, 64vw);
-  height: 44px;
-  padding: 0 16px 0 14px;
-  border-radius: 999px;
-  border: 2px solid rgba(232, 198, 122, 0.62);
-  background: rgba(13, 19, 34, 0.88);
-  color: #ffffff;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  cursor: pointer;
-  transition: opacity 0.16s ease, transform 0.16s ease, border-color 0.15s ease;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  overflow: visible !important;
+  opacity: 1 !important;
+  pointer-events: none !important;
+  transition: opacity 0.18s ease;
 }
 
-#el-chat-mini:hover {
-  border-color: #fde047;
-  transform: translateY(-1px);
+#el-chat.imvu-chat.imvu-hidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
-#el-chat-mini.hidden-by-drawer {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.el-chat-mini-ico {
-  font-size: 18px;
-  line-height: 1;
-  flex-shrink: 0;
-}
-
-.el-chat-mini-text {
-  font-size: 14px;
-  font-weight: 800;
-  color: #f8fafc;
+/* Floating Bubble Stack — strictly pointer-events: none so taps/drags pass right through to the 3D world! */
+#el-chat .imvu-bubble-feed {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 7px;
+  max-height: 30dvh;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  padding: 6px 2px 2px;
+  pointer-events: none !important;
+  opacity: 1;
+  transition: opacity 0.6s ease;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 100%);
 }
 
-.el-chat-unread {
+#el-chat .imvu-bubble-feed.is-idle-dimmed {
+  opacity: 0.42;
+}
+
+.imvu-bubble {
+  align-self: flex-start;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 13px 8px 9px;
+  border-radius: 18px 18px 18px 5px;
+  background: rgba(12, 18, 32, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: none;
+  animation: imvuBubblePop 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes imvuBubblePop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.imvu-avatar {
   flex-shrink: 0;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #f59e0b, #ef4444);
-  color: #ffffff;
-  font-size: 11.5px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: linear-gradient(
+    135deg,
+    hsl(var(--sender-hue, 44), 85%, 72%),
+    hsl(var(--sender-hue, 44), 78%, 52%)
+  );
+  color: #0f172a;
+  font-size: 12px;
   font-weight: 900;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-.el-chat-unread[hidden] {
+
+.imvu-bubble-content {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.imvu-sender {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: hsl(var(--sender-hue, 44), 92%, 78%);
+  line-height: 1.15;
+}
+
+.imvu-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+  line-height: 1.32;
+  word-break: break-word;
+}
+
+/* Floating Quick Greetings & Emote Chips (only interactive when toggled open) */
+.imvu-emote-tray {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.imvu-emote-tray[hidden] {
   display: none;
 }
 
-/* On mobile, position friendly Chat pill at top-left away from the movement joystick */
-body.mobile-ui #el-chat-mini {
-  top: calc(10px + env(safe-area-inset-top, 0px));
-  bottom: auto;
-  max-width: min(240px, 50vw);
-  height: 40px;
-  padding: 0 13px;
-}
-
-/* Clean, Clear Centered Chat Overlay (Accessible for All Ages) */
-#el-chat {
-  position: fixed !important;
-  top: 50% !important;
-  left: 50% !important;
-  right: auto !important;
-  bottom: auto !important;
-  z-index: 48 !important;
-  width: min(720px, 94vw) !important;
-  height: min(600px, 88dvh) !important;
-  display: flex !important;
-  flex-direction: column;
-  border-radius: 20px !important;
-  border: 2px solid rgba(232, 198, 122, 0.65) !important;
-  background: linear-gradient(168deg, rgba(16, 23, 40, 0.98), rgba(10, 15, 28, 0.99)) !important;
-  box-shadow: 0 32px 96px rgba(0, 0, 0, 0.85);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  overflow: hidden;
-  transform: translate(-50%, -48%) scale(0.96);
-  opacity: 0;
-  pointer-events: none;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
-}
-
-#el-chat.chat-open,
-body.mobile-ui #el-chat.mob-open {
-  transform: translate(-50%, -50%) scale(1);
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.el-chat-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  background: rgba(11, 16, 29, 0.94);
-  border-bottom: 1.5px solid rgba(232, 198, 122, 0.24);
-  flex-shrink: 0;
-}
-
-.el-chat-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.el-chat-head-ico {
-  font-size: 20px;
-  line-height: 1;
-}
-
-.el-chat-title {
-  font-size: 18px;
-  font-weight: 900;
+.imvu-emote-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.86);
   color: #ffffff;
-}
-
-#el-chat .el-chat-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px;
-  border-radius: 999px;
-  background: rgba(7, 11, 20, 0.82);
-  border: 1px solid rgba(148, 163, 184, 0.24);
-}
-
-#el-chat .el-chat-tab {
-  min-height: 38px;
-  padding: 6px 18px;
-  border-radius: 999px;
-  border: none;
-  background: transparent;
-  color: #cbd5e1;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 800;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
-#el-chat .el-chat-tab.active {
-  background: linear-gradient(135deg, #f5d88f, #d4a44a);
-  color: #141720;
-}
-
-.el-chat-close {
-  height: 40px;
-  padding: 0 16px;
-  border-radius: 999px;
-  border: 1.5px solid rgba(148, 163, 184, 0.4);
-  background: rgba(30, 41, 59, 0.92);
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 800;
-  cursor: pointer;
-}
-
-.el-chat-close:hover {
-  border-color: #f5d88f;
-}
-
-#el-chat #chat-log {
-  flex: 1;
-  min-height: 0;
-  height: auto !important;
-  overflow-y: auto;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  font-size: 15px;
-  line-height: 1.48;
-  text-shadow: none;
-}
-
-.el-chat-empty {
-  margin: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  gap: 8px;
-  padding: 24px 16px;
-  max-width: 380px;
-}
-
-.el-chat-empty-ico {
-  font-size: 38px;
-  line-height: 1;
-}
-
-.el-chat-empty-title {
-  font-size: 18px;
-  font-weight: 900;
-  color: #ffffff;
-}
-
-.el-chat-empty-sub {
-  font-size: 14.5px;
-  color: #cbd5e1;
-  line-height: 1.45;
-}
-
-/* Clear, High-Contrast Message Bubbles */
-.gacha-bubble {
-  padding: 12px 15px;
-  border-radius: 16px 16px 16px 6px;
-  background: rgba(30, 41, 68, 0.94);
-  border: 1.5px solid rgba(232, 198, 122, 0.34);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.gacha-msg-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.gacha-msg-sender {
-  font-size: 14px;
-  font-weight: 900;
-  color: #fde047;
-}
-
-.gacha-msg-time {
-  font-size: 12px;
-  font-weight: 700;
-  color: #94a3b8;
-}
-
-.gacha-msg-body {
-  font-size: 16px;
-  font-weight: 600;
-  color: #ffffff;
-  word-break: break-word;
-}
-
-.gacha-sys-pill {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  background: rgba(18, 27, 46, 0.88);
-  border: 1px solid rgba(56, 189, 248, 0.28);
-  font-size: 13.5px;
-  color: #e2e8f0;
-}
-
-.gacha-sys-tag {
-  flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: rgba(56, 189, 248, 0.22);
-  color: #7dd3fc;
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.04em;
-}
-
-.gacha-sys-text {
-  flex: 1;
-  min-width: 0;
-  word-break: break-word;
-}
-
-/* Friendly 1-Tap Quick Greetings & Emotes */
-.el-chat-emotes {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  border-top: 1px solid rgba(148, 163, 184, 0.18);
-  background: rgba(10, 15, 28, 0.86);
-  flex-shrink: 0;
-}
-.el-chat-emotes::-webkit-scrollbar { display: none; }
-
-.el-emote-chip {
-  flex-shrink: 0;
-  height: 40px;
-  padding: 0 15px;
-  border-radius: 999px;
-  border: 1.5px solid rgba(148, 163, 184, 0.34);
-  background: rgba(24, 34, 58, 0.92);
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 800;
-  cursor: pointer;
-}
-
-.el-emote-chip.say {
-  border-color: rgba(232, 198, 122, 0.55);
-  background: rgba(232, 198, 122, 0.16);
+.imvu-emote-btn.say {
+  border-color: rgba(232, 198, 122, 0.6);
+  background: rgba(34, 28, 16, 0.86);
   color: #fef3c7;
 }
 
-.el-emote-chip:hover {
+.imvu-emote-btn:hover {
   border-color: #fde047;
 }
 
-/* Big, Clear All-Ages Input Row */
-#el-chat .el-chat-input-row {
+/* Compact Translucent Input Pill (ONLY this pill captures clicks!) */
+.imvu-input-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 16px 14px;
-  background: rgba(8, 12, 22, 0.96);
-  border-top: 1.5px solid rgba(232, 198, 122, 0.24);
+  gap: 6px;
+  padding: 4px 5px 4px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 18, 32, 0.72);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: auto;
+}
+
+.imvu-ico-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
   flex-shrink: 0;
 }
 
-#el-chat .el-chat-input-row input {
+.imvu-ico-btn.active {
+  background: rgba(232, 198, 122, 0.3);
+}
+
+.imvu-input-bar input {
   flex: 1;
-  height: 48px;
-  padding: 0 18px;
-  border-radius: 999px;
-  border: 2px solid rgba(148, 163, 184, 0.38);
-  background: rgba(18, 27, 46, 0.95);
+  min-width: 0;
+  height: 34px;
+  border: none;
+  background: transparent;
   color: #ffffff;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
   outline: none;
+  padding: 0 4px;
 }
 
-#el-chat .el-chat-input-row input::placeholder {
-  color: #94a3b8;
+.imvu-input-bar input::placeholder {
+  color: rgba(226, 232, 240, 0.72);
 }
 
-#el-chat .el-chat-input-row input:focus {
-  border-color: #fde047;
-  box-shadow: 0 0 0 3px rgba(232, 198, 122, 0.28);
-}
-
-#el-chat .el-chat-input-row button {
-  height: 48px;
-  min-width: 92px;
-  padding: 0 22px;
+.imvu-send-btn {
+  height: 34px;
+  padding: 0 14px;
   border-radius: 999px;
   border: none;
-  background: linear-gradient(135deg, #f5d88f 0%, #e8c67a 55%, #d4a44a 100%);
+  background: linear-gradient(135deg, #f5d88f, #d4a44a);
   color: #141720;
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 900;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
-@media (max-width: 920px), (max-height: 540px) {
-  #el-chat {
-    width: min(680px, 94vw) !important;
-    height: min(460px, 92dvh) !important;
-    border-radius: 16px !important;
+/* Mobile Layout: Position IMVU floating bubbles & compact bar neatly at top-left so the left-thumb joystick is 100% unobstructed! */
+body.mobile-ui #el-chat.imvu-chat {
+  top: calc(10px + env(safe-area-inset-top, 0px)) !important;
+  bottom: auto !important;
+  left: calc(10px + env(safe-area-inset-left, 0px)) !important;
+  width: min(300px, 46vw) !important;
+  max-height: 44dvh !important;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+}
+
+body.mobile-ui #el-chat .imvu-bubble-feed {
+  max-height: 28dvh;
+  -webkit-mask-image: linear-gradient(to top, transparent 0%, #000 22%, #000 100%);
+  mask-image: linear-gradient(to top, transparent 0%, #000 22%, #000 100%);
+}
+
+
+/* =========================================================================
+   IMVU-STYLE OVERHEAD MULTI-BUBBLE STACK ABOVE PLAYER'S 3D HEAD
+   100% GPU-Composited (translate3d), Dynamic Edge-Clamped Tail, Reduced-Motion Safe
+   ========================================================================= */
+.imvu-head-bubble {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: min(270px, 58vw);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: opacity 0.2s ease;
+}
+
+.imvu-head-bubble.visible.has-bubbles {
+  opacity: 1;
+}
+
+.imvu-head-item {
+  position: relative;
+  max-width: 100%;
+  padding: 9px 15px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.95);
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.32;
+  text-align: center;
+  word-break: break-word;
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.34),
+    0 0 0 1.5px rgba(255, 255, 255, 0.78);
+  transform-origin: bottom center;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease;
+}
+
+.imvu-head-item.is-entering {
+  animation: imvuHeadItemPop 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.imvu-head-item[data-depth="1"] {
+  transform: scale(0.91);
+  opacity: 0.86;
+}
+
+.imvu-head-item[data-depth="2"] {
+  transform: scale(0.83);
+  opacity: 0.68;
+}
+
+.imvu-head-item.is-fading {
+  opacity: 0 !important;
+  transform: translateY(-6px) scale(0.92);
+}
+
+/* Dynamic speech tail: strictly tracks --tail-x so it ALWAYS points at the player's 3D head even at screen edges! */
+.imvu-head-item.has-tail::after {
+  content: "";
+  position: absolute;
+  left: calc(50% + var(--tail-x, 0px));
+  bottom: -8px;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-top: 9px solid rgba(255, 255, 255, 0.95);
+  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.18));
+}
+
+@keyframes imvuHeadItemPop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.82);
   }
-  .el-chat-head {
-    padding: 8px 12px;
+  68% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.04);
   }
-  .el-chat-title {
-    font-size: 16px;
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
-  #el-chat .el-chat-tab {
-    min-height: 34px;
-    padding: 5px 14px;
-    font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .imvu-bubble,
+  .imvu-head-item.is-entering {
+    animation: none !important;
   }
-  .el-chat-close {
-    height: 36px;
-    padding: 0 13px;
-    font-size: 13px;
-  }
-  .el-chat-emotes {
-    padding: 7px 12px;
-  }
-  .el-emote-chip {
-    height: 36px;
-    padding: 0 13px;
-    font-size: 13px;
-  }
-  #el-chat .el-chat-input-row {
-    padding: 8px 12px 10px;
-  }
-  #el-chat .el-chat-input-row input,
-  #el-chat .el-chat-input-row button {
-    height: 44px;
-    font-size: 15px;
+  .imvu-head-bubble,
+  .imvu-head-item,
+  #el-chat .imvu-bubble-feed {
+    transition: none !important;
   }
 }

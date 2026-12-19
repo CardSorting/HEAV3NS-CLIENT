@@ -3,6 +3,13 @@
  *   - `ChatWidget`: Bottom-left tabbed chat box (All / Normal / Party / Guild / System)
  *   - `WindowManagerWidget`: Floating dialog coordinator & system menu bar bindings
  */
+import {
+  BUBBLE_FADE_OUT_SECS,
+  ChatBubbleEngine,
+  computeOverheadBubbleLayout,
+  type ChatBubbleEntry,
+  type SmoothedHeadState,
+} from "../chatBubbleEngine.ts";
 import type { ChatCategory, HudContext, HudWidget } from "../types.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -10,41 +17,42 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 export class ChatWidget implements HudWidget {
   public readonly id = "chatBox" as const;
 
+  public readonly engine = new ChatBubbleEngine();
   private chatBox: HTMLElement | null = null;
-  private chatBackdrop: HTMLElement | null = null;
-  private chatMini: HTMLButtonElement | null = null;
-  private chatMiniText: HTMLElement | null = null;
-  private chatUnread: HTMLElement | null = null;
-  private chatEmpty: HTMLElement | null = null;
   private chatLog!: HTMLDivElement;
-  private activeChatTab = "normal";
-  private isOpen = false;
-  private unreadCount = 0;
+  private chatInput: HTMLInputElement | null = null;
+  private emoteTray: HTMLElement | null = null;
+  private emoteBtn: HTMLButtonElement | null = null;
+  private headBubbleStackEl: HTMLElement | null = null;
+  private readonly headBubbleEls = new Map<number, HTMLElement>();
+  private headSmoothState: SmoothedHeadState | null = null;
+  private cachedStackW = 180;
+  private cachedStackH = 44;
+  private lastDimmed = false;
+  private visible = true;
   private unsubs: Array<() => void> = [];
 
   public mount(ctx: HudContext): void {
     this.chatBox = document.getElementById("el-chat");
-    this.chatBackdrop = document.getElementById("el-chat-backdrop");
-    this.chatMini = document.getElementById("el-chat-mini") as HTMLButtonElement | null;
-    this.chatMiniText = document.getElementById("el-chat-mini-text");
-    this.chatUnread = document.getElementById("el-chat-unread");
-    this.chatEmpty = document.getElementById("el-chat-empty");
     this.chatLog = $<HTMLDivElement>("chat-log");
+    this.chatInput = document.getElementById("inp-chat") as HTMLInputElement | null;
+    this.emoteTray = document.getElementById("el-chat-emotes");
+    this.emoteBtn = document.getElementById("btn-chat-emotes") as HTMLButtonElement | null;
+    this.headBubbleStackEl = document.getElementById("el-head-bubble");
 
-    this.chatMini?.addEventListener("click", () => this.setOpen(true));
-    document.getElementById("el-chat-close")?.addEventListener("click", () => this.setOpen(false));
-    this.chatBackdrop?.addEventListener("click", () => this.setOpen(false));
+    this.emoteBtn?.addEventListener("click", () => {
+      if (!this.emoteTray) return;
+      const nextHidden = !this.emoteTray.hidden;
+      this.emoteTray.hidden = nextHidden;
+      this.emoteBtn?.classList.toggle("active", !nextHidden);
+    });
 
-    document.querySelectorAll<HTMLButtonElement>(".el-chat-tab[data-tab]").forEach((tab) => {
-      tab.onclick = () => {
-        this.activeChatTab = tab.dataset.tab ?? "normal";
-        document.querySelectorAll<HTMLButtonElement>(".el-chat-tab").forEach((t) => {
-          const isAct = t === tab;
-          t.classList.toggle("active", isAct);
-          t.setAttribute("aria-selected", String(isAct));
-        });
-        this.applyChatFilter();
-      };
+    this.chatInput?.addEventListener("focus", () => {
+      this.engine.setInputFocused(true);
+      this.syncFeedDimState(false);
+    });
+    this.chatInput?.addEventListener("blur", () => {
+      this.engine.setInputFocused(false);
     });
 
     this.unsubs.push(
@@ -53,124 +61,180 @@ export class ChatWidget implements HudWidget {
   }
 
   public setOpen(open: boolean): boolean {
-    this.isOpen = open;
-    this.chatBox?.classList.toggle("chat-open", open);
+    this.visible = open;
+    this.chatBox?.classList.toggle("imvu-hidden", !open);
     this.chatBox?.classList.toggle("mob-open", open);
-    this.chatBackdrop?.classList.toggle("open", open);
-    this.chatMini?.classList.toggle("hidden-by-drawer", open);
-    document.getElementById("btn-mobile-chat")?.classList.toggle("active", open);
-    if (open) {
-      this.unreadCount = 0;
-      this.syncUnreadBadge();
-      if (this.chatLog) {
-        this.chatLog.scrollTop = this.chatLog.scrollHeight;
-      }
+    if (!open && this.emoteTray) {
+      this.emoteTray.hidden = true;
+      this.emoteBtn?.classList.remove("active");
     }
-    return this.isOpen;
+    document.getElementById("btn-mobile-chat")?.classList.toggle("active", open);
+    return this.visible;
   }
 
   public toggleOpen(): boolean {
-    return this.setOpen(!this.isOpen);
+    return this.setOpen(!this.visible);
   }
 
-  private syncUnreadBadge(): void {
-    if (!this.chatUnread) return;
-    if (this.unreadCount > 0 && !this.isOpen) {
-      this.chatUnread.hidden = false;
-      this.chatUnread.textContent = this.unreadCount > 99 ? "99+" : String(this.unreadCount);
-    } else {
-      this.chatUnread.hidden = true;
+  public closeEmoteTray(): void {
+    if (this.emoteTray) {
+      this.emoteTray.hidden = true;
+      this.emoteBtn?.classList.remove("active");
     }
   }
 
-  private formatNowTime(): string {
-    const d = new Date();
-    const hours = d.getHours();
-    const h12 = hours % 12 || 12;
-    const mm = String(d.getMinutes()).padStart(2, "0");
-    const ampm = hours >= 12 ? "PM" : "AM";
-    return `${h12}:${mm} ${ampm}`;
+  private syncFeedDimState(dimmed: boolean): void {
+    if (dimmed === this.lastDimmed) return;
+    this.lastDimmed = dimmed;
+    this.chatLog?.classList.toggle("is-idle-dimmed", dimmed);
+  }
+
+  private createFeedBubbleDom(entry: ChatBubbleEntry): HTMLElement {
+    const row = document.createElement("div");
+    row.dataset.cat = "normal";
+    row.dataset.bubbleId = String(entry.id);
+    row.className = "imvu-bubble";
+    row.style.setProperty("--sender-hue", String(entry.senderHue));
+
+    const avatar = document.createElement("span");
+    avatar.className = "imvu-avatar";
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.textContent = entry.avatarChar;
+
+    const content = document.createElement("div");
+    content.className = "imvu-bubble-content";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "imvu-sender";
+    nameEl.textContent = entry.sender;
+
+    const textEl = document.createElement("span");
+    textEl.className = "imvu-text";
+    textEl.textContent = entry.text;
+
+    content.append(nameEl, textEl);
+    row.append(avatar, content);
+    return row;
+  }
+
+  private syncHeadBubbleStackDom(): void {
+    const host = this.headBubbleStackEl;
+    if (!host) return;
+    const stack = this.engine.getHeadStack();
+    const activeIds = new Set(stack.map((b) => b.id));
+
+    // Remove expired or evicted bubble nodes
+    for (const [id, el] of this.headBubbleEls.entries()) {
+      if (!activeIds.has(id)) {
+        el.remove();
+        this.headBubbleEls.delete(id);
+      }
+    }
+
+    // Ensure every active stack item has a DOM node in chronological order (oldest top -> newest bottom)
+    for (let i = 0; i < stack.length; i++) {
+      const b = stack[i];
+      let el = this.headBubbleEls.get(b.id);
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "imvu-head-item is-entering";
+        el.dataset.bubbleId = String(b.id);
+        el.textContent = b.text;
+        host.appendChild(el);
+        this.headBubbleEls.set(b.id, el);
+      }
+      const depthFromNewest = stack.length - 1 - i;
+      el.dataset.depth = String(depthFromNewest);
+      el.classList.toggle("has-tail", depthFromNewest === 0);
+      el.classList.toggle("is-fading", b.remainingSecs <= BUBBLE_FADE_OUT_SECS);
+    }
+
+    host.classList.toggle("has-bubbles", stack.length > 0);
+    if (stack.length > 0) {
+      // Measure once on structural mutation (NEVER per-frame!)
+      this.cachedStackW = Math.max(96, host.offsetWidth || 180);
+      this.cachedStackH = Math.max(38, host.offsetHeight || 44);
+    }
   }
 
   public appendChat(line: string, category: ChatCategory = "system"): void {
-    const row = document.createElement("div");
-    row.dataset.cat = category;
-
-    if (category === "normal") {
-      row.className = "msg-chat gacha-bubble";
-      const match = /^\[([^\]]+)\]:\s*(.*)$/.exec(line);
-      const sender = match ? match[1] : "You";
-      const body = match ? match[2] : line;
-
-      const head = document.createElement("div");
-      head.className = "gacha-msg-head";
-      const nameEl = document.createElement("span");
-      nameEl.className = "gacha-msg-sender";
-      nameEl.textContent = sender;
-      const timeEl = document.createElement("span");
-      timeEl.className = "gacha-msg-time";
-      timeEl.textContent = this.formatNowTime();
-      head.append(nameEl, timeEl);
-
-      const textEl = document.createElement("div");
-      textEl.className = "gacha-msg-body";
-      textEl.textContent = body;
-      row.append(head, textEl);
-
-      // Update friendly mini-pill preview & unread badge ONLY for real player chat!
-      if (this.chatMiniText) {
-        this.chatMiniText.textContent = `${sender}: ${body}`;
-      }
-      if (!this.isOpen) {
-        this.unreadCount += 1;
-        this.syncUnreadBadge();
-      }
-    } else {
-      row.className = category === "combat" ? "msg-combat gacha-sys-pill" : "msg-sys gacha-sys-pill";
-      const tagMatch = /^\[([^\]]+)\]\s*(.*)$/.exec(line);
-      if (tagMatch) {
-        const tag = document.createElement("span");
-        tag.className = "gacha-sys-tag";
-        tag.textContent = tagMatch[1];
-        const body = document.createElement("span");
-        body.className = "gacha-sys-text";
-        body.textContent = tagMatch[2];
-        row.append(tag, body);
-      } else {
-        row.textContent = line;
-      }
+    // Only float friendly player chat bubbles on screen — keep technical/system logs out of view!
+    if (category !== "normal") {
+      return;
     }
 
+    const entry = this.engine.pushMessage(line);
+    if (!entry) return;
+
+    this.syncFeedDimState(false);
+
+    // Sync bounded left-hand feed DOM
+    const row = this.createFeedBubbleDom(entry);
     this.chatLog.appendChild(row);
-    // Keep log bounded to last 120 entries (preserving #el-chat-empty placeholder)
-    const msgRows = Array.from(this.chatLog.children).filter((el) => el.id !== "el-chat-empty");
-    while (msgRows.length > 120) {
-      msgRows.shift()?.remove();
+    const keepIds = new Set(this.engine.getFeed().map((b) => String(b.id)));
+    for (const child of Array.from(this.chatLog.children) as HTMLElement[]) {
+      if (child.dataset.bubbleId && !keepIds.has(child.dataset.bubbleId)) {
+        child.remove();
+      }
     }
-    this.applyChatFilter();
     this.chatLog.scrollTop = this.chatLog.scrollHeight;
+
+    // Sync bounded overhead multi-bubble stack DOM
+    this.syncHeadBubbleStackDom();
   }
 
-  private applyChatFilter(): void {
-    let visibleMsgs = 0;
-    for (const child of Array.from(this.chatLog.children) as HTMLElement[]) {
-      if (child.id === "el-chat-empty") continue;
-      const cat = child.dataset.cat ?? "system";
-      const show =
-        this.activeChatTab === "all" ||
-        (this.activeChatTab === "normal" && cat === "normal") ||
-        (this.activeChatTab === "system" && (cat === "system" || cat === "combat"));
-      child.style.display = show ? "" : "none";
-      if (show) visibleMsgs += 1;
+  public syncHeadBubble(
+    anchor: { x: number; headY: number; visible: boolean },
+    dt: number
+  ): void {
+    const tickRes = this.engine.tick(dt);
+    this.syncFeedDimState(tickRes.isFeedDimmed);
+
+    const host = this.headBubbleStackEl;
+    if (!host) return;
+
+    const stack = this.engine.getHeadStack();
+    if (tickRes.expiredHeadIds.length > 0) {
+      this.syncHeadBubbleStackDom();
+    } else if (stack.length > 0) {
+      // Update fade-out class cleanly without touching DOM structure
+      for (const b of stack) {
+        const el = this.headBubbleEls.get(b.id);
+        if (el) {
+          el.classList.toggle("is-fading", b.remainingSecs <= BUBBLE_FADE_OUT_SECS);
+        }
+      }
     }
-    if (this.chatEmpty) {
-      this.chatEmpty.style.display = this.activeChatTab === "normal" && visibleMsgs === 0 ? "flex" : "none";
+
+    if (stack.length === 0) {
+      host.classList.remove("visible");
+      this.headSmoothState = null;
+      return;
+    }
+
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+    const layout = computeOverheadBubbleLayout(
+      anchor,
+      { width: this.cachedStackW, height: this.cachedStackH },
+      { width: vw, height: vh, marginX: 16, marginTop: 14, marginBottom: 24 },
+      this.headSmoothState,
+      dt
+    );
+    this.headSmoothState = layout.nextState;
+
+    host.classList.toggle("visible", layout.visible);
+    if (layout.visible) {
+      host.style.transform = `translate3d(calc(${layout.x}px - 50%), calc(${layout.y}px - 100%), 0)`;
+      host.style.setProperty("--tail-x", `${layout.tailOffsetPx}px`);
     }
   }
 
   public dispose(): void {
     for (const off of this.unsubs) off();
     this.unsubs = [];
+    this.engine.clear();
+    this.headBubbleEls.clear();
   }
 }
 

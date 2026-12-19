@@ -178,6 +178,10 @@ export class ElswordHud {
     return this.getWidget<import("../hud/widgets/utilityWidgets.ts").ChatWidget>("chatBox")?.toggleOpen() ?? false;
   }
 
+  public syncHeadBubble(anchor: { x: number; headY: number; visible: boolean }, dt: number): void {
+    this.getWidget<import("../hud/widgets/utilityWidgets.ts").ChatWidget>("chatBox")?.syncHeadBubble(anchor, dt);
+  }
+
   public update(pose: PlayerPose, dt: number): void {
     for (const widget of this.widgets) {
       widget.update?.(pose, dt);

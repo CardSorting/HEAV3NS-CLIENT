@@ -1134,7 +1134,7 @@ async function bootstrap(): Promise<void> {
   };
   input.onCloseWindows = () => {
     posePicker.close();
-    hud.setChatOpen(false);
+    inpChat.blur();
     hud.closeWindows();
   };
 
@@ -1178,7 +1178,12 @@ async function bootstrap(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>("[data-chat-say]").forEach((btn) => {
     btn.onclick = () => {
       const text = btn.dataset.chatSay;
-      if (text) sendFriendlyChat(text);
+      if (text) {
+        sendFriendlyChat(text);
+        const tray = document.getElementById("el-chat-emotes");
+        if (tray) tray.hidden = true;
+        document.getElementById("btn-chat-emotes")?.classList.remove("active");
+      }
     };
   });
   document.querySelectorAll<HTMLButtonElement>("[data-chat-cmd]").forEach((btn) => {
@@ -1187,8 +1192,9 @@ async function bootstrap(): Promise<void> {
       if (!cmd) return;
       void poseController.triggerSlashCommand(cmd, "village").then((matched) => {
         if (matched) {
-          hud.appendChat(`[POSE] Performed ${cmd}`, "system");
-          hud.setChatOpen(false);
+          const tray = document.getElementById("el-chat-emotes");
+          if (tray) tray.hidden = true;
+          document.getElementById("btn-chat-emotes")?.classList.remove("active");
         }
       });
     };
@@ -1532,6 +1538,7 @@ async function bootstrap(): Promise<void> {
     }
     skillAudio.update(pose);
     hud.update(pose, dt);
+    hud.syncHeadBubble(renderer.getPlayerScreenAnchor(), dt);
     touchControls.update(pose);
 
     if (now - lastNetSync >= 200) {

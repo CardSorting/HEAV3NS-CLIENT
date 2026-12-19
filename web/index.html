@@ -108,49 +108,28 @@
       </div>
     </div>
 
-    <!-- ALL-AGES CLEAR CHAT OVERLAY: Friendly Mini Button + Clean Centered Overlay -->
-    <div id="el-chat-backdrop" aria-hidden="true"></div>
-    <button id="el-chat-mini" type="button" aria-label="Open Chat" title="Open Chat (Enter)">
-      <span class="el-chat-mini-ico" aria-hidden="true">💬</span>
-      <span id="el-chat-mini-text" class="el-chat-mini-text">Chat</span>
-      <span id="el-chat-unread" class="el-chat-unread" hidden>0</span>
-    </button>
+    <!-- IMVU-STYLE OVERHEAD FLOATING SPEECH BUBBLE (Tracks Player's 3D Head, Zero Pointer Blocking) -->
+    <div id="el-head-bubble" class="imvu-head-bubble" aria-hidden="true"></div>
 
-    <section id="el-chat" role="dialog" aria-modal="true" aria-label="Chat">
-      <div class="el-chat-head">
-        <div class="el-chat-brand">
-          <span class="el-chat-head-ico" aria-hidden="true">💬</span>
-          <span class="el-chat-title">Chat</span>
-        </div>
-        <div class="el-chat-tabs" role="tablist" aria-label="Chat View">
-          <button class="el-chat-tab active" type="button" role="tab" aria-selected="true" data-tab="normal">Chat</button>
-          <button class="el-chat-tab" type="button" role="tab" aria-selected="false" data-tab="system">Updates</button>
-        </div>
-        <button id="el-chat-close" class="el-chat-close" type="button" aria-label="Close Chat">✕ Close</button>
+    <!-- IMVU-STYLE LEFT-HAND FLOATING CHAT BUBBLES (Zero Modal, Zero Backdrop, Never Interferes with Gameplay) -->
+    <div id="el-chat" class="imvu-chat" role="region" aria-label="Village Chat">
+      <div id="chat-log" class="imvu-bubble-feed" role="log" aria-live="polite"></div>
+
+      <div id="el-chat-emotes" class="imvu-emote-tray" hidden aria-label="Quick Greetings and Emotes">
+        <button class="imvu-emote-btn say" type="button" data-chat-say="Hi everyone! 👋">👋 Hi!</button>
+        <button class="imvu-emote-btn say" type="button" data-chat-say="Love your outfit! ✨">✨ Nice Outfit!</button>
+        <button class="imvu-emote-btn" type="button" data-chat-cmd="/hello">🙌 Wave</button>
+        <button class="imvu-emote-btn" type="button" data-chat-cmd="/sit">🪑 Sit</button>
+        <button class="imvu-emote-btn" type="button" data-chat-cmd="/laugh">😄 Laugh</button>
+        <button class="imvu-emote-btn" type="button" data-chat-cmd="/dance">💃 Dance</button>
       </div>
 
-      <div id="chat-log" role="log" aria-live="polite">
-        <div id="el-chat-empty" class="el-chat-empty">
-          <div class="el-chat-empty-ico" aria-hidden="true">👋</div>
-          <div class="el-chat-empty-title">Welcome to Village Chat!</div>
-          <div class="el-chat-empty-sub">Tap a quick greeting or emote below, or type a message to say hi.</div>
-        </div>
+      <div class="imvu-input-bar">
+        <button id="btn-chat-emotes" class="imvu-ico-btn" type="button" aria-label="Quick Emotes" title="Quick Greetings &amp; Emotes">😊</button>
+        <input id="inp-chat" maxlength="160" placeholder="Say hi..." autocomplete="off" aria-label="Type a chat message" />
+        <button id="btn-chat" class="imvu-send-btn" type="button">Send</button>
       </div>
-
-      <div id="el-chat-emotes" class="el-chat-emotes" aria-label="Quick Greetings and Emotes">
-        <button class="el-emote-chip say" type="button" data-chat-say="Hi everyone! 👋">👋 Hi!</button>
-        <button class="el-emote-chip say" type="button" data-chat-say="Love your outfit! ✨">✨ Nice Outfit!</button>
-        <button class="el-emote-chip" type="button" data-chat-cmd="/hello">🙌 Wave</button>
-        <button class="el-emote-chip" type="button" data-chat-cmd="/sit">🪑 Sit</button>
-        <button class="el-emote-chip" type="button" data-chat-cmd="/laugh">😄 Laugh</button>
-        <button class="el-emote-chip" type="button" data-chat-cmd="/dance">💃 Dance</button>
-      </div>
-
-      <div class="el-chat-input-row">
-        <input id="inp-chat" placeholder="Type a message..." autocomplete="off" aria-label="Type a message" />
-        <button id="btn-chat" type="button">Send</button>
-      </div>
-    </section>
+    </div>
 
     <!-- BOTTOM-RIGHT: Authentic Elsword System Menu Bar (DLG_Menu_Button_New1) -->
     <div id="el-menu-bar">
