@@ -43,6 +43,7 @@ import { ElswordRenderer } from "./scene/renderer";
 import { createDefaultClassSkillFactory } from "./skills/classSkillFactory";
 import { CashShopController } from "./ui/cashShopUi";
 import { expandEmojiShortcodes } from "./hud/emojiCatalog";
+import { inferAvatarReactionFromChat } from "./hud/replikaChatFeatures";
 import { ElswordHud } from "./ui/elswordHud";
 import { InventoryController } from "./ui/inventoryUi";
 import { LobbyController } from "./ui/lobbyUi";
@@ -1173,6 +1174,11 @@ async function bootstrap(): Promise<void> {
       const speaker = lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "You";
       hud.appendChat(`[${speaker}]: ${expandedMsg}`, "normal");
       inpChat.value = "";
+    }
+    // Replika-style 3D Avatar Auto-Reaction: wave, laugh, dance, or sit in sync with natural chat cues!
+    const { poseCmd } = inferAvatarReactionFromChat(expandedMsg);
+    if (poseCmd) {
+      void poseController.triggerSlashCommand(poseCmd, "village");
     }
   };
   const submitChat = () => {

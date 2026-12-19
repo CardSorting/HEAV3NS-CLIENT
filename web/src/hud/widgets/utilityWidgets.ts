@@ -19,6 +19,11 @@ import {
   QUICK_SAY_PHRASES,
   type EmojiPickerTab,
 } from "../emojiCatalog.ts";
+import {
+  getContextualSuggestions,
+  parseRoleplaySegments,
+  QUICK_REACTION_EMOJIS,
+} from "../replikaChatFeatures.ts";
 import { SpeechToTextController, type SpeechStatusSnapshot } from "../speechToText.ts";
 import type { ChatCategory, HudContext, HudWidget } from "../types.ts";
 
@@ -37,8 +42,10 @@ export class ChatWidget implements HudWidget {
   private emoteBtn: HTMLButtonElement | null = null;
   private micBtn: HTMLButtonElement | null = null;
   private speechStatusEl: HTMLElement | null = null;
+  private suggestionsEl: HTMLElement | null = null;
   private speechController: SpeechToTextController | null = null;
   private speechHideTimer: ReturnType<typeof setTimeout> | null = null;
+  private suggestionsBlurTimer: ReturnType<typeof setTimeout> | null = null;
   private activeEmoteTab: EmojiPickerTab = "emoji";
   private quickHandlers: { onQuickSay?: (text: string) => void; onQuickCmd?: (cmd: string) => void } = {};
   private headBubbleStackEl: HTMLElement | null = null;
@@ -61,6 +68,7 @@ export class ChatWidget implements HudWidget {
     this.emoteBtn = document.getElementById("btn-chat-emotes") as HTMLButtonElement | null;
     this.micBtn = document.getElementById("btn-chat-mic") as HTMLButtonElement | null;
     this.speechStatusEl = document.getElementById("el-speech-status");
+    this.suggestionsEl = document.getElementById("el-chat-suggestions");
     this.headBubbleStackEl = document.getElementById("el-head-bubble");
 
     if (this.emoteBtn) {
@@ -124,17 +132,32 @@ export class ChatWidget implements HudWidget {
 
     if (this.chatInput) {
       const onFocus = () => {
+        if (this.suggestionsBlurTimer) {
+          clearTimeout(this.suggestionsBlurTimer);
+          this.suggestionsBlurTimer = null;
+        }
         this.engine.setInputFocused(true);
         this.syncFeedDimState(false);
+        this.syncSuggestionsVisibility();
       };
       const onBlur = () => {
         this.engine.setInputFocused(false);
+        // Brief delay lets taps on suggestion chips fire cleanly before hiding
+        this.suggestionsBlurTimer = setTimeout(() => {
+          if (this.suggestionsEl) this.suggestionsEl.hidden = true;
+          this.suggestionsBlurTimer = null;
+        }, 140);
+      };
+      const onInput = () => {
+        this.syncSuggestionsVisibility();
       };
       this.chatInput.addEventListener("focus", onFocus);
       this.chatInput.addEventListener("blur", onBlur);
+      this.chatInput.addEventListener("input", onInput);
       this.unsubs.push(() => {
         this.chatInput?.removeEventListener("focus", onFocus);
         this.chatInput?.removeEventListener("blur", onBlur);
+        this.chatInput?.removeEventListener("input", onInput);
       });
     }
 
@@ -342,10 +365,59 @@ export class ChatWidget implements HudWidget {
     badge.textContent = `×${repeatCount}`;
   }
 
+  private appendFormattedText(container: HTMLElement, text: string): void {
+    const segments = parseRoleplaySegments(text);
+    for (const seg of segments) {
+      if (seg.kind === "action") {
+        const em = document.createElement("em");
+        em.className = "imvu-rp-action";
+        em.textContent = `*${seg.text}*`;
+        container.appendChild(em);
+      } else {
+        container.appendChild(document.createTextNode(seg.text));
+      }
+    }
+  }
+
+  private renderSuggestions(): void {
+    const host = this.suggestionsEl;
+    if (!host) return;
+    const feed = this.engine.getFeed();
+    const lastText = feed.length > 0 ? feed[feed.length - 1].text : null;
+    const chips = getContextualSuggestions(lastText);
+    host.replaceChildren();
+    for (const chip of chips) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "imvu-suggestion-chip";
+      btn.textContent = chip.label;
+      btn.onmousedown = (e) => e.preventDefault(); // Keep input focus cleanly on desktop click
+      btn.onclick = () => {
+        this.quickHandlers.onQuickSay?.(chip.text);
+        if (this.suggestionsEl) this.suggestionsEl.hidden = true;
+      };
+      host.appendChild(btn);
+    }
+  }
+
+  private syncSuggestionsVisibility(): void {
+    const host = this.suggestionsEl;
+    if (!host) return;
+    const focused = typeof document !== "undefined" && document.activeElement === this.chatInput;
+    const isEmpty = !this.chatInput || this.chatInput.value.trim().length === 0;
+    const trayOpen = Boolean(this.emoteTray && !this.emoteTray.hidden);
+    const shouldShow = focused && isEmpty && !trayOpen;
+    if (shouldShow) {
+      this.renderSuggestions();
+    }
+    host.hidden = !shouldShow;
+  }
+
   private createFeedBubbleDom(entry: ChatBubbleEntry): HTMLElement {
     const row = document.createElement("div");
     row.dataset.cat = "normal";
     row.dataset.bubbleId = String(entry.id);
+    row.dataset.mood = entry.mood;
     row.className = entry.isEmojiOnly ? "imvu-bubble is-emoji-only" : "imvu-bubble";
     row.style.setProperty("--sender-hue", String(entry.senderHue));
 
@@ -363,9 +435,31 @@ export class ChatWidget implements HudWidget {
 
     const textEl = document.createElement("span");
     textEl.className = "imvu-text";
-    textEl.textContent = entry.text;
+    this.appendFormattedText(textEl, entry.text);
 
-    content.append(nameEl, textEl);
+    // Replika-inspired compact inline reaction bar (only the tiny pills capture clicks)
+    const reactBar = document.createElement("div");
+    reactBar.className = "imvu-bubble-reacts";
+    for (const emoji of QUICK_REACTION_EMOJIS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "imvu-react-btn";
+      btn.dataset.reactEmoji = emoji;
+      btn.setAttribute("aria-label", `React with ${emoji}`);
+      btn.textContent = emoji;
+      btn.onclick = () => {
+        const count = this.engine.toggleReaction(entry.id, emoji);
+        btn.classList.toggle("active", count > 0);
+        btn.textContent = count > 0 ? `${emoji} ${count}` : emoji;
+        reactBar.classList.toggle(
+          "has-active",
+          Boolean(reactBar.querySelector(".imvu-react-btn.active"))
+        );
+      };
+      reactBar.appendChild(btn);
+    }
+
+    content.append(nameEl, textEl, reactBar);
     row.append(avatar, content);
     this.syncRepeatBadge(textEl, entry.repeatCount);
     return row;
@@ -393,9 +487,10 @@ export class ChatWidget implements HudWidget {
         el = document.createElement("div");
         el.className = b.isEmojiOnly ? "imvu-head-item is-entering is-emoji-only" : "imvu-head-item is-entering";
         el.dataset.bubbleId = String(b.id);
+        el.dataset.mood = b.mood;
         const textSpan = document.createElement("span");
         textSpan.className = "imvu-head-text";
-        textSpan.textContent = b.text;
+        this.appendFormattedText(textSpan, b.text);
         el.appendChild(textSpan);
         el.addEventListener("animationend", () => el?.classList.remove("is-entering"), { once: true });
         host.appendChild(el);
@@ -455,6 +550,7 @@ export class ChatWidget implements HudWidget {
 
     // Sync bounded overhead multi-bubble stack DOM
     this.syncHeadBubbleStackDom();
+    this.syncSuggestionsVisibility();
   }
 
   public syncHeadBubble(
@@ -516,6 +612,10 @@ export class ChatWidget implements HudWidget {
     if (this.speechHideTimer) {
       clearTimeout(this.speechHideTimer);
       this.speechHideTimer = null;
+    }
+    if (this.suggestionsBlurTimer) {
+      clearTimeout(this.suggestionsBlurTimer);
+      this.suggestionsBlurTimer = null;
     }
     this.speechController?.dispose();
     this.speechController = null;

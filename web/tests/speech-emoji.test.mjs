@@ -12,6 +12,12 @@ import {
   QUICK_SAY_PHRASES,
 } from "../src/hud/emojiCatalog.ts";
 import {
+  getContextualSuggestions,
+  inferAvatarReactionFromChat,
+  parseRoleplaySegments,
+  QUICK_REACTION_EMOJIS,
+} from "../src/hud/replikaChatFeatures.ts";
+import {
   formatSpeechError,
   mergeSpeechTranscript,
   SpeechToTextController,
@@ -188,4 +194,45 @@ test("Emoji catalog supports shortcodes, jumbo emoji-only detection, cursor-safe
   assert.ok(normal);
   assert.equal(normal.entry.text, "Hello 👋");
   assert.equal(normal.entry.isEmojiOnly, false);
+});
+
+test("Replika-inspired roleplay parser, 3D avatar reaction inference, contextual suggestions, and bubble reactions work deterministically", () => {
+  // 1. *roleplay action* segment parsing
+  assert.deepEqual(parseRoleplaySegments("*waves happily* Hi everyone! *smiles*"), [
+    { kind: "action", text: "waves happily" },
+    { kind: "text", text: " Hi everyone! " },
+    { kind: "action", text: "smiles" },
+  ]);
+  assert.deepEqual(parseRoleplaySegments("Unmatched *asterisk stays plain"), [
+    { kind: "text", text: "Unmatched *asterisk stays plain" },
+  ]);
+
+  // 2. Contextual 3D avatar emote & mood inference
+  assert.deepEqual(inferAvatarReactionFromChat("Hi everyone! 👋"), { poseCmd: "/hello", mood: "warm" });
+  assert.deepEqual(inferAvatarReactionFromChat("Haha that is hilarious 😂"), { poseCmd: "/laugh", mood: "joy" });
+  assert.deepEqual(inferAvatarReactionFromChat("Let's dance! 🎉"), { poseCmd: "/dance", mood: "hype" });
+  assert.deepEqual(inferAvatarReactionFromChat("*sits down to chill*"), { poseCmd: "/sit", mood: "calm" });
+  assert.deepEqual(inferAvatarReactionFromChat("Love your outfit! ✨"), { poseCmd: null, mood: "warm" });
+  assert.deepEqual(inferAvatarReactionFromChat("Heading to Ruben Village"), { poseCmd: null, mood: "neutral" });
+
+  // 3. Contextual conversation-starter chips adapt to last message mood
+  const starterChips = getContextualSuggestions(null);
+  const warmChips = getContextualSuggestions("Love your outfit! ✨");
+  const hypeChips = getContextualSuggestions("Let's dance! 🔥");
+  assert.equal(starterChips.length, 4);
+  assert.equal(warmChips.length, 4);
+  assert.equal(hypeChips.length, 4);
+  assert.notDeepEqual(warmChips, starterChips);
+  assert.notDeepEqual(hypeChips, warmChips);
+
+  // 4. Inline bubble reactions toggle cleanly in ChatBubbleEngine
+  assert.equal(QUICK_REACTION_EMOJIS.length, 4);
+  const engine = new ChatBubbleEngine();
+  const pushed = engine.pushMessage("[Elsword]: *waves* Hey!");
+  assert.ok(pushed);
+  assert.equal(pushed.entry.mood, "warm");
+  assert.equal(engine.toggleReaction(pushed.entry.id, "❤️"), 1);
+  assert.equal(engine.getFeed()[0].reactions["❤️"], 1);
+  assert.equal(engine.toggleReaction(pushed.entry.id, "❤️"), 0);
+  assert.equal(engine.getFeed()[0].reactions["❤️"], undefined);
 });

@@ -13262,6 +13262,128 @@ body.bag-costume-preview #win-bag {
   letter-spacing: 2px;
 }
 
+/* Replika-Inspired *Roleplay Action* Italic Emphasis */
+.imvu-rp-action {
+  font-style: italic;
+  font-weight: 700;
+  color: #e9d5ff;
+}
+
+.imvu-head-item .imvu-rp-action {
+  color: #6d28d9;
+}
+
+/* Subtle Mood-Synced Aura Glows */
+.imvu-bubble[data-mood="warm"] {
+  border-color: rgba(244, 114, 182, 0.45);
+}
+.imvu-bubble[data-mood="joy"] {
+  border-color: rgba(250, 204, 21, 0.48);
+}
+.imvu-bubble[data-mood="hype"] {
+  border-color: rgba(251, 146, 60, 0.52);
+}
+.imvu-bubble[data-mood="calm"] {
+  border-color: rgba(96, 165, 250, 0.45);
+}
+
+.imvu-head-item[data-mood="warm"] {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34), 0 0 0 2px rgba(244, 114, 182, 0.65);
+}
+.imvu-head-item[data-mood="joy"] {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34), 0 0 0 2px rgba(250, 204, 21, 0.72);
+}
+.imvu-head-item[data-mood="hype"] {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34), 0 0 0 2px rgba(251, 146, 60, 0.72);
+}
+.imvu-head-item[data-mood="calm"] {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34), 0 0 0 2px rgba(96, 165, 250, 0.65);
+}
+
+/* Replika-Inspired Contextual Conversation Starter Chips */
+.imvu-suggestions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+  pointer-events: auto;
+}
+
+.imvu-suggestions::-webkit-scrollbar {
+  display: none;
+}
+
+.imvu-suggestions[hidden] {
+  display: none;
+}
+
+.imvu-suggestion-chip {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 181, 253, 0.45);
+  background: rgba(24, 20, 48, 0.86);
+  color: #f5f3ff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.imvu-suggestion-chip:hover,
+.imvu-suggestion-chip:active {
+  border-color: #fde047;
+  background: rgba(49, 36, 92, 0.94);
+  transform: translateY(-1px);
+}
+
+/* Compact Inline Bubble Tap-to-React Pills (Only the tiny reaction buttons capture clicks!) */
+.imvu-bubble-reacts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  opacity: 0.62;
+  transition: opacity 0.16s ease;
+  pointer-events: auto;
+}
+
+.imvu-bubble-reacts:hover,
+.imvu-bubble-reacts.has-active {
+  opacity: 1;
+}
+
+.imvu-react-btn {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.55);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.imvu-react-btn:hover {
+  transform: scale(1.1);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.imvu-react-btn.active {
+  border-color: rgba(245, 216, 143, 0.85);
+  background: rgba(245, 216, 143, 0.24);
+  color: #fef3c7;
+}
+
 @keyframes imvuMicPulse {
   0%, 100% {
     transform: scale(1);

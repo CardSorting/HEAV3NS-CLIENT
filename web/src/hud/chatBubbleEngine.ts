@@ -15,6 +15,7 @@
  */
 
 import { expandEmojiShortcodes, isEmojiOnlyMessage } from "./emojiCatalog.ts";
+import { inferAvatarReactionFromChat, type ChatMood } from "./replikaChatFeatures.ts";
 
 export const MAX_CHAT_MESSAGE_LEN = 160;
 export const MAX_FEED_BUBBLES = 6;
@@ -33,6 +34,8 @@ export interface ChatBubbleEntry {
   readonly senderHue: number;
   readonly text: string;
   readonly isEmojiOnly: boolean;
+  readonly mood: ChatMood;
+  readonly reactions: Record<string, number>;
   readonly durationSecs: number;
   repeatCount: number;
   ageSecs: number;
@@ -284,6 +287,7 @@ export class ChatBubbleEngine {
 
     const durationSecs = computeBubbleDurationSecs(parsed.text);
     const firstChar = Array.from(parsed.sender)[0] ?? "★";
+    const { mood } = inferAvatarReactionFromChat(parsed.text);
     const entry: ChatBubbleEntry = {
       id: this.nextId++,
       sender: parsed.sender,
@@ -291,13 +295,15 @@ export class ChatBubbleEngine {
       senderHue: hashSenderHue(parsed.sender),
       text: parsed.text,
       isEmojiOnly: isEmojiOnlyMessage(parsed.text),
+      mood,
+      reactions: {},
       durationSecs,
       repeatCount: 1,
       ageSecs: 0,
       remainingSecs: durationSecs,
     };
 
-    this.feed.push({ ...entry });
+    this.feed.push({ ...entry, reactions: { ...entry.reactions } });
     while (this.feed.length > MAX_FEED_BUBBLES) {
       this.feed.shift();
     }
@@ -364,6 +370,21 @@ export class ChatBubbleEngine {
 
   public isFeedDimmed(): boolean {
     return !this.inputFocused && this.feed.length > 0 && this.feedIdleSecs >= FEED_IDLE_DIM_SECS - 1e-6;
+  }
+
+  public toggleReaction(bubbleId: number, emoji: string): number {
+    const clean = emoji.trim();
+    if (!clean) return 0;
+    const target = this.feed.find((b) => b.id === bubbleId);
+    if (!target) return 0;
+    const next = (target.reactions[clean] ?? 0) > 0 ? 0 : 1;
+    if (next === 0) {
+      delete target.reactions[clean];
+    } else {
+      target.reactions[clean] = next;
+    }
+    this.feedIdleSecs = 0;
+    return next;
   }
 
   public getFeed(): readonly ChatBubbleEntry[] {
