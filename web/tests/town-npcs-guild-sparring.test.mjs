@@ -234,55 +234,97 @@ test("STRICT ANTI-CLIPPING: all 38 skinned/static NPC GLBs stand cleanly at minY
     const sampled = conformer.sampleSurfaceY(0, 0, 53.95, { maxLiftAboveM: 0.6, maxDropBelowM: 0.6 });
     assert.ok(sampled !== null && Math.abs(sampled - 54.012) < 0.02, `Expected Sky_island surface ~54.012m, got ${sampled}`);
 
-    // STRICT GUILD HALL 3D CLEARANCE INVARIANT:
-    // Load actual guild_hall.glb triangle geometry and prove ZERO NPCs clip into floating balconies,
-    // crates, market tables, or have obstructed front camera sightlines!
+    // STRICT GUILD HALL REAL-GLB AABB 3D CLEARANCE INVARIANT:
+    // Load actual guild_hall.glb AND each Guild Hall NPC's scaled/skinned GLB, then verify
+    // ZERO triangle intersections (+15cm safety margin) against balconies, ceilings, crates,
+    // or stalls — AND zero front camera sightline obstructions!
     const ghGltf = await parseGlb(fs.readFileSync(path.join(ASSETS_DIR, "worlds/guild_hall.glb")));
     ghGltf.scene.updateMatrixWorld(true);
-    const ghTris = [];
+    const ghMeshes = [];
+    ghGltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      ghMeshes.push({ mesh: o, box: new THREE.Box3().setFromObject(o) });
+    });
+    const triBox = new THREE.Box3();
     const v0 = new THREE.Vector3();
     const v1 = new THREE.Vector3();
     const v2 = new THREE.Vector3();
-    ghGltf.scene.traverse((o) => {
-      if (!o.isMesh) return;
-      const pos = o.geometry.attributes.position;
-      const idx = o.geometry.index;
-      const count = idx ? idx.count : pos.count;
-      for (let i = 0; i < count; i += 3) {
-        const a = idx ? idx.getX(i) : i;
-        const b = idx ? idx.getX(i + 1) : i + 1;
-        const c = idx ? idx.getX(i + 2) : i + 2;
-        v0.fromBufferAttribute(pos, a).applyMatrix4(o.matrixWorld);
-        v1.fromBufferAttribute(pos, b).applyMatrix4(o.matrixWorld);
-        v2.fromBufferAttribute(pos, c).applyMatrix4(o.matrixWorld);
-        const kz0 = -v0.z * 100;
-        const kz1 = -v1.z * 100;
-        const kz2 = -v2.z * 100;
-        ghTris.push({
-          name: o.name,
-          tMinX: Math.min(v0.x, v1.x, v2.x) * 100,
-          tMaxX: Math.max(v0.x, v1.x, v2.x) * 100,
-          tMinY: Math.min(v0.y, v1.y, v2.y) * 100,
-          tMaxY: Math.max(v0.y, v1.y, v2.y) * 100,
-          tMinZ: Math.min(kz0, kz1, kz2),
-          tMaxZ: Math.max(kz0, kz1, kz2),
-        });
-      }
-    });
+
     for (const pl of manifest.worlds.guild_hall) {
-      const [nx, ny, nz] = pl.pos;
+      const meta = manifest.models[pl.npc_key];
+      const npcGltf = await parseGlb(fs.readFileSync(path.join(ASSETS_DIR, meta.glb_path)));
+      const npcScene = npcGltf.scene;
+      if (npcGltf.animations && npcGltf.animations.length > 0) {
+        const mixer = new THREE.AnimationMixer(npcScene);
+        const clip =
+          npcGltf.animations.find((c) => c.name.toLowerCase() === "wait01") ??
+          npcGltf.animations[0];
+        mixer.clipAction(clip).play();
+        mixer.update(0.05);
+      }
+      npcScene.position.set(pl.pos[0] / 100, pl.pos[1] / 100, -pl.pos[2] / 100);
+      npcScene.rotation.set(0, (-(pl.rot_deg?.[1] ?? 0) * Math.PI) / 180, 0);
+      npcScene.scale.set(pl.scale[0], pl.scale[1], pl.scale[2]);
+      npcScene.updateMatrixWorld(true);
+
+      const npcBox = new THREE.Box3();
+      npcScene.traverse((obj) => {
+        if (obj.isSkinnedMesh) {
+          obj.skeleton.update();
+          const pos = obj.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i);
+            obj.applyBoneTransform(i, v);
+            v.applyMatrix4(obj.matrixWorld);
+            npcBox.expandByPoint(v);
+          }
+        } else if (obj.isMesh) {
+          const pos = obj.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+            npcBox.expandByPoint(v);
+          }
+        }
+      });
+
+      const testBox = npcBox.clone();
+      testBox.min.x -= 0.15;
+      testBox.max.x += 0.15;
+      testBox.min.z -= 0.15;
+      testBox.max.z += 0.15;
+      testBox.max.y += 0.15;
+      testBox.min.y = Math.max(testBox.min.y + 0.18, 0.18);
+
+      const frontBox = new THREE.Box3(
+        new THREE.Vector3(npcBox.min.x, Math.max(npcBox.min.y + 0.2, 0.2), npcBox.max.z),
+        new THREE.Vector3(npcBox.max.x, npcBox.max.y, 3.5)
+      );
+
       const bodyHits = new Set();
       const frontHits = new Set();
-      for (const t of ghTris) {
-        if (t.tMaxX < nx - 110 || t.tMinX > nx + 110) continue;
-        if (t.tMaxY <= ny + 15 || t.tMinY >= ny + 340) continue;
-        if (t.tMaxZ >= nz - 110 && t.tMinZ <= nz + 110) bodyHits.add(t.name);
-        if (t.tMaxZ >= -350 && t.tMinZ <= nz && t.tMinY < ny + 300) frontHits.add(t.name);
+      for (const gm of ghMeshes) {
+        const checkBody = gm.box.intersectsBox(testBox);
+        const checkFront = gm.box.intersectsBox(frontBox);
+        if (!checkBody && !checkFront) continue;
+        const pos = gm.mesh.geometry.attributes.position;
+        const idx = gm.mesh.geometry.index;
+        const count = idx ? idx.count : pos.count;
+        for (let i = 0; i < count; i += 3) {
+          const a = idx ? idx.getX(i) : i;
+          const b = idx ? idx.getX(i + 1) : i + 1;
+          const c = idx ? idx.getX(i + 2) : i + 2;
+          v0.fromBufferAttribute(pos, a).applyMatrix4(gm.mesh.matrixWorld);
+          v1.fromBufferAttribute(pos, b).applyMatrix4(gm.mesh.matrixWorld);
+          v2.fromBufferAttribute(pos, c).applyMatrix4(gm.mesh.matrixWorld);
+          triBox.makeEmpty().expandByPoint(v0).expandByPoint(v1).expandByPoint(v2);
+          if (checkBody && triBox.intersectsBox(testBox)) bodyHits.add(gm.mesh.name);
+          if (checkFront && triBox.intersectsBox(frontBox)) frontHits.add(gm.mesh.name);
+        }
       }
       assert.equal(
         bodyHits.size,
         0,
-        `Guild Hall NPC '${pl.name}' at ${JSON.stringify(pl.pos)} clips into 3D meshes: ${[...bodyHits].join(", ")}`
+        `Guild Hall NPC '${pl.name}' at ${JSON.stringify(pl.pos)} (scale=${JSON.stringify(pl.scale)}) clips into 3D meshes: ${[...bodyHits].join(", ")}`
       );
       assert.equal(
         frontHits.size,

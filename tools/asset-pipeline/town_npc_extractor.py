@@ -581,15 +581,16 @@ def build_town_npc_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_d
         world_placements[slug] = entries
 
     # Add curated Guild Hall NPCs on 3D-mesh-verified open courtyard tiles of Square_Market
-    # (Y=0, Z=155 — guaranteed 0 body collisions within 115cm x 360cm AND 0 overhead balcony/crate clipping!)
+    # (Y=0, Z=155 — verified with each NPC's actual scaled/skinned 3D GLB AABB + 15cm margin
+    # against every triangle of guild_hall.glb: 0 ceiling/balcony/crate/stall intersections!)
     guild_hall_specs = [
-        ("HI_BILLBOARD", [520.0, 0.0, 155.0], [0.0, 0.0, 0.0], "Post guild notices or recruit new heroes on the Elrios Guild Board."),
-        ("HI_PRIVATE_BANK", [1020.0, 0.0, 155.0], [0.0, 10.0, 0.0], "Guild storage and Cobo Bank services are always open for guild members."),
-        ("HI_ARIEL_EVENT_HOUSE", [1950.0, 0.0, 155.0], [0.0, -8.0, 0.0], "Welcome to the Elrios Guild Hall! Manage guild ranks, skills, and hall buffs here."),
-        ("HI_CAMILLA_PVP_HOUSE", [2980.0, 0.0, 155.0], [0.0, 10.0, 0.0], "Want to gather your guild for a story? Open a private 3D Roleplay & Story Room right from the Guild Hall!"),
+        ("HI_BILLBOARD", [620.0, 0.0, 155.0], [0.0, 0.0, 0.0], [0.52, 0.52, 0.52], "Post guild notices or recruit new heroes on the Elrios Guild Board."),
+        ("HI_PRIVATE_BANK", [1040.0, 0.0, 155.0], [0.0, 10.0, 0.0], None, "Guild storage and Cobo Bank services are always open for guild members."),
+        ("HI_ARIEL_EVENT_HOUSE", [1950.0, 0.0, 155.0], [0.0, -8.0, 0.0], None, "Welcome to the Elrios Guild Hall! Manage guild ranks, skills, and hall buffs here."),
+        ("HI_CAMILLA_PVP_HOUSE", [2980.0, 0.0, 155.0], [0.0, 10.0, 0.0], None, "Want to gather your guild for a story? Open a private 3D Roleplay & Story Room right from the Guild Hall!"),
     ]
     gh_entries: list[dict] = []
-    for hid, pos, rot, greet in guild_hall_specs:
+    for hid, pos, rot, scale_override, greet in guild_hall_specs:
         if hid not in houses:
             continue
         h = houses[hid]
@@ -610,7 +611,7 @@ def build_town_npc_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_d
                 "greeting": greet,
                 "pos": pos,
                 "rot_deg": rot,
-                "scale": h["scale"],
+                "scale": scale_override if scale_override is not None else h["scale"],
                 "join_area": 460.0,
                 "join_sfx": f"npcs/sfx/{join_ogg}" if join_ogg else None,
                 "bye_sfx": None,
