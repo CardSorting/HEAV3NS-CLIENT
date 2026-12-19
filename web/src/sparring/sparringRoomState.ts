@@ -128,12 +128,14 @@ export const SPARRING_BOT_PARTNERS: readonly {
   { id: "bot_penensio", nickname: "Penensio", classTitle: "Rune Slayer · Epic NPC", heroId: "elsword", epicId: "penensio" },
 ] as const;
 
-export function buildSlotLockMask(maxPlayers: 2 | 4 | 6 | 8): boolean[] {
-  const perTeam = maxPlayers / 2;
-  const mask = new Array<boolean>(8).fill(true);
+export const SPARRING_MAX_SLOTS = 4; // Mobile-first 2v2 cap: slots 0..1 Red, 2..3 Blue
+
+export function buildSlotLockMask(maxPlayers: 2 | 4): boolean[] {
+  const perTeam = maxPlayers === 2 ? 1 : 2;
+  const mask = new Array<boolean>(SPARRING_MAX_SLOTS).fill(true);
   for (let i = 0; i < perTeam; i++) {
     mask[i] = false; // Red slots 0..perTeam-1 open
-    mask[4 + i] = false; // Blue slots 4..4+perTeam-1 open
+    mask[2 + i] = false; // Blue slots 2..2+perTeam-1 open
   }
   return mask;
 }
@@ -243,7 +245,7 @@ export class SparringRoomState {
         observerEnabled: false,
         inProgress: false,
         slotLocked: buildSlotLockMask(4),
-        closedSlots: 4,
+        closedSlots: 0,
         participants: [
           {
             id: "seed_mushroom",
@@ -251,7 +253,7 @@ export class SparringRoomState {
             classTitle: "Camilla's Training Dummy",
             level: 65,
             team: "blue",
-            slotIndex: 4,
+            slotIndex: 2,
             ready: true,
             isHost: true,
             isBot: true,
@@ -285,7 +287,7 @@ export class SparringRoomState {
         observerEnabled: true,
         inProgress: false,
         slotLocked: buildSlotLockMask(2),
-        closedSlots: 6,
+        closedSlots: 2,
         participants: [
           {
             id: "seed_low",
@@ -293,7 +295,7 @@ export class SparringRoomState {
             classTitle: "Lord Knight · Epic NPC",
             level: 65,
             team: "blue",
-            slotIndex: 4,
+            slotIndex: 2,
             ready: true,
             isHost: true,
             isBot: true,
@@ -320,7 +322,7 @@ export class SparringRoomState {
         observerEnabled: false,
         inProgress: false,
         slotLocked: buildSlotLockMask(4),
-        closedSlots: 4,
+        closedSlots: 0,
         participants: [
           {
             id: "seed_penensio",
@@ -328,7 +330,7 @@ export class SparringRoomState {
             classTitle: "Rune Slayer · Epic NPC",
             level: 65,
             team: "blue",
-            slotIndex: 4,
+            slotIndex: 2,
             ready: true,
             isHost: true,
             isBot: true,
@@ -355,7 +357,7 @@ export class SparringRoomState {
         observerEnabled: true,
         inProgress: false,
         slotLocked: buildSlotLockMask(4),
-        closedSlots: 4,
+        closedSlots: 0,
         participants: [
           {
             id: "seed_lime",
@@ -363,7 +365,7 @@ export class SparringRoomState {
             classTitle: "Wind Sneaker · Epic NPC",
             level: 65,
             team: "blue",
-            slotIndex: 4,
+            slotIndex: 2,
             ready: true,
             isHost: true,
             isBot: true,
@@ -380,7 +382,7 @@ export class SparringRoomState {
         hostName: "Edan",
         mode: "survival",
         stageSlug: "hope_bridge",
-        maxPlayers: 6,
+        maxPlayers: 4,
         killGoal: 7,
         timeLimitSecs: 400,
         password: null,
@@ -389,8 +391,8 @@ export class SparringRoomState {
         allowIntrude: true,
         observerEnabled: false,
         inProgress: false,
-        slotLocked: buildSlotLockMask(6),
-        closedSlots: 2,
+        slotLocked: buildSlotLockMask(4),
+        closedSlots: 0,
         participants: [
           {
             id: "seed_edan",
@@ -398,7 +400,7 @@ export class SparringRoomState {
             classTitle: "Blade Master · Epic NPC",
             level: 65,
             team: "blue",
-            slotIndex: 4,
+            slotIndex: 2,
             ready: true,
             isHost: true,
             isBot: true,
@@ -418,10 +420,10 @@ export class SparringRoomState {
     const occupied = new Set(room.participants.map((p) => p.slotIndex));
     const order =
       preferredTeam === "blue"
-        ? [4, 5, 6, 7, 0, 1, 2, 3]
+        ? [2, 3, 0, 1]
         : preferredTeam === "red"
-          ? [0, 1, 2, 3, 4, 5, 6, 7]
-          : [0, 4, 1, 5, 2, 6, 3, 7];
+          ? [0, 1, 2, 3]
+          : [0, 2, 1, 3];
     for (const idx of order) {
       if (!room.slotLocked[idx] && !occupied.has(idx)) return idx;
     }
@@ -508,7 +510,7 @@ export class SparringRoomState {
       ],
     };
 
-    // Free Training automatically includes Camilla's Wooden Mushroom on Blue slot #4!
+    // Free Training automatically includes Camilla's Wooden Mushroom on Blue slot #2!
     if (input.mode === "free_training") {
       room.participants.push({
         id: `bot_dummy_${now}`,
@@ -516,7 +518,7 @@ export class SparringRoomState {
         classTitle: "Camilla's Training Dummy",
         level: 65,
         team: "blue",
-        slotIndex: 4,
+        slotIndex: 2,
         ready: true,
         isHost: false,
         isBot: true,
@@ -610,7 +612,7 @@ export class SparringRoomState {
     }
 
     this.leaveActiveRoom();
-    const assignedTeam: SparringTeam = slotIdx < 4 ? "red" : "blue";
+    const assignedTeam: SparringTeam = slotIdx < 2 ? "red" : "blue";
 
     const hasHumanHost = room.participants.some((p) => p.isHost && !p.isBot);
     if (!hasHumanHost) {
@@ -652,12 +654,12 @@ export class SparringRoomState {
     this.view = "browser";
   }
 
-  /** Authentic KOG `DLG_PVP_Room_O` / `X`: Host clicks an empty slot (0..7) to Open or Close it. */
+  /** Authentic KOG `DLG_PVP_Room_O` / `X`: Host clicks an empty slot (0..3) to Open or Close it. */
   public toggleSlotLock(slotIndex: number): SparringMutationResult {
     const room = this.getActiveRoom();
     if (!room) return { ok: false, error: "Not in a room." };
     if (!this.isPlayerHost()) return { ok: false, error: "Only the room host can lock/unlock slots." };
-    if (slotIndex < 0 || slotIndex > 7) return { ok: false, error: "Invalid slot index." };
+    if (slotIndex < 0 || slotIndex >= SPARRING_MAX_SLOTS) return { ok: false, error: "Invalid slot index." };
     if (room.participants.some((p) => p.slotIndex === slotIndex)) {
       return { ok: false, error: "Cannot close an occupied slot — kick or move participant first." };
     }
@@ -669,7 +671,7 @@ export class SparringRoomState {
     room.slotLocked[slotIndex] = nextLocked;
     room.closedSlots = room.slotLocked.filter(Boolean).length;
     const open = this.getOpenCapacity(room);
-    room.maxPlayers = open <= 2 ? 2 : open <= 4 ? 4 : open <= 6 ? 6 : 8;
+    room.maxPlayers = open <= 2 ? 2 : 4;
     return { ok: true, room };
   }
 
@@ -680,7 +682,7 @@ export class SparringRoomState {
     if (!me) return { ok: false, error: "Player not in room." };
     const targetTeam: SparringTeam = me.team === "red" ? "blue" : "red";
     const occupied = new Set(room.participants.filter((p) => !p.isPlayer).map((p) => p.slotIndex));
-    const range = targetTeam === "red" ? [0, 1, 2, 3] : [4, 5, 6, 7];
+    const range = targetTeam === "red" ? [0, 1] : [2, 3];
     const openSlot = range.find((idx) => !room.slotLocked[idx] && !occupied.has(idx));
     if (openSlot === undefined) {
       return { ok: false, error: `No open ${targetTeam.toUpperCase()} slots — unlock a slot first.` };
@@ -705,6 +707,43 @@ export class SparringRoomState {
     if (!room) return { ok: false, error: "Not in a room." };
     if (!this.isPlayerHost()) return { ok: false, error: "Only the room host can change the stage." };
     room.stageSlug = stageSlug;
+    return { ok: true, room };
+  }
+
+  /** Host 1-click stage cycling (`Random` + all 16 authentic stages) directly from the center Match card. */
+  public stepRoomStage(delta: -1 | 1): SparringMutationResult {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: "Not in a room." };
+    if (!this.isPlayerHost()) return { ok: false, error: "Only the room host can change the stage." };
+    const pool = ["random", ...this.stages.map((s) => s.slug)];
+    if (pool.length <= 1) return { ok: true, room };
+    const cur = pool.indexOf(room.stageSlug);
+    const nextIdx = ((cur < 0 ? 0 : cur) + delta + pool.length) % pool.length;
+    room.stageSlug = pool[nextIdx]!;
+    return { ok: true, room };
+  }
+
+  /** Host 1-click format toggle (`1v1` <-> `2v2`) updating `slotLocked` safely without evicting seated participants. */
+  public setRoomFormat(maxPlayers: 2 | 4): SparringMutationResult {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: "Not in a room." };
+    if (!this.isPlayerHost()) return { ok: false, error: "Only the room host can change room format." };
+    if (maxPlayers === 4) {
+      room.slotLocked = [false, false, false, false];
+      room.closedSlots = 0;
+      room.maxPlayers = 4;
+      return { ok: true, room };
+    }
+    const occupied = new Set(room.participants.map((p) => p.slotIndex));
+    if (occupied.has(1) || occupied.has(3)) {
+      return {
+        ok: false,
+        error: "Kick or move participants out of the 2nd slots before switching to 1v1.",
+      };
+    }
+    room.slotLocked = [false, true, false, true];
+    room.closedSlots = 2;
+    room.maxPlayers = 2;
     return { ok: true, room };
   }
 
@@ -789,7 +828,7 @@ export class SparringRoomState {
       classTitle: spec.classTitle,
       heroId: spec.heroId,
       level: 65,
-      team: slotIdx < 4 ? "red" : "blue",
+      team: slotIdx < 2 ? "red" : "blue",
       slotIndex: slotIdx,
       ready: true,
       isHost: false,

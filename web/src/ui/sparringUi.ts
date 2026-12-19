@@ -78,11 +78,11 @@ export class SparringRoomController {
   private mapPickerOpen = false;
   private chatOpen = false;
 
-  // Create form draft state (DLG_Create_PVP_Room)
+  // Create form draft state (DLG_Create_PVP_Room — mobile-first 2v2 max)
   private draftTitle = KOG_DEFAULT_ROOM_TITLES[0]!;
   private draftMode: SparringMode = "team_death_match";
   private draftStageSlug = "random";
-  private draftMaxPlayers: 2 | 4 | 6 | 8 = 4;
+  private draftMaxPlayers: 2 | 4 = 4;
   private draftKills = 4;
   private draftTimeSecs = 500;
   private draftItems = true;
@@ -151,7 +151,11 @@ export class SparringRoomController {
 
   private syncStage3D(): void {
     const active = this.state.getActiveRoom();
-    if (!this.windowVisible || this.state.view !== "room" || !active) {
+    const winOpen =
+      typeof document !== "undefined" &&
+      Boolean(document.getElementById("win-sparring")?.classList.contains("open"));
+    const actuallyVisible = this.windowVisible || winOpen;
+    if (!actuallyVisible || this.state.view !== "room" || !active) {
       this.stage3d.stop();
       return;
     }
@@ -399,7 +403,7 @@ export class SparringRoomController {
 
       const maxBtn = target.closest<HTMLButtonElement>("[data-spar-draft-max]");
       if (maxBtn?.dataset.sparDraftMax) {
-        this.draftMaxPlayers = Number(maxBtn.dataset.sparDraftMax) as 2 | 4 | 6 | 8;
+        this.draftMaxPlayers = (Number(maxBtn.dataset.sparDraftMax) === 2 ? 2 : 4);
         this.render();
         return;
       }
@@ -549,6 +553,24 @@ export class SparringRoomController {
       if (target.closest("[data-spar-toggle-intrude]")) {
         this.state.toggleIntrude();
         this.render();
+        return;
+      }
+
+      const stageStep = target.closest<HTMLButtonElement>("[data-spar-stage-step]");
+      if (stageStep?.dataset.sparStageStep) {
+        this.state.stepRoomStage(Number(stageStep.dataset.sparStageStep) as -1 | 1);
+        this.render();
+        return;
+      }
+
+      const fmtBtn = target.closest<HTMLButtonElement>("[data-spar-room-format]");
+      if (fmtBtn?.dataset.sparRoomFormat) {
+        const res = this.state.setRoomFormat(Number(fmtBtn.dataset.sparRoomFormat) === 2 ? 2 : 4);
+        if (!res.ok) this.setFeedback(res.error ?? "Cannot change format.", true);
+        else {
+          this.feedback = "";
+          this.render();
+        }
         return;
       }
 
@@ -851,13 +873,6 @@ export class SparringRoomController {
     const slotClose = this.uiUrl("slot_close", "sparring/ui/slot_close.png");
     const badgeLeader = this.uiUrl("badge_room_master", "sparring/ui/badge_room_master.png");
     const lockImg = this.uiUrl("icon_lock", "sparring/ui/icon_lock.png");
-    const btnRed = this.uiUrl("btn_red", "sparring/ui/btn_red.png");
-    const btnBlue = this.uiUrl("btn_blue", "sparring/ui/btn_blue.png");
-    const btnStart = this.uiUrl("btn_start", "sparring/ui/btn_start.png");
-    const btnMapSelect = this.uiUrl("btn_map_select", "sparring/ui/btn_map_select.png");
-    const btnExit = this.uiUrl("btn_exit", "sparring/ui/btn_exit.png");
-    const arrLeft = this.uiUrl("arrow_left", "sparring/ui/arrow_left.png");
-    const arrRight = this.uiUrl("arrow_right", "sparring/ui/arrow_right.png");
 
     const stage =
       room.stageSlug === "random"
@@ -865,6 +880,11 @@ export class SparringRoomController {
         : this.state.stages.find((s) => s.slug === room.stageSlug) ?? this.state.stages[0];
     const meta = SPARRING_MODE_META[room.mode];
     const me = room.participants.find((p) => p.isPlayer);
+    const redCount = room.participants.filter((p) => p.team === "red").length;
+    const blueCount = room.participants.filter((p) => p.team === "blue").length;
+    const redCap = [0, 1].filter((i) => !room.slotLocked[i]).length;
+    const blueCap = [2, 3].filter((i) => !room.slotLocked[i]).length;
+    const stageIdx = stage ? this.state.stages.findIndex((s) => s.slug === stage.slug) + 1 : 0;
 
     const renderCard = (slotIdx: number) => {
       const occ = room.participants.find((p) => p.slotIndex === slotIdx);
@@ -879,11 +899,12 @@ export class SparringRoomController {
       }
       const heroKey = (occ.heroId || "elsword").toLowerCase();
       const cardBg = this.uiUrl(`card_bg_${heroKey}`, "sparring/ui/card_bg_elsword.png");
+      const alreadyLoaded = this.stage3d.isSlotLoaded(slotIdx);
 
       return `
         <div class="els-pcard els-pcard-filled ${occ.isPlayer ? "is-me" : ""}" data-slot-card="${slotIdx}">
           <img class="els-pcard-bg" src="${cardBg}" alt="" />
-          <div class="els-pcard-3d-viewport" data-slot-idx="${slotIdx}" title="Drag horizontally to spin 360° · Click for Ready Pose">
+          <div class="els-pcard-3d-viewport${alreadyLoaded ? " is-3d-ready" : ""}" data-slot-idx="${slotIdx}" title="Drag horizontally to spin 360° · Click for Ready Pose">
             <span class="els-pcard-3d-loading" aria-hidden="true">Loading 3D…</span>
           </div>
           <div class="els-pcard-footer-stack">
@@ -932,85 +953,126 @@ export class SparringRoomController {
           </div>
         </div>
 
-        <!-- MAIN 2-ROW 4v4 CARD ROOM GRID -->
-        <div class="els-room-grid">
-          <!-- TOP-LEFT: RED TEAM (4 VERTICAL CARDS) -->
+        <!-- MAIN SINGLE-ROW 2v2 SHOWDOWN GRID (True 226:337 Portrait Cards on Mobile & Desktop!) -->
+        <div class="els-room-grid els-room-grid-2v2">
+          <!-- LEFT: RED TEAM (2 TALL 226:337 PORTRAIT CARDS) -->
           <div class="els-team-box els-team-red">
-            ${[0, 1, 2, 3].map(renderCard).join("")}
+            ${[0, 1].map(renderCard).join("")}
           </div>
 
-          <!-- TOP-RIGHT: BATTLE OPTIONS COMIC CARD -->
-          <div class="els-comic-card els-battle-options">
-            <div class="els-bo-title">Battle Options</div>
-            <div class="els-bo-row">
-              <span class="els-bo-label">Game</span>
-              <button type="button" class="els-arr-btn" data-spar-room-mode-step="-1" ${!isHost ? "disabled" : ""}><img src="${arrLeft}" alt="◀" /></button>
-              <span class="els-bo-val is-game">${escapeHtml(meta.shortLabel)}</span>
-              <button type="button" class="els-arr-btn" data-spar-room-mode-step="1" ${!isHost ? "disabled" : ""}><img src="${arrRight}" alt="▶" /></button>
-            </div>
-            <div class="els-bo-row">
-              <span class="els-bo-label">Mode</span>
-              <button type="button" class="els-arr-btn" data-spar-toggle-items ${!isHost ? "disabled" : ""}><img src="${arrLeft}" alt="◀" /></button>
-              <span class="els-bo-val">${room.itemsEnabled ? "Item" : "Power"}</span>
-              <button type="button" class="els-arr-btn" data-spar-toggle-items ${!isHost ? "disabled" : ""}><img src="${arrRight}" alt="▶" /></button>
-            </div>
-            <div class="els-bo-row">
-              <span class="els-bo-label">Kills</span>
-              <button type="button" class="els-arr-btn" data-spar-room-kill-step="-1" ${!isHost || room.mode === "free_training" ? "disabled" : ""}><img src="${arrLeft}" alt="◀" /></button>
-              <span class="els-bo-val">${room.mode === "free_training" ? "∞" : room.killGoal}</span>
-              <button type="button" class="els-arr-btn" data-spar-room-kill-step="1" ${!isHost || room.mode === "free_training" ? "disabled" : ""}><img src="${arrRight}" alt="▶" /></button>
-            </div>
-            <div class="els-bo-row">
-              <span class="els-bo-label">Playtime</span>
-              <button type="button" class="els-arr-btn" data-spar-room-time-step="-1" ${!isHost || room.mode === "free_training" ? "disabled" : ""}><img src="${arrLeft}" alt="◀" /></button>
-              <span class="els-bo-val is-time">${formatTimeSecs(room.timeLimitSecs)}</span>
-              <button type="button" class="els-arr-btn" data-spar-room-time-step="1" ${!isHost || room.mode === "free_training" ? "disabled" : ""}><img src="${arrRight}" alt="▶" /></button>
-            </div>
-            <div class="els-bo-toggles">
-              <button type="button" class="els-bo-pill ${room.normalizedStats ? "is-on" : ""}" data-spar-toggle-norm ${!isHost ? "disabled" : ""} title="Toggle Normalized PvP Stats">
-                Norm: ${room.normalizedStats ? "ON" : "OFF"}
-              </button>
-              <button type="button" class="els-bo-pill ${room.allowIntrude ? "is-on" : ""}" data-spar-toggle-intrude ${!isHost ? "disabled" : ""} title="Toggle Join-in-Progress (Intrude)">
-                Intrude: ${room.allowIntrude ? "ON" : "OFF"}
-              </button>
-            </div>
-
-            <div class="els-team-switch-row">
-              <button type="button" class="els-img-btn ${me?.team === "red" ? "is-selected" : ""}" data-spar-set-team="red" title="Join Red Team">
-                <img src="${btnRed}" alt="RED" />
-              </button>
-              <button type="button" class="els-img-btn ${me?.team === "blue" ? "is-selected" : ""}" data-spar-set-team="blue" title="Join Blue Team">
-                <img src="${btnBlue}" alt="BLUE" />
-              </button>
+          <!-- CENTER: UNIFIED 3-ZONE MATCH COMMAND DECK (Retina Glossy Comic Controls — Zero Distortion!) -->
+          <div class="els-comic-card els-center-panel">
+            <!-- ZONE 1: FRAMED STAGE SELECTOR CARD (Click to browse all 16 stages or quick-cycle ◀ ▶) -->
+            <div class="els-stage-zone">
+              <div class="els-map-preview">
+                <button type="button" class="els-map-hit" data-spar-open-map-picker ${!isHost ? "disabled" : ""} title="${isHost ? "Browse all 16 Authentic Sparring Stages" : "Selected Stage"}">
+                  <div class="els-map-head">
+                    <span class="els-map-label">${room.stageSlug === "random" ? "Randomize All" : escapeHtml(stage?.name ?? room.stageSlug)}</span>
+                    ${
+                      stage?.is_hot
+                        ? `<span class="els-map-badge is-hot">HOT</span>`
+                        : stage?.is_new
+                          ? `<span class="els-map-badge is-new">NEW</span>`
+                          : `<span class="els-map-badge">${room.stageSlug === "random" ? "ALL" : `${Math.max(1, stageIdx)}/${Math.max(1, this.state.stages.length)}`}</span>`
+                    }
+                  </div>
+                  ${
+                    room.stageSlug === "random"
+                      ? `<div class="els-all-random-art is-mini"><b>ALL</b><span>RANDOM</span></div>`
+                      : `<img class="els-map-thumb" src="${this.assetBase}/${stage?.thumbnail_path ?? "pvp/ui/thumb_arena_default.png"}" alt="${escapeHtml(stage?.name ?? "")}" />`
+                  }
+                  ${
+                    isHost
+                      ? `<span class="els-map-picker-pill">🗺 Select Map ▾</span>`
+                      : ""
+                  }
+                </button>
+                ${
+                  isHost
+                    ? `
+                  <button type="button" class="els-map-cycle is-prev" data-spar-stage-step="-1" aria-label="Previous Stage" title="Previous Stage">‹</button>
+                  <button type="button" class="els-map-cycle is-next" data-spar-stage-step="1" aria-label="Next Stage" title="Next Stage">›</button>`
+                    : ""
+                }
+              </div>
             </div>
 
-            <button type="button" class="els-img-btn els-start-btn" data-spar-launch ${this.launching ? "disabled" : ""} title="Start Sparring (F8)">
-              <img src="${btnStart}" alt="Start [F8]" />
-              ${this.launching ? `<span class="els-countdown-overlay">${escapeHtml(this.countdownLabel || "...")}</span>` : ""}
-            </button>
+            <!-- ZONE 2: STRUCTURED MATCH RULES CARD (Format + Mode + 2-Up Kills/Time + Rule Chips) -->
+            <div class="els-rules-card">
+              <div class="els-rules-head">
+                <span class="els-bo-title">Match Rules</span>
+                <div class="els-fmt-seg" role="group" aria-label="Match Format">
+                  <button type="button" class="els-fmt-btn ${this.state.getOpenCapacity(room) <= 2 ? "is-active" : ""}" data-spar-room-format="2" ${!isHost ? "disabled" : ""}>1v1</button>
+                  <button type="button" class="els-fmt-btn ${this.state.getOpenCapacity(room) > 2 ? "is-active" : ""}" data-spar-room-format="4" ${!isHost ? "disabled" : ""}>2v2</button>
+                </div>
+              </div>
+
+              <!-- Full-Width Game Mode Stepper -->
+              <div class="els-mode-stepper">
+                <button type="button" class="els-step-btn" data-spar-room-mode-step="-1" ${!isHost ? "disabled" : ""} aria-label="Previous Game Mode">◀</button>
+                <span class="els-mode-readout">${escapeHtml(meta.label)}</span>
+                <button type="button" class="els-step-btn" data-spar-room-mode-step="1" ${!isHost ? "disabled" : ""} aria-label="Next Game Mode">▶</button>
+              </div>
+
+              <!-- Compact 2-Up Numeric Steppers (Kills | Playtime) -->
+              <div class="els-metrics-grid">
+                <div class="els-metric-box">
+                  <span class="els-metric-lbl">Kills</span>
+                  <div class="els-mini-step">
+                    <button type="button" class="els-step-btn is-sm" data-spar-room-kill-step="-1" ${!isHost || room.mode === "free_training" ? "disabled" : ""} aria-label="Decrease Kills">◀</button>
+                    <span class="els-metric-val">${room.mode === "free_training" ? "∞" : room.killGoal}</span>
+                    <button type="button" class="els-step-btn is-sm" data-spar-room-kill-step="1" ${!isHost || room.mode === "free_training" ? "disabled" : ""} aria-label="Increase Kills">▶</button>
+                  </div>
+                </div>
+                <div class="els-metric-box">
+                  <span class="els-metric-lbl">Time</span>
+                  <div class="els-mini-step">
+                    <button type="button" class="els-step-btn is-sm" data-spar-room-time-step="-1" ${!isHost || room.mode === "free_training" ? "disabled" : ""} aria-label="Decrease Playtime">◀</button>
+                    <span class="els-metric-val is-time">${room.mode === "free_training" ? "∞" : `${formatTimeSecs(room.timeLimitSecs)}s`}</span>
+                    <button type="button" class="els-step-btn is-sm" data-spar-room-time-step="1" ${!isHost || room.mode === "free_training" ? "disabled" : ""} aria-label="Increase Playtime">▶</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3-Up Rule Toggle Chips (Power/Item | Norm | Intrude) -->
+              <div class="els-rule-chips">
+                <button type="button" class="els-rule-chip ${room.itemsEnabled ? "is-item" : "is-power"}" data-spar-toggle-items ${!isHost ? "disabled" : ""} title="Toggle Item Mode vs Power Mode">
+                  ${room.itemsEnabled ? "🎁 Item" : "⚡ Power"}
+                </button>
+                <button type="button" class="els-rule-chip ${room.normalizedStats ? "is-on" : ""}" data-spar-toggle-norm ${!isHost ? "disabled" : ""} title="Toggle Normalized PvP Stats">
+                  ${room.normalizedStats ? "✓" : "○"} Norm
+                </button>
+                <button type="button" class="els-rule-chip ${room.allowIntrude ? "is-on" : ""}" data-spar-toggle-intrude ${!isHost ? "disabled" : ""} title="Toggle Join-in-Progress (Intrude)">
+                  ${room.allowIntrude ? "✓" : "○"} Intrude
+                </button>
+              </div>
+            </div>
+
+            <!-- ZONE 3: GLOSSY VECTOR ELSWORD TEAM SWITCH + START [F8] + EXIT -->
+            <div class="els-action-dock">
+              <div class="els-team-switch-row">
+                <button type="button" class="els-team-btn is-red ${me?.team === "red" ? "is-selected" : ""}" data-spar-set-team="red" title="Join Red Team">
+                  <b>RED</b>
+                  <span>${redCount}/${redCap}</span>
+                </button>
+                <button type="button" class="els-team-btn is-blue ${me?.team === "blue" ? "is-selected" : ""}" data-spar-set-team="blue" title="Join Blue Team">
+                  <b>BLUE</b>
+                  <span>${blueCount}/${blueCap}</span>
+                </button>
+              </div>
+              <button type="button" class="els-cta-start" data-spar-launch ${this.launching ? "disabled" : ""} title="Start Sparring Match (F8)">
+                <span class="els-cta-start-txt">${this.launching ? escapeHtml(this.countdownLabel || "STARTING...") : "START"}</span>
+                ${this.launching ? "" : `<kbd class="els-cta-keycap">F8</kbd>`}
+              </button>
+              <button type="button" class="els-cta-exit" data-spar-leave title="Exit to Sparring Area Lobby">
+                ← Exit Room
+              </button>
+            </div>
           </div>
 
-          <!-- BOTTOM-LEFT: MAP PREVIEW + SELECT MAP + EXIT -->
-          <div class="els-comic-card els-map-panel">
-            <div class="els-map-preview">
-              <div class="els-map-label">${room.stageSlug === "random" ? "Randomize All" : escapeHtml(stage?.name ?? room.stageSlug)}</div>
-              ${
-                room.stageSlug === "random"
-                  ? `<div class="els-all-random-art"><b>ALL</b><span>RANDOM</span></div>`
-                  : `<img class="els-map-thumb" src="${this.assetBase}/${stage?.thumbnail_path ?? "pvp/ui/thumb_arena_default.png"}" alt="${escapeHtml(stage?.name ?? "")}" />`
-              }
-            </div>
-            <button type="button" class="els-img-btn els-map-btn" data-spar-open-map-picker ${!isHost ? "disabled" : ""} title="Select Sparring Map">
-              <img src="${btnMapSelect}" alt="Select Map" />
-            </button>
-            <button type="button" class="els-img-btn els-map-btn" data-spar-leave title="Exit to Sparring Area Lobby">
-              <img src="${btnExit}" alt="Exit" />
-            </button>
-          </div>
-
-          <!-- BOTTOM-RIGHT: BLUE TEAM (4 VERTICAL CARDS) -->
+          <!-- RIGHT: BLUE TEAM (2 TALL 226:337 PORTRAIT CARDS) -->
           <div class="els-team-box els-team-blue">
-            ${[4, 5, 6, 7].map(renderCard).join("")}
+            ${[2, 3].map(renderCard).join("")}
           </div>
         </div>
 
@@ -1046,14 +1108,12 @@ export class SparringRoomController {
     `;
   }
 
-  /** Authentic `Create a room` Popup Modal over Camilla's Sparring Area Lobby */
+  /** Authentic `Create a room` Popup Modal over Camilla's Sparring Area Lobby (2v2 max) */
   private renderCreateRoomModal(): string {
     const modes: SparringMode[] = ["team_match", "team_death_match", "survival", "free_training"];
-    const slotOptions: Array<{ max: 2 | 4 | 6 | 8; label: string }> = [
+    const slotOptions: Array<{ max: 2 | 4; label: string }> = [
       { max: 2, label: "1v1" },
       { max: 4, label: "2v2" },
-      { max: 6, label: "3v3" },
-      { max: 8, label: "4v4" },
     ];
     return `
       <div class="els-modal-backdrop">

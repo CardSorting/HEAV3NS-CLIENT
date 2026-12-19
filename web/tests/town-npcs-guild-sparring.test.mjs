@@ -12,6 +12,7 @@ import {
 } from "../src/guild/guildState.ts";
 import {
   SPARRING_BOT_PARTNERS,
+  SPARRING_MAX_SLOTS,
   SparringRoomState,
   validateSparringTitle,
 } from "../src/sparring/sparringRoomState.ts";
@@ -400,13 +401,16 @@ test("SparringRoomState supports 4 KOG channels, 4 modes, 8-slot O/X locking, It
   assert.equal(st.getActiveRoom()?.stageSlug, "garpai_rock");
   assert.equal(st.getOpenCapacity(st.getActiveRoom()), 4);
 
-  // Authentic 8-slot O/X Host Slot Locking: unlock slot #2 (Red 3) -> capacity 4 -> 5, then re-close -> 4
-  assert.equal(st.toggleSlotLock(2).ok, true);
-  assert.equal(st.getOpenCapacity(st.getActiveRoom()), 5);
-  assert.equal(st.toggleSlotLock(2).ok, true);
+  // Authentic 4-slot (2v2 max) O/X Host Slot Locking: close slot #1 (Red 2) -> capacity 4 -> 3, then re-open -> 4
+  assert.equal(SPARRING_MAX_SLOTS, 4);
+  assert.equal(st.getActiveRoom()?.slotLocked.length, 4);
+  assert.equal(st.toggleSlotLock(1).ok, true);
+  assert.equal(st.getOpenCapacity(st.getActiveRoom()), 3);
+  assert.equal(st.toggleSlotLock(1).ok, true);
   assert.equal(st.getOpenCapacity(st.getActiveRoom()), 4);
-  // Cannot lock occupied slot #0
+  // Cannot lock occupied slot #0 or out-of-range slot #4
   assert.equal(st.toggleSlotLock(0).ok, false);
+  assert.equal(st.toggleSlotLock(4).ok, false);
 
   // Host live rule controls: Item/Power Mode, Kill Goal stepper, Time Limit stepper, Random stage
   assert.equal(st.toggleItemMode().ok, true);
@@ -417,6 +421,13 @@ test("SparringRoomState supports 4 KOG channels, 4 modes, 8-slot O/X locking, It
   assert.equal(st.getActiveRoom()?.timeLimitSecs, 300);
   assert.equal(st.setRoomStage("random").ok, true);
   assert.ok(st.getStageBySlug("random")?.slug, "Random map must resolve to a valid stage");
+  // Quick stage cycling (◀ ▶) + 1-click 1v1 <-> 2v2 format toggle
+  assert.equal(st.stepRoomStage(1).ok, true);
+  assert.notEqual(st.getActiveRoom()?.stageSlug, "random");
+  assert.equal(st.setRoomFormat(2).ok, true);
+  assert.equal(st.getOpenCapacity(st.getActiveRoom()), 2);
+  assert.equal(st.setRoomFormat(4).ok, true);
+  assert.equal(st.getOpenCapacity(st.getActiveRoom()), 4);
 
   // Switch team & add Wooden Mushroom + Official Epic NPC sparring partner
   assert.equal(st.togglePlayerTeam().ok, true);
@@ -500,13 +511,44 @@ test("SparringRoom3DStage scissor-rect math, framing bounds & all 13 hero/bot 3D
   assert.equal(dummy.kind, "dummy");
   assert.ok(fs.existsSync(path.join(ASSETS_DIR, dummy.glbRelPath)));
 
-  // 4. CSS regression guard: no mint edge bleed on .els-pcard and overlay Bag/Shop sit above #win-sparring
+  // 4. CSS regression guard: no mint edge bleed on .els-pcard, exact 226:337 container-query portrait lock, and overlay Bag/Shop z-index
   const css = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
   const cardRule = css.match(/\.els-pcard\s*\{([^}]+)\}/);
   assert.ok(cardRule, ".els-pcard CSS rule must exist");
   assert.equal(/#a4e3d7/i.test(cardRule[1]), false, ".els-pcard must not bleed mint #a4e3d7 behind Close/Hero cards");
+  assert.match(cardRule[1], /226\s*\/\s*337/, ".els-pcard must preserve true 226:337 KOG portrait card ratio");
+  assert.match(css, /\.els-team-box\s*\{[^}]*container-type:\s*size/, ".els-team-box must use container-type: size for distortion-free mobile portrait cards");
+  assert.match(css, /\.els-sprite-btn\s+img\s*\{[^}]*object-fit:\s*contain/, "Center KOM sprite buttons must use object-fit: contain (never fill distortion)");
+  assert.match(css, /\.els-sprite-team\s*\{[^}]*aspect-ratio:\s*100\s*\/\s*69/);
+  assert.match(css, /\.els-sprite-start\s*\{[^}]*aspect-ratio:\s*212\s*\/\s*82/);
+  assert.match(css, /\.els-sprite-wide\s*\{[^}]*aspect-ratio:\s*212\s*\/\s*43/);
   assert.match(css, /#win-bag\.is-sparring-overlay[\s\S]*?z-index:\s*82/);
   assert.match(css, /#win-shop\.is-sparring-overlay[\s\S]*?z-index:\s*82/);
+
+  // 5. STRICT TDZ BOOT GUARD: all cross-controller *Ref lets in main.ts must be declared BEFORE new ElswordHud / new InventoryController
+  const mainSrc = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
+  const firstHudIdx = mainSrc.indexOf("new ElswordHud(");
+  const firstInvIdx = mainSrc.indexOf("new InventoryController(");
+  assert.ok(firstHudIdx > 0 && firstInvIdx > firstHudIdx);
+  for (const refName of [
+    "hudRef",
+    "posePickerRef",
+    "inventoryRef",
+    "skillTreeRef",
+    "pvpArenaRef",
+    "worldMapRef",
+    "guildRef",
+    "sparringRef",
+    "npcDialogRef",
+    "cashShopRef",
+    "coreRef",
+  ]) {
+    const declIdx = mainSrc.indexOf(`let ${refName}`);
+    assert.ok(
+      declIdx > 0 && declIdx < firstHudIdx,
+      `TDZ hazard: 'let ${refName}' must be hoisted before 'new ElswordHud(' (found at ${declIdx}, hud at ${firstHudIdx})`
+    );
+  }
 });
 
 test("WindowManagerWidget stacks Bag (I) and Cash Shop (M) as live overlays over Sparring Room without closing the room", () => {

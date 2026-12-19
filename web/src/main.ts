@@ -84,6 +84,25 @@ const inpPass = $<HTMLInputElement>("inp-pass");
 const inpChat = $<HTMLInputElement>("inp-chat");
 
 async function bootstrap(): Promise<void> {
+  // Hoist ALL cross-subsystem controller references & shared bootstrap state above EVERY
+  // constructor so synchronous constructor callbacks (e.g. InventoryController.onEquipmentChanged)
+  // can NEVER hit a JavaScript Temporal Dead Zone (TDZ) ReferenceError.
+  let hudRef: ElswordHud | null = null;
+  let posePickerRef: PosePickerUi | null = null;
+  let inventoryRef: InventoryController | null = null;
+  let skillTreeRef: SkillTreeController | null = null;
+  let pvpArenaRef: PvpArenaController | null = null;
+  let worldMapRef: WorldMapController | null = null;
+  let guildRef: GuildController | null = null;
+  let sparringRef: SparringRoomController | null = null;
+  let npcDialogRef: NpcDialogController | null = null;
+  let cashShopRef: CashShopController | null = null;
+  let coreRef: WasmCoreBridge | null = null;
+  let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
+  let activeCombatMeta: CombatMetaData | null = null;
+  let activeCharacterProfile: CharacterRuntimeProfile | null = null;
+  let activeSecondClassId: string | undefined;
+
   const input = new InputController();
   const touchControls = new MobileTouchControls(input);
   const viewportEl = $<HTMLCanvasElement>("viewport");
@@ -91,7 +110,6 @@ async function bootstrap(): Promise<void> {
   const poseController = new IdlePoseController();
   const lazyAssets = new LazyAssetManager();
   renderer.attachPoseController(poseController);
-  let posePickerRef: PosePickerUi | null = null;
 
   let inLobby = true;
   let modalBlocked = false;
@@ -110,9 +128,8 @@ async function bootstrap(): Promise<void> {
 
   let shopModalOpen = false;
   let bagCostumePreviewActive = false;
-  let inventoryRef: InventoryController | null = null;
   const syncShowcaseCamera = () => {
-    const sparringOverlay = hud.hasSparringOverlay();
+    const sparringOverlay = hudRef?.hasSparringOverlay() ?? false;
     // When Bag/Shop opens as a docked overlay over the 4v4 Sparring Room, the live 3D preview
     // runs directly inside the player's Sparring card (no redundant village boutique camera!).
     const showcaseActive = !sparringOverlay && (shopModalOpen || bagCostumePreviewActive);
@@ -182,6 +199,7 @@ async function bootstrap(): Promise<void> {
       syncCombatBlock();
     },
   });
+  hudRef = hud;
 
   // Modular Mobile-First + Desktop Item Bag & Live Equipment Controller (I)
   const inventory = new InventoryController($<HTMLDivElement>("inventory-mount"), {
@@ -256,21 +274,11 @@ async function bootstrap(): Promise<void> {
     );
   };
 
-  let skillTreeRef: SkillTreeController | null = null;
-  let pvpArenaRef: PvpArenaController | null = null;
-  let worldMapRef: WorldMapController | null = null;
-  let guildRef: GuildController | null = null;
-  let sparringRef: SparringRoomController | null = null;
-  let npcDialogRef: NpcDialogController | null = null;
-  let cashShopRef: CashShopController | null = null;
-  let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
   const characterFactory = createDefaultCharacterFactory();
   const classFactory = createDefaultClassFactory();
   const classSkillFactory = createDefaultClassSkillFactory();
   const skillAudio = new SkillAudioPlayer();
   const combatMetaCache = new Map<string, CombatMetaData | null>();
-  let activeCombatMeta: CombatMetaData | null = null;
-  let activeCharacterProfile: CharacterRuntimeProfile | null = null;
 
   async function loadHeroCombatMeta(profile: CharacterRuntimeProfile): Promise<CombatMetaData | null> {
     if (combatMetaCache.has(profile.id)) return combatMetaCache.get(profile.id) ?? null;
@@ -314,9 +322,6 @@ async function bootstrap(): Promise<void> {
   });
 
   hud.appendChat("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...", "system");
-
-  let coreRef: WasmCoreBridge | null = null;
-  let activeSecondClassId: string | undefined;
 
   function resolveActiveClassProfile(heroId: string, secondClassId?: string) {
     if (secondClassId && classFactory.has(secondClassId)) {

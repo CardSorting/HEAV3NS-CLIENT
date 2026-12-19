@@ -70,7 +70,7 @@ export interface SparringParticipant {
   heroId?: string;
   level: number;
   team: SparringTeam;
-  slotIndex: number; // 0..3 = Red Team, 4..7 = Blue Team
+  slotIndex: number; // 0..1 = Red Team, 2..3 = Blue Team
   ready: boolean;
   isHost: boolean;
   isPlayer?: boolean;
@@ -93,7 +93,7 @@ export interface SparringRoom {
   hostName: string;
   mode: SparringMode;
   stageSlug: string; // concrete stage slug OR "random"
-  maxPlayers: 2 | 4 | 6 | 8;
+  maxPlayers: 2 | 4;
   killGoal: number; // 0 = Unlimited (Free Training)
   timeLimitSecs: number; // 0 = Unlimited
   password: string | null;
@@ -103,7 +103,7 @@ export interface SparringRoom {
   observerEnabled: boolean;
   inProgress: boolean;
   participants: SparringParticipant[];
-  /** Exact 8-slot lock state (`true` = Host closed slot with `X`, `false` = Open `O`). Indices 0..3 Red, 4..7 Blue. */
+  /** Exact 4-slot (2v2 max) lock state (`true` = Host closed slot with `X`, `false` = Open `O`). Indices 0..1 Red, 2..3 Blue. */
   slotLocked: boolean[];
   closedSlots: number;
   chat: SparringRoomChatEntry[];
@@ -114,7 +114,7 @@ export interface CreateSparringRoomInput {
   channelId?: SparringChannelId;
   mode: SparringMode;
   stageSlug: string;
-  maxPlayers: 2 | 4 | 6 | 8;
+  maxPlayers: 2 | 4;
   killGoal: number;
   timeLimitSecs: number;
   password?: string;

@@ -124,6 +124,52 @@ export function computeSparringCardFraming(
   return { distance, camY, lookY };
 }
 
+/**
+ * Measures the true skinned posed world-space Y extent of a loaded GLB scene after
+ * `AnimationMixer.update()`. Unlike `Box3.setFromObject()` (which reads unskinned bind-pose
+ * vertices such as Ara's `-1.60m` or Rena's `-1.24m`), this evaluates `applyBoneTransform`
+ * so every hero, Epic NPC, and Wooden Mushroom frames accurately head-to-toe!
+ */
+export function measureSkinnedWorldYBounds(
+  root: THREE.Object3D
+): { minY: number; maxY: number } | null {
+  root.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  root.traverse((obj) => {
+    if (obj.userData?.isElswordOutline) return;
+    const sm = obj as THREE.SkinnedMesh;
+    const mesh = obj as THREE.Mesh;
+    if (sm.isSkinnedMesh && sm.geometry?.attributes?.position) {
+      sm.skeleton.update();
+      const pos = sm.geometry.attributes.position;
+      const stride = Math.max(1, Math.floor(pos.count / 256));
+      for (let i = 0; i < pos.count; i += stride) {
+        v.fromBufferAttribute(pos, i);
+        sm.applyBoneTransform(i, v);
+        v.applyMatrix4(sm.matrixWorld);
+        if (v.y < minY) minY = v.y;
+        if (v.y > maxY) maxY = v.y;
+      }
+    } else if (mesh.isMesh && mesh.geometry?.attributes?.position) {
+      const pos = mesh.geometry.attributes.position;
+      const stride = Math.max(1, Math.floor(pos.count / 256));
+      for (let i = 0; i < pos.count; i += stride) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        if (v.y < minY) minY = v.y;
+        if (v.y > maxY) maxY = v.y;
+      }
+    }
+  });
+
+  if (!Number.isFinite(minY) || !Number.isFinite(maxY) || maxY <= minY + 0.1) {
+    return null;
+  }
+  return { minY, maxY };
+}
+
 /** Resolves the authentic extracted GLB asset path + model scale for any Sparring Room participant. */
 export function resolveSparringAvatarAsset(
   participant: Pick<SparringParticipant, "isPlayer" | "isBot" | "heroId" | "botEpicId">
@@ -318,6 +364,11 @@ export class SparringRoom3DStage {
     return this.playerAwakened;
   }
 
+  /** True when the given 4v4 slot already has its live 3D rig loaded (prevents shimmer flash across DOM updates). */
+  public isSlotLoaded(slotIndex: number): boolean {
+    return Boolean(this.slots.get(slotIndex)?.loaded);
+  }
+
   /** Triggers the player's authentic `LobbyReadyAction` stance emote inside their card. */
   public playPlayerReadyPose(): void {
     for (const slot of this.slots.values()) {
@@ -336,11 +387,11 @@ export class SparringRoom3DStage {
     }
   }
 
-  /** Reconciles the 8 card slots differentially — unchanged avatars NEVER reload or flicker! */
+  /** Reconciles the 4 card slots (2v2 max: 0..1 Red, 2..3 Blue) differentially — unchanged avatars NEVER reload or flicker! */
   public syncParticipants(participants: readonly SparringParticipant[]): void {
     const activeBySlot = new Map<number, SparringParticipant>();
     for (const p of participants) {
-      if (p.slotIndex >= 0 && p.slotIndex <= 7) {
+      if (p.slotIndex >= 0 && p.slotIndex <= 3) {
         activeBySlot.set(p.slotIndex, p);
       }
     }
@@ -421,7 +472,7 @@ export class SparringRoom3DStage {
     key.position.set(2.4, 4.4, 3.8);
     scene.add(key);
     const rim = new THREE.DirectionalLight(
-      slotIndex < 4 ? 0xffc8d0 : 0xbce0ff,
+      slotIndex < 2 ? 0xffc8d0 : 0xbce0ff,
       0.48
     );
     rim.position.set(-2.6, 2.8, -2.5);
@@ -435,8 +486,8 @@ export class SparringRoom3DStage {
     contactShadow.scale.setScalar(resolved.kind === "dummy" ? 0.85 : 1.0);
     scene.add(contactShadow);
 
-    // Subtle heroic 3/4 stance matching classic Elsword Screenshot #2!
-    const defaultYaw = slotIndex < 4 ? 0.18 : -0.18;
+    // Heroic 3/4 showdown stance: Red (left side, 0..1) faces slightly right, Blue (right side, 2..3) faces slightly left!
+    const defaultYaw = slotIndex < 2 ? 0.22 : -0.22;
 
     return {
       slotIndex,
@@ -558,18 +609,12 @@ export class SparringRoom3DStage {
       rig.mixer = mixer;
     }
 
-    // Measure posed world Y bounds so every hero, Epic NPC, and Wooden Mushroom frames perfectly!
-    gltf.scene.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(gltf.scene);
-    if (!box.isEmpty() && Number.isFinite(box.min.y) && Number.isFinite(box.max.y)) {
-      // Shift vertically only if feet aren't near y=0 (e.g. airborne or offset bind pose)
-      if (Math.abs(box.min.y) > 0.08 && box.min.y < 0.8) {
-        gltf.scene.position.y -= box.min.y;
-        gltf.scene.updateMatrixWorld(true);
-      }
-      const settled = new THREE.Box3().setFromObject(gltf.scene);
-      rig.modelMinY = Math.max(-0.05, settled.min.y);
-      rig.modelMaxY = Math.max(rig.modelMinY + 0.9, Math.min(2.6, settled.max.y));
+    // Measure true skinned posed world Y bounds (NOT unskinned bind-pose Box3!)
+    // All 13 extracted models stand grounded at y=0, so we clamp minY >= 0 and never float them off the shadow!
+    const posedBounds = measureSkinnedWorldYBounds(gltf.scene);
+    if (posedBounds) {
+      rig.modelMinY = Math.max(0, posedBounds.minY);
+      rig.modelMaxY = Math.max(rig.modelMinY + 0.95, Math.min(2.55, posedBounds.maxY));
     }
 
     if (rig.kind === "player") {
