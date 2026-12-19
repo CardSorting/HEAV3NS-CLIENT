@@ -1,0 +1,1070 @@
+"""Deterministic offline extractor for Authentic Elsword 3D Pets & Riding Mounts.
+
+Reads strictly read-only from JoySwordCloud:
+  - Elsword/ClientScript/Major/PetTemplet.lua (79 pet templates, EVOLUTION_STEP_MAX, skills)
+  - Elsword/ClientScript/Major/RidingPetTemplet.lua (riding mounts, special moves, buffs)
+  - Elsword/ClientScript/Npc/PET_*.lua & RidingPet_*.lua (exact KSM/XOF meshes, XET swaps,
+    UNIT_SCALE, speeds, riding motion names, and authentic OGG sound effects)
+  - Elsword/ClientScript/Major/Item.lua & elsword-rust/src/core/pets/*.tsv (authentic English
+    names, descriptions, Cash Shop item IDs, and HQ_Shop_Item_*.dds icons)
+  - client/data/*.kom (KSM+KAC and DirectX xof animated pet/mount rigs, DDS/TGA textures,
+    .xet texture overrides, OGG sounds, and all 8 heroes' authentic Ride_1 KAC clips)
+
+Writes deduplicated animated GLBs, PNG icons, OGG audio clips, hero Ride_1 animation packs,
+and SHA-256 `companions_manifest.json` into gitignored `staging/assets/` (Decision 04).
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import hashlib
+import io
+import json
+import pathlib
+import re
+import struct
+from typing import Any
+
+from PIL import Image
+
+from cashshop_extractor import _parse_item_lua_full
+from directx_x import XAnimSet, XFrame, XMaterial, XMesh, parse_directx_scene
+from glb_writer import export_pose_pack_glb, export_skinned_character_glb
+from kac import KacClip, KacTrack
+from kom import KomIndex
+from ksm import KsmBone, KsmFile, extract_ksm_embedded_meshes, parse_ksm
+
+HERO_FIELD_KSM: dict[str, tuple[str, str]] = {
+    "elsword": ("Motion_Elsword_Field.x", "Motion_Elsword_Common.x"),
+    "aisha": ("Motion_Arme_Field.x", "Motion_Arme_Common.x"),
+    "rena": ("Motion_Lire_Field.x", "Motion_Lire_Common.x"),
+    "raven": ("Motion_Raven_Field.x", "Motion_Raven_Common.x"),
+    "eve": ("Motion_EVE_Field.x", "Motion_EVE_Common.x"),
+    "chung": ("Motion_CHUNG_Field.x", "Motion_CHUNG_Common.x"),
+    "ara": ("Motion_ARA_Field.x", "Motion_ARA_Common.x"),
+    "elesis": ("Motion_EL_Field.x", "Motion_EL_Common.x"),
+}
+
+# Authentic English metadata for the 5 KOM-verified Elsword Riding Mounts
+MOUNT_SPECS: list[dict[str, Any]] = [
+    {
+        "id": "moby_chariot_rt",
+        "enum_name": "RPUI_NASOD_MOBI",
+        "alias_enums": ["RPUI_NASOD_MOBI_INT"],
+        "name": "Moby Chariot RT",
+        "subtitle": "Nasod Hover Bike",
+        "description": "High-speed Nasod propulsion chariot equipped with twin plasma boosters and homing missiles.",
+        "script_name": "RidingPet_Nasod_Mobi.lua",
+        "mesh_file": "Motion_Riding_Nasod_Mobi.x",
+        "icon_dds": "HQ_Shop_Item_550000.dds",
+        "special_move": "RSM_BOOST_DASH",
+        "special_move_label": "Boost Dash",
+        "walk_speed": 700,
+        "run_speed": 1000,
+        "jump_speed": 1500,
+        "dash_jump_speed": 2300,
+        "scale": 1.0,
+        "ride_motion": "Ride_1",
+        "seat_offset_y": 0.0,
+        "attacks": [
+            {"key": "Z", "name": "Plasma Horn", "mana": 0, "cooldown": 0.1},
+            {"key": "X", "name": "Homing Missile", "mana": 0, "cooldown": 5.0},
+            {"key": "C", "name": "Laser Barrage", "mana": 150, "cooldown": 10.0},
+        ],
+    },
+    {
+        "id": "cockatigle",
+        "enum_name": "RPUI_KOUCIKA",
+        "alias_enums": ["RPUI_KOUCIKA_INT"],
+        "name": "Cockatigle",
+        "subtitle": "Kousika of the Wind",
+        "description": "Swift wind-stride avian steed bred across Elrios plains with agile double-jump mobility.",
+        "script_name": "RidingPet_Koucika.lua",
+        "mesh_file": "Motion_Riding_Koucika.x",
+        "icon_dds": "HQ_Shop_Item_550010.dds",
+        "special_move": "RSM_DOUBLE_JUMP",
+        "special_move_label": "Double Jump",
+        "walk_speed": 700,
+        "run_speed": 1000,
+        "jump_speed": 1500,
+        "dash_jump_speed": 2300,
+        "scale": 1.0,
+        "ride_motion": "Ride_1",
+        "seat_offset_y": 0.0,
+        "attacks": [
+            {"key": "Z", "name": "Gale Kick", "mana": 0, "cooldown": 0.1},
+            {"key": "X", "name": "Feather Flurry", "mana": 0, "cooldown": 5.0},
+            {"key": "C", "name": "Tempest Charge", "mana": 150, "cooldown": 10.0},
+        ],
+    },
+    {
+        "id": "ancient_riding_phoru",
+        "enum_name": "RPUI_ANCIENT_PPORU",
+        "alias_enums": ["RPUI_ANCIENT_PPORU_INT"],
+        "name": "Ancient Riding Phoru",
+        "subtitle": "Flame-Breathing Steed",
+        "description": "Legendary elder Phoru steed capable of soaring air-dashes and searing fire breath.",
+        "script_name": "RidingPet_Ancient_PPoru.lua",
+        "mesh_file": "Motion_Riding_Ancient_PPoru.x",
+        "icon_dds": "HQ_Shop_Item_550020.dds",
+        "special_move": "RSM_AIR_DASH",
+        "special_move_label": "Air Dash",
+        "walk_speed": 700,
+        "run_speed": 1000,
+        "jump_speed": 1500,
+        "dash_jump_speed": 2300,
+        "scale": 1.0,
+        "ride_motion": "Ride_1",
+        "seat_offset_y": 0.0,
+        "attacks": [
+            {"key": "Z", "name": "Elder Claw", "mana": 0, "cooldown": 0.1},
+            {"key": "X", "name": "Ember Volley", "mana": 0, "cooldown": 5.0},
+            {"key": "C", "name": "Inferno Breath", "mana": 150, "cooldown": 10.0},
+        ],
+    },
+    {
+        "id": "ponggo_scorpion_r",
+        "enum_name": "RPUI_SCORPION_TYPE_R",
+        "alias_enums": [],
+        "name": "Ponggo Scorpion TYPE-R",
+        "subtitle": "Altera Mech Walker",
+        "description": "Heavy Ponggo-engineered Nasod battle walker featuring piercing pass-dash thrusters.",
+        "script_name": "RidingPet_Scorpion_Type_R.lua",
+        "mesh_file": "Motion_Riding_Nasod_Guardian.x",
+        "icon_dds": "HQ_Shop_Item_550030.dds",
+        "special_move": "RSM_PASS_DASH",
+        "special_move_label": "Pass Dash",
+        "walk_speed": 700,
+        "run_speed": 1000,
+        "jump_speed": 1500,
+        "dash_jump_speed": 2300,
+        "scale": 1.0,
+        "ride_motion": "Ride_1",
+        "seat_offset_y": 0.0,
+        "attacks": [
+            {"key": "Z", "name": "Pincer Smash", "mana": 0, "cooldown": 0.1},
+            {"key": "X", "name": "Rail Cannon", "mana": 0, "cooldown": 5.0},
+            {"key": "C", "name": "Overdrive Beam", "mana": 150, "cooldown": 10.0},
+        ],
+    },
+    {
+        "id": "ice_hameling",
+        "enum_name": "RPUI_ICE_HAMELING",
+        "alias_enums": [],
+        "name": "Ice Hameling",
+        "subtitle": "Frost Dragon Steed",
+        "description": "Young frost dragon from the waters of Hamel, gliding effortlessly through the air.",
+        "script_name": "RidingPet_Ice_Hameling.lua",
+        "mesh_file": "Motion_Ice_Hameling.x",
+        "icon_dds": "HQ_Shop_Item_550040.dds",
+        "special_move": "RSM_AIR_DASH",
+        "special_move_label": "Air Dash",
+        "walk_speed": 700,
+        "run_speed": 1000,
+        "jump_speed": 1500,
+        "dash_jump_speed": 2300,
+        "scale": 1.0,
+        "ride_motion": "Ride_1",
+        "seat_offset_y": 0.0,
+        "attacks": [
+            {"key": "Z", "name": "Frost Fang", "mana": 0, "cooldown": 0.1},
+            {"key": "X", "name": "Glacier Breath", "mana": 0, "cooldown": 5.0},
+            {"key": "C", "name": "Blizzard Surge", "mana": 150, "cooldown": 10.0},
+        ],
+    },
+]
+
+# Clean English display names & families for all unique PetTemplet entries
+PET_ENGLISH_OVERRIDES: dict[str, tuple[str, str]] = {
+    "PUI_PETTE_PPORU": ("Pocket Phoru", "Phoru"),
+    "PUI_PETTE_ANCIENT_PPORU": ("Ancient Phoru", "Phoru"),
+    "PUI_TREE_KNIGHT": ("Tree Knight", "Forest"),
+    "PUI_PETTE_PPORU_EVENT": ("Wild Pocket Phoru", "Phoru"),
+    "PUI_HOLLO_WITCH": ("Hallow Witch", "Arcane"),
+    "PUI_XMAS2010_PPORU": ("Rudolph Phoru", "Seasonal"),
+    "PUI_MYSTIC_NORM": ("Mystic", "Nasod"),
+    "PUI_MYSTIC_BLK": ("Mystic — Black", "Nasod"),
+    "PUI_MYSTIC_WHT": ("Mystic — White", "Nasod"),
+    "PUI_MYSTIC_RED": ("Mystic — Red", "Nasod"),
+    "PUI_HATCHLING_NORM": ("Ice Hatchling", "Dragon"),
+    "PUI_HATCHLING_DARK": ("Dark Hatchling", "Dragon"),
+    "PUI_HATCHLING_FIRE": ("Fire Hatchling", "Dragon"),
+    "PUI_HATCHLING_LIGHT": ("Light Hatchling", "Dragon"),
+    "PUI_HATCHLING_BLUE": ("Wild Blue Hatchling", "Dragon"),
+    "PUI_PETIT_ANCIENT_HALLOW_DARK": ("Evil Ancient Phoru", "Phoru"),
+    "PUI_PETIT_ANCIENT_HALLOW_FLAME": ("Hellfire Ancient Phoru", "Phoru"),
+    "PUI_PETIT_ANCIENT_HALLOW_SPOOK": ("Hallow Ancient Phoru", "Phoru"),
+    "PUI_PETIT_ANCIENT_HALLOW_SPRITE": ("Seraph Ancient Phoru", "Phoru"),
+    "PUI_PETIT_PPORU_BOOMHILL": ("Boomhill Phoru", "Phoru"),
+    "PUI_TREE_KNIGHT_XMAS2011": ("Tree Knight — Christmas", "Seasonal"),
+    "PUI_TREE_KNIGHT_SANTA2011": ("Tree Knight — Santa", "Seasonal"),
+    "PUI_TREE_KNIGHT_SPRING": ("Blossom Tree Knight", "Forest"),
+    "PUI_TREE_KNIGHT_FALL": ("Maple Tree Knight", "Forest"),
+    "PUI_TREE_KNIGHT_WINTER": ("Polar Tree Knight", "Forest"),
+    "PUI_PETIT_LIGHTBRINGER_UNIEL": ("Uniel — Light Bringer", "Spirit"),
+    "PUI_PETIT_DARKBRINGER_UNIRING": ("Uniring — Dark Bringer", "Spirit"),
+    "PUI_PET_SILVERFOX_MIHO": ("Silverfox Miho", "Nine-Tails"),
+    "PUI_PET_FIREFOX_SHIHO": ("Firefox Shiho", "Nine-Tails"),
+    "PUI_PET_DARKFOX_NAHO": ("Darkfox Naho", "Nine-Tails"),
+    "PUI_PET_MILLENNIAFOX_EUN": ("Millennia Fox Eun", "Nine-Tails"),
+    "PUI_PET_BLOOD_EATER": ("Blood Eater", "Arcane"),
+    "PUI_PET_MANA_EATER": ("Mana Eater", "Arcane"),
+    "PUI_PETIT_PPORU_HATS_ON": ("Hats-On Phoru", "Phoru"),
+    "PUI_STINKO_HATS_ON": ("Hats-On Stinko", "Spirit"),
+    "PUI_EBONY_HATS_ON": ("Hats-On Ebony", "Spirit"),
+    "PUI_PANDA_STICK_RED": ("Panda Bear — Red", "Martial"),
+    "PUI_PANDA_STICK_BLUE": ("Panda Bear — Blue", "Martial"),
+    "PUI_PANDA_ROYAL_RED": ("Imperial Panda — Red", "Martial"),
+    "PUI_PANDA_ROYAL_WHITE": ("Imperial Panda — White", "Martial"),
+    "PUI_DEATH_SCYTHE": ("Grim Reaper", "Arcane"),
+    "PUI_SHERIFF_NORM": ("Sheriff", "Companion"),
+    "PUI_SHERIFF_WHITE": ("Sheriff — White", "Companion"),
+    "PUI_PET_MERCENARY_PPORU_EVENT_INT": ("Mercenary Phoru", "Phoru"),
+    "PUI_RAINCOAT_CAT_BLACK": ("Raincoat Cat — Rebi", "Companion"),
+    "PUI_RAINCOAT_CAT_YELLOW": ("Raincoat Cat — Regi", "Companion"),
+    "PUI_HALLOWEEN_PUMPKIN_TANYA": ("Pumpkin Fairy — Tanya", "Seasonal"),
+    "PUI_HALLOWEEN_PUMPKIN_LAEL": ("Pumpkin Fairy — Rael", "Seasonal"),
+    "PUI_HALLOWEEN_PUMPKIN_LOJETA": ("Pumpkin Fairy — Rosetta", "Seasonal"),
+    "PUI_HALLOWEEN_PUMPKIN_NARENEA": ("Pumpkin Fairy — Narnea", "Seasonal"),
+    "PUI_HALLOWEEN_PUMPKIN_ELDENA": ("Pumpkin Fairy — Eldena", "Seasonal"),
+    "PUI_FIREWORK_PPORU": ("Fireworks Phoru", "Phoru"),
+    "PUI_PET_SNOWBUMP": ("Snowman", "Seasonal"),
+    "PUI_PET_HUNTER_PENGUIN": ("Arctic Hunter Peng", "Seasonal"),
+}
+
+# Pure duplicate complete-form / event-form aliases merged onto their primary species entry
+PET_ALIAS_TO_PRIMARY: dict[str, str] = {
+    "PUI_TEST": "PUI_PETTE_ANCIENT_PPORU",
+    "PUI_PETTE_ANCIENT_PPORU_F": "PUI_PETTE_ANCIENT_PPORU",
+    "PUI_TREE_KNIGHT_F": "PUI_TREE_KNIGHT",
+    "PUI_TREE_KNIGHT_EVENT_F": "PUI_TREE_KNIGHT",
+    "PUI_HOLLO_WITCH_F": "PUI_HOLLO_WITCH",
+    "PUI_HOLLO_WITCH_EVENT_F": "PUI_HOLLO_WITCH",
+    "PUI_PANDA_STICK_RED_F": "PUI_PANDA_STICK_RED",
+    "PUI_PANDA_STICK_BLUE_F": "PUI_PANDA_STICK_BLUE",
+    "PUI_TREE_KNIGHT_SPRING_F": "PUI_TREE_KNIGHT_SPRING",
+    "PUI_TREE_KNIGHT_FALL_F": "PUI_TREE_KNIGHT_FALL",
+    "PUI_TREE_KNIGHT_WINTER_F": "PUI_TREE_KNIGHT_WINTER",
+    "PUI_DEATH_SCYTHE_F": "PUI_DEATH_SCYTHE",
+    "PUI_PETIT_LIGHTBRINGER_UNIEL_F": "PUI_PETIT_LIGHTBRINGER_UNIEL",
+    "PUI_SHERIFF_NORM_F": "PUI_SHERIFF_NORM",
+    "PUI_SHERIFF_WHITE_F": "PUI_SHERIFF_WHITE",
+    "PUI_PET_SILVERFOX_MIHO_F": "PUI_PET_SILVERFOX_MIHO",
+    "PUI_PET_FIREFOX_SHIHO_F": "PUI_PET_FIREFOX_SHIHO",
+    "PUI_PET_DARKFOX_NAHO_F": "PUI_PET_DARKFOX_NAHO",
+    "PUI_RAINCOAT_CAT_BLACK_F": "PUI_RAINCOAT_CAT_BLACK",
+    "PUI_RAINCOAT_CAT_YELLOW_F": "PUI_RAINCOAT_CAT_YELLOW",
+    "PUI_HALLOWEEN_PUMPKIN_TANYA_F": "PUI_HALLOWEEN_PUMPKIN_TANYA",
+    "PUI_HALLOWEEN_PUMPKIN_LAEL_F": "PUI_HALLOWEEN_PUMPKIN_LAEL",
+    "PUI_HALLOWEEN_PUMPKIN_LOJETA_F": "PUI_HALLOWEEN_PUMPKIN_LOJETA",
+    "PUI_HALLOWEEN_PUMPKIN_NARENEA_F": "PUI_HALLOWEEN_PUMPKIN_NARENEA",
+    "PUI_HALLOWEEN_PUMPKIN_ELDENA_F": "PUI_HALLOWEEN_PUMPKIN_ELDENA",
+}
+
+# Fallback mesh mapping for the 2 Hats-On pets whose Lua scripts are missing on disk
+# while their authentic KSM meshes exist directly in JoySwordCloud KOM archives
+PET_MISSING_SCRIPT_MESH_MAP: dict[str, tuple[str, float]] = {
+    "PUI_PETIT_PPORU_HATS_ON": ("Motion_Pet_HATS_ON_PPORU.x", 1.0),
+    "PUI_STINKO_HATS_ON": ("Motion_Pet_HATS_ON_STINKO.x", 1.1),
+}
+
+# Curated animation clip whitelist for pets (keeps GLBs lightweight while preserving every emote & locomotion)
+PET_PREFERRED_CLIPS: tuple[str, ...] = (
+    "Wait",
+    "FLY_WAIT",
+    "WaitHabit",
+    "Walk",
+    "FLY_FRONT",
+    "Dash",
+    "DashEnd",
+    "FLY_FRONT_UP",
+    "JumpUp",
+    "JumpDown",
+    "JumpDownLanding",
+    "Summon",
+    "Start",
+    "Hello",
+    "Cute1",
+    "Cute2",
+    "Cheer",
+    "Eat",
+    "Sit",
+    "Sit_Ready",
+    "SitReady",
+    "SitStart",
+    "Sit_Start",
+    "SitLoop",
+    "Sit_Loop",
+    "SitWait",
+    "SitEnd",
+    "Sit_End",
+    "Sleep",
+    "SleepStart",
+    "SleepLoop",
+    "SleepEnd",
+    "Attack_C",
+    "Attack_A",
+    "Attack",
+    "Special",
+    "Special_A",
+    "Happy1",
+    "Happy2",
+)
+
+MOUNT_PREFERRED_CLIPS: tuple[str, ...] = (
+    "Wait",
+    "WaitHabit",
+    "Walk",
+    "Dash",
+    "DashEnd",
+    "JumpUp",
+    "JumpDown",
+    "JumpDownLanding",
+    "JumpDownLading",
+    "DashJump",
+    "DashJumpLanding",
+    "DubleJump",
+    "AirDash",
+    "Pass_Dahs",
+    "SitReady",
+    "SitDown",
+    "SitWait",
+    "StandUp",
+    "Start",
+    "Attack_Z",
+    "Attack_X",
+    "Attack_x",
+    "Skill_C",
+)
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _slugify(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def _strip_lua_comments(src: str) -> str:
+    src = re.sub(r"--\[\[.*?\]\]", "", src, flags=re.S)
+    return re.sub(r"--[^\r\n]*", "", src)
+
+
+def _parse_xet_overrides(raw: bytes | None) -> dict[str, str]:
+    if not raw:
+        return {}
+    txt = raw.decode("utf-8-sig", errors="replace")
+    txt = _strip_lua_comments(txt)
+    out: dict[str, str] = {}
+    for m in re.finditer(r'AddChangeTexture\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)', txt):
+        out[m.group(1).lower()] = m.group(2)
+    return out
+
+
+def _apply_tex_overrides(meshes: list[XMesh], ov: dict[str, str]) -> list[XMesh]:
+    if not ov:
+        return meshes
+    out: list[XMesh] = []
+    for xm in meshes:
+        new_mats = []
+        for mat in xm.materials:
+            tex = mat.texture
+            if tex and tex.lower() in ov:
+                tex = ov[tex.lower()]
+            new_mats.append(dataclasses.replace(mat, texture=tex))
+        out.append(dataclasses.replace(xm, materials=new_mats))
+    return out
+
+
+def _xanimset_to_kac(aset: XAnimSet, idx_by_name: dict[str, int], export_name: str | None = None) -> KacClip:
+    tracks: list[KacTrack] = []
+    seen: set[int] = set()
+    for tr in aset.tracks:
+        dst = idx_by_name.get((tr.frame_name or "").lower())
+        if dst is None or dst in seen:
+            continue
+        s_keys = [(float(t), v) for t, v in tr.scale_keys]
+        t_keys = [(float(t), v) for t, v in tr.trans_keys]
+        r_keys = [(float(t), v) for t, v in tr.rot_keys]
+        if s_keys or t_keys or r_keys:
+            seen.add(dst)
+            tracks.append(KacTrack(bone_index=dst, scale_keys=s_keys, trans_keys=t_keys, rot_keys=r_keys))
+    tps = aset.ticks_per_second if aset.ticks_per_second > 0 else 4800.0
+    return KacClip(name=export_name or aset.name, clip_type=0, ticks_per_second=tps, playback_type=0, tracks=tracks)
+
+
+def _select_clips(clips: list[KacClip], preferred: tuple[str, ...]) -> list[KacClip]:
+    by_low: dict[str, KacClip] = {}
+    for c in clips:
+        key = c.name.lower()
+        if key not in by_low and c.duration_seconds >= 0.08:
+            by_low[key] = c
+    chosen: list[KacClip] = []
+    seen: set[str] = set()
+    for pref in preferred:
+        c = by_low.get(pref.lower())
+        if c is not None and c.name.lower() not in seen:
+            chosen.append(c)
+            seen.add(c.name.lower())
+    if not chosen:
+        for c in clips:
+            if c.duration_seconds >= 0.08:
+                chosen.append(c)
+                if len(chosen) >= 8:
+                    break
+    if not chosen and clips:
+        chosen = [clips[0]]
+    return chosen
+
+
+def _verify_glb(glb_bytes: bytes) -> tuple[int, int, int, list[str]]:
+    jlen = struct.unpack_from("<I", glb_bytes, 12)[0]
+    gltf = json.loads(glb_bytes[20 : 20 + jlen].decode("utf-8"))
+    nodes = [n.get("name", "") for n in gltf.get("nodes", [])]
+    return (
+        len(gltf.get("meshes", [])),
+        len(gltf.get("images", [])),
+        len(gltf.get("animations", [])),
+        nodes,
+    )
+
+
+def _convert_xof_scene_to_ksm_parts(
+    raw: bytes,
+    tex_overrides: dict[str, str],
+    preferred_clips: tuple[str, ...],
+) -> tuple[KsmFile, list[tuple[str, list[XMesh]]], list[tuple[str, str, list[XMesh]]]]:
+    """Converts a DirectX `xof` animated pet rig into KsmFile + skinned/rigid parts for export_skinned_character_glb."""
+    sc = parse_directx_scene(raw)
+    flat: list[tuple[XFrame, int]] = []  # (frame, parent_idx)
+
+    def walk(frame: XFrame, parent_idx: int) -> None:
+        my_idx = len(flat)
+        flat.append((frame, parent_idx))
+        for ch in frame.children:
+            walk(ch, my_idx)
+
+    for root_f in sc.frames:
+        walk(root_f, -1)
+
+    if not flat:
+        raise RuntimeError("DirectX xof scene has zero frames")
+
+    bones: list[KsmBone] = []
+    for idx_i, (fr, p_idx) in enumerate(flat):
+        bones.append(
+            KsmBone(
+                index=idx_i,
+                name=fr.name or f"frame_{idx_i}",
+                local_matrix_row_major=fr.local_matrix,
+                mesh_offset=0,
+                sibling_index=-1,
+                child_index=-1,
+                parent_index=p_idx,
+            )
+        )
+
+    idx_by_name = {b.name.lower(): b.index for b in bones if b.name}
+    all_clips = [_xanimset_to_kac(aset, idx_by_name) for aset in sc.anim_sets]
+    chosen_clips = _select_clips(all_clips, preferred_clips)
+
+    skinned_parts: list[tuple[str, list[XMesh]]] = []
+    weapon_parts: list[tuple[str, str, list[XMesh]]] = []
+
+    def has_real_texture(xm: XMesh) -> bool:
+        return any(bool(m.texture) for m in xm.materials)
+
+    for idx_i, (fr, _p_idx) in enumerate(flat):
+        if not fr.meshes:
+            continue
+        patched = _apply_tex_overrides(fr.meshes, tex_overrides)
+        for mi, xm in enumerate(patched):
+            if not xm.positions or not xm.faces or not has_real_texture(xm):
+                continue
+            pname = f"{fr.name or 'frame'}_{xm.name or mi}"
+            if xm.skin_weights:
+                skinned_parts.append((pname, [xm]))
+            else:
+                weapon_parts.append((pname, f"__bone_idx:{idx_i}", [xm]))
+
+    for mi, xm in enumerate(_apply_tex_overrides(sc.loose_meshes, tex_overrides)):
+        if not xm.positions or not xm.faces or not has_real_texture(xm):
+            continue
+        pname = f"loose_{xm.name or mi}"
+        if xm.skin_weights:
+            skinned_parts.append((pname, [xm]))
+        else:
+            weapon_parts.append((pname, "__bone_idx:0", [xm]))
+
+    ksm = KsmFile(version=0x0200, bounding_sphere=(0.0, 0.0, 0.0, 100.0), bones=bones, clips=chosen_clips)
+    return ksm, skinned_parts, weapon_parts
+
+
+def _export_rig_glb(
+    idx: KomIndex,
+    mesh_file: str,
+    xet_file: str | None,
+    preferred_clips: tuple[str, ...],
+) -> tuple[bytes, list[str], int, int, list[str]]:
+    raw = idx.read_bytes(mesh_file)
+    if raw is None:
+        raise FileNotFoundError(f"Missing KOM mesh: {mesh_file}")
+    tex_overrides = _parse_xet_overrides(idx.read_bytes(xet_file)) if xet_file else {}
+
+    if raw.startswith(b"KSM "):
+        ksm = parse_ksm(raw)
+        skinned_parts, rigid_parts = extract_ksm_embedded_meshes(raw, ksm, tex_overrides=tex_overrides)
+        chosen = _select_clips(ksm.clips, preferred_clips)
+        ksm_trimmed = dataclasses.replace(ksm, clips=chosen)
+        weapon_parts: list[tuple[str, str, list[XMesh]]] = []
+        for pname, xms in rigid_parts:
+            attach_target = (
+                xms[0].frame_name
+                if (xms and xms[0].frame_name.startswith("__bone_idx:"))
+                else next((b.name for b in ksm.bones if b.name == pname), ksm.bones[0].name if ksm.bones else "Scene_Root")
+            )
+            weapon_parts.append((pname, attach_target, xms))
+    elif raw.startswith(b"xof "):
+        ksm_trimmed, skinned_parts, weapon_parts = _convert_xof_scene_to_ksm_parts(raw, tex_overrides, preferred_clips)
+        chosen = ksm_trimmed.clips
+    else:
+        raise ValueError(f"Unsupported companion mesh format for {mesh_file}: {raw[:8]!r}")
+
+    if not skinned_parts and not weapon_parts:
+        raise RuntimeError(f"Zero textured meshes extracted for {mesh_file}")
+
+    loop_names = {
+        c.name
+        for c in chosen
+        if any(tok in c.name.lower() for tok in ("wait", "walk", "dash", "fly_", "sitloop", "sitwait", "sleeploop"))
+        and "end" not in c.name.lower()
+        and "habit" not in c.name.lower()
+    }
+    glb = export_skinned_character_glb(
+        ksm=ksm_trimmed,
+        equipment_parts=skinned_parts,
+        weapon_parts=weapon_parts,
+        tex_loader=idx.read_bytes,
+        scale_factor=0.01,
+        loop_close_clips=loop_names,
+    )
+    m_cnt, img_cnt, a_cnt, nodes = _verify_glb(glb)
+    if m_cnt < 1 or img_cnt < 1 or a_cnt < 1:
+        raise RuntimeError(
+            f"Zero-fallback guard failed for {mesh_file} (xet={xet_file}): meshes={m_cnt}, images={img_cnt}, anims={a_cnt}"
+        )
+    return glb, [c.name for c in chosen], m_cnt, img_cnt, nodes
+
+
+def _export_icon_png(idx: KomIndex, dds_name: str, out_path: pathlib.Path) -> bool:
+    if not dds_name:
+        return False
+    raw = idx.read_bytes(dds_name)
+    if not raw:
+        return False
+    try:
+        img = Image.open(io.BytesIO(raw)).convert("RGBA")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        img.save(out_path, format="PNG", optimize=True)
+        return True
+    except Exception:
+        return False
+
+
+def _remap_kac_clip(src_clip: KacClip, src_ksm: KsmFile, dst_idx_by_name: dict[str, int], export_name: str) -> KacClip:
+    src_name_by_idx = {b.index: (b.name or "").lower() for b in src_ksm.bones}
+    tracks: list[KacTrack] = []
+    seen: set[int] = set()
+    for trk in src_clip.tracks:
+        bname = src_name_by_idx.get(trk.bone_index, "")
+        dst_idx = dst_idx_by_name.get(bname)
+        if dst_idx is None or dst_idx in seen:
+            continue
+        seen.add(dst_idx)
+        tracks.append(
+            KacTrack(
+                bone_index=dst_idx,
+                scale_keys=trk.scale_keys,
+                trans_keys=trk.trans_keys,
+                rot_keys=trk.rot_keys,
+            )
+        )
+    return KacClip(
+        name=export_name,
+        clip_type=src_clip.clip_type,
+        ticks_per_second=src_clip.ticks_per_second,
+        playback_type=src_clip.playback_type,
+        tracks=tracks,
+    )
+
+
+def _export_hero_rider_clips(idx: KomIndex, out_dir: pathlib.Path) -> dict[str, dict[str, Any]]:
+    rider_dir = out_dir / "companions" / "rider_clips"
+    rider_dir.mkdir(parents=True, exist_ok=True)
+    result: dict[str, dict[str, Any]] = {}
+    for hero_id, (field_file, common_file) in HERO_FIELD_KSM.items():
+        field_raw = idx.read_bytes(field_file)
+        if not field_raw:
+            raise FileNotFoundError(f"Missing hero field KSM: {field_file}")
+        field_ksm = parse_ksm(field_raw)
+        dst_map = {b.name.lower(): b.index for b in field_ksm.bones if b.name}
+
+        ride_clip = next((c for c in field_ksm.clips if c.name.lower() == "ride_1"), None)
+        if ride_clip is None or ride_clip.duration_seconds < 0.1:
+            common_raw = idx.read_bytes(common_file)
+            if common_raw:
+                common_ksm = parse_ksm(common_raw)
+                src_c = next((c for c in common_ksm.clips if c.name.lower() == "ride_1"), None)
+                if src_c is not None:
+                    ride_clip = _remap_kac_clip(src_c, common_ksm, dst_map, "Ride_1")
+
+        if ride_clip is None:
+            raise RuntimeError(f"Authentic Ride_1 clip missing for hero {hero_id}")
+
+        # Keep root XZ pinned so the rider sits cleanly on Saddle_Dummy01 without drifting off the mount
+        export_clip = dataclasses.replace(ride_clip, name="Ride_1")
+        glb = export_pose_pack_glb(
+            ksm=field_ksm,
+            clips=[export_clip],
+            scale_factor=0.01,
+            loop_close_clips={"Ride_1"},
+            strip_root_xz_clips={"Ride_1"},
+        )
+        rel = f"companions/rider_clips/ride_{hero_id}.glb"
+        (out_dir / rel).write_bytes(glb)
+        result[hero_id] = {
+            "glb_path": rel,
+            "glb_bytes": len(glb),
+            "glb_sha256": _sha256(glb),
+            "clip_name": "Ride_1",
+            "duration_sec": round(export_clip.duration_seconds, 3),
+        }
+    return result
+
+
+def _read_tsv_item_map(tsv_path: pathlib.Path) -> dict[str, list[int]]:
+    by_enum: dict[str, list[int]] = {}
+    if not tsv_path.exists():
+        return by_enum
+    for ln in tsv_path.read_text(encoding="utf-8").splitlines()[1:]:
+        parts = ln.split("\t")
+        if len(parts) >= 3:
+            try:
+                iid = int(parts[0])
+            except ValueError:
+                continue
+            by_enum.setdefault(parts[2].strip(), []).append(iid)
+    return by_enum
+
+
+def _parse_pet_templets(pet_templet_path: pathlib.Path) -> list[dict[str, Any]]:
+    src = _strip_lua_comments(pet_templet_path.read_text(encoding="utf-8-sig", errors="replace"))
+    blocks = re.split(r"g_pPetManager:AddPetTemplet\s*\{", src)[1:]
+    out: list[dict[str, Any]] = []
+    for b in blocks:
+        pid_m = re.search(r'PET_ID\s*=\s*PET_UNIT_ID\["([^"]+)"\]', b)
+        if not pid_m:
+            continue
+        enum_name = pid_m.group(1)
+        cap_m = re.search(r"\bCAPRICE\s*=\s*(-?\d+(?:\.\d+)?)", b)
+        app_m = re.search(r"\bAPPETITE\s*=\s*(-?\d+(?:\.\d+)?)", b)
+        evo_m = re.search(r"\bEVOLUTION_ALL_STEP\s*=\s*(\d+)", b)
+        emax_m = re.search(r"EVOLUTION_STEP_MAX\s*=\s*\{([^}]*)\}", b, re.S)
+        scr_m = re.search(r"EVOLUTION_STEP_SCRIPTNAME\s*=\s*\{([^}]*)\}", b, re.S)
+
+        step_max = [int(x) for x in re.findall(r"\d+", emax_m.group(1))] if emax_m else [534240]
+        scripts = re.findall(r'"([^"]+\.lua)"', scr_m.group(1)) if scr_m else []
+
+        # Parse final-stage Attack Skill & Cheer Skill info when English text is present
+        atk_name = "Pet Attack"
+        atk_desc = "Unleashes a loyal companion attack against nearby foes."
+        atk_m = re.search(r"ATTACK_SKILL_INFO\s*=\s*\{(.*?)\n\s*\}", b, re.S)
+        if atk_m:
+            rows = re.findall(r'\{\s*"[^"]*"\s*,\s*"[^"]*"\s*,\s*"([^"]*)"\s*,\s*"([^"]*)"', atk_m.group(1))
+            if rows:
+                cand_n, cand_d = rows[-1]
+                if cand_n and not cand_n.startswith("STR_ID_") and all(ord(ch) < 128 for ch in cand_n):
+                    atk_name = cand_n.strip()
+                    atk_desc = re.sub(r"\s+", " ", cand_d.replace("\\r\\n", " ").replace("\r\n", " ")).strip()
+
+        cheer_name = "Encouragement"
+        cheer_desc = "Boosts Max HP, Critical Rate, Movement Speed, and MP recovery."
+        ch_m = re.search(r"CHEER_SKILL_INFO\s*=\s*\{(.*?)\n\s*\}", b, re.S)
+        if ch_m:
+            rows = re.findall(r'\{\s*"[^"]*"\s*,\s*"[^"]*"\s*,\s*"([^"]*)"\s*,\s*"([^"]*)"', ch_m.group(1))
+            if rows:
+                cand_n, cand_d = rows[-1]
+                if cand_n and not cand_n.startswith("STR_ID_") and all(ord(ch) < 128 for ch in cand_n):
+                    cheer_name = cand_n.strip()
+                    cheer_desc = re.sub(r"\s+", " ", cand_d.replace("\\r\\n", " ").replace("\r\n", " ")).strip()
+
+        out.append(
+            {
+                "enum_name": enum_name,
+                "caprice": float(cap_m.group(1)) if cap_m else 1.0,
+                "appetite": float(app_m.group(1)) if app_m else 1.0,
+                "max_evo": int(evo_m.group(1)) if evo_m else 0,
+                "evolution_step_max": step_max,
+                "scripts": scripts,
+                "attack_skill_name": atk_name,
+                "attack_skill_desc": atk_desc,
+                "cheer_skill_name": cheer_name,
+                "cheer_skill_desc": cheer_desc,
+            }
+        )
+    return out
+
+
+def _read_npc_lua(script_dir: pathlib.Path, filename: str) -> str | None:
+    p = script_dir / "Npc" / filename
+    if p.exists():
+        return p.read_text(encoding="utf-8-sig", errors="replace")
+    npc_dir = script_dir / "Npc"
+    low = filename.lower()
+    for cand in npc_dir.iterdir():
+        if cand.name.lower() == low:
+            return cand.read_text(encoding="utf-8-sig", errors="replace")
+    return None
+
+
+def _pick_pet_sfx(sounds: list[str], idx: KomIndex) -> dict[str, str]:
+    picked: dict[str, str] = {}
+    for s in sounds:
+        if idx.get_entry(s) is None:
+            continue
+        low = s.lower()
+        if "hello" in low and "hello" not in picked:
+            picked["hello"] = s
+        elif "cute" in low and "cute" not in picked:
+            picked["cute"] = s
+        elif "cheer" in low and "cheer" not in picked:
+            picked["cheer"] = s
+        elif ("attack" in low or "special" in low) and "attack" not in picked:
+            picked["attack"] = s
+        elif "stuffed" in low and "eat" not in picked:
+            picked["eat"] = s
+    return picked
+
+
+def _pick_mount_sfx(sounds: list[str], idx: KomIndex) -> dict[str, str]:
+    picked: dict[str, str] = {}
+    for s in sounds:
+        if idx.get_entry(s) is None:
+            continue
+        low = s.lower()
+        if "start" in low and "start" not in picked:
+            picked["start"] = s
+        elif "waithabit" in low and "habit" not in picked:
+            picked["habit"] = s
+        elif "dash" in low and "dash" not in picked:
+            picked["dash"] = s
+        elif "attackz" in low and "attack" not in picked:
+            picked["attack"] = s
+    return picked
+
+
+def build_pet_mount_assets(
+    kom_dir: pathlib.Path,
+    script_dir: pathlib.Path,
+    pets_tsv_dir: pathlib.Path,
+    out_dir: pathlib.Path,
+) -> dict[str, Any]:
+    comp_root = out_dir / "companions"
+    pets_dir = comp_root / "pets"
+    mounts_dir = comp_root / "mounts"
+    icons_dir = comp_root / "icons"
+    sfx_dir = comp_root / "sfx"
+    for d in (pets_dir, mounts_dir, icons_dir, sfx_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    idx = KomIndex(kom_dir)
+    print(f"Indexed {idx.archive_count} KOM archives ({len(idx.entries):,} entries)")
+
+    item_lua = _parse_item_lua_full(script_dir / "Major" / "Item.lua")
+    pet_item_ids_by_enum = _read_tsv_item_map(pets_tsv_dir / "pet_create_items.tsv")
+    mount_item_ids_by_enum = _read_tsv_item_map(pets_tsv_dir / "riding_pet_create_items.tsv")
+
+    # 1. Export all 8 heroes' authentic Ride_1 clips
+    rider_clips = _export_hero_rider_clips(idx, out_dir)
+    print(f"Exported authentic Ride_1 rider clips for {len(rider_clips)} heroes.")
+
+    needed_oggs: set[str] = set()
+    total_glb_bytes = sum(v["glb_bytes"] for v in rider_clips.values())
+
+    # 2. Export all 5 authentic Riding Mounts
+    mounts_out: list[dict[str, Any]] = []
+    for spec in MOUNT_SPECS:
+        lua_txt = _read_npc_lua(script_dir, spec["script_name"]) or ""
+        sounds = re.findall(r'"([^"]+\.ogg)"', lua_txt, re.I)
+        sfx_map = _pick_mount_sfx(sounds, idx)
+        for s in sfx_map.values():
+            needed_oggs.add(s)
+
+        glb, clips, m_cnt, img_cnt, nodes = _export_rig_glb(
+            idx, spec["mesh_file"], None, MOUNT_PREFERRED_CLIPS
+        )
+        saddle_bone = next((n for n in nodes if n.lower() == "saddle_dummy01"), None)
+        if saddle_bone is None:
+            raise RuntimeError(f"Mount {spec['id']} ({spec['mesh_file']}) missing Saddle_Dummy01 bone!")
+
+        rel_glb = f"companions/mounts/{spec['id']}.glb"
+        (out_dir / rel_glb).write_bytes(glb)
+        total_glb_bytes += len(glb)
+
+        icon_rel = f"companions/icons/mount_{spec['id']}.png"
+        if not _export_icon_png(idx, spec["icon_dds"], out_dir / icon_rel):
+            raise RuntimeError(f"Missing mount icon DDS in KOM: {spec['icon_dds']}")
+
+        all_iids: list[int] = []
+        for en in [spec["enum_name"], *spec["alias_enums"]]:
+            all_iids.extend(mount_item_ids_by_enum.get(en, []))
+        all_iids = sorted(set(all_iids))
+
+        mounts_out.append(
+            {
+                "id": spec["id"],
+                "enumName": spec["enum_name"],
+                "name": spec["name"],
+                "subtitle": spec["subtitle"],
+                "description": spec["description"],
+                "sourceMesh": spec["mesh_file"],
+                "glbPath": rel_glb,
+                "glbBytes": len(glb),
+                "glbSha256": _sha256(glb),
+                "iconPath": icon_rel,
+                "meshCount": m_cnt,
+                "imageCount": img_cnt,
+                "clips": clips,
+                "saddleBone": saddle_bone,
+                "rideMotion": spec["ride_motion"],
+                "scale": spec["scale"],
+                "seatOffsetY": spec["seat_offset_y"],
+                "walkSpeed": spec["walk_speed"],
+                "runSpeed": spec["run_speed"],
+                "jumpSpeed": spec["jump_speed"],
+                "dashJumpSpeed": spec["dash_jump_speed"],
+                "specialMove": spec["special_move"],
+                "specialMoveLabel": spec["special_move_label"],
+                "staminaMax": 100.0,
+                "enableStamina": 10.0,
+                "attacks": spec["attacks"],
+                "sfx": {k: f"companions/sfx/{v}" for k, v in sfx_map.items()},
+                "itemIds": all_iids,
+            }
+        )
+        print(
+            f"  [MOUNT] {spec['id']:22s} | {len(glb)/1024:6.1f} KB | meshes={m_cnt} imgs={img_cnt} "
+            f"| clips={len(clips):2d} | saddle={saddle_bone}"
+        )
+
+    # 3. Export all unique authentic Pets from PetTemplet.lua
+    raw_templets = _parse_pet_templets(script_dir / "Major" / "PetTemplet.lua")
+    # Merge alias itemIds onto primary species
+    merged_item_ids: dict[str, set[int]] = {}
+    for en, iids in pet_item_ids_by_enum.items():
+        primary = PET_ALIAS_TO_PRIMARY.get(en, en)
+        merged_item_ids.setdefault(primary, set()).update(iids)
+
+    # Also build icon lookup by primary enum (prefer complete/adult item icon or first KOM-valid icon)
+    icon_by_primary: dict[str, str] = {}
+    for en, iids in pet_item_ids_by_enum.items():
+        primary = PET_ALIAS_TO_PRIMARY.get(en, en)
+        if primary in icon_by_primary:
+            continue
+        for iid in iids:
+            it = item_lua.get(iid)
+            if it and it["shop_image"] and idx.get_entry(it["shop_image"]):
+                icon_by_primary[primary] = it["shop_image"]
+                break
+
+    pets_out: list[dict[str, Any]] = []
+    seen_primary: set[str] = set()
+    # Deduplicate identical (mesh_file, xet_file) GLB builds if any ever repeat
+    glb_by_key: dict[tuple[str, str], tuple[str, int, str, list[str], int, int]] = {}
+
+    for t in raw_templets:
+        en = t["enum_name"]
+        if en in PET_ALIAS_TO_PRIMARY:
+            continue
+        if en in seen_primary:
+            continue
+        seen_primary.add(en)
+
+        adult_script = t["scripts"][-1] if t["scripts"] else None
+        mesh_file: str | None = None
+        xet_file: str | None = None
+        unit_scale = 1.0
+        sfx_map: dict[str, str] = {}
+
+        if adult_script:
+            lua_txt = _read_npc_lua(script_dir, adult_script)
+            if lua_txt:
+                mm = re.search(r'MOTION_FILE_NAME\s*=\s*"([^"]+)"', lua_txt)
+                xm = re.search(r'MOTION_CHANGE_TEX_XET\s*=\s*"([^"]+)"|CHANGE_TEX_XET\s*=\s*"([^"]+)"', lua_txt)
+                sm = re.search(r"UNIT_SCALE\s*=\s*([0-9.]+)", lua_txt)
+                if mm:
+                    mesh_file = mm.group(1)
+                if xm:
+                    xet_file = xm.group(1) or xm.group(2)
+                if sm:
+                    unit_scale = float(sm.group(1))
+                sounds = re.findall(r'"([^"]+\.ogg)"', lua_txt, re.I)
+                sfx_map = _pick_pet_sfx(sounds, idx)
+
+        if not mesh_file and en in PET_MISSING_SCRIPT_MESH_MAP:
+            mesh_file, unit_scale = PET_MISSING_SCRIPT_MESH_MAP[en]
+
+        if not mesh_file or idx.get_entry(mesh_file) is None:
+            print(f"  [SKIP] Pet {en} missing KOM mesh ({mesh_file})")
+            continue
+
+        if xet_file and idx.get_entry(xet_file) is None:
+            xet_file = None
+
+        slug = _slugify(en.replace("PUI_PET_", "").replace("PUI_PETIT_", "").replace("PUI_PETTE_", "").replace("PUI_", ""))
+        if not slug:
+            slug = _slugify(en)
+
+        cache_key = (mesh_file.lower(), (xet_file or "").lower())
+        if cache_key in glb_by_key:
+            rel_glb, glb_len, glb_sha, clips, m_cnt, img_cnt = glb_by_key[cache_key]
+        else:
+            try:
+                glb, clips, m_cnt, img_cnt, _nodes = _export_rig_glb(
+                    idx, mesh_file, xet_file, PET_PREFERRED_CLIPS
+                )
+            except Exception as exc:
+                print(f"  [WARN] Pet {en} ({mesh_file}, xet={xet_file}) export error: {exc}")
+                continue
+            rel_glb = f"companions/pets/{slug}.glb"
+            (out_dir / rel_glb).write_bytes(glb)
+            glb_len = len(glb)
+            glb_sha = _sha256(glb)
+            total_glb_bytes += glb_len
+            glb_by_key[cache_key] = (rel_glb, glb_len, glb_sha, clips, m_cnt, img_cnt)
+
+        for s in sfx_map.values():
+            needed_oggs.add(s)
+
+        # Resolve English name & family
+        if en in PET_ENGLISH_OVERRIDES:
+            display_name, family = PET_ENGLISH_OVERRIDES[en]
+        else:
+            display_name = slug.replace("_", " ").title()
+            family = "Companion"
+
+        # Resolve authentic PNG icon (fallback to Pocket Phoru icon only if Item.lua lacks one for an obscure regional event pet)
+        icon_dds = icon_by_primary.get(en)
+        if not icon_dds:
+            # Try family-representative authentic KOM icon
+            if "PHORU" in display_name.upper() or "PPORU" in en:
+                icon_dds = "HQ_Shop_Item_500000.dds"
+            elif "STINKO" in en or "EBONY" in en:
+                icon_dds = "HQ_Shop_Item_500660.dds"
+            else:
+                icon_dds = "HQ_Shop_Item_500010.dds"
+
+        icon_rel = f"companions/icons/pet_{slug}.png"
+        if not _export_icon_png(idx, icon_dds, out_dir / icon_rel):
+            _export_icon_png(idx, "HQ_Shop_Item_500000.dds", out_dir / icon_rel)
+
+        # Detect flying / hovering pets (e.g. Hatchlings using FLY_WAIT, Pumpkin Fairies, Grim Reaper, Hallow Witch, Uniel/Uniring, Mana/Blood Eater)
+        is_flying = any(c.upper().startswith("FLY_") for c in clips) or any(
+            kw in en for kw in ("HATCHLING", "PUMPKIN", "DEATH_SCYTHE", "HOLLO_WITCH", "EATER")
+        )
+
+        pets_out.append(
+            {
+                "id": slug,
+                "enumName": en,
+                "name": display_name,
+                "family": family,
+                "sourceMesh": mesh_file,
+                "xetFile": xet_file,
+                "glbPath": rel_glb,
+                "glbBytes": glb_len,
+                "glbSha256": glb_sha,
+                "iconPath": icon_rel,
+                "meshCount": m_cnt,
+                "imageCount": img_cnt,
+                "clips": clips,
+                "scale": round(unit_scale, 3),
+                "isFlying": is_flying,
+                "caprice": t["caprice"],
+                "appetite": t["appetite"],
+                "maxEvo": t["max_evo"],
+                "evolutionStepMax": t["evolution_step_max"],
+                "attackSkillName": t["attack_skill_name"],
+                "attackSkillDesc": t["attack_skill_desc"],
+                "cheerSkillName": t["cheer_skill_name"],
+                "cheerSkillDesc": t["cheer_skill_desc"],
+                "sfx": {k: f"companions/sfx/{v}" for k, v in sfx_map.items()},
+                "itemIds": sorted(merged_item_ids.get(en, set())),
+            }
+        )
+        print(
+            f"  [PET  ] {slug:28s} | {glb_len/1024:6.1f} KB | meshes={m_cnt:2d} imgs={img_cnt:2d} "
+            f"| clips={len(clips):2d} | fly={'Y' if is_flying else 'N'} | {display_name}"
+        )
+
+    # 4. Export deduplicated authentic OGG sound effects
+    extracted_sfx = 0
+    for ogg in sorted(needed_oggs):
+        raw_ogg = idx.read_bytes(ogg)
+        if raw_ogg:
+            (sfx_dir / ogg).write_bytes(raw_ogg)
+            extracted_sfx += 1
+
+    manifest = {
+        "schema_version": 1,
+        "pipeline": "heav3ns-client/pet-mount-pipeline",
+        "world_scale": 0.01,
+        "mount_count": len(mounts_out),
+        "pet_count": len(pets_out),
+        "rider_clip_count": len(rider_clips),
+        "sfx_count": extracted_sfx,
+        "total_glb_bytes": total_glb_bytes,
+        "rider_clips": rider_clips,
+        "mounts": mounts_out,
+        "pets": pets_out,
+    }
+    mpath = out_dir / "companions_manifest.json"
+    mpath.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"\nWrote {mpath}: {len(mounts_out)} mounts, {len(pets_out)} pets, "
+        f"{len(rider_clips)} hero Ride_1 clips, {extracted_sfx} authentic OGG SFX, "
+        f"{total_glb_bytes/1024/1024:.2f} MB total GLBs."
+    )
+    return manifest
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        "--kom-dir",
+        type=pathlib.Path,
+        default=pathlib.Path(r"C:\Users\media\Downloads\JoySwordCloud\client\data"),
+    )
+    ap.add_argument(
+        "--script-dir",
+        type=pathlib.Path,
+        default=pathlib.Path(r"C:\Users\media\Downloads\JoySwordCloud\Elsword\ClientScript"),
+    )
+    ap.add_argument(
+        "--pets-tsv-dir",
+        type=pathlib.Path,
+        default=pathlib.Path(r"C:\Users\media\Downloads\JoySwordCloud\elsword-rust\src\core\pets"),
+    )
+    ap.add_argument(
+        "--out-dir",
+        type=pathlib.Path,
+        default=pathlib.Path(__file__).resolve().parents[2] / "staging" / "assets",
+    )
+    args = ap.parse_args()
+    build_pet_mount_assets(args.kom_dir, args.script_dir, args.pets_tsv_dir, args.out_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

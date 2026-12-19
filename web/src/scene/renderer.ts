@@ -41,6 +41,7 @@ import { RenderTelemetryTracker, type RenderTelemetrySnapshot } from "./renderin
 import { WorldGroundConformer } from "./worldGroundConformer";
 import { WorldPortalVisuals } from "./worldPortals";
 import { TownNpcManager } from "./townNpcManager";
+import { CompanionManager } from "./companionManager";
 import type { PortalSide, WorldPortalPoint } from "../worlds/worldGraph";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
 
@@ -83,6 +84,7 @@ export class ElswordRenderer {
   public readonly skillFx: SkillFxManager;
   public readonly epicNpc: EpicNpcVisualController;
   public readonly townNpcs: TownNpcManager;
+  public readonly companions: CompanionManager;
   public readonly equipmentVisuals: EquipmentVisualManager;
   private readonly lifeRig = new AnimeCharacterLifeRig();
   private readonly springRig = new SecondarySpringPhysicsRig();
@@ -206,6 +208,12 @@ export class ElswordRenderer {
     this.skillFx.setMaxActiveFx(this.qualityProfile.maxActiveFx);
     this.worldPortals = new WorldPortalVisuals(this.scene, this.worldScale);
     this.townNpcs = new TownNpcManager(
+      this.scene,
+      this.shaderGlobals,
+      this.maxAnisotropy,
+      this.worldScale
+    );
+    this.companions = new CompanionManager(
       this.scene,
       this.shaderGlobals,
       this.maxAnisotropy,
@@ -549,6 +557,7 @@ export class ElswordRenderer {
     this.telemetry.recordWorldStats(stats);
     this.scene.add(root);
     this.groundConformer.buildFromWorldRoot(root);
+    this.companions.resetWorldPosition();
     this.visualFootOffsetY = 0;
     this.camInit = false;
     this.prevCamNormal = { x: 0, z: 1 };
@@ -739,6 +748,7 @@ export class ElswordRenderer {
         this.registerExternalClips(this.activeCharacterId, cachedPoseClips);
       }
     }
+    void this.companions.ensureHeroRiderClip(this.activeCharacterId);
     const idleClip = this.actions.has("Wait") ? "Wait" : (this.actions.has("Wait2") ? "Wait2" : this.clipNames[0] ?? "");
     if (idleClip) {
       this.playClip(idleClip, true, true);
@@ -1094,7 +1104,19 @@ export class ElswordRenderer {
     const yaw = compute25DCharacterYaw(pose.tangent, pose.is_right);
 
     let poseHandledClip = false;
-    if (this.hitstunClip) {
+    const mountRideActive =
+      !this.boutiqueActive &&
+      !this.pvpCombatActive &&
+      !this.activeWorldIsArena &&
+      this.companions.isMountActive();
+
+    if (mountRideActive) {
+      this.equipmentVisuals.setWeaponPoseHidden(true);
+      if (this.actions.has("Ride_1")) {
+        poseHandledClip = true;
+        this.playClip("Ride_1", true, false, 0, 1.0, 0.08);
+      }
+    } else if (this.hitstunClip) {
       this.equipmentVisuals.setWeaponPoseHidden(false);
       const resolvedHit = this.resolveClipName(this.hitstunClip, false) ?? this.resolveClipName("DamageSmallFront", false);
       if (resolvedHit) {
@@ -1207,14 +1229,41 @@ export class ElswordRenderer {
     this.visualFootOffsetY = conform.nextOffsetY;
     const renderY = conform.renderY;
 
+    // Update 3D Pet Follower & Riding Mount in lockstep with player rail pose
+    const rideState = this.companions.update(
+      pose,
+      wx,
+      renderY,
+      wz,
+      yaw,
+      nx,
+      nz,
+      dt,
+      this.groundConformer,
+      {
+        boutiqueActive: this.boutiqueActive,
+        pvpCombatActive: this.pvpCombatActive || this.activeWorldIsArena,
+        hitstopActive,
+      }
+    );
+
+    if (rideState.active && !this.boutiqueActive) {
+      this.equipmentVisuals.setWeaponPoseHidden(true);
+    }
+
     if (this.playerRoot) {
-      this.playerRoot.position.set(wx, renderY, wz);
-      if (this.boutiqueActive) {
-        // Face the hero toward the Fitting Room camera + user 360° turntable spin!
-        this.playerRoot.rotation.y = Math.atan2(-nz, nx) + this.boutiqueYawOffset;
+      if (rideState.active && !this.boutiqueActive) {
+        this.playerRoot.position.copy(rideState.riderPos);
+        this.playerRoot.rotation.y = rideState.riderYaw;
       } else {
-        // Orient hero's local +X forward axis strictly along the 2.5D LineMap rail tangent
-        this.playerRoot.rotation.y = yaw;
+        this.playerRoot.position.set(wx, renderY, wz);
+        if (this.boutiqueActive) {
+          // Face the hero toward the Fitting Room camera + user 360° turntable spin!
+          this.playerRoot.rotation.y = Math.atan2(-nz, nx) + this.boutiqueYawOffset;
+        } else {
+          // Orient hero's local +X forward axis strictly along the 2.5D LineMap rail tangent
+          this.playerRoot.rotation.y = yaw;
+        }
       }
       this.playerRoot.updateMatrixWorld(true);
       const speedMps = Math.hypot(pose.vel[0] * this.worldScale, pose.vel[2] * this.worldScale);
@@ -1239,7 +1288,8 @@ export class ElswordRenderer {
     }
     if (this.contactShadow) {
       const airHeight = Math.max(0, renderY - this.lastGroundY);
-      const scale = Math.max(0.42, 1.0 - airHeight * 0.16);
+      const mountScaleBoost = rideState.active ? 1.42 : 1.0;
+      const scale = Math.max(0.42, 1.0 - airHeight * 0.16) * mountScaleBoost;
       this.contactShadow.position.set(wx, this.lastGroundY + 0.025, wz);
       this.contactShadow.scale.set(scale, 1, scale);
       const mat = this.contactShadow.material as THREE.MeshBasicMaterial;

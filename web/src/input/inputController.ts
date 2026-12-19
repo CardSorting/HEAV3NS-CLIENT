@@ -62,6 +62,7 @@ export class InputController {
   public onToggleLineMap: (() => void) | null = null;
   public onFocusChat: (() => void) | null = null;
   public onInteractNpc: (() => void) | null = null;
+  public onToggleQuickMount: (() => void) | null = null;
   public onToggleWindow: ((winId: string) => void) | null = null;
   public onCloseWindows: (() => void) | null = null;
 
@@ -109,6 +110,12 @@ export class InputController {
           return;
         } else if (e.code === "KeyG") {
           this.onToggleWindow?.("win-guild");
+          return;
+        } else if (e.code === "KeyU") {
+          this.onToggleWindow?.("win-companions");
+          return;
+        } else if (e.code === "KeyV") {
+          this.onToggleQuickMount?.();
           return;
         } else if (e.code === "KeyT") {
           this.onToggleWindow?.("win-sparring");

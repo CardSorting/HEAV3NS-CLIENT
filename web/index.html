@@ -196,6 +196,10 @@
         <span class="el-touch-ico">🏰</span>
         <span class="k">G Guild</span>
       </button>
+      <button class="el-menu-btn" id="menu-companions" data-win="win-companions" title="Pets &amp; Riding Mounts (U · Quick Mount: V)">
+        <span class="el-touch-ico">🐾</span>
+        <span class="k">U Pets</span>
+      </button>
       <button class="el-menu-btn el-menu-pvp" id="menu-pvp" data-win="win-pvp" title="Official PvP Queue & Arena Stages (P)" hidden>
         <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP" loading="lazy" decoding="async" />
         <span class="k">P Arena</span>
@@ -279,6 +283,11 @@
           <span class="mdc-emoji" style="font-size:24px;line-height:1;">🏰</span>
           <span class="mdc-name">Guild &amp; Hall</span>
           <span class="mdc-key">G</span>
+        </button>
+        <button class="mob-drawer-card" type="button" data-mob-win="win-companions">
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🐾</span>
+          <span class="mdc-name">Pets &amp; Mounts</span>
+          <span class="mdc-key">U</span>
         </button>
         <button class="mob-drawer-card mob-drawer-pvp" type="button" data-mob-win="win-pvp" hidden>
           <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP Arena" loading="lazy" decoding="async" />
@@ -383,6 +392,15 @@
       <div id="guild-mount" class="wm-mount"></div>
     </div>
 
+    <!-- FLOATING WINDOW: Restored 3D Pets & Riding Mounts (U / Quick Mount V) -->
+    <div id="win-companions" class="el-window wm-window comp-window" role="dialog" aria-modal="true" aria-label="Pets and Riding Mounts">
+      <div class="el-win-head">
+        <span>Pets &amp; Riding Mounts (U · Quick Mount: V)</span>
+        <button class="el-win-close" data-close="win-companions" aria-label="Close Pets and Mounts">×</button>
+      </div>
+      <div id="companions-mount" class="wm-mount comp-mount"></div>
+    </div>
+
     <!-- FLOATING WINDOW: Official Season 2 PvP Queue & 13-Stage Arena Picker (P) -->
     <div id="win-pvp" class="el-window pvp-window" role="dialog" aria-modal="true" aria-label="Official PvP Arena and Queue">
       <div id="pvp-mount" class="pvp-mount"></div>
@@ -440,7 +458,7 @@
       <div class="el-win-body">
         <div class="el-combo-row"><span>Walk / Double-Tap Dash / Jump</span><b>← · → · ←←/→→ (or Shift) · ↑</b></div>
         <div class="el-combo-row"><span>Camera Field-of-View Zoom</span><b>Mouse Wheel · + / - · 0 Reset</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>N Map · T Spar · G Guild · F Talk NPC · I Bag · M Shop · B Pose · O Net · H Keys · Esc</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>N Map · T Spar · G Guild · U Pets/Mounts · V Ride · F Talk NPC · I Bag · M Shop · B Pose · O Net · H Keys · Esc</b></div>
         <div class="el-win-row" style="margin-top:12px;">
           <button id="btn-toggle-rail" class="el-btn sec">Toggle 2.5D LineMap Rail (`)</button>
         </div>

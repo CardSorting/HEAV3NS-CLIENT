@@ -54,6 +54,8 @@ import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
 import { SplashScreenController } from "./ui/splashScreen";
 import { WorldMapController } from "./ui/worldMapUi";
 import { GuildController } from "./ui/guildUi";
+import { CompanionState } from "./companions/companionState";
+import { CompanionController } from "./ui/companionUi";
 import { SparringRoomController } from "./ui/sparringUi";
 import { NpcDialogController } from "./ui/npcDialogUi";
 import type { PvpStageLineMap } from "./pvp/types";
@@ -94,6 +96,7 @@ async function bootstrap(): Promise<void> {
   let pvpArenaRef: PvpArenaController | null = null;
   let worldMapRef: WorldMapController | null = null;
   let guildRef: GuildController | null = null;
+  let companionRef: CompanionController | null = null;
   let sparringRef: SparringRoomController | null = null;
   let npcDialogRef: NpcDialogController | null = null;
   let cashShopRef: CashShopController | null = null;
@@ -108,8 +111,13 @@ async function bootstrap(): Promise<void> {
   const viewportEl = $<HTMLCanvasElement>("viewport");
   const renderer = new ElswordRenderer(viewportEl, 0.01);
   const poseController = new IdlePoseController();
+  const companionState = new CompanionState();
   const lazyAssets = new LazyAssetManager();
   renderer.attachPoseController(poseController);
+  renderer.companions.attachState(companionState, (heroId, clips) => {
+    renderer.registerExternalClips(heroId, clips);
+  });
+  void renderer.companions.ensureManifest();
 
   let inLobby = true;
   let modalBlocked = false;
@@ -157,6 +165,7 @@ async function bootstrap(): Promise<void> {
         openWinId === "win-worlds" ||
         openWinId === "win-sparring" ||
         openWinId === "win-guild" ||
+        openWinId === "win-companions" ||
         openWinId === "win-pvp" ||
         openWinId === "win-skill" ||
         shopModalOpen ||
@@ -181,6 +190,8 @@ async function bootstrap(): Promise<void> {
         void lazyAssets.ensure("sparring_stages").then(() => sparringRef?.render());
       } else if (openWinId === "win-guild") {
         guildRef?.render();
+      } else if (openWinId === "win-companions") {
+        void renderer.companions.ensureManifest().then(() => companionRef?.render());
       } else if (openWinId === "win-pvp") {
         void lazyAssets.ensure("pvp_arena");
       } else if (openWinId === "win-skill") {
@@ -839,6 +850,15 @@ async function bootstrap(): Promise<void> {
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {
     onDeliverToBag(items) {
       hud.addPurchasedBagItems(items);
+      for (const it of items) {
+        const activated = companionState.activateByItemId(it.productId);
+        if (activated) {
+          hud.appendChat(
+            `[COMPANION] Activated ${activated.kind === "mount" ? "Mount" : "Pet"}: ${activated.name}! (Press U to manage)`,
+            "system"
+          );
+        }
+      }
     },
     onBuyAndEquip(items) {
       return inventory.addAndEquipDeliveredItems(items);
@@ -1032,6 +1052,7 @@ async function bootstrap(): Promise<void> {
         document.body.classList.add("pvp-active");
         posePicker.close();
         renderer.setPvpCombatMode(true);
+        companionState.setPvpLocked(true);
         const spawnMarkers = [
           ...stageLineMap.red_spawns.map((s) => ({ pos: s.pos, team: "red" as const })),
           ...stageLineMap.blue_spawns.map((s) => ({ pos: s.pos, team: "blue" as const })),
@@ -1060,6 +1081,7 @@ async function bootstrap(): Promise<void> {
         // Spawn Official Epic PvP Hero NPC on Solo Queue / Arena Match at Blue Team spawn!
         posePicker.close();
         renderer.setPvpCombatMode(true);
+        companionState.setPvpLocked(true);
         npcDialogRef?.closeDialog(false);
         activeEpicBrain = null;
         playerHitstunSecs = 0;
@@ -1126,6 +1148,7 @@ async function bootstrap(): Promise<void> {
         );
         document.body.classList.remove("pvp-active");
         renderer.setPvpCombatMode(false);
+        companionState.setPvpLocked(false);
         activeStageWorldId = lm.world_id;
         activeStageLineMap = lm.segments;
         activeStageSpawn = [...lm.spawn];
@@ -1329,6 +1352,7 @@ async function bootstrap(): Promise<void> {
       if (seq !== zoneTransitionSeq) return;
       document.body.classList.remove("pvp-active");
       renderer.setPvpCombatMode(false);
+      companionState.setPvpLocked(false);
       sparringEpicPose = null;
       renderer.epicNpc.despawn();
       activeStageWorldId = lm.world_id;
@@ -1491,6 +1515,21 @@ async function bootstrap(): Promise<void> {
     },
   });
   guildRef = guildCtrl;
+
+  // 2b. Restored 3D Pets & Riding Mounts Controller (`U` / Quick Mount `V`)
+  const companionCtrl = new CompanionController(
+    $<HTMLDivElement>("companions-mount"),
+    companionState,
+    {
+      onLog(msg) {
+        hud.appendChat(msg, "system");
+      },
+      onClose() {
+        hud.closeWindows();
+      },
+    }
+  );
+  companionRef = companionCtrl;
 
   // 3. Sparring Channel, Custom Room Creation & 3D Stage Launcher (`T`)
   const sparPartnerSelEl = document.getElementById("spar-hud-partner-sel") as HTMLSelectElement | null;
@@ -1802,6 +1841,22 @@ async function bootstrap(): Promise<void> {
       }
     }
   };
+  input.onToggleQuickMount = () => {
+    if (inLobby || modalBlocked || portraitLocked) return;
+    void renderer.companions.ensureManifest().then(() => {
+      const res = companionState.toggleMount();
+      if (res.reason) {
+        hud.appendChat(`[MOUNT] ${res.reason}`, "system");
+      } else if (res.mount) {
+        hud.appendChat(
+          res.mounted
+            ? `[MOUNT] Mounted ${res.mount.name} (${res.mount.specialMoveLabel})!`
+            : `[MOUNT] Dismounted ${res.mount.name}.`,
+          "system"
+        );
+      }
+    });
+  };
   input.onToggleWindow = (winId) => {
     if (inLobby && winId !== "win-server") return;
     if (
@@ -1840,6 +1895,57 @@ async function bootstrap(): Promise<void> {
     const rawMsg = rawText.trim();
     if (!rawMsg) return;
     if (rawMsg.startsWith("/")) {
+      const lowerCmd = rawMsg.toLowerCase();
+      if (lowerCmd === "/pet" || lowerCmd === "/pets") {
+        companionRef?.setTab("pets");
+        hud.toggleWindow("win-companions");
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/mount" || lowerCmd === "/mounts") {
+        companionRef?.setTab("mounts");
+        hud.toggleWindow("win-companions");
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/ride") {
+        void renderer.companions.ensureManifest().then(() => {
+          const res = companionState.mountUp();
+          hud.appendChat(
+            res.ok && res.mount
+              ? `[MOUNT] Mounted ${res.mount.name}!`
+              : `[MOUNT] ${res.reason ?? "Unable to mount."}`,
+            "system"
+          );
+        });
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/dismount") {
+        companionState.dismount();
+        hud.appendChat("[MOUNT] Dismounted.", "system");
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/feed") {
+        const res = companionState.feedPet(undefined, "special");
+        hud.appendChat(
+          res.ok
+            ? `[PET] Fed ${res.petName} (Satiety ${res.satietyPct}% · Affinity ${res.intimacyPct}% · ${res.mood})`
+            : `[PET] ${res.reason ?? "Summon a pet first (U)."}`,
+          "system"
+        );
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/cute" || lowerCmd === "/cheer") {
+        const cmd = lowerCmd.slice(1) as "cute" | "cheer";
+        if (companionState.issuePetCommand(cmd)) {
+          hud.appendChat(`[PET] ${companionState.getActivePet()?.name ?? "Pet"} performed /${cmd}!`, "system");
+          inpChat.value = "";
+          return;
+        }
+      }
       void poseController.triggerSlashCommand(rawMsg, "village").then((matched) => {
         if (matched) {
           hud.appendChat(`[POSE] Performed ${rawMsg}`, "system");

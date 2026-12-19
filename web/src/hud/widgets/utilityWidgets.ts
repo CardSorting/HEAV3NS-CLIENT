@@ -641,6 +641,7 @@ export class WindowManagerWidget implements HudWidget {
     "win-worlds",
     "win-sparring",
     "win-guild",
+    "win-companions",
     "win-pvp",
     "win-bag",
     "win-skill",
@@ -721,6 +722,7 @@ export class WindowManagerWidget implements HudWidget {
         top === "win-worlds" ||
           top === "win-sparring" ||
           top === "win-guild" ||
+          top === "win-companions" ||
           top === "win-pvp" ||
           top === "win-skill" ||
           top === "win-shop" ||
