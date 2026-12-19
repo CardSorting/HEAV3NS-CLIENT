@@ -146,7 +146,69 @@ fn has_adjacent_pit(graph: &WorldLineMapGraph, edge_pos: [f32; 3]) -> bool {
     false
 }
 
+/// Returns the projected 3D point on `seg` if `(x, z)` lies strictly within the catchable
+/// landing interior of `seg` (matching `step_airborne_rail` landing criteria identically).
+fn project_landing_interior(
+    seg: &LineSegment,
+    x: f32,
+    z: f32,
+    ref_z: f32,
+    max_overhang_cm: f32,
+    max_perp_cm: f32,
+) -> Option<[f32; 3]> {
+    let dx = seg.end[0] - seg.start[0];
+    let dz = seg.end[2] - seg.start[2];
+    let len_sq = dx * dx + dz * dz;
+    if len_sq <= 1e-4 {
+        return None;
+    }
+    let t_raw = ((x - seg.start[0]) * dx + (z - seg.start[2]) * dz) / len_sq;
+    let overhang_cm = if t_raw < 0.0 {
+        (-t_raw) * len_sq.sqrt()
+    } else if t_raw > 1.0 {
+        (t_raw - 1.0) * len_sq.sqrt()
+    } else {
+        0.0
+    };
+    if overhang_cm > max_overhang_cm {
+        return None;
+    }
+    let proj = seg.point_at(t_raw.clamp(0.0, 1.0));
+    if (proj[2] - ref_z).abs() > CORRIDOR_Z_BAND_CM {
+        return None;
+    }
+    let perp_sq = (x - proj[0]).powi(2) + (z - proj[2]).powi(2);
+    if perp_sq > max_perp_cm * max_perp_cm {
+        return None;
+    }
+    Some(proj)
+}
+
+/// Checks whether ANY walkable floor exists at or below `max_y` underneath `(x, z)` in the same Z corridor.
+/// Distinguishes pass-through overhead platforms (which have a floor below) from solid raised terraces/cliffs.
+fn has_floor_support_at_xz(
+    graph: &WorldLineMapGraph,
+    x: f32,
+    z: f32,
+    ref_z: f32,
+    max_y: f32,
+) -> bool {
+    for seg in &graph.segments {
+        if !seg.is_player_walkable() {
+            continue;
+        }
+        if let Some(proj) = project_landing_interior(seg, x, z, ref_z, 0.0, LANDING_XZ_TOL_CM) {
+            if proj[1] <= max_y {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Checks if there is a walkable surface strictly beneath `pos` for platform drop-through (`CAN_DOWN`).
+/// Uses the exact same catchable-interior criteria as `step_airborne_rail` so drop-through can NEVER
+/// drop a player into empty void off the edge of a lower rail.
 pub fn has_drop_through_below(
     graph: &WorldLineMapGraph,
     cur_line: u16,
@@ -162,12 +224,12 @@ pub fn has_drop_through_below(
         if seg.line_num == cur_line || !seg.is_player_walkable() {
             continue;
         }
-        let (proj, xz_sq) = seg.project_xz(pos[0], pos[2]);
-        if xz_sq <= 65.0 * 65.0
-            && (proj[2] - pos[2]).abs() <= CORRIDOR_Z_BAND_CM
-            && proj[1] < pos[1] - 30.0
+        if let Some(proj) =
+            project_landing_interior(seg, pos[0], pos[2], pos[2], 4.0, LANDING_XZ_TOL_CM)
         {
-            return true;
+            if proj[1] < pos[1] - 30.0 {
+                return true;
+            }
         }
     }
     false
@@ -355,11 +417,14 @@ pub fn step_airborne_rail(
     cand_z: f32,
     vel_y: f32,
 ) -> AirStepResult {
-    // 1. Confine `(cand_x, cand_z)` horizontally to the nearest walkable segment in the SAME Z-corridor.
-    //    This simultaneously tracks curved 2.5D bridges AND strictly enforces outer stage walls!
+    // 1. Confine `(cand_x, cand_z)` horizontally to the nearest ENTERABLE walkable segment in the SAME Z-corridor.
+    //    Solid raised terraces/cliffs that sit above the fighter (`proj[1] > max(prev_pos[1], cand_y) + 24`)
+    //    with NO lower floor underneath are treated as solid cliff faces so jumping players cannot clip inside
+    //    a raised stone terrace and fall into the void beneath it!
     let mut best_horiz_line = cur_line;
     let mut best_horiz_pt = [cand_x, cand_y, cand_z];
     let mut best_horiz_sq = f32::INFINITY;
+    let clearance_y = prev_pos[1].max(cand_y) + 24.0;
 
     for seg in &graph.segments {
         if !seg.is_player_walkable() {
@@ -367,6 +432,13 @@ pub fn step_airborne_rail(
         }
         let (proj, xz_sq) = seg.project_xz(cand_x, cand_z);
         if (proj[2] - prev_pos[2]).abs() > CORRIDOR_Z_BAND_CM {
+            continue;
+        }
+        // Reject unsupported high terraces/cliffs unless the fighter has jumped high enough to clear them
+        // or there is an actual walkable lower floor strictly beneath `(proj[0], proj[2])`.
+        if proj[1] > clearance_y
+            && !has_floor_support_at_xz(graph, proj[0], proj[2], prev_pos[2], clearance_y)
+        {
             continue;
         }
         // Prefer staying on segments close in XZ; break exact XZ ties by vertical proximity to prev_pos[1]
@@ -403,38 +475,56 @@ pub fn step_airborne_rail(
             if !seg.is_player_walkable() {
                 continue;
             }
-            let dx = seg.end[0] - seg.start[0];
-            let dz = seg.end[2] - seg.start[2];
-            let len_sq = dx * dx + dz * dz;
-            if len_sq <= 1e-4 {
+            let Some(proj) = project_landing_interior(
+                seg,
+                conf_x,
+                conf_z,
+                prev_pos[2],
+                4.0,
+                LANDING_XZ_TOL_CM,
+            ) else {
                 continue;
-            }
-            // Must be strictly OVER the platform interior (never re-catch a fighter who stepped off a ledge!)
-            let t_raw = ((conf_x - seg.start[0]) * dx + (conf_z - seg.start[2]) * dz) / len_sq;
-            let overhang_cm = if t_raw < 0.0 {
-                (-t_raw) * len_sq.sqrt()
-            } else if t_raw > 1.0 {
-                (t_raw - 1.0) * len_sq.sqrt()
-            } else {
-                0.0
             };
-            if overhang_cm > 4.0 {
-                continue;
-            }
-            let proj = seg.point_at(t_raw.clamp(0.0, 1.0));
-            if (proj[2] - prev_pos[2]).abs() > CORRIDOR_Z_BAND_CM {
-                continue;
-            }
-            let perp_sq = (conf_x - proj[0]).powi(2) + (conf_z - proj[2]).powi(2);
-            if perp_sq > LANDING_XZ_TOL_CM * LANDING_XZ_TOL_CM {
-                continue;
-            }
             let surface_y = proj[1];
             // Must have crossed this surface from above (never snap UP onto a platform from underneath!)
             if prev_pos[1] >= surface_y - 18.0 && cand_y <= surface_y + 2.0 && surface_y > best_surface_y {
                 best_surface_y = surface_y;
                 landed_line = Some(seg.line_num);
                 landed_pt = [proj[0], surface_y, proj[2]];
+            }
+        }
+
+        // 3. Non-pit curved-seam floor tunneling safety guard:
+        //    If descending on a non-pit stage and a small seam gap (`<= 14 cm`) caused the strict
+        //    interior sweep to miss the lowest corridor floor, catch cleanly on that floor instead
+        //    of tunneling underneath the map!
+        if landed_line.is_none() && !has_adjacent_pit(graph, [conf_x, cand_y, conf_z]) {
+            let mut seam_line: Option<u16> = None;
+            let mut seam_pt = [conf_x, cand_y, conf_z];
+            let mut seam_y = f32::NEG_INFINITY;
+            for seg in &graph.segments {
+                if !seg.is_player_walkable() {
+                    continue;
+                }
+                let Some(proj) = project_landing_interior(
+                    seg,
+                    conf_x,
+                    conf_z,
+                    prev_pos[2],
+                    14.0,
+                    LANDING_XZ_TOL_CM + 12.0,
+                ) else {
+                    continue;
+                };
+                if prev_pos[1] >= proj[1] - 18.0 && cand_y <= proj[1] + 2.0 && proj[1] > seam_y {
+                    seam_y = proj[1];
+                    seam_line = Some(seg.line_num);
+                    seam_pt = proj;
+                }
+            }
+            if let Some(sl) = seam_line {
+                landed_line = Some(sl);
+                landed_pt = seam_pt;
             }
         }
 

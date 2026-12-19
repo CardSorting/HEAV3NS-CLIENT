@@ -38,6 +38,7 @@ import {
   type WebGLDeviceCaps,
 } from "./rendering/qualityProfile";
 import { RenderTelemetryTracker, type RenderTelemetrySnapshot } from "./rendering/renderTelemetry";
+import { WorldGroundConformer } from "./worldGroundConformer";
 import { WorldPortalVisuals } from "./worldPortals";
 import type { PortalSide, WorldPortalPoint } from "../worlds/worldGraph";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
@@ -105,6 +106,8 @@ export class ElswordRenderer {
   private activeWorldIsArena = false;
   private worldLoadSeq = 0;
   private readonly worldPortals: WorldPortalVisuals;
+  private readonly groundConformer = new WorldGroundConformer();
+  private visualFootOffsetY = 0;
 
   private playerRoot: THREE.Group | null = null;
   private activeProfile: CharacterRuntimeProfile | null = null;
@@ -519,6 +522,8 @@ export class ElswordRenderer {
     this.applyAtmosphere(atmosphere);
     this.telemetry.recordWorldStats(stats);
     this.scene.add(root);
+    this.groundConformer.buildFromWorldRoot(root);
+    this.visualFootOffsetY = 0;
     this.camInit = false;
     this.prevCamNormal = { x: 0, z: 1 };
     return stats.finalMeshCount;
@@ -1163,8 +1168,19 @@ export class ElswordRenderer {
     this.prevCamNormal.x = nx;
     this.prevCamNormal.z = nz;
 
+    const conform = this.groundConformer.resolveVisualFootY(
+      wx,
+      wy,
+      wz,
+      pose.on_ground,
+      this.visualFootOffsetY,
+      dt
+    );
+    this.visualFootOffsetY = conform.nextOffsetY;
+    const renderY = conform.renderY;
+
     if (this.playerRoot) {
-      this.playerRoot.position.set(wx, wy, wz);
+      this.playerRoot.position.set(wx, renderY, wz);
       if (this.boutiqueActive) {
         // Face the hero toward the Fitting Room camera + user 360° turntable spin!
         this.playerRoot.rotation.y = Math.atan2(-nz, nx) + this.boutiqueYawOffset;
@@ -1185,14 +1201,16 @@ export class ElswordRenderer {
     }
 
     // Update centralized texel-snapped shadow camera & graphic-novel shader globals (0 allocations)
-    this.lightingRig.update(wx, wy, wz, dt, pose.awakened_secs, pose.armageddon_secs);
+    this.lightingRig.update(wx, renderY, wz, dt, pose.awakened_secs, pose.armageddon_secs);
 
-    // Update soft grounded contact shadow disc beneath character's feet
+    // Update soft grounded contact shadow disc beneath character's feet (conformed to actual 3D floor surface)
     if (pose.on_ground) {
-      this.lastGroundY = wy;
+      this.lastGroundY = renderY;
+    } else if (conform.floorY !== null && conform.floorY <= renderY + 0.05) {
+      this.lastGroundY = conform.floorY;
     }
     if (this.contactShadow) {
-      const airHeight = Math.max(0, wy - this.lastGroundY);
+      const airHeight = Math.max(0, renderY - this.lastGroundY);
       const scale = Math.max(0.42, 1.0 - airHeight * 0.16);
       this.contactShadow.position.set(wx, this.lastGroundY + 0.025, wz);
       this.contactShadow.scale.set(scale, 1, scale);
@@ -1250,7 +1268,7 @@ export class ElswordRenderer {
       dt,
       pose,
       wx,
-      wy,
+      renderY,
       wz,
       yaw,
       this.equipmentVisuals.getActiveSlashTraceColor()
@@ -1281,10 +1299,10 @@ export class ElswordRenderer {
       const camY = lookY + (close ? 0.14 : 0.24);
       this.tmpTargetCam.set(
         wx + nx * framing.distance,
-        wy + camY,
+        renderY + camY,
         wz + nz * framing.distance
       );
-      this.tmpTargetLook.set(wx, wy + lookY, wz);
+      this.tmpTargetLook.set(wx, renderY + lookY, wz);
       this.camera.setViewOffset(vw, vh, framing.offsetX, framing.offsetY, vw, vh);
       this.camera.updateProjectionMatrix();
       this.boutiqueViewOffsetApplied = true;
@@ -1306,8 +1324,8 @@ export class ElswordRenderer {
         this.camera.updateProjectionMatrix();
       }
       this.lastCameraDist = rig.camDist;
-      this.tmpTargetCam.set(wx + nx * rig.camDist, wy + rig.camY, wz + nz * rig.camDist);
-      this.tmpTargetLook.set(wx, wy + rig.lookY, wz);
+      this.tmpTargetCam.set(wx + nx * rig.camDist, renderY + rig.camY, wz + nz * rig.camDist);
+      this.tmpTargetLook.set(wx, renderY + rig.lookY, wz);
     }
 
     if (!this.camInit) {

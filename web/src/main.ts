@@ -1250,7 +1250,11 @@ async function bootstrap(): Promise<void> {
       activeStageWorldId = lm.world_id;
       activeStageLineMap = lm.segments;
       activeStageSpawn = resolveWorldEntrySpawn(lm, opts?.entrySide);
-      activeStageLandHeight = lm.land_height - 400;
+      const walkableYs = lm.segments
+        .filter((s) => s.line_type === 0)
+        .flatMap((s) => [s.start[1], s.end[1]]);
+      const minWalkY = walkableYs.length > 0 ? Math.min(...walkableYs) : lm.land_height;
+      activeStageLandHeight = Math.min(lm.land_height, minWalkY) - 400;
       pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
       // Orient hero inward into the newly entered zone (West arrival -> face East/+X; East arrival -> face West/-X)
       if (opts?.entrySide) {

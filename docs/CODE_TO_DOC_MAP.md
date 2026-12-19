@@ -75,6 +75,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/scene/equipmentEffects.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/scene/skillFxManager.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |
 | `web/src/scene/slashTrace.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |
+| `web/src/scene/worldGroundConformer.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/scene/worldPortals.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/scene/cameraZoom.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/scene/showcaseFraming.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |

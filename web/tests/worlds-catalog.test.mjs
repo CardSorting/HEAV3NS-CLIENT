@@ -4,6 +4,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import * as THREE from "three";
+import { WorldGroundConformer } from "../src/scene/worldGroundConformer.ts";
+import { WorldPortalVisuals } from "../src/scene/worldPortals.ts";
 import { WorldCatalogState } from "../src/worlds/worldCatalogState.ts";
 import {
   ELRIOS_WORLD_CHAIN,
@@ -250,6 +253,129 @@ test("STRICT INVARIANTS across ALL 16 worlds: multi-segment safe inset > trigger
       });
       if (interact.nearby?.side === p.side) {
         assert.equal(interact.shouldAutoWarp, true);
+      }
+    }
+  }
+});
+
+test("WorldGroundConformer eliminates +15cm bridge/deck ankle clipping, ignores 2.5m ceilings, and clamps airborne feet above floor", () => {
+  const conformer = new WorldGroundConformer();
+  // Two horizontal quads at X in [0, 4], Z in [-2, 2]:
+  //   1) Raised bridge deck at Y = 1.16m (16 cm above LineMap Y = 1.00m)
+  //   2) Overhead roof/ceiling at Y = 3.60m (must be ignored!)
+  const verts = new Float32Array([
+    // Bridge deck (Y = 1.16)
+    0, 1.16, -2,   4, 1.16, -2,   4, 1.16, 2,
+    0, 1.16, -2,   4, 1.16,  2,   0, 1.16, 2,
+    // Overhead ceiling (Y = 3.60)
+    0, 3.60, -2,   4, 3.60, -2,   4, 3.60, 2,
+    0, 3.60, -2,   4, 3.60,  2,   0, 3.60, 2,
+  ]);
+  conformer.buildFromTriangles(verts);
+  assert.equal(conformer.getTriangleCount(), 4);
+
+  const surfY = conformer.sampleSurfaceY(2.0, 0.0, 1.0);
+  assert.ok(surfY !== null, "Expected bridge deck hit");
+  assert.ok(Math.abs(surfY - 1.172) < 0.005, `Expected 1.16m + 0.012m sole clearance, got ${surfY}`);
+
+  // Grounded character at LineMap Y = 1.00m smoothly conforms UP onto 1.172m deck (zero ankle clipping!)
+  let offset = 0;
+  let lastRenderY = 1.0;
+  for (let i = 0; i < 30; i++) {
+    const res = conformer.resolveVisualFootY(2.0, 1.0, 0.0, true, offset, 1 / 60);
+    offset = res.nextOffsetY;
+    lastRenderY = res.renderY;
+  }
+  assert.ok(lastRenderY >= 1.16, `Feet must sit on top of raised bridge deck (>=1.16m), got ${lastRenderY}`);
+
+  // Airborne descending foot near 1.05m is strictly clamped above 1.172m deck surface
+  const airRes = conformer.resolveVisualFootY(2.0, 1.05, 0.0, false, 0, 1 / 60);
+  assert.ok(airRes.renderY >= 1.17, `Airborne feet must not penetrate bridge deck, got ${airRes.renderY}`);
+});
+
+test("WorldPortalVisuals converts DirectX LH Z coordinates to glTF RH (-Z) so portals sit on the rail", () => {
+  const scene = new THREE.Scene();
+  const visuals = new WorldPortalVisuals(scene, 0.01);
+  visuals.setPortals([
+    {
+      side: "east",
+      targetSlug: "elder_village",
+      targetName: "Elder Village",
+      pos: [5644, 123, -616],
+      inwardTangent: [-1, 0],
+      arrivalPos: [5384, 129, -616],
+      arrivalInsetCm: 260,
+      arrivalFacingRight: false,
+    },
+  ]);
+  const root = scene.getObjectByName("WorldWarpPortals");
+  const portal = root?.getObjectByName("WarpPortal_east_elder_village");
+  assert.ok(portal, "Expected WarpPortal_east_elder_village node in scene");
+  assert.ok(Math.abs(portal.position.x - 56.44) < 0.01);
+  assert.ok(Math.abs(portal.position.z - 6.16) < 0.01, `Expected +6.16m (-(-616)*0.01), got ${portal.position.z}`);
+});
+
+test("Compiled WASM rail_physics guarantees ZERO floor fall-through across ALL 16 worlds (jumping + every-segment drop-through)", async () => {
+  const wasmPath = path.resolve(__dirname, "../public/wasm/elsword_client_core.wasm");
+  const bytes = fs.readFileSync(wasmPath);
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const ex = instance.exports;
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const writeBytes = (u8) => {
+    const p = ex.wasm_alloc(u8.length);
+    new Uint8Array(ex.memory.buffer, p, u8.length).set(u8);
+    return p;
+  };
+  const readJson = () =>
+    JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, ex.wasm_last_out_ptr(), ex.wasm_last_out_len())));
+  const loadLm = (id, segs, sp) => {
+    const u8 = enc.encode(JSON.stringify(segs));
+    const p = writeBytes(u8);
+    ex.session_load_linemap(id, p, u8.length, sp[0], sp[1], sp[2]);
+    ex.wasm_free(p, u8.length);
+    return readJson();
+  };
+  const step = (inp) => {
+    const u8 = enc.encode(JSON.stringify(inp));
+    const p = writeBytes(u8);
+    ex.session_step_player(p, u8.length);
+    ex.wasm_free(p, u8.length);
+    return readJson();
+  };
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  for (const w of manifest.worlds) {
+    const lm = JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, w.linemap_path), "utf8"));
+    const walkMinY = Math.min(
+      ...lm.segments.filter((s) => s.line_type === 0).flatMap((s) => [s.start[1], s.end[1]])
+    );
+    // 1. Jumping sprints left & right must never tunnel through cliffs or floors
+    for (const dir of [1, -1]) {
+      let pose = loadLm(lm.world_id, lm.segments, lm.spawn);
+      for (let i = 0; i < 600; i++) {
+        pose = step({ move_x: dir, sprint: true, jump: i % 35 === 5, dt: 1 / 60 });
+        assert.ok(
+          pose.pos[1] >= walkMinY - 120,
+          `${w.slug} fell through floor while jumping dir=${dir} at frame ${i}: Y=${pose.pos[1]} < ${walkMinY - 120}`
+        );
+      }
+    }
+    // 2. Pressing drop_down on EVERY walkable segment must never drop into void
+    for (const seg of lm.segments) {
+      if (seg.line_type !== 0) continue;
+      const mid = [
+        (seg.start[0] + seg.end[0]) * 0.5,
+        (seg.start[1] + seg.end[1]) * 0.5 + 5,
+        (seg.start[2] + seg.end[2]) * 0.5,
+      ];
+      let pose = loadLm(lm.world_id, lm.segments, mid);
+      for (let i = 0; i < 120; i++) {
+        pose = step({ move_x: 0, sprint: false, jump: false, drop_down: i < 3, dt: 1 / 60 });
+        assert.ok(
+          pose.pos[1] >= walkMinY - 120,
+          `${w.slug} L${seg.line_num} dropped through floor into void: Y=${pose.pos[1]} < ${walkMinY - 120}`
+        );
       }
     }
   }

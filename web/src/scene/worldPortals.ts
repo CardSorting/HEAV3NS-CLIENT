@@ -44,11 +44,12 @@ export class WorldPortalVisuals {
       const group = new THREE.Group();
       group.name = `WarpPortal_${p.side}_${p.targetSlug}`;
       const baseY = p.pos[1] * this.scale + 1.35;
-      group.position.set(p.pos[0] * this.scale, baseY, p.pos[2] * this.scale);
+      // DirectX LH -> glTF RH coordinate conversion requires negating Z (`-p.pos[2]`)
+      group.position.set(p.pos[0] * this.scale, baseY, -p.pos[2] * this.scale);
 
-      // Align portal face perpendicular to the actual 2.5D rail tangent (tx, tz)
+      // Align portal face perpendicular to the actual 2.5D rail tangent in glTF RH space `(tx, -tz)`
       const [tx, tz] = p.inwardTangent;
-      const railYaw = Math.atan2(tx, tz);
+      const railYaw = Math.atan2(tx, -tz);
 
       const archPivot = new THREE.Group();
       archPivot.rotation.y = railYaw;
