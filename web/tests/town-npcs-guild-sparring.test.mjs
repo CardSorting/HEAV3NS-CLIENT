@@ -290,7 +290,10 @@ test("sparring_manifest.json exports all 16 authentic Sparring maps (incl. Garpa
   for (const slug of ["garpai_rock", "sander_oasis", "elder_druid_pvp", "training_room", "wally_castle_roof"]) {
     const st = sm.stages.find((s) => s.slug === slug);
     assert.ok(st, `Missing Sparring stage '${slug}'`);
-    assert.equal(st.skipped_meshes ?? 0, 0, `Stage '${slug}' must have 0 skipped meshes`);
+    const skippedCount = Array.isArray(st.skipped_meshes)
+      ? st.skipped_meshes.length
+      : (st.skipped_meshes ?? 0);
+    assert.equal(skippedCount, 0, `Stage '${slug}' must have 0 skipped meshes`);
     const glbPath = path.join(ASSETS_DIR, st.glb_path);
     assert.ok(fs.existsSync(glbPath), `Missing stage GLB: ${st.glb_path}`);
     assert.equal(fs.readFileSync(glbPath).subarray(0, 4).toString("ascii"), "glTF");
@@ -309,6 +312,47 @@ test("sparring_manifest.json exports all 16 authentic Sparring maps (incl. Garpa
   assert.equal(fs.readFileSync(dummyGlb).subarray(0, 4).toString("ascii"), "glTF");
   assert.ok(sm.training_dummy.clips.Wait > 0, "Wooden Mushroom must include Wait clip");
   assert.ok(sm.training_dummy.clips.Damage > 0, "Wooden Mushroom must include Damage clip");
+
+  // Verify ALL authentic Sparring Area Lobby & 4v4 Card Room UI sprites extracted from KOM exist as valid PNGs
+  assert.ok(sm.ui_sprites, "ui_sprites must be exported in sparring_manifest.json");
+  for (const key of [
+    "dojo_bg",
+    "camilla_portrait",
+    "room_bg",
+    "slot_wait",
+    "slot_close",
+    "card_bg_elsword",
+    "card_bg_aisha",
+    "card_bg_rena",
+    "card_bg_raven",
+    "card_bg_eve",
+    "card_bg_chung",
+    "card_bg_ara",
+    "card_bg_elesis",
+    "badge_room_master",
+    "icon_lock",
+    "btn_red",
+    "btn_blue",
+    "btn_start",
+    "btn_map_select",
+    "btn_exit",
+    "arrow_left",
+    "arrow_right",
+    "map_all_random",
+  ]) {
+    const rel = sm.ui_sprites[key];
+    assert.ok(rel, `Missing ui_sprites['${key}']`);
+    const pngFile = path.join(ASSETS_DIR, rel);
+    assert.ok(fs.existsSync(pngFile), `Missing Sparring UI PNG: ${rel}`);
+    const sig = fs.readFileSync(pngFile).subarray(0, 4);
+    assert.deepEqual([...sig], [0x89, 0x50, 0x4e, 0x47], `Invalid PNG signature for ${key}`);
+  }
+
+  // CSS regression guard: .el-window.spar-fullscreen-win must NEVER declare display: flex/block (keeps modal hidden until .open)
+  const css = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
+  const m = css.match(/\.el-window\.spar-fullscreen-win\s*\{([^}]+)\}/);
+  assert.ok(m, ".el-window.spar-fullscreen-win rule must exist");
+  assert.equal(/\bdisplay\s*:/i.test(m[1]), false, ".el-window.spar-fullscreen-win must not override .el-window display:none");
 });
 
 test("SparringRoomState supports 4 KOG channels, 4 modes, 8-slot O/X locking, Item/Power toggles, Random Map, Quick Join & Free Training", () => {
@@ -391,7 +435,12 @@ test("SparringRoomState supports 4 KOG channels, 4 modes, 8-slot O/X locking, It
   assert.equal(ft.room?.stageSlug, "training_room");
   assert.ok(ft.room?.participants.some((p) => p.botEpicId === "wooden_mushroom"));
 
-  // Quick Join enters an open public room cleanly
+  // Quick Join & Screenshot #1 rule-based Quick-Join buttons work cleanly
   st.leaveActiveRoom();
   assert.equal(st.quickJoin().ok, true);
+  st.leaveActiveRoom();
+  const qj = st.quickJoinByRule("team_death_match", true);
+  assert.equal(qj.ok, true);
+  assert.equal(qj.room?.mode, "team_death_match");
+  assert.equal(qj.room?.itemsEnabled, true);
 });

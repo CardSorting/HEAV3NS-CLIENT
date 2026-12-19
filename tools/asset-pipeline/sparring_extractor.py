@@ -132,6 +132,30 @@ EXTRA_THUMB_SPECS = [
     ("thumb_sander_oasis", "DLG_New_PVP_Image05.dds", "DLG_New_PVP_Image05.tet", "MAP_SELECT_IMAGE_SANDER_OASIS"),
 ]
 
+# Authentic KOG Sparring Area Lobby & 4v4 Room UI sprites from `DLG_PVP_Room_*` & `NewVillageUI`
+SPARRING_ROOM_UI_SPRITES: list[tuple[str, str, str, str]] = [
+    ("slot_wait", "DLG_Common_New_Texture36.tga", "DLG_Common_New_Texture36.tet", "PVP_RESULT_IMAGE_WAIT"),
+    ("slot_close", "DLG_Common_New_Texture36.tga", "DLG_Common_New_Texture36.tet", "PVP_RESULT_IMAGE_CLOSE"),
+    ("card_bg_elsword", "DLG_Common_New_Texture20.tga", "DLG_Common_New_Texture20.tet", "PVP_Result_Image_Elsword"),
+    ("card_bg_aisha", "DLG_Common_New_Texture20.tga", "DLG_Common_New_Texture20.tet", "PVP_Result_Image_Aisha"),
+    ("card_bg_rena", "DLG_Common_New_Texture21.tga", "DLG_Common_New_Texture21.tet", "PVP_Result_Image_Rena"),
+    ("card_bg_raven", "DLG_Common_New_Texture58.tga", "DLG_Common_New_Texture58.tet", "PVP_RESULT_IMAGE_RAVEN"),
+    ("card_bg_eve", "DLG_UI_Character01.tga", "DLG_UI_Character01.tet", "PVP_RESULT_IMAGE_EVE"),
+    ("card_bg_chung", "DLG_UI_Character04.tga", "DLG_UI_Character04.tet", "Background_Chung_color"),
+    ("card_bg_ara", "DLG_UI_Common_Texture68_NEW.tga", "DLG_UI_Common_Texture68_NEW.tet", "PVP_RESULT_IMAGE_ARA"),
+    ("card_bg_elesis", "DLG_UI_Common_Texture75_NEW.tga", "DLG_UI_Common_Texture75_NEW.tet", "ELESIS_COLOR"),
+    ("map_all_random", "DLG_New_PVP_Image_TITLE.dds", "DLG_New_PVP_Image_TITLE.tet", "MAP_TITLE_ALL_RANDOM"),
+    ("badge_room_master", "DLG_Common_Texture00.tga", "DLG_Common_Texture00.tet", "Room_Master"),
+    ("icon_lock", "DLG_UI_Common_Texture02.tga", "DLG_UI_Common_Texture02.tet", "lock"),
+    ("btn_red", "DLG_Common_New_Texture09.tga", "DLG_Common_New_Texture09.tet", "RED_BUTTON_NORMAL"),
+    ("btn_blue", "DLG_Common_New_Texture09.tga", "DLG_Common_New_Texture09.tet", "BLUE_BUTTON_NORMAL"),
+    ("btn_start", "DLG_Common_New_Texture10.tga", "DLG_Common_New_Texture10.tet", "START_BUTTON_NORMAL"),
+    ("btn_map_select", "DLG_Common_New_Texture72.tga", "DLG_Common_New_Texture72.tet", "MAPSELECT_BUTTON_NORMAL"),
+    ("btn_exit", "DLG_Common_New_Texture72.tga", "DLG_Common_New_Texture72.tet", "EXIT_BUTTON_NORMAL"),
+    ("arrow_left", "DLG_Common_New_Texture10.tga", "DLG_Common_New_Texture10.tet", "LEFTARROW_NORMAL"),
+    ("arrow_right", "DLG_Common_New_Texture10.tga", "DLG_Common_New_Texture10.tet", "RIGHTARROW_NORMAL"),
+]
+
 SPARRING_SFX_FILES = [
     ("start", "tutorial_fightning.ogg"),
     ("victory", "win.ogg"),
@@ -249,12 +273,97 @@ def _extract_extra_thumbs(idx: KomIndex, ui_dir: pathlib.Path) -> dict[str, str]
         rect = tet_cache[tk].get(piece)
         if not rect:
             raise KeyError(f"Missing TET piece {piece} in {tet_name}")
-        x, y, w, h = rect
-        crop = img_cache[dk].crop((x, y, x + w, y + h))
+        x0, y0, x1, y1 = rect
+        src = img_cache[dk]
+        crop = src.crop((x0, y0, min(x1, src.width), min(y1, src.height)))
         rel = f"sparring/ui/{key}.png"
         crop.save(ui_dir / f"{key}.png")
         out[key] = rel
-        print(f"  [THUMB] {key:24s} -> {w}x{h} ({rel})")
+        print(f"  [THUMB] {key:24s} -> {crop.width}x{crop.height} ({rel})")
+    return out
+
+
+def _extract_sparring_ui_art(idx: KomIndex, ui_dir: pathlib.Path) -> dict[str, str]:
+    """Extracts authentic Camilla Dojo BG, Camilla portrait, 4v4 Room BG & all Room Card/Button sprites."""
+    ui_dir.mkdir(parents=True, exist_ok=True)
+    out: dict[str, str] = {}
+
+    # 1. Camilla's Sparring Dojo Background (`DLG_UI_PvP_Lobby_BG.lua`: back_training1 @ 0,0 + back_training2 @ 512,0)
+    bg1_raw = idx.read_bytes("DLG_Background_Training1_1.TGA")
+    bg2_raw = idx.read_bytes("DLG_Background_Training1_2.TGA")
+    if bg1_raw and bg2_raw:
+        im1 = Image.open(io.BytesIO(bg1_raw)).convert("RGBA")
+        im2 = Image.open(io.BytesIO(bg2_raw)).convert("RGBA")
+        dojo = Image.new("RGBA", (im1.width + im2.width, max(im1.height, im2.height)), (0, 0, 0, 255))
+        dojo.paste(im1, (0, 0))
+        dojo.paste(im2, (im1.width, 0))
+        dojo.save(ui_dir / "dojo_bg.png")
+        out["dojo_bg"] = "sparring/ui/dojo_bg.png"
+        print(f"  [UI]    dojo_bg                  -> {dojo.width}x{dojo.height} (sparring/ui/dojo_bg.png)")
+
+    # 2. Camilla 2D Portrait composited at exact `UI_NPC_CAMILLA.x` quad coordinates
+    c_body_raw = idx.read_bytes("HQ_UI_NPC_Camilla_Body.tga")
+    c_face_raw = idx.read_bytes("HQ_UI_NPC_Camilla_Smile_01.tga") or idx.read_bytes("HQ_UI_NPC_Camilla_Wait_01.tga")
+    if c_body_raw and c_face_raw:
+        body = Image.open(io.BytesIO(c_body_raw)).convert("RGBA").resize((516, 517), Image.Resampling.LANCZOS)
+        face = Image.open(io.BytesIO(c_face_raw)).convert("RGBA").resize((244, 257), Image.Resampling.LANCZOS)
+        # Body X=[-257.9..257.9], Y=[-257.9..258.9]; Face X=[-111.5..132.6], Y=[164.5..421.7]
+        # Top of canvas = Y=+421.7 -> body top Y=+258.9 sits at y=163, face left X=-111.5 sits at x=146
+        canvas = Image.new("RGBA", (516, 680), (0, 0, 0, 0))
+        canvas.alpha_composite(body, (0, 163))
+        canvas.alpha_composite(face, (146, 0))
+        canvas.save(ui_dir / "camilla_portrait.png")
+        out["camilla_portrait"] = "sparring/ui/camilla_portrait.png"
+        print(f"  [UI]    camilla_portrait         -> {canvas.width}x{canvas.height} (sparring/ui/camilla_portrait.png)")
+
+    # 3. 4v4 Room Comic-Stripe Backdrop (`DLG_PVP_Lobby_BG1.tga` + `DLG_PVP_Lobby_BG2.tga`)
+    rbg1_raw = idx.read_bytes("DLG_PVP_Lobby_BG1.tga")
+    rbg2_raw = idx.read_bytes("DLG_PVP_Lobby_BG2.tga")
+    if rbg1_raw:
+        im1 = Image.open(io.BytesIO(rbg1_raw)).convert("RGBA")
+        if rbg2_raw:
+            im2 = Image.open(io.BytesIO(rbg2_raw)).convert("RGBA").resize((im1.width // 2, im1.height), Image.Resampling.LANCZOS)
+            room_bg = Image.new("RGBA", (im1.width + im2.width, im1.height), (220, 96, 110, 255))
+            room_bg.paste(im1, (0, 0))
+            room_bg.paste(im2, (im1.width, 0))
+        else:
+            room_bg = im1
+        room_bg.save(ui_dir / "room_bg.png")
+        out["room_bg"] = "sparring/ui/room_bg.png"
+        print(f"  [UI]    room_bg                  -> {room_bg.width}x{room_bg.height} (sparring/ui/room_bg.png)")
+
+    # 4. Crop all authentic 4v4 Room Card, Slot, Badge & Button sprites from KOM .tga/.dds + .tet
+    img_cache: dict[str, Image.Image] = {}
+    tet_cache: dict[str, dict[str, tuple[int, int, int, int]]] = {}
+    for key, tex_name, tet_name, piece in SPARRING_ROOM_UI_SPRITES:
+        dk = tex_name.lower()
+        if dk not in img_cache:
+            raw = idx.read_bytes(tex_name)
+            if not raw:
+                continue
+            img_cache[dk] = Image.open(io.BytesIO(raw)).convert("RGBA")
+        tk = tet_name.lower()
+        if tk not in tet_cache:
+            traw = idx.read_bytes(tet_name)
+            if not traw:
+                continue
+            tet_cache[tk] = parse_tet_rects(traw)
+        rects = tet_cache[tk]
+        rect = rects.get(piece)
+        if rect is None:
+            for rk, rv in rects.items():
+                if rk.lower() == piece.lower():
+                    rect = rv
+                    break
+        if rect is None:
+            continue
+        x0, y0, x1, y1 = rect
+        src = img_cache[dk]
+        crop = src.crop((x0, y0, min(x1, src.width), min(y1, src.height)))
+        rel = f"sparring/ui/{key}.png"
+        crop.save(ui_dir / f"{key}.png")
+        out[key] = rel
+        print(f"  [UI]    {key:24s} -> {crop.width}x{crop.height} ({rel})")
     return out
 
 
@@ -276,6 +385,7 @@ def build_sparring_assets(kom_dir: pathlib.Path, world_root: pathlib.Path, out_d
     print(f"Indexed {idx.archive_count} KOM archives ({len(idx.entries):,} entries)")
 
     thumbs = _extract_extra_thumbs(idx, ui_dir)
+    ui_sprites = _extract_sparring_ui_art(idx, ui_dir)
     wooden_mushroom = _extract_wooden_mushroom(idx, sparring_dir / "wooden_mushroom.glb")
 
     # Extract authentic Sparring SFX
@@ -381,6 +491,7 @@ def build_sparring_assets(kom_dir: pathlib.Path, world_root: pathlib.Path, out_d
         "extra_glb_bytes": extra_glb_bytes,
         "channels": AUTHENTIC_SPARRING_CHANNELS,
         "training_dummy": wooden_mushroom,
+        "ui_sprites": ui_sprites,
         "sfx": sfx_map,
         "stages": merged_stages,
     }

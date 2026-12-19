@@ -1,9 +1,25 @@
 /**
- * Authentic Elsword Sparring Channel, Room Creation & 8-Slot Staging Lobby UI (`sparringUi.ts`).
+ * Authentic Elsword Sparring Area Channel Lobby & 4v4 Card Room UI (`sparringUi.ts`).
  *
- * Loads all 16 extracted 3D Sparring stages, 4 official KOG Channels (`RoomListData.lua`),
- * real Sander/Season-2 DDS thumbnails (`DLG_PVP_Map_List.lua`), authentic 3D Wooden Mushroom
- * training dummy (`WoodenMushroom.lua`), and Sparring SFX from `staging/assets/sparring_manifest.json`.
+ * Pixel-faithful restoration of classic Season 2 Elsword's two Sparring screens using
+ * 100% extracted KOM artwork (`staging/assets/sparring/ui/*.png`):
+ *   1. **Sparring Area Channel Lobby** (`DLG_UI_PvP_Lobby_BG` + `UI_NPC_CAMILLA` + `DLG_UI_PVP_NEW`):
+ *      - Full-screen Camilla Dojo wooden background (`dojo_bg.png`) + Camilla 2D portrait (`camilla_portrait.png`)
+ *      - Camilla speech box ("Put up a good fight! I've got my eye on you.") + Exit button
+ *      - Left Channel Sidebar (`Free Channel` with "No rewards for winning or losing" tooltip,
+ *        `Play Channel`, `Training Channel`, `Competition Channel`)
+ *      - Top Mode Tabs (`All | Team Match | Team D. Match | Survival`) + 5 Quick-Join pills
+ *        (`Team-Match Item/Power`, `Team Death Match Item/Power`, `Survival Item`)
+ *      - 2-Column Room Table (12 slots/page, `Lock | Status | Gameplay | Mode | Player(s) | Kills | Room name`),
+ *        pagination (`◀ 1/1 ▶`), Free Training shortcut & `Create a room` modal
+ *   2. **4v4 Card Sparring Room** (`DLG_PVP_Room_Team_Back` + `DLG_PVP_Room_Character_Slot` + `DLG_PVP_Room_Now_Map`):
+ *      - Full-screen pink/crimson comic backdrop (`room_bg.png`) + Mode & locked Room Title banner
+ *      - Red Team (top 4 vertical cards) & Blue Team (bottom 4 vertical cards) using authentic
+ *        `slot_wait.png`, `slot_close.png`, pastel `card_bg_<hero>.png`, and `badge_room_master.png`
+ *      - Top-right `Battle Options` cream polka-dot card (`Mode`, `Kills`, `Playtime` with `arrow_left/right.png`,
+ *        glossy `btn_red.png` / `btn_blue.png`, and `btn_start.png` `Start [F8]`)
+ *      - Bottom-left Map card (`Randomize All` / real stage DDS thumbnail, `btn_map_select.png`, `btn_exit.png`)
+ *        opening the authentic 16-stage Map Picker modal!
  */
 import type { PvpManifest } from "../pvp/types";
 import {
@@ -38,10 +54,8 @@ function escapeHtml(s: string): string {
 }
 
 function formatTimeSecs(secs: number): string {
-  if (secs <= 0) return "Unlimited";
-  const m = Math.floor(secs / 60);
-  const r = secs % 60;
-  return r === 0 ? `${m}m` : `${m}m ${r}s`;
+  if (secs <= 0) return "∞";
+  return `${secs}`;
 }
 
 export class SparringRoomController {
@@ -52,17 +66,24 @@ export class SparringRoomController {
   private manifestPromise: Promise<SparringManifest | null> | null = null;
   private manifestLoaded = false;
 
+  // Create Room modal & Select Map modal overlay states
+  private createModalOpen = false;
+  private mapPickerOpen = false;
+  private chatOpen = false;
+
   // Create form draft state (DLG_Create_PVP_Room)
   private draftTitle = KOG_DEFAULT_ROOM_TITLES[0]!;
-  private draftMode: SparringMode = "team_match";
-  private draftStageSlug = "garpai_rock";
+  private draftMode: SparringMode = "team_death_match";
+  private draftStageSlug = "random";
   private draftMaxPlayers: 2 | 4 | 6 | 8 = 4;
-  private draftKills = 3;
-  private draftTimeSecs = 300;
-  private draftItems = false;
+  private draftKills = 4;
+  private draftTimeSecs = 500;
+  private draftItems = true;
   private draftNormalized = true;
   private draftIntrude = false;
   private draftObserver = false;
+
+  private camillaLine = "Put up a good fight! I've got my eye on you.";
   private feedback = "";
   private feedbackErr = false;
   private launching = false;
@@ -87,12 +108,12 @@ export class SparringRoomController {
             this.state.setStages(manifest.stages);
             this.state.setChannels(manifest.channels);
             this.state.trainingDummy = manifest.training_dummy ?? null;
+            this.state.uiSprites = manifest.ui_sprites ?? {};
             this.state.sfx = manifest.sfx ?? {};
             this.manifestLoaded = true;
             this.render();
             return manifest;
           }
-          // Fallback cleanly to pvp_manifest.json if sparring_manifest.json has not been generated yet
           const fallback = await fetch(`${this.assetBase}/pvp_manifest.json`);
           if (!fallback.ok) {
             this.manifestPromise = null;
@@ -112,10 +133,23 @@ export class SparringRoomController {
     return this.manifestPromise;
   }
 
+  private uiUrl(key: string, fallback = ""): string {
+    const rel = this.state.uiSprites[key];
+    return rel ? `${this.assetBase}/${rel}` : fallback ? `${this.assetBase}/${fallback}` : "";
+  }
+
   private setFeedback(msg: string, isErr = false): void {
     this.feedback = msg;
     this.feedbackErr = isErr;
+    this.camillaLine = msg;
     this.render();
+  }
+
+  public triggerStartHotkey(): void {
+    const room = this.state.getActiveRoom();
+    if (room && this.state.view === "room" && !this.mapPickerOpen) {
+      void this.launchActiveRoom(room);
+    }
   }
 
   private async launchActiveRoom(room: SparringRoom): Promise<void> {
@@ -127,12 +161,12 @@ export class SparringRoomController {
       return;
     }
     this.launching = true;
-    // Authentic short Elsword room countdown ("3 · 2 · 1 · FIGHT!") for non-training matches
+    this.mapPickerOpen = false;
     if (room.mode !== "free_training") {
       for (const step of ["3", "2", "1", "FIGHT!"]) {
         this.countdownLabel = step;
         this.render();
-        await new Promise((r) => setTimeout(r, step === "FIGHT!" ? 160 : 210));
+        await new Promise((r) => setTimeout(r, step === "FIGHT!" ? 160 : 200));
       }
     } else {
       this.countdownLabel = "ENTERING...";
@@ -161,17 +195,38 @@ export class SparringRoomController {
   }
 
   private bindEvents(): void {
+    if (typeof window !== "undefined") {
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "F8") {
+          const win = document.getElementById("win-sparring");
+          if (win?.classList.contains("open") && this.state.view === "room") {
+            e.preventDefault();
+            this.triggerStartHotkey();
+          }
+        }
+      });
+    }
+
     this.mount.addEventListener("click", (e) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
+
+      if (target.closest("[data-spar-close-all]")) {
+        this.createModalOpen = false;
+        this.mapPickerOpen = false;
+        this.cb.onClose();
+        return;
+      }
 
       const chBtn = target.closest<HTMLButtonElement>("[data-spar-channel]");
       if (chBtn?.dataset.sparChannel) {
         const cid = chBtn.dataset.sparChannel as SparringChannelId;
         this.state.setActiveChannel(cid);
+        this.state.page = 1;
         const ch = this.state.getActiveChannel();
         this.draftNormalized = ch.default_normalized;
         this.draftItems = ch.default_item_mode;
+        this.camillaLine = ch.description;
         this.feedback = "";
         this.render();
         return;
@@ -180,14 +235,21 @@ export class SparringRoomController {
       const filterBtn = target.closest<HTMLButtonElement>("[data-spar-filter]");
       if (filterBtn?.dataset.sparFilter) {
         this.state.filterMode = filterBtn.dataset.sparFilter as "all" | SparringMode;
+        this.state.page = 1;
         this.render();
         return;
       }
 
-      if (target.closest("[data-spar-quick-join]")) {
-        const res = this.state.quickJoin();
-        if (!res.ok) this.setFeedback(res.error ?? "No open room found.", true);
+      // Authentic Screenshot #1 top-right Quick-Join Mode pills!
+      const qjRuleBtn = target.closest<HTMLButtonElement>("[data-spar-qj-mode]");
+      if (qjRuleBtn?.dataset.sparQjMode) {
+        const mode = qjRuleBtn.dataset.sparQjMode as SparringMode;
+        const items = qjRuleBtn.dataset.sparQjItems === "1";
+        const res = this.state.quickJoinByRule(mode, items);
+        if (!res.ok) this.setFeedback(res.error ?? "Could not join room.", true);
         else {
+          this.createModalOpen = false;
+          this.mapPickerOpen = false;
           this.feedback = "";
           this.render();
         }
@@ -203,16 +265,46 @@ export class SparringRoomController {
         return;
       }
 
+      const pageStep = target.closest<HTMLButtonElement>("[data-spar-page-step]");
+      if (pageStep?.dataset.sparPageStep) {
+        const total = Math.max(1, Math.ceil(this.state.getFilteredRooms(false).length / 12));
+        this.state.page = Math.max(1, Math.min(total, this.state.page + Number(pageStep.dataset.sparPageStep)));
+        this.render();
+        return;
+      }
+
       if (target.closest("[data-spar-open-create]")) {
         const ch = this.state.getActiveChannel();
         this.draftNormalized = ch.default_normalized;
         this.draftItems = ch.default_item_mode;
-        if (ch.id === "PCC_RECRUIT") {
-          this.draftMode = "free_training";
-          this.draftStageSlug = "training_room";
-        }
-        this.state.view = "create";
+        this.createModalOpen = true;
         this.feedback = "";
+        this.render();
+        return;
+      }
+
+      if (target.closest("[data-spar-close-create]")) {
+        this.createModalOpen = false;
+        this.render();
+        return;
+      }
+
+      if (target.closest("[data-spar-open-map-picker]")) {
+        this.mapPickerOpen = true;
+        this.render();
+        return;
+      }
+
+      if (target.closest("[data-spar-close-map-picker]")) {
+        this.mapPickerOpen = false;
+        this.render();
+        return;
+      }
+
+      const pickRoomStage = target.closest<HTMLButtonElement>("[data-spar-pick-room-stage]");
+      if (pickRoomStage?.dataset.sparPickRoomStage) {
+        this.state.setRoomStage(pickRoomStage.dataset.sparPickRoomStage);
+        this.mapPickerOpen = false;
         this.render();
         return;
       }
@@ -226,13 +318,6 @@ export class SparringRoomController {
         return;
       }
 
-      if (target.closest("[data-spar-back-browser]")) {
-        this.state.view = "browser";
-        this.feedback = "";
-        this.render();
-        return;
-      }
-
       const modeBtn = target.closest<HTMLButtonElement>("[data-spar-draft-mode]");
       if (modeBtn?.dataset.sparDraftMode) {
         const mode = modeBtn.dataset.sparDraftMode as SparringMode;
@@ -240,18 +325,7 @@ export class SparringRoomController {
         const meta = SPARRING_MODE_META[mode];
         this.draftKills = meta.defaultKills;
         this.draftTimeSecs = meta.defaultTimeSecs;
-        if (mode === "free_training") {
-          this.draftStageSlug = "training_room";
-        } else if (this.draftStageSlug === "training_room") {
-          this.draftStageSlug = "garpai_rock";
-        }
-        this.render();
-        return;
-      }
-
-      const stageBtn = target.closest<HTMLButtonElement>("[data-spar-draft-stage]");
-      if (stageBtn?.dataset.sparDraftStage) {
-        this.draftStageSlug = stageBtn.dataset.sparDraftStage;
+        if (mode === "free_training") this.draftStageSlug = "training_room";
         this.render();
         return;
       }
@@ -280,7 +354,9 @@ export class SparringRoomController {
         const cur = SPARRING_TIME_PRESETS.indexOf(this.draftTimeSecs);
         const d = Number(timeStep.dataset.sparDraftTimeStep);
         this.draftTimeSecs =
-          SPARRING_TIME_PRESETS[((cur < 0 ? 2 : cur) + d + SPARRING_TIME_PRESETS.length) % SPARRING_TIME_PRESETS.length]!;
+          SPARRING_TIME_PRESETS[
+            ((cur < 0 ? 2 : cur) + d + SPARRING_TIME_PRESETS.length) % SPARRING_TIME_PRESETS.length
+          ]!;
         this.render();
         return;
       }
@@ -316,6 +392,7 @@ export class SparringRoomController {
         if (!res.ok) {
           this.setFeedback(res.error ?? "Failed to create room.", true);
         } else {
+          this.createModalOpen = false;
           this.cb.onLog(`[SPARRING] Created Room #${res.room?.roomNumber}: ${res.room?.title}`);
           this.feedback = "";
           this.render();
@@ -323,9 +400,9 @@ export class SparringRoomController {
         return;
       }
 
-      const joinBtn = target.closest<HTMLButtonElement>("[data-spar-join]");
-      if (joinBtn?.dataset.sparJoin) {
-        const rid = joinBtn.dataset.sparJoin;
+      const joinRow = target.closest<HTMLElement>("[data-spar-join]");
+      if (joinRow?.dataset.sparJoin) {
+        const rid = joinRow.dataset.sparJoin;
         const room = this.state.rooms.find((r) => r.id === rid);
         let pass = "";
         if (room?.password && typeof window !== "undefined") {
@@ -343,6 +420,7 @@ export class SparringRoomController {
 
       if (target.closest("[data-spar-leave]")) {
         const wasInStage = this.state.inActiveStage;
+        this.mapPickerOpen = false;
         this.state.leaveActiveRoom();
         this.render();
         if (wasInStage) {
@@ -351,17 +429,18 @@ export class SparringRoomController {
         return;
       }
 
-      if (target.closest("[data-spar-swap-team]")) {
-        const res = this.state.togglePlayerTeam();
-        if (!res.ok) this.setFeedback(res.error ?? "Could not switch team.", true);
-        else {
-          this.feedback = "";
-          this.render();
+      const teamBtn = target.closest<HTMLButtonElement>("[data-spar-set-team]");
+      if (teamBtn?.dataset.sparSetTeam) {
+        const room = this.state.getActiveRoom();
+        const me = room?.participants.find((p) => p.isPlayer);
+        if (room && me && me.team !== teamBtn.dataset.sparSetTeam) {
+          const res = this.state.togglePlayerTeam();
+          if (!res.ok) this.setFeedback(res.error ?? "No open slot on that team.", true);
+          else this.render();
         }
         return;
       }
 
-      // Authentic KOG `DLG_PVP_Room_O` / `X`: click empty slot to lock/unlock it!
       const slotToggle = target.closest<HTMLButtonElement>("[data-spar-slot-toggle]");
       if (slotToggle?.dataset.sparSlotToggle !== undefined) {
         const idx = Number(slotToggle.dataset.sparSlotToggle);
@@ -371,6 +450,12 @@ export class SparringRoomController {
           this.feedback = "";
           this.render();
         }
+        return;
+      }
+
+      if (target.closest("[data-spar-toggle-items]")) {
+        this.state.toggleItemMode();
+        this.render();
         return;
       }
 
@@ -384,24 +469,6 @@ export class SparringRoomController {
       const roomTimeStep = target.closest<HTMLButtonElement>("[data-spar-room-time-step]");
       if (roomTimeStep?.dataset.sparRoomTimeStep) {
         this.state.stepTimeLimit(Number(roomTimeStep.dataset.sparRoomTimeStep) as -1 | 1);
-        this.render();
-        return;
-      }
-
-      if (target.closest("[data-spar-toggle-items]")) {
-        this.state.toggleItemMode();
-        this.render();
-        return;
-      }
-
-      if (target.closest("[data-spar-toggle-norm]")) {
-        this.state.toggleNormalizedStats();
-        this.render();
-        return;
-      }
-
-      if (target.closest("[data-spar-toggle-intrude]")) {
-        this.state.toggleIntrude();
         this.render();
         return;
       }
@@ -426,17 +493,13 @@ export class SparringRoomController {
 
       if (target.closest("[data-spar-launch]")) {
         const room = this.state.getActiveRoom();
-        if (!room) return;
-        void this.launchActiveRoom(room);
+        if (room) void this.launchActiveRoom(room);
         return;
       }
 
-      if (target.closest("[data-spar-return-town]")) {
-        void this.cb.onReturnToTown().then(() => {
-          this.state.inActiveStage = false;
-          this.cb.onClose();
-          this.render();
-        });
+      if (target.closest("[data-spar-toggle-chat]")) {
+        this.chatOpen = !this.chatOpen;
+        this.render();
         return;
       }
 
@@ -452,22 +515,8 @@ export class SparringRoomController {
 
     this.mount.addEventListener("input", (e) => {
       const target = e.target as HTMLInputElement | null;
-      if (target?.id === "spar-search") {
-        this.state.searchQuery = target.value;
-        this.render();
-      } else if (target?.id === "spar-create-title") {
+      if (target?.id === "spar-create-title") {
         this.draftTitle = target.value;
-      }
-    });
-
-    this.mount.addEventListener("change", (e) => {
-      const target = e.target as HTMLSelectElement | null;
-      if (target?.id === "spar-room-stage-sel") {
-        this.state.setRoomStage(target.value);
-        this.render();
-      } else if (target?.id === "spar-room-mode-sel") {
-        this.state.setRoomMode(target.value as SparringMode);
-        this.render();
       }
     });
 
@@ -486,365 +535,465 @@ export class SparringRoomController {
     if (active && this.state.view !== "room") {
       this.state.view = "room";
     }
-    const feedbackHtml = this.feedback
-      ? `<div class="g-feedback ${this.feedbackErr ? "is-err" : "is-ok"}">${escapeHtml(this.feedback)}</div>`
-      : "";
-
-    if (this.state.view === "create") {
-      this.mount.innerHTML = `<div class="spar-shell">${feedbackHtml}${this.renderCreateForm()}</div>`;
-      return;
-    }
     if (this.state.view === "room" && active) {
-      this.mount.innerHTML = `<div class="spar-shell">${feedbackHtml}${this.renderActiveRoom(active)}</div>`;
+      this.mount.innerHTML = this.renderAuthentic4v4Room(active);
       return;
     }
-    this.mount.innerHTML = `<div class="spar-shell">${feedbackHtml}${this.renderBrowser()}</div>`;
+    this.mount.innerHTML = this.renderAuthenticSparringLobby();
   }
 
-  private renderBrowser(): string {
-    const activeCh = this.state.getActiveChannel();
-    const rooms = this.state.getFilteredRooms(false);
+  /** SCREENSHOT #1: Authentic Full-Screen Camilla Dojo Sparring Area Channel Lobby */
+  private renderAuthenticSparringLobby(): string {
+    const dojoBg = this.uiUrl("dojo_bg", "sparring/ui/dojo_bg.png");
+    const camillaImg = this.uiUrl("camilla_portrait", "sparring/ui/camilla_portrait.png");
+    const lockImg = this.uiUrl("icon_lock", "sparring/ui/icon_lock.png");
 
-    const channelTabs = this.state.channels
-      .map((ch) => {
-        const count = this.state.rooms.filter((r) => r.channelId === ch.id).length;
-        const isActive = ch.id === this.state.activeChannelId;
-        return `
-          <button type="button" class="spar-ch-tab ${isActive ? "active" : ""}" data-spar-channel="${ch.id}">
-            <span class="spar-ch-name">${escapeHtml(ch.name)}</span>
-            <span class="spar-ch-badge">${escapeHtml(ch.badge)} · ${count}</span>
-          </button>`;
-      })
-      .join("");
+    const filtered = this.state.getFilteredRooms(false);
+    const totalPages = Math.max(1, Math.ceil(filtered.length / 12));
+    const page = Math.min(this.state.page, totalPages);
+    const pageRooms = filtered.slice((page - 1) * 12, page * 12);
+
+    // Classic Elsword 2-column × 6-row table (always renders 12 crisp rows like Screenshot #1!)
+    const renderColumn = (colRooms: SparringRoom[]) => {
+      const rows: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        const r = colRooms[i];
+        if (!r) {
+          rows.push(`<div class="els-room-row is-empty" aria-hidden="true"></div>`);
+          continue;
+        }
+        const meta = SPARRING_MODE_META[r.mode];
+        const openCap = this.state.getOpenCapacity(r);
+        rows.push(`
+          <button type="button" class="els-room-row is-occupied" data-spar-join="${r.id}">
+            <span class="els-col-lock">${r.password ? `<img src="${lockImg}" alt="Locked" />` : ""}</span>
+            <span class="els-col-status ${r.inProgress ? "is-play" : "is-wait"}">${r.inProgress ? "Play" : "Wait"}</span>
+            <span class="els-col-game">${meta.shortLabel}</span>
+            <span class="els-col-mode ${r.itemsEnabled ? "is-item" : "is-power"}">${r.itemsEnabled ? "Item" : "Power"}</span>
+            <span class="els-col-players">${r.participants.length}/${openCap}</span>
+            <span class="els-col-kills">${r.mode === "free_training" ? "∞" : r.killGoal}</span>
+            <span class="els-col-name">${escapeHtml(r.title)}</span>
+          </button>`);
+      }
+      return `
+        <div class="els-room-col">
+          <div class="els-room-thead">
+            <span class="els-col-lock"><img src="${lockImg}" alt="" class="els-lock-muted" /></span>
+            <span class="els-col-status">Status</span>
+            <span class="els-col-game">Gameplay</span>
+            <span class="els-col-mode">Mode</span>
+            <span class="els-col-players">Player(s)</span>
+            <span class="els-col-kills">Kills</span>
+            <span class="els-col-name">Room name</span>
+          </div>
+          <div class="els-room-tbody">${rows.join("")}</div>
+        </div>`;
+    };
+
+    const leftRooms = pageRooms.slice(0, 6);
+    const rightRooms = pageRooms.slice(6, 12);
 
     const modeTabs: Array<{ id: "all" | SparringMode; label: string }> = [
-      { id: "all", label: "All Modes" },
+      { id: "all", label: "All" },
       { id: "team_match", label: "Team Match" },
-      { id: "team_death_match", label: "Death Match" },
+      { id: "team_death_match", label: "Team D. Match" },
       { id: "survival", label: "Survival" },
-      { id: "free_training", label: "Free Training" },
     ];
 
-    const listHtml =
-      rooms.length === 0
-        ? `<div class="wm-empty">No open rooms in ${escapeHtml(activeCh.name)} match your filter — click <b>+ Create Room</b> or <b>Free Training</b>!</div>`
-        : rooms
-            .map((r) => {
-              const stage =
-                r.stageSlug === "random"
-                  ? null
-                  : this.state.stages.find((s) => s.slug === r.stageSlug);
-              const meta = SPARRING_MODE_META[r.mode];
-              const openCap = this.state.getOpenCapacity(r);
-              const thumb = stage?.thumbnail_path
-                ? `${this.assetBase}/${stage.thumbnail_path}`
-                : `${this.assetBase}/pvp/ui/thumb_arena_default.png`;
-              const mapLabel = r.stageSlug === "random" ? "Random Stage (?)" : (stage?.name ?? r.stageSlug);
-              const ruleStr =
-                r.mode === "free_training"
-                  ? "Unlimited · Wooden Mushroom"
-                  : `${r.killGoal} Kills · ${formatTimeSecs(r.timeLimitSecs)}`;
-              return `
-                <div class="spar-list-card">
-                  <div class="spar-thumb-wrap">
-                    <img class="spar-list-thumb" src="${thumb}" alt="${escapeHtml(mapLabel)}" />
-                    ${stage?.is_hot ? `<span class="spar-ribbon is-hot">HOT</span>` : ""}
-                    ${stage?.is_new ? `<span class="spar-ribbon is-new">NEW</span>` : ""}
-                  </div>
-                  <div class="spar-list-info">
-                    <div class="spar-list-title">
-                      <span class="spar-num">#${r.roomNumber}</span>
-                      ${r.password ? `<span title="Private Password Room">🔒</span>` : ""}
-                      <span>${escapeHtml(r.title)}</span>
-                      <span class="g-pill">${meta.badge}</span>
-                      <span class="spar-mode-tag ${r.itemsEnabled ? "is-item" : "is-power"}">${r.itemsEnabled ? "ITEM" : "POWER"}</span>
-                      ${r.allowIntrude ? `<span class="spar-mode-tag is-intrude">INTRUDE</span>` : ""}
-                    </div>
-                    <div class="spar-list-meta">
-                      ${escapeHtml(mapLabel)} · Host: ${escapeHtml(r.hostName)} · ${ruleStr} ·
-                      <b>${r.participants.length}/${openCap}</b>
-                      ${r.normalizedStats ? " · Normalized" : ""}
-                    </div>
-                  </div>
-                  <button type="button" class="wm-travel-btn" data-spar-join="${r.id}">Join</button>
-                </div>`;
-            })
-            .join("");
+    const freeActive = this.state.activeChannelId === "PCC_FREE";
+    const playActive = this.state.activeChannelId === "PCC_PLAY";
+    const trainActive = this.state.activeChannelId === "PCC_RECRUIT";
+    const compActive = this.state.activeChannelId === "PCC_TOURNAMENT";
 
     return `
-      <div class="spar-ch-strip" role="tablist" aria-label="Sparring Channels">${channelTabs}</div>
-      <div class="spar-ch-desc">
-        <span>${escapeHtml(activeCh.description)}</span>
-        <span class="spar-stage-count">${this.state.stages.length || 16} Authentic Stages</span>
-      </div>
-      <div class="g-inline-bar spar-action-bar">
-        <input id="spar-search" class="g-input" placeholder="Search room #, title, map or host..." value="${escapeHtml(this.state.searchQuery)}" />
-        <button type="button" class="wm-route-btn" data-spar-quick-join>⚡ Quick Join</button>
-        <button type="button" class="wm-route-btn spar-btn-train" data-spar-quick-training>🍄 Free Training</button>
-        <button type="button" class="wm-travel-btn" data-spar-open-create>+ Create Room</button>
-      </div>
-      <div class="wm-tabs">
-        ${modeTabs
-          .map(
-            (t) =>
-              `<button type="button" class="wm-tab ${this.state.filterMode === t.id ? "active" : ""}" data-spar-filter="${t.id}">${t.label}</button>`
-          )
-          .join("")}
-      </div>
-      <div class="spar-room-list">${listHtml}</div>
-    `;
-  }
-
-  private renderCreateForm(): string {
-    const ch = this.state.getActiveChannel();
-    const modes: SparringMode[] = ["team_match", "team_death_match", "survival", "free_training"];
-    const slotOptions: Array<{ max: 2 | 4 | 6 | 8; label: string }> = [
-      { max: 2, label: "1v1 (2)" },
-      { max: 4, label: "2v2 (4)" },
-      { max: 6, label: "3v3 (6)" },
-      { max: 8, label: "4v4 (8)" },
-    ];
-
-    const stageCards = `
-      <button type="button" class="spar-pick-stage spar-pick-random ${this.draftStageSlug === "random" ? "active" : ""}" data-spar-draft-stage="random">
-        <div class="spar-rand-ico">?</div>
-        <span>Random Map</span>
-      </button>
-      ${this.state.stages
-        .map((st) => {
-          const thumb = st.thumbnail_path
-            ? `${this.assetBase}/${st.thumbnail_path}`
-            : `${this.assetBase}/pvp/ui/thumb_arena_default.png`;
-          return `
-            <button type="button" class="spar-pick-stage ${this.draftStageSlug === st.slug ? "active" : ""}" data-spar-draft-stage="${st.slug}">
-              <div class="spar-thumb-wrap">
-                <img src="${thumb}" alt="${escapeHtml(st.name)}" loading="lazy" />
-                ${st.is_hot ? `<span class="spar-ribbon is-hot">HOT</span>` : ""}
-                ${st.is_new ? `<span class="spar-ribbon is-new">NEW</span>` : ""}
-              </div>
-              <span>${escapeHtml(st.name)}</span>
-            </button>`;
-        })
-        .join("")}`;
-
-    return `
-      <div class="spar-create-form">
-        <div class="g-inline-bar">
-          <button type="button" class="wm-route-btn" data-spar-back-browser>← Back to ${escapeHtml(ch.name)}</button>
-          <span class="g-pill">CREATE ROOM · ${escapeHtml(ch.name.toUpperCase())}</span>
-        </div>
-
-        <div class="g-inline-bar">
-          <input id="spar-create-title" class="g-input" maxlength="32" placeholder="Room Title" value="${escapeHtml(this.draftTitle)}" />
-          <button type="button" class="wm-route-btn" data-spar-random-title title="Pick Authentic Elsword Room Title">🎲</button>
-          <input id="spar-create-pass" class="g-input spar-pass-inp" maxlength="12" placeholder="Password (Optional)" />
-        </div>
-
-        <div class="wm-tabs">
-          ${modes
-            .map(
-              (m) =>
-                `<button type="button" class="wm-tab ${this.draftMode === m ? "active" : ""}" data-spar-draft-mode="${m}">${SPARRING_MODE_META[m].label}</button>`
-            )
-            .join("")}
-        </div>
-
-        <div class="spar-rule-row">
-          <span class="g-label">Slots:</span>
-          ${slotOptions
-            .map(
-              (o) =>
-                `<button type="button" class="wm-route-btn ${this.draftMaxPlayers === o.max ? "active" : ""}" data-spar-draft-max="${o.max}">${o.label}</button>`
-            )
-            .join("")}
-          ${
-            this.draftMode !== "free_training"
-              ? `
-            <div class="spar-stepper">
-              <span class="g-label">Kills</span>
-              <button type="button" class="wm-route-btn" data-spar-draft-kill-step="-1">◀</button>
-              <b>${this.draftKills}</b>
-              <button type="button" class="wm-route-btn" data-spar-draft-kill-step="1">▶</button>
+      <div class="els-spar-screen els-spar-lobby" style="background-image:url('${dojoBg}')">
+        <!-- TOP CLASSIC SILVER SPARRING AREA WINDOW -->
+        <div class="els-lobby-window">
+          <div class="els-lobby-titlebar">
+            <span class="els-comic-title">Sparring Area</span>
+            <div class="els-title-actions">
+              <button type="button" class="els-sq-btn els-sq-help" data-spar-quick-training title="Enter Camilla's Free Training Room">?</button>
+              <button type="button" class="els-sq-btn els-sq-close" data-spar-close-all title="Exit Sparring Area">✕</button>
             </div>
-            <div class="spar-stepper">
-              <span class="g-label">Time</span>
-              <button type="button" class="wm-route-btn" data-spar-draft-time-step="-1">◀</button>
-              <b>${formatTimeSecs(this.draftTimeSecs)}</b>
-              <button type="button" class="wm-route-btn" data-spar-draft-time-step="1">▶</button>
-            </div>`
-              : `<span class="g-pill">Unlimited Practice · Wooden Mushroom Auto-Spawn</span>`
-          }
+          </div>
+
+          <div class="els-lobby-body">
+            <!-- LEFT CHANNEL RAIL (Matching Screenshot #1) -->
+            <div class="els-channel-rail">
+              <div class="els-ch-group">
+                <button type="button" class="els-ch-btn ${freeActive ? "is-active" : ""}" data-spar-channel="PCC_FREE" title="No rewards for winning or losing">
+                  Free Channel
+                </button>
+                <div class="els-ch-tip">${freeActive ? "No rewards for winning or losing" : escapeHtml(this.state.getActiveChannel().badge)}</div>
+                <button type="button" class="els-ch-btn ${playActive ? "is-active" : ""}" data-spar-channel="PCC_PLAY" title="Casual Item Mode & Intrude rooms">
+                  Play Channel
+                </button>
+                <button type="button" class="els-ch-btn ${trainActive ? "is-active" : ""}" data-spar-channel="PCC_RECRUIT" title="Camilla's Free Training & Novice Practice">
+                  Training Channel
+                </button>
+              </div>
+              <div class="els-ch-bottom">
+                <button type="button" class="els-ch-btn els-ch-comp ${compActive ? "is-active" : ""}" data-spar-channel="PCC_TOURNAMENT" title="Normalized Competitive Sparring">
+                  Competition Channel
+                </button>
+              </div>
+            </div>
+
+            <!-- RIGHT 2-COLUMN ROOM BROWSER -->
+            <div class="els-room-panel">
+              <div class="els-room-topbar">
+                <div class="els-mode-tabs">
+                  ${modeTabs
+                    .map(
+                      (t) =>
+                        `<button type="button" class="els-mode-tab ${this.state.filterMode === t.id ? "is-active" : ""}" data-spar-filter="${t.id}">${t.label}</button>`
+                    )
+                    .join("")}
+                </div>
+                <div class="els-qj-strip">
+                  <button type="button" class="els-qj-btn" data-spar-qj-mode="team_match" data-spar-qj-items="1">
+                    <span class="els-qj-arr">▶▶</span>
+                    <span class="els-qj-txt"><b>Team-Match</b><i class="is-item">Item Mode</i></span>
+                  </button>
+                  <button type="button" class="els-qj-btn" data-spar-qj-mode="team_match" data-spar-qj-items="0">
+                    <span class="els-qj-arr">▶▶</span>
+                    <span class="els-qj-txt"><b>Team-Match</b><i class="is-power">Power Mode</i></span>
+                  </button>
+                  <button type="button" class="els-qj-btn" data-spar-qj-mode="team_death_match" data-spar-qj-items="1">
+                    <span class="els-qj-arr">▶▶</span>
+                    <span class="els-qj-txt"><b>Team Death Match</b><i class="is-item">Item Mode</i></span>
+                  </button>
+                  <button type="button" class="els-qj-btn" data-spar-qj-mode="team_death_match" data-spar-qj-items="0">
+                    <span class="els-qj-arr">▶▶</span>
+                    <span class="els-qj-txt"><b>Team Death Match</b><i class="is-power">Power Mode</i></span>
+                  </button>
+                  <button type="button" class="els-qj-btn" data-spar-qj-mode="survival" data-spar-qj-items="1">
+                    <span class="els-qj-arr">▶▶</span>
+                    <span class="els-qj-txt"><b>Survival</b><i class="is-item">Item Mode</i></span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="els-room-columns">
+                ${renderColumn(leftRooms)}
+                ${renderColumn(rightRooms)}
+              </div>
+
+              <div class="els-room-footer">
+                <button type="button" class="els-silver-btn els-btn-train" data-spar-quick-training>🍄 Free Training</button>
+                <div class="els-pager">
+                  <button type="button" class="els-pager-btn" data-spar-page-step="-1">◀</button>
+                  <span class="els-pager-box">${page}/${totalPages}</span>
+                  <button type="button" class="els-pager-btn" data-spar-page-step="1">▶</button>
+                </div>
+                <button type="button" class="els-silver-btn els-btn-create" data-spar-open-create>Create a room</button>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div class="spar-rule-row">
-          <label class="spar-chk"><input id="spar-create-items" type="checkbox" ${this.draftItems ? "checked" : ""} /> Item Mode (unchecked = Power Mode)</label>
-          <label class="spar-chk"><input id="spar-create-norm" type="checkbox" ${this.draftNormalized ? "checked" : ""} /> Normalized Stats</label>
-          <label class="spar-chk"><input id="spar-create-intrude" type="checkbox" ${this.draftIntrude ? "checked" : ""} /> Intrude Allowed</label>
-          <label class="spar-chk"><input id="spar-create-observer" type="checkbox" ${this.draftObserver ? "checked" : ""} /> Observer Slot</label>
+        <!-- BOTTOM-RIGHT AUTHENTIC CAMILLA 2D PORTRAIT + SPEECH BOX -->
+        <img class="els-camilla-art" src="${camillaImg}" alt="Camilla — Sparring Master" />
+        <div class="els-camilla-box">
+          <div class="els-camilla-head">
+            <span class="els-camilla-title">Sparring Area</span>
+            <button type="button" class="els-sq-btn els-sq-close" data-spar-close-all aria-label="Close">✕</button>
+          </div>
+          <div class="els-camilla-copy ${this.feedbackErr ? "is-err" : ""}">${escapeHtml(this.camillaLine)}</div>
+          <div class="els-camilla-foot">
+            <button type="button" class="els-silver-btn" data-spar-close-all>Exit</button>
+          </div>
         </div>
 
-        <div class="g-label">Select Sparring Stage (${this.state.stages.length} authentic 3D arenas + Random):</div>
-        <div class="spar-stage-grid">${stageCards}</div>
-
-        <div class="g-inline-bar">
-          <button type="button" class="wm-travel-btn" data-spar-submit-create>Create Sparring Room →</button>
-        </div>
+        ${this.createModalOpen ? this.renderCreateRoomModal() : ""}
       </div>
     `;
   }
 
-  private renderActiveRoom(room: SparringRoom): string {
+  /** SCREENSHOT #2: Authentic Full-Screen 4v4 Card Sparring Room */
+  private renderAuthentic4v4Room(room: SparringRoom): string {
     const isHost = this.state.isPlayerHost();
+    const roomBg = this.uiUrl("room_bg", "sparring/ui/room_bg.png");
+    const slotWait = this.uiUrl("slot_wait", "sparring/ui/slot_wait.png");
+    const slotClose = this.uiUrl("slot_close", "sparring/ui/slot_close.png");
+    const badgeLeader = this.uiUrl("badge_room_master", "sparring/ui/badge_room_master.png");
+    const lockImg = this.uiUrl("icon_lock", "sparring/ui/icon_lock.png");
+    const btnRed = this.uiUrl("btn_red", "sparring/ui/btn_red.png");
+    const btnBlue = this.uiUrl("btn_blue", "sparring/ui/btn_blue.png");
+    const btnStart = this.uiUrl("btn_start", "sparring/ui/btn_start.png");
+    const btnMapSelect = this.uiUrl("btn_map_select", "sparring/ui/btn_map_select.png");
+    const btnExit = this.uiUrl("btn_exit", "sparring/ui/btn_exit.png");
+    const arrLeft = this.uiUrl("arrow_left", "sparring/ui/arrow_left.png");
+    const arrRight = this.uiUrl("arrow_right", "sparring/ui/arrow_right.png");
+
     const stage =
       room.stageSlug === "random"
         ? null
         : this.state.stages.find((s) => s.slug === room.stageSlug) ?? this.state.stages[0];
-    const thumb = stage?.thumbnail_path
-      ? `${this.assetBase}/${stage.thumbnail_path}`
-      : `${this.assetBase}/pvp/ui/thumb_arena_default.png`;
     const meta = SPARRING_MODE_META[room.mode];
-    const openCap = this.state.getOpenCapacity(room);
+    const me = room.participants.find((p) => p.isPlayer);
 
-    const renderTeamSlots = (indices: readonly number[]) =>
-      indices
-        .map((slotIdx) => {
-          const occupant = room.participants.find((p) => p.slotIndex === slotIdx);
-          if (occupant) {
-            return `
-              <div class="spar-slot-card ${occupant.isPlayer ? "is-me" : ""}">
-                <div>
-                  <div class="spar-slot-name">
-                    ${occupant.isHost ? "👑 " : ""}${occupant.botEpicId === "wooden_mushroom" ? "🍄 " : occupant.isBot ? "🤖 " : ""}${escapeHtml(occupant.nickname)}
-                  </div>
-                  <div class="spar-slot-sub">Lv.${occupant.level} ${escapeHtml(occupant.classTitle)}</div>
-                </div>
-                <div class="spar-slot-right">
-                  <span class="spar-ready-pill ${occupant.ready ? "on" : ""}">${occupant.isHost ? "HOST" : occupant.ready ? "READY" : "WAIT"}</span>
-                  ${isHost && !occupant.isPlayer ? `<button type="button" class="wm-route-btn g-btn-danger" data-spar-kick="${occupant.id}" title="Kick from Slot">✕</button>` : ""}
-                </div>
-              </div>`;
+    const renderCard = (slotIdx: number) => {
+      const occ = room.participants.find((p) => p.slotIndex === slotIdx);
+      if (!occ) {
+        const locked = Boolean(room.slotLocked[slotIdx]);
+        return `
+          <button type="button" class="els-pcard els-pcard-empty ${locked ? "is-closed" : "is-open"}"
+            ${isHost ? `data-spar-slot-toggle="${slotIdx}"` : "disabled"}
+            title="${isHost ? (locked ? "Click to Open Slot" : "Click to Close Slot") : ""}">
+            <img class="els-pcard-bg" src="${locked ? slotClose : slotWait}" alt="${locked ? "Closed Slot" : "Wait Player"}" />
+          </button>`;
+      }
+      const heroKey = (occ.heroId || "elsword").toLowerCase();
+      const cardBg = this.uiUrl(`card_bg_${heroKey}`, "sparring/ui/card_bg_elsword.png");
+      const heroPortrait =
+        occ.botEpicId === "wooden_mushroom"
+          ? ""
+          : `${this.assetBase}/lobby/btn_${heroKey}.png`;
+
+      return `
+        <div class="els-pcard els-pcard-filled ${occ.isPlayer ? "is-me" : ""}">
+          <img class="els-pcard-bg" src="${cardBg}" alt="" />
+          ${
+            occ.botEpicId === "wooden_mushroom"
+              ? `<div class="els-pcard-dummy-ico">🍄</div>`
+              : `<img class="els-pcard-hero" src="${heroPortrait}" alt="${escapeHtml(occ.nickname)}" />`
           }
-          const locked = Boolean(room.slotLocked[slotIdx]);
-          return `
-            <button type="button" class="spar-slot-empty ${locked ? "is-closed" : "is-open"}" ${isHost ? `data-spar-slot-toggle="${slotIdx}"` : "disabled"} title="${isHost ? (locked ? "Click to Open Slot (O)" : "Click to Close Slot (X)") : ""}">
-              <span class="spar-ox-badge">${locked ? "✕" : "○"}</span>
-              <span>${locked ? "CLOSED SLOT" : "OPEN SLOT"}</span>
-              ${isHost ? `<span class="spar-ox-hint">${locked ? "Unlock" : "Close"}</span>` : ""}
-            </button>`;
-        })
-        .join("");
-
-    const stageOptions = [
-      `<option value="random" ${room.stageSlug === "random" ? "selected" : ""}>? Random Arena</option>`,
-      ...this.state.stages.map(
-        (s) =>
-          `<option value="${s.slug}" ${s.slug === room.stageSlug ? "selected" : ""}>${escapeHtml(s.name)} (${escapeHtml(s.region)})${s.is_new ? " ★NEW" : s.is_hot ? " 🔥HOT" : ""}</option>`
-      ),
-    ].join("");
-
-    const modeOptions = (["team_match", "team_death_match", "survival", "free_training"] as SparringMode[])
-      .map(
-        (m) =>
-          `<option value="${m}" ${room.mode === m ? "selected" : ""}>${SPARRING_MODE_META[m].label}</option>`
-      )
-      .join("");
+          ${occ.isHost ? `<img class="els-pcard-leader" src="${badgeLeader}" alt="Room Leader" />` : ""}
+          <div class="els-pcard-plate">
+            <div class="els-pcard-name-row">
+              <span class="els-pcard-nick">${escapeHtml(occ.nickname)}</span>
+              <span class="els-pcard-rank">S</span>
+            </div>
+            <div class="els-pcard-sub-row">
+              <span class="els-pcard-cls">Lv.${occ.level} ${escapeHtml(occ.classTitle)}</span>
+              ${isHost && !occ.isPlayer ? `<button type="button" class="els-pcard-kick" data-spar-kick="${occ.id}" title="Kick">✕</button>` : ""}
+            </div>
+          </div>
+        </div>`;
+    };
 
     return `
-      <div class="spar-room-header">
-        <div>
-          <div class="spar-room-title">
-            <span class="spar-num">#${room.roomNumber}</span>
-            ${room.password ? "🔒 " : ""}${escapeHtml(room.title)}
-            <span class="g-pill">${meta.badge}</span>
-            <span class="spar-mode-tag ${room.itemsEnabled ? "is-item" : "is-power"}">${room.itemsEnabled ? "ITEM MODE" : "POWER MODE"}</span>
-          </div>
-          <div class="spar-room-meta">
-            ${room.participants.length}/${openCap} Players ·
-            ${room.mode === "free_training" ? "Unlimited Practice" : `${room.killGoal} Kills · ${formatTimeSecs(room.timeLimitSecs)}`} ·
-            ${room.normalizedStats ? "Normalized Stats" : "Gear Stats"}
-            ${room.allowIntrude ? " · Intrude ON" : ""}
-            ${room.observerEnabled ? " · Observer Ready" : ""}
-          </div>
-        </div>
-        <div class="g-inline-bar">
-          <button type="button" class="wm-route-btn" data-spar-swap-team>⇄ Swap Team</button>
-          ${this.state.inActiveStage ? `<button type="button" class="wm-route-btn" data-spar-return-town>← Return to Town</button>` : ""}
-          <button type="button" class="wm-route-btn g-btn-danger" data-spar-leave>Leave Room</button>
-        </div>
-      </div>
+      <div class="els-spar-screen els-spar-room">
+        <img class="els-room-bg-art" src="${roomBg}" alt="" aria-hidden="true" />
 
-      <div class="spar-stage-strip">
-        <img class="spar-stage-thumb" src="${thumb}" alt="${escapeHtml(stage?.name ?? "Random Stage")}" />
-        <div class="spar-stage-info">
-          <div class="spar-stage-name">
-            ${room.stageSlug === "random" ? "🎲 Random Arena (Picked on Launch)" : escapeHtml(stage?.name ?? room.stageSlug)}
+        <!-- TOP HEADER STRIP (Mode Title + Black Halftone Room Name Pill) -->
+        <div class="els-room-header">
+          <span class="els-room-mode-title">${escapeHtml(meta.label)}</span>
+          <div class="els-room-name-pill">
+            <img src="${lockImg}" alt="" class="${room.password ? "" : "is-open-lock"}" />
+            <span>#${room.roomNumber} · ${escapeHtml(room.title)}</span>
           </div>
+          <div class="els-room-partner-pills">
+            ${
+              isHost
+                ? SPARRING_BOT_PARTNERS.map(
+                    (b) =>
+                      `<button type="button" class="els-partner-chip" data-spar-add-bot="${b.id}" title="Add ${escapeHtml(b.nickname)}">+ ${escapeHtml(b.nickname)}</button>`
+                  ).join("")
+                : ""
+            }
+          </div>
+        </div>
+
+        <!-- MAIN 2-ROW 4v4 CARD ROOM GRID -->
+        <div class="els-room-grid">
+          <!-- TOP-LEFT: RED TEAM (4 VERTICAL CARDS) -->
+          <div class="els-team-box els-team-red">
+            ${[0, 1, 2, 3].map(renderCard).join("")}
+          </div>
+
+          <!-- TOP-RIGHT: BATTLE OPTIONS COMIC CARD -->
+          <div class="els-comic-card els-battle-options">
+            <div class="els-bo-title">Battle Options</div>
+            <div class="els-bo-row">
+              <span class="els-bo-label">Mode</span>
+              <button type="button" class="els-arr-btn" data-spar-toggle-items ${!isHost ? "disabled" : ""}><img src="${arrLeft}" alt="◀" /></button>
+              <span class="els-bo-val">${room.itemsEnabled ? "Item" : "Power"}</span>
+              <button type="button" class="els-arr-btn" data-spar-toggle-items ${!isHost ? "disabled" : ""}><img src="${arrRight}" alt="▶" /></button>
+            </div>
+            <div class="els-bo-row">
+              <span class="els-bo-label">Kills</span>
+              <button type="button" class="els-arr-btn" data-spar-room-kill-step="-1" ${!isHost || room.mode === "free_training" ? "disabled" : ""}><img src="${arrLeft}" alt="◀" /></button>
+              <span class="els-bo-val">${room.mode === "free_training" ? "∞" : room.killGoal}</span>
+              <button type="button" class="els-arr-btn" data-spar-room-kill-step="1" ${!isHost || room.mode === "free_training" ? "disabled" : ""}><img src="${arrRight}" alt="▶" /></button>
+            </div>
+            <div class="els-bo-row">
+              <span class="els-bo-label">Playtime</span>
+              <button type="button" class="els-arr-btn" data-spar-room-time-step="-1" ${!isHost || room.mode === "free_training" ? "disabled" : ""}><img src="${arrLeft}" alt="◀" /></button>
+              <span class="els-bo-val is-time">${formatTimeSecs(room.timeLimitSecs)}</span>
+              <button type="button" class="els-arr-btn" data-spar-room-time-step="1" ${!isHost || room.mode === "free_training" ? "disabled" : ""}><img src="${arrRight}" alt="▶" /></button>
+            </div>
+
+            <div class="els-team-switch-row">
+              <button type="button" class="els-img-btn ${me?.team === "red" ? "is-selected" : ""}" data-spar-set-team="red" title="Join Red Team">
+                <img src="${btnRed}" alt="RED" />
+              </button>
+              <button type="button" class="els-img-btn ${me?.team === "blue" ? "is-selected" : ""}" data-spar-set-team="blue" title="Join Blue Team">
+                <img src="${btnBlue}" alt="BLUE" />
+              </button>
+            </div>
+
+            <button type="button" class="els-img-btn els-start-btn" data-spar-launch ${this.launching ? "disabled" : ""} title="Start Sparring (F8)">
+              <img src="${btnStart}" alt="Start [F8]" />
+              ${this.launching ? `<span class="els-countdown-overlay">${escapeHtml(this.countdownLabel || "...")}</span>` : ""}
+            </button>
+          </div>
+
+          <!-- BOTTOM-LEFT: MAP PREVIEW + SELECT MAP + EXIT -->
+          <div class="els-comic-card els-map-panel">
+            <div class="els-map-preview">
+              <div class="els-map-label">${room.stageSlug === "random" ? "Randomize All" : escapeHtml(stage?.name ?? room.stageSlug)}</div>
+              ${
+                room.stageSlug === "random"
+                  ? `<div class="els-all-random-art"><b>ALL</b><span>RANDOM</span></div>`
+                  : `<img class="els-map-thumb" src="${this.assetBase}/${stage?.thumbnail_path ?? "pvp/ui/thumb_arena_default.png"}" alt="${escapeHtml(stage?.name ?? "")}" />`
+              }
+            </div>
+            <button type="button" class="els-img-btn els-map-btn" data-spar-open-map-picker ${!isHost ? "disabled" : ""} title="Select Sparring Map">
+              <img src="${btnMapSelect}" alt="Select Map" />
+            </button>
+            <button type="button" class="els-img-btn els-map-btn" data-spar-leave title="Exit to Sparring Area Lobby">
+              <img src="${btnExit}" alt="Exit" />
+            </button>
+          </div>
+
+          <!-- BOTTOM-RIGHT: BLUE TEAM (4 VERTICAL CARDS) -->
+          <div class="els-team-box els-team-blue">
+            ${[4, 5, 6, 7].map(renderCard).join("")}
+          </div>
+        </div>
+
+        <!-- COMPACT ROOM CHAT DRAWER TOGGLE -->
+        <div class="els-room-chat-dock ${this.chatOpen ? "is-open" : ""}">
+          <button type="button" class="els-chat-toggle" data-spar-toggle-chat>💬 Room Chat (${room.chat.length})</button>
           ${
-            isHost
-              ? `<div class="spar-host-controls">
-                  <select id="spar-room-stage-sel" class="g-input spar-mini-sel">${stageOptions}</select>
-                  <select id="spar-room-mode-sel" class="g-input spar-mini-sel">${modeOptions}</select>
-                  <button type="button" class="wm-route-btn" data-spar-toggle-items>${room.itemsEnabled ? "Item Mode" : "Power Mode"}</button>
-                  <button type="button" class="wm-route-btn" data-spar-toggle-norm>${room.normalizedStats ? "Norm: ON" : "Norm: OFF"}</button>
-                  ${
-                    room.mode !== "free_training"
-                      ? `
-                    <span class="spar-stepper">
-                      <button type="button" class="wm-route-btn" data-spar-room-kill-step="-1">◀</button>
-                      <b>${room.killGoal}K</b>
-                      <button type="button" class="wm-route-btn" data-spar-room-kill-step="1">▶</button>
-                    </span>
-                    <span class="spar-stepper">
-                      <button type="button" class="wm-route-btn" data-spar-room-time-step="-1">◀</button>
-                      <b>${formatTimeSecs(room.timeLimitSecs)}</b>
-                      <button type="button" class="wm-route-btn" data-spar-room-time-step="1">▶</button>
-                    </span>`
-                      : ""
-                  }
-                </div>`
-              : `<div class="spar-room-meta">${stage ? `${stage.metrics.width_m}m × ${stage.metrics.height_m}m · ${stage.metrics.layout_tag}` : ""}</div>`
+            this.chatOpen
+              ? `
+            <div class="els-chat-pop">
+              <div class="g-chat-feed spar-chat-feed">
+                ${room.chat.map((m) => `<div class="g-chat-line"><b>${escapeHtml(m.sender)}:</b> ${escapeHtml(m.text)}</div>`).join("")}
+              </div>
+              <div class="g-inline-bar">
+                <input id="spar-chat-inp" class="g-input" maxlength="140" placeholder="Type room message..." />
+                <button type="button" class="wm-route-btn" data-spar-send-chat>Send</button>
+              </div>
+            </div>`
+              : ""
           }
         </div>
-        <button type="button" class="wm-travel-btn spar-launch-btn" data-spar-launch ${this.launching ? "disabled" : ""}>
-          ${this.launching ? `⚔ ${this.countdownLabel || "STARTING..."}` : this.state.inActiveStage ? "↻ Reload Stage" : "⚔ Start Sparring"}
-        </button>
-      </div>
 
-      <div class="spar-teams-grid">
-        <div class="spar-team-col team-red">
-          <div class="spar-team-head">RED TEAM (Slots 1–4)</div>
-          ${renderTeamSlots([0, 1, 2, 3])}
-        </div>
-        <div class="spar-team-col team-blue">
-          <div class="spar-team-head">BLUE TEAM (Slots 5–8)</div>
-          ${renderTeamSlots([4, 5, 6, 7])}
-        </div>
-      </div>
-
-      ${
-        isHost
-          ? `
-        <div class="spar-bot-bar">
-          <span class="g-label">Add Partner:</span>
-          ${SPARRING_BOT_PARTNERS.map(
-            (b) =>
-              `<button type="button" class="wm-route-btn" data-spar-add-bot="${b.id}">+ ${escapeHtml(b.nickname)}</button>`
-          ).join("")}
-        </div>`
-          : ""
-      }
-
-      <div class="g-chat-feed spar-chat-feed">
-        ${room.chat
-          .map(
-            (m) => `<div class="g-chat-line"><b>${escapeHtml(m.sender)}:</b> ${escapeHtml(m.text)}</div>`
-          )
-          .join("")}
-      </div>
-      <div class="g-inline-bar">
-        <input id="spar-chat-inp" class="g-input" maxlength="140" placeholder="Sparring room chat..." />
-        <button type="button" class="wm-route-btn" data-spar-send-chat>Send</button>
+        ${this.feedback ? `<div class="els-room-toast ${this.feedbackErr ? "is-err" : ""}">${escapeHtml(this.feedback)}</div>` : ""}
+        ${this.mapPickerOpen ? this.renderSelectMapModal(room) : ""}
       </div>
     `;
+  }
+
+  /** Authentic `Create a room` Popup Modal over Camilla's Sparring Area Lobby */
+  private renderCreateRoomModal(): string {
+    const modes: SparringMode[] = ["team_match", "team_death_match", "survival", "free_training"];
+    const slotOptions: Array<{ max: 2 | 4 | 6 | 8; label: string }> = [
+      { max: 2, label: "1v1" },
+      { max: 4, label: "2v2" },
+      { max: 6, label: "3v3" },
+      { max: 8, label: "4v4" },
+    ];
+    return `
+      <div class="els-modal-backdrop">
+        <div class="els-modal-card">
+          <div class="els-lobby-titlebar">
+            <span class="els-comic-title">Create a room</span>
+            <button type="button" class="els-sq-btn els-sq-close" data-spar-close-create>✕</button>
+          </div>
+          <div class="els-modal-body">
+            <div class="g-inline-bar">
+              <input id="spar-create-title" class="els-inp" maxlength="32" placeholder="Room Title" value="${escapeHtml(this.draftTitle)}" />
+              <button type="button" class="els-silver-btn" data-spar-random-title title="Random Classic Title">🎲</button>
+              <input id="spar-create-pass" class="els-inp spar-pass-inp" maxlength="12" placeholder="Password (Optional)" />
+            </div>
+            <div class="els-mode-tabs">
+              ${modes
+                .map(
+                  (m) =>
+                    `<button type="button" class="els-mode-tab ${this.draftMode === m ? "is-active" : ""}" data-spar-draft-mode="${m}">${SPARRING_MODE_META[m].label}</button>`
+                )
+                .join("")}
+            </div>
+            <div class="spar-rule-row">
+              <span class="els-lbl">Slots:</span>
+              ${slotOptions
+                .map(
+                  (o) =>
+                    `<button type="button" class="els-silver-btn ${this.draftMaxPlayers === o.max ? "is-picked" : ""}" data-spar-draft-max="${o.max}">${o.label}</button>`
+                )
+                .join("")}
+              ${
+                this.draftMode !== "free_training"
+                  ? `
+                <span class="els-stepper">
+                  Kills
+                  <button type="button" class="els-pager-btn" data-spar-draft-kill-step="-1">◀</button>
+                  <b>${this.draftKills}</b>
+                  <button type="button" class="els-pager-btn" data-spar-draft-kill-step="1">▶</button>
+                </span>
+                <span class="els-stepper">
+                  Time
+                  <button type="button" class="els-pager-btn" data-spar-draft-time-step="-1">◀</button>
+                  <b>${this.draftTimeSecs}s</b>
+                  <button type="button" class="els-pager-btn" data-spar-draft-time-step="1">▶</button>
+                </span>`
+                  : `<span class="els-lbl">Unlimited · Wooden Mushroom Auto-Spawn</span>`
+              }
+            </div>
+            <div class="spar-rule-row els-chk-row">
+              <label><input id="spar-create-items" type="checkbox" ${this.draftItems ? "checked" : ""} /> Item Mode</label>
+              <label><input id="spar-create-norm" type="checkbox" ${this.draftNormalized ? "checked" : ""} /> Normalized</label>
+              <label><input id="spar-create-intrude" type="checkbox" ${this.draftIntrude ? "checked" : ""} /> Intrude</label>
+              <label><input id="spar-create-observer" type="checkbox" ${this.draftObserver ? "checked" : ""} /> Observer</label>
+            </div>
+            <div class="els-modal-foot">
+              <button type="button" class="els-silver-btn" data-spar-close-create>Cancel</button>
+              <button type="button" class="els-silver-btn els-btn-create" data-spar-submit-create>Create a room</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /** Authentic 16-Stage `Select Map` Modal over the 4v4 Room */
+  private renderSelectMapModal(room: SparringRoom): string {
+    return `
+      <div class="els-modal-backdrop">
+        <div class="els-modal-card els-map-modal">
+          <div class="els-lobby-titlebar">
+            <span class="els-comic-title">Select Map (${this.state.stages.length} Authentic Stages)</span>
+            <button type="button" class="els-sq-btn els-sq-close" data-spar-close-map-picker>✕</button>
+          </div>
+          <div class="els-modal-body">
+            <div class="spar-stage-grid els-map-grid">
+              <button type="button" class="spar-pick-stage spar-pick-random ${room.stageSlug === "random" ? "active" : ""}" data-spar-pick-room-stage="random">
+                <div class="els-all-random-art is-mini"><b>ALL</b><span>RANDOM</span></div>
+                <span>Randomize All</span>
+              </button>
+              ${this.state.stages
+                .map((st) => {
+                  const thumb = st.thumbnail_path
+                    ? `${this.assetBase}/${st.thumbnail_path}`
+                    : `${this.assetBase}/pvp/ui/thumb_arena_default.png`;
+                  return `
+                    <button type="button" class="spar-pick-stage ${room.stageSlug === st.slug ? "active" : ""}" data-spar-pick-room-stage="${st.slug}">
+                      <div class="spar-thumb-wrap">
+                        <img src="${thumb}" alt="${escapeHtml(st.name)}" loading="lazy" />
+                        ${st.is_hot ? `<span class="spar-ribbon is-hot">HOT</span>` : ""}
+                        ${st.is_new ? `<span class="spar-ribbon is-new">NEW</span>` : ""}
+                      </div>
+                      <span>${escapeHtml(st.name)}</span>
+                    </button>`;
+                })
+                .join("")}
+            </div>
+          </div>
+        </div>
+      </div>`;
   }
 }

@@ -499,7 +499,7 @@ async function bootstrap(): Promise<void> {
         restrictionReason: pvpRestrictionReason,
       });
       guildRef?.state.setPlayerIdentity(char.nickname, char.classTitle, char.level);
-      sparringRef?.state.setPlayerIdentity(char.nickname, char.classTitle, char.level);
+      sparringRef?.state.setPlayerIdentity(char.nickname, char.classTitle, char.level, char.characterId);
 
       const deckSlots = skillTreeRef
         ? skillTreeRef.setActiveClass(char.characterId, char.secondClassId)

@@ -58,6 +58,7 @@ export interface SparringManifest {
   extra_glb_bytes: number;
   channels: SparringChannelSpec[];
   training_dummy: SparringDummySpec;
+  ui_sprites?: Record<string, string>;
   sfx: Record<string, string>;
   stages: SparringStageEntry[];
 }
@@ -66,6 +67,7 @@ export interface SparringParticipant {
   id: string;
   nickname: string;
   classTitle: string;
+  heroId?: string;
   level: number;
   team: SparringTeam;
   slotIndex: number; // 0..3 = Red Team, 4..7 = Blue Team

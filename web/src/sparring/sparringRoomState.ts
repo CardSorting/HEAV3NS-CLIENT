@@ -118,13 +118,14 @@ export const SPARRING_BOT_PARTNERS: readonly {
   id: string;
   nickname: string;
   classTitle: string;
+  heroId: string;
   epicId?: string;
 }[] = [
-  { id: "bot_dummy", nickname: "Wooden Mushroom", classTitle: "Camilla's Training Dummy", epicId: "wooden_mushroom" },
-  { id: "bot_low", nickname: "Low", classTitle: "Lord Knight · Epic NPC", epicId: "low" },
-  { id: "bot_edan", nickname: "Edan", classTitle: "Blade Master · Epic NPC", epicId: "edan" },
-  { id: "bot_lime", nickname: "Lime", classTitle: "Wind Sneaker · Epic NPC", epicId: "lime" },
-  { id: "bot_penensio", nickname: "Penensio", classTitle: "Rune Slayer · Epic NPC", epicId: "penensio" },
+  { id: "bot_dummy", nickname: "Wooden Mushroom", classTitle: "Camilla's Training Dummy", heroId: "elsword", epicId: "wooden_mushroom" },
+  { id: "bot_low", nickname: "Low", classTitle: "Lord Knight · Epic NPC", heroId: "elsword", epicId: "low" },
+  { id: "bot_edan", nickname: "Edan", classTitle: "Blade Master · Epic NPC", heroId: "raven", epicId: "edan" },
+  { id: "bot_lime", nickname: "Lime", classTitle: "Wind Sneaker · Epic NPC", heroId: "rena", epicId: "lime" },
+  { id: "bot_penensio", nickname: "Penensio", classTitle: "Rune Slayer · Epic NPC", heroId: "elsword", epicId: "penensio" },
 ] as const;
 
 export function buildSlotLockMask(maxPlayers: 2 | 4 | 6 | 8): boolean[] {
@@ -154,26 +155,35 @@ export class SparringRoomState {
   public activeChannelId: SparringChannelId = "PCC_FREE";
   public stages: SparringStageEntry[] = [];
   public trainingDummy: SparringDummySpec | null = null;
+  public uiSprites: Record<string, string> = {};
   public sfx: Record<string, string> = {};
   public rooms: SparringRoom[] = [];
   public activeRoomId: string | null = null;
   public filterMode: "all" | SparringMode = "all";
   public searchQuery = "";
+  public page = 1;
   public inActiveStage = false;
 
   private nextRoomNumber = 106;
   private playerNickname = "Elsword";
   private playerClassTitle = "Lord Knight";
+  private playerHeroId = "elsword";
   private playerLevel = 65;
 
   constructor() {
     this.seedDefaultRooms();
   }
 
-  public setPlayerIdentity(nickname: string, classTitle: string, level = 65): void {
+  public setPlayerIdentity(
+    nickname: string,
+    classTitle: string,
+    level = 65,
+    heroId?: string
+  ): void {
     this.playerNickname = nickname;
     this.playerClassTitle = classTitle;
     this.playerLevel = level;
+    if (heroId) this.playerHeroId = heroId;
     const active = this.getActiveRoom();
     if (active) {
       const me = active.participants.find((p) => p.isPlayer);
@@ -181,6 +191,7 @@ export class SparringRoomState {
         me.nickname = nickname;
         me.classTitle = classTitle;
         me.level = level;
+        me.heroId = this.playerHeroId;
         if (me.isHost) active.hostName = nickname;
       }
     }
@@ -478,6 +489,7 @@ export class SparringRoomState {
           id: "spar_player",
           nickname: this.playerNickname,
           classTitle: this.playerClassTitle,
+          heroId: this.playerHeroId,
           level: this.playerLevel,
           team: "red",
           slotIndex: 0,
@@ -552,6 +564,37 @@ export class SparringRoomState {
     return this.joinRoom(target.id);
   }
 
+  /**
+   * Authentic Screenshot #1 top-bar Quick-Join buttons:
+   * Joins a matching open room for `(mode, itemsEnabled)` or auto-creates one with those exact rules!
+   */
+  public quickJoinByRule(mode: SparringMode, itemsEnabled: boolean): SparringMutationResult {
+    const matching = this.rooms.find(
+      (r) =>
+        !r.password &&
+        r.mode === mode &&
+        r.itemsEnabled === itemsEnabled &&
+        r.participants.length < this.getOpenCapacity(r)
+    );
+    if (matching) {
+      this.activeChannelId = matching.channelId;
+      return this.joinRoom(matching.id);
+    }
+    const meta = SPARRING_MODE_META[mode];
+    return this.createRoom({
+      title: `${meta.label} · ${itemsEnabled ? "Item Mode" : "Power Mode"}`,
+      channelId: this.activeChannelId,
+      mode,
+      stageSlug: "random",
+      maxPlayers: 4,
+      killGoal: meta.defaultKills,
+      timeLimitSecs: meta.defaultTimeSecs,
+      itemsEnabled,
+      normalizedStats: this.activeChannelId === "PCC_TOURNAMENT",
+      allowIntrude: mode === "survival",
+    });
+  }
+
   public joinRoom(roomId: string, passwordAttempt = ""): SparringMutationResult {
     const room = this.rooms.find((r) => r.id === roomId);
     if (!room) return { ok: false, error: "Sparring room not found." };
@@ -578,6 +621,7 @@ export class SparringRoomState {
       id: "spar_player",
       nickname: this.playerNickname,
       classTitle: this.playerClassTitle,
+      heroId: this.playerHeroId,
       level: this.playerLevel,
       team: assignedTeam,
       slotIndex: slotIdx,
@@ -743,6 +787,7 @@ export class SparringRoomState {
       id: `${spec.id}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       nickname: spec.nickname,
       classTitle: spec.classTitle,
+      heroId: spec.heroId,
       level: 65,
       team: slotIdx < 4 ? "red" : "blue",
       slotIndex: slotIdx,
