@@ -148,23 +148,34 @@ test("LobbyState PvP lifecycle: Lv.65 2nd-class starter, 2nd-class creation, sel
   assert.equal(st.getSelectedCharacter()?.classTitle, "Blazing Heart");
   assert.equal(st.getSelectedCharacter()?.unitClass, 121);
 
-  // Fill remaining slots up to MAX_CHARACTER_SLOTS (6) across PvP & Town-Only heroes
+  // Fill remaining slots up to MAX_CHARACTER_SLOTS (16) across all 8 PvP & Town-Only heroes
   const extraChars = [
     ["aisha", "ElemMage", "elemental_master", "Ruben Village · Town Only"],
     ["chung", "IronTank", "iron_paladin", "Ruben Village · Town Only"],
     ["eve", "NasodQueen", "code_nemesis", "Ruben Village · Town Only"],
     ["raven", "BladeArm", "blade_master", "PvP Arena · Ruben"],
+    ["rena", "WindKick", "wind_sneaker", "PvP Arena · Ruben"],
+    ["ara", "SpearFox", "sakra_devanam", "PvP Arena · Ruben"],
+    ["elsword", "KnightAlt", "lord_knight", "PvP Arena · Ruben"],
+    ["aisha", "MageAlt", "elemental_master", "Ruben Village · Town Only"],
+    ["rena", "ArcherAlt", "wind_sneaker", "PvP Arena · Ruben"],
+    ["raven", "RavenAlt", "blade_master", "PvP Arena · Ruben"],
+    ["eve", "EveAlt", "code_nemesis", "Ruben Village · Town Only"],
+    ["chung", "ChungAlt", "iron_paladin", "Ruben Village · Town Only"],
+    ["ara", "AraAlt", "sakra_devanam", "PvP Arena · Ruben"],
+    ["elesis", "FlameAlt", "blazing_heart", "PvP Arena · Ruben"],
   ];
   for (const [cid, nick, scId, expectedLoc] of extraChars) {
     const res = st.createCharacter(cid, nick, scId);
-    assert.equal(res.ok, true);
+    assert.equal(res.ok, true, `Failed to create ${nick}: ${res.error}`);
     assert.equal(res.character?.level, 65);
     assert.equal(res.character?.secondClassId, scId);
     assert.equal(res.character?.location, expectedLoc);
   }
+  assert.equal(MAX_CHARACTER_SLOTS, 16);
   assert.equal(st.roster.length, MAX_CHARACTER_SLOTS);
 
-  // 7th character must be rejected
+  // 17th character must be rejected
   const overflow = st.createCharacter("elsword", "RuneBlade");
   assert.equal(overflow.ok, false);
   assert.match(overflow.error ?? "", /full/i);

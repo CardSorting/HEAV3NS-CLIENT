@@ -86,6 +86,26 @@
 
     <canvas id="viewport"></canvas>
 
+    <!-- CINEMATIC ZONE WARP CROSSFADE, ARRIVAL BANNER & EDGE PORTAL PROMPT -->
+    <div id="el-zone-transition" class="zone-transition-curtain" aria-hidden="true">
+      <div class="zone-transition-inner">
+        <div id="el-zt-kicker" class="zone-transition-kicker">WARPING TO ZONE</div>
+        <div id="el-zt-title" class="zone-transition-title">Ruben Village</div>
+      </div>
+    </div>
+    <div id="el-zone-banner" class="zone-arrival-banner" aria-live="polite" aria-hidden="true">
+      <div id="el-zb-kicker" class="zone-arrival-kicker">ELRIOS · TOWN</div>
+      <div id="el-zb-title" class="zone-arrival-title">Ruben Village</div>
+    </div>
+    <button id="el-portal-prompt" class="zone-portal-prompt" type="button" hidden>
+      <span id="el-pp-dir" class="zone-pp-dir">▶</span>
+      <span class="zone-pp-copy">
+        <span class="zone-pp-kicker">ZONE WARP</span>
+        <span id="el-pp-dest" class="zone-pp-dest">Elder Village</span>
+      </span>
+      <span class="zone-pp-hint">Keep Walking / Click</span>
+    </button>
+
     <!-- TOP-CENTER: PvP Queue Pill, Match Found Ready Modal & In-Arena Match Scoreboard -->
     <div id="pvp-overlays"></div>
 
@@ -139,6 +159,10 @@
 
     <!-- BOTTOM-RIGHT: Authentic Elsword System Menu Bar (DLG_Menu_Button_New1) -->
     <div id="el-menu-bar">
+      <button class="el-menu-btn" id="menu-worlds" data-win="win-worlds" title="World Map: Towns, Rest Areas &amp; Velder Ship to Hamel (N)">
+        <span class="el-touch-ico">🗺️</span>
+        <span class="k">N Map</span>
+      </button>
       <button class="el-menu-btn el-menu-pvp" id="menu-pvp" data-win="win-pvp" title="Official PvP Queue & Arena Stages (P)" hidden>
         <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP" loading="lazy" decoding="async" />
         <span class="k">P Arena</span>
@@ -208,6 +232,11 @@
         <button id="mob-menu-close" class="mob-drawer-close" type="button" aria-label="Close Menu">✕</button>
       </div>
       <div class="mob-drawer-grid">
+        <button class="mob-drawer-card" type="button" data-mob-win="win-worlds">
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🗺️</span>
+          <span class="mdc-name">World Map</span>
+          <span class="mdc-key">N</span>
+        </button>
         <button class="mob-drawer-card mob-drawer-pvp" type="button" data-mob-win="win-pvp" hidden>
           <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP Arena" loading="lazy" decoding="async" />
           <span class="mdc-name">PvP Arena</span>
@@ -288,6 +317,15 @@
     <!-- FULLSCREEN OVERLAY: Original Elsword Character Select & Create Character Lobby -->
     <div id="el-lobby-root" class="lobby-overlay" role="region" aria-label="Character Select and Create Lobby"></div>
 
+    <!-- FLOATING WINDOW: Restored Towns, Rest Areas & Velder Ship to Hamel (N) -->
+    <div id="win-worlds" class="el-window wm-window" role="dialog" aria-modal="true" aria-label="World Travel Map">
+      <div class="el-win-head">
+        <span>World Travel — Towns, Rest Areas &amp; Hamel Ship (N)</span>
+        <button class="el-win-close" data-close="win-worlds" aria-label="Close World Travel">×</button>
+      </div>
+      <div id="worlds-mount" class="wm-mount"></div>
+    </div>
+
     <!-- FLOATING WINDOW: Official Season 2 PvP Queue & 13-Stage Arena Picker (P) -->
     <div id="win-pvp" class="el-window pvp-window" role="dialog" aria-modal="true" aria-label="Official PvP Arena and Queue">
       <div id="pvp-mount" class="pvp-mount"></div>
@@ -345,7 +383,7 @@
       <div class="el-win-body">
         <div class="el-combo-row"><span>Walk / Double-Tap Dash / Jump</span><b>← · → · ←←/→→ (or Shift) · ↑</b></div>
         <div class="el-combo-row"><span>Camera Field-of-View Zoom</span><b>Mouse Wheel · + / - · 0 Reset</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>I Bag · M Shop · B Pose · O Net · H Keys · Esc</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>N Map · I Bag · M Shop · B Pose · O Net · H Keys · Esc</b></div>
         <div class="el-win-row" style="margin-top:12px;">
           <button id="btn-toggle-rail" class="el-btn sec">Toggle 2.5D LineMap Rail (`)</button>
         </div>

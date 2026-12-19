@@ -103,7 +103,10 @@ export class InputController {
         } else if (e.code === "KeyM") {
           this.onToggleWindow?.("win-shop");
           return;
-        } else if (e.code === "KeyO" || e.code === "KeyN") {
+        } else if (e.code === "KeyN") {
+          this.onToggleWindow?.("win-worlds");
+          return;
+        } else if (e.code === "KeyO") {
           this.onToggleWindow?.("win-server");
           return;
         } else if (e.code === "KeyH") {

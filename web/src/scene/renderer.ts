@@ -38,6 +38,8 @@ import {
   type WebGLDeviceCaps,
 } from "./rendering/qualityProfile";
 import { RenderTelemetryTracker, type RenderTelemetrySnapshot } from "./rendering/renderTelemetry";
+import { WorldPortalVisuals } from "./worldPortals";
+import type { WorldPortalPoint } from "../worlds/worldGraph";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
 
 export interface WorldAtmosphereOptions {
@@ -96,8 +98,11 @@ export class ElswordRenderer {
 
   private worldRoot: THREE.Group | null = null;
   private readonly worldGlbCache = new Map<string, ArrayBuffer>();
+  private readonly worldGlbPrefetchInFlight = new Map<string, Promise<void>>();
   private activeWorldKey = "ruben_village";
+  private activeWorldIsArena = false;
   private worldLoadSeq = 0;
+  private readonly worldPortals: WorldPortalVisuals;
 
   private playerRoot: THREE.Group | null = null;
   private activeProfile: CharacterRuntimeProfile | null = null;
@@ -192,6 +197,7 @@ export class ElswordRenderer {
       this.maxAnisotropy
     );
     this.skillFx.setMaxActiveFx(this.qualityProfile.maxActiveFx);
+    this.worldPortals = new WorldPortalVisuals(this.scene, this.worldScale);
     this.epicNpc = new EpicNpcVisualController(
       this.scene,
       this.shaderGlobals,
@@ -407,11 +413,39 @@ export class ElswordRenderer {
     return this.activeWorldKey;
   }
 
+  public setWorldPortals(portals: readonly WorldPortalPoint[]): void {
+    this.worldPortals.setPortals(portals);
+  }
+
+  /** Silently warms the GLB buffer cache for an adjacent zone so walking through a warp gate is instant. */
+  public prefetchWorldGlb(worldKey: string, glbUrl: string): Promise<void> {
+    if (this.worldGlbCache.has(worldKey)) return Promise.resolve();
+    const existing = this.worldGlbPrefetchInFlight.get(worldKey);
+    if (existing) return existing;
+    const job = (async () => {
+      try {
+        const resp = await fetch(glbUrl);
+        if (!resp.ok) return;
+        const buf = await resp.arrayBuffer();
+        if (!this.worldGlbCache.has(worldKey)) {
+          this.worldGlbCache.set(worldKey, buf);
+        }
+      } catch {
+        // Best-effort prefetch; on-demand switchWorldStage will retry if needed
+      } finally {
+        this.worldGlbPrefetchInFlight.delete(worldKey);
+      }
+    })();
+    this.worldGlbPrefetchInFlight.set(worldKey, job);
+    return job;
+  }
+
   async loadWorldGlb(
     buffer: ArrayBuffer,
     worldKey = "ruben_village",
     atmosphere?: WorldAtmosphereOptions,
-    expectedSeq?: number
+    expectedSeq?: number,
+    isArenaOverride?: boolean
   ): Promise<number> {
     const seq = expectedSeq ?? ++this.worldLoadSeq;
     if (!this.worldGlbCache.has(worldKey)) {
@@ -434,7 +468,8 @@ export class ElswordRenderer {
     root.name = `World_${worldKey}`;
     this.worldRoot = root;
     this.activeWorldKey = worldKey;
-    const isArena = worldKey !== "ruben_village";
+    const isArena = isArenaOverride ?? worldKey !== "ruben_village";
+    this.activeWorldIsArena = isArena;
     this.fieldZoom.setPvpLocked(this.pvpCombatActive || isArena);
     if (isArena || this.pvpCombatActive) {
       const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
@@ -452,7 +487,7 @@ export class ElswordRenderer {
     return stats.finalMeshCount;
   }
 
-  /** Hot-swaps the active 3D stage (Ruben Village <-> any Official PvP Arena Stage) with full GPU disposal & caching. */
+  /** Hot-swaps the active 3D stage (Towns, Rest Areas, Hamel Ship, or PvP Arena) with full GPU disposal & caching. */
   async switchWorldStage(
     worldKey: string,
     glbUrl: string,
@@ -460,6 +495,7 @@ export class ElswordRenderer {
     options?: {
       atmosphere?: WorldAtmosphereOptions;
       spawnMarkers?: WorldSpawnMarker[];
+      isArena?: boolean;
     }
   ): Promise<{ meshCount: number; fromCache: boolean }> {
     const seq = ++this.worldLoadSeq;
@@ -476,7 +512,13 @@ export class ElswordRenderer {
     if (seq !== this.worldLoadSeq) {
       return { meshCount: 0, fromCache };
     }
-    const meshCount = await this.loadWorldGlb(buf.slice(0), worldKey, options?.atmosphere, seq);
+    const meshCount = await this.loadWorldGlb(
+      buf.slice(0),
+      worldKey,
+      options?.atmosphere,
+      seq,
+      options?.isArena
+    );
     if (seq !== this.worldLoadSeq) {
       return { meshCount: 0, fromCache };
     }
@@ -780,7 +822,7 @@ export class ElswordRenderer {
 
   public setPvpCombatMode(active: boolean): void {
     this.pvpCombatActive = active;
-    const isArena = this.activeWorldKey !== "ruben_village";
+    const isArena = this.activeWorldIsArena;
     this.fieldZoom.setPvpLocked(active || isArena);
     if (active) {
       this.equipmentVisuals.setWeaponPoseHidden(false);
@@ -806,7 +848,7 @@ export class ElswordRenderer {
       ...snap,
       liveFovDeg: this.camera.fov,
       liveCamDist: this.lastCameraDist,
-      isArena: this.activeWorldKey !== "ruben_village",
+      isArena: this.activeWorldIsArena,
       pvpCombatActive: this.pvpCombatActive,
     };
   }
@@ -1176,6 +1218,7 @@ export class ElswordRenderer {
       yaw,
       this.equipmentVisuals.getActiveSlashTraceColor()
     );
+    this.worldPortals.update(dt);
 
     if (this.boutiqueActive) {
       // Exact Off-Center Frustum Boutique Framing: guarantees head-to-foot containment inside the unobstructed Runway!
@@ -1214,7 +1257,7 @@ export class ElswordRenderer {
         this.camera.updateProjectionMatrix();
         this.boutiqueViewOffsetApplied = false;
       }
-      const isArena = this.activeWorldKey !== "ruben_village";
+      const isArena = this.activeWorldIsArena;
       const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
       const rig = this.fieldZoom.tick(dt, {
         compact,

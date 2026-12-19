@@ -51,6 +51,17 @@ import { PosePickerUi } from "./ui/posePickerUi";
 import { PvpArenaController } from "./ui/pvpUi";
 import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
 import { SplashScreenController } from "./ui/splashScreen";
+import { WorldMapController } from "./ui/worldMapUi";
+import type { WorldLineMapData, WorldStageEntry } from "./worlds/types";
+import {
+  buildWorldPortals,
+  evaluatePortalProximity,
+  getAdjacentWorldSlugs,
+  getOppositeSide,
+  resolveWorldEntrySpawn,
+  type PortalSide,
+  type WorldPortalPoint,
+} from "./worlds/worldGraph";
 import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
 
 const bootStart = performance.now();
@@ -116,6 +127,7 @@ async function bootstrap(): Promise<void> {
       shopModalOpen = openWinId === "win-shop";
       const bagOpen = openWinId === "win-bag";
       modalBlocked =
+        openWinId === "win-worlds" ||
         openWinId === "win-pvp" ||
         openWinId === "win-skill" ||
         shopModalOpen ||
@@ -130,6 +142,8 @@ async function bootstrap(): Promise<void> {
       }
       if (bagOpen) {
         void lazyAssets.ensure("gear_manifest");
+      } else if (openWinId === "win-worlds") {
+        void lazyAssets.ensure("worlds_manifest").then(() => worldMapRef?.render());
       } else if (openWinId === "win-pvp") {
         void lazyAssets.ensure("pvp_arena");
       } else if (openWinId === "win-skill") {
@@ -216,7 +230,9 @@ async function bootstrap(): Promise<void> {
 
   let skillTreeRef: SkillTreeController | null = null;
   let pvpArenaRef: PvpArenaController | null = null;
+  let worldMapRef: WorldMapController | null = null;
   let cashShopRef: CashShopController | null = null;
+  let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
   const characterFactory = createDefaultCharacterFactory();
   const classFactory = createDefaultClassFactory();
   const classSkillFactory = createDefaultClassSkillFactory();
@@ -445,6 +461,7 @@ async function bootstrap(): Promise<void> {
         activeStageLineMap = worldData.linemap.segments;
         activeStageSpawn = [...worldData.linemap.spawn];
         pose = coreRef.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+        void initInitialWorldPortals?.("ruben_village", worldData.linemap);
       }
 
       // Lazily preload active hero's 3D skill FX only when combat is enabled; gear manifest stays lazy
@@ -1059,6 +1076,9 @@ async function bootstrap(): Promise<void> {
         activeStageLandHeight = -400;
         pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
         setStageHeaderLabels("Ruben Village", "Ruben");
+        hud.setMinimapWorld(488, 5644, "/staging/assets/ui/minimap_ruben.png", "Ruben Village");
+        worldMapRef?.setActiveSlug("ruben_village");
+        void initInitialWorldPortals?.("ruben_village", lm);
       },
       onOpenLobby() {
         hud.closeWindows();
@@ -1085,6 +1105,192 @@ async function bootstrap(): Promise<void> {
     "pvp_arena",
     async () => pvpArena.ensureLoaded(),
     "PvP Arena & Epic NPC Manifest"
+  );
+
+  // Restored Elsword World Travel, Seamless Warp Portals & Neighbor Prefetching
+  const worldLineMapCache = new Map<string, WorldLineMapData>();
+  const zoneTransitionEl = document.getElementById("el-zone-transition");
+  const ztKickerEl = document.getElementById("el-zt-kicker");
+  const ztTitleEl = document.getElementById("el-zt-title");
+  const zoneBannerEl = document.getElementById("el-zone-banner");
+  const zbKickerEl = document.getElementById("el-zb-kicker");
+  const zbTitleEl = document.getElementById("el-zb-title");
+  const portalPromptEl = document.getElementById("el-portal-prompt") as HTMLButtonElement | null;
+  const ppDirEl = document.getElementById("el-pp-dir");
+  const ppDestEl = document.getElementById("el-pp-dest");
+
+  let activeWorldPortals: WorldPortalPoint[] = [];
+  let activePromptPortal: WorldPortalPoint | null = null;
+  let portalCooldownSecs = 0;
+  let zoneTransitionInFlight = false;
+  let zoneBannerTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  const showZoneArrivalBanner = (world: WorldStageEntry) => {
+    if (!zoneBannerEl) return;
+    if (zoneBannerTimer) {
+      clearTimeout(zoneBannerTimer);
+      zoneBannerTimer = null;
+    }
+    const catLabel =
+      world.category === "town"
+        ? "TOWN"
+        : world.category === "rest_area"
+          ? "REST AREA"
+          : "FIELD";
+    if (zbKickerEl) zbKickerEl.textContent = `${world.region.toUpperCase()} · ${catLabel}`;
+    if (zbTitleEl) zbTitleEl.textContent = world.name;
+    zoneBannerEl.classList.add("is-visible");
+    zoneBannerTimer = setTimeout(() => {
+      zoneBannerEl.classList.remove("is-visible");
+      zoneBannerTimer = null;
+    }, 2400);
+  };
+
+  const fetchWorldLineMapCached = async (world: WorldStageEntry): Promise<WorldLineMapData> => {
+    const cached = worldLineMapCache.get(world.slug);
+    if (cached) return cached;
+    const resp = await fetch(`/staging/assets/${world.linemap_path}`);
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch LineMap ${world.linemap_path} (${resp.status})`);
+    }
+    const lm = (await resp.json()) as WorldLineMapData;
+    worldLineMapCache.set(world.slug, lm);
+    return lm;
+  };
+
+  const prefetchAdjacentWorlds = (slug: string) => {
+    const manifest = worldMapRef?.getManifest();
+    if (!manifest) return;
+    const adj = getAdjacentWorldSlugs(slug);
+    for (const nextSlug of [adj.west, adj.east]) {
+      if (!nextSlug) continue;
+      const target = worldMapRef?.state.getWorldBySlug(nextSlug);
+      if (!target) continue;
+      void fetchWorldLineMapCached(target).catch(() => {});
+      void renderer.prefetchWorldGlb(target.slug, `/staging/assets/${target.glb_path}`);
+    }
+  };
+
+  const syncActiveWorldPortals = (
+    slug: string,
+    linemap: Pick<WorldLineMapData, "segments" | "spawn">
+  ) => {
+    activeWorldPortals = buildWorldPortals(
+      slug,
+      linemap,
+      (targetSlug) => worldMapRef?.state.getWorldBySlug(targetSlug)?.name ?? targetSlug
+    );
+    renderer.setWorldPortals(activeWorldPortals);
+    activePromptPortal = null;
+    if (portalPromptEl) portalPromptEl.hidden = true;
+    prefetchAdjacentWorlds(slug);
+  };
+
+  initInitialWorldPortals = async (slug: string, lm: LineMapData) => {
+    await lazyAssets.ensure("worlds_manifest");
+    if (renderer.getActiveWorldKey() === slug) {
+      syncActiveWorldPortals(slug, lm);
+    }
+  };
+
+  const travelToWorldEntry = async (
+    world: WorldStageEntry,
+    opts?: { entrySide?: PortalSide }
+  ): Promise<void> => {
+    if (zoneTransitionInFlight) return;
+    zoneTransitionInFlight = true;
+    if (portalPromptEl) portalPromptEl.hidden = true;
+
+    const entryKicker =
+      opts?.entrySide === "west"
+        ? "ENTERING FROM WEST GATE"
+        : opts?.entrySide === "east"
+          ? "ENTERING FROM EAST GATE"
+          : "WORLD WARP";
+    if (ztKickerEl) ztKickerEl.textContent = entryKicker;
+    if (ztTitleEl) ztTitleEl.textContent = world.name;
+    zoneTransitionEl?.classList.add("is-active");
+
+    try {
+      // Let the 220ms fade-out cover the scene swap while fetching/decoding in parallel
+      const [lm] = await Promise.all([
+        fetchWorldLineMapCached(world),
+        sleepMs(190),
+      ]);
+      const { meshCount, fromCache } = await renderer.switchWorldStage(
+        world.slug,
+        `/staging/assets/${world.glb_path}`,
+        lm.segments,
+        {
+          isArena: false,
+          atmosphere: {
+            skyColor: world.atmosphere.sky_color,
+            fogColor: world.atmosphere.fog_color,
+            fogNear: world.atmosphere.fog_near,
+            fogFar: world.atmosphere.fog_far,
+          },
+        }
+      );
+      document.body.classList.remove("pvp-active");
+      renderer.setPvpCombatMode(false);
+      activeStageWorldId = lm.world_id;
+      activeStageLineMap = lm.segments;
+      activeStageSpawn = resolveWorldEntrySpawn(lm, opts?.entrySide);
+      activeStageLandHeight = lm.land_height - 400;
+      pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+      portalCooldownSecs = 1.6;
+      setStageHeaderLabels(world.name, world.short_name);
+      hud.setMinimapWorld(
+        lm.metrics.min_x,
+        lm.metrics.max_x,
+        `/staging/assets/${world.minimap_path}`,
+        world.name
+      );
+      worldMapRef?.setActiveSlug(world.slug);
+      syncActiveWorldPortals(world.slug, lm);
+      hud.appendChat(
+        `[WORLD] ${opts?.entrySide ? "Warped" : "Traveled"} to ${world.name} (${world.region}) — ${meshCount} meshes${fromCache ? " (instant cache)" : ""}, ${lm.segments.length} rails`,
+        "system"
+      );
+      await sleepMs(60);
+      zoneTransitionEl?.classList.remove("is-active");
+      showZoneArrivalBanner(world);
+    } finally {
+      zoneTransitionEl?.classList.remove("is-active");
+      zoneTransitionInFlight = false;
+    }
+  };
+
+  const warpThroughPortal = async (portal: WorldPortalPoint): Promise<void> => {
+    if (zoneTransitionInFlight) return;
+    await lazyAssets.ensure("worlds_manifest");
+    const target = worldMapRef?.state.getWorldBySlug(portal.targetSlug);
+    if (!target) return;
+    await travelToWorldEntry(target, { entrySide: getOppositeSide(portal.side) });
+  };
+
+  portalPromptEl?.addEventListener("click", () => {
+    if (activePromptPortal) {
+      void warpThroughPortal(activePromptPortal);
+    }
+  });
+
+  const worldMap = new WorldMapController($<HTMLDivElement>("worlds-mount"), {
+    onTravel: (world) => travelToWorldEntry(world),
+    onLog(msg) {
+      hud.appendChat(msg, "system");
+    },
+    onClose() {
+      hud.closeWindows();
+    },
+  });
+  worldMapRef = worldMap;
+  lazyAssets.register(
+    "worlds_manifest",
+    async () => worldMap.ensureLoaded(),
+    "Restored Towns, Rest Areas & Hamel Ship Catalog"
   );
   if (initialSelected) {
     const initEligible = resolveEffectivePvpEligible(
@@ -1227,6 +1433,11 @@ async function bootstrap(): Promise<void> {
     get pvpStageCount() {
       return pvpArena.getManifest()?.stage_count ?? 0;
     },
+    get worldCatalogCount() {
+      return worldMap.getManifest()?.world_count ?? 0;
+    },
+    travelToWorld: (slug: string) => worldMap.travelToSlug(slug),
+    getWorldsManifest: () => worldMap.getManifest(),
     poseCount: poseManifest?.total_poses ?? 0,
     lobbyCharacterCount: lobbyManifest.character_count,
     getSplashSnapshot: () => splash.getSnapshot(),
@@ -1366,6 +1577,34 @@ async function bootstrap(): Promise<void> {
           pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
           core.resetHitReaction();
           hud.appendChat("[ARENA] Ring-out! Respawned at Red Team spawn.", "combat");
+        }
+
+        // Seamless West/East edge warp portal detection & auto-transition (non-arena worlds only)
+        if (portalCooldownSecs > 0) {
+          portalCooldownSecs = Math.max(0, portalCooldownSecs - dt);
+        }
+        if (!activeEpicBrain && !zoneTransitionInFlight && !modalBlocked && activeWorldPortals.length > 0) {
+          const prox = evaluatePortalProximity(pose.pos, activeWorldPortals, {
+            cooldownSecs: portalCooldownSecs,
+            movingLeft: sampled.move_x < 0,
+            movingRight: sampled.move_x > 0,
+          });
+          activePromptPortal = prox.nearby;
+          if (portalPromptEl) {
+            if (prox.nearby) {
+              portalPromptEl.hidden = false;
+              portalPromptEl.classList.toggle("side-west", prox.nearby.side === "west");
+              if (ppDirEl) ppDirEl.textContent = prox.nearby.side === "west" ? "◀" : "▶";
+              if (ppDestEl) ppDestEl.textContent = prox.nearby.targetName;
+            } else {
+              portalPromptEl.hidden = true;
+            }
+          }
+          if (prox.shouldAutoWarp && prox.nearby) {
+            void warpThroughPortal(prox.nearby);
+          }
+        } else if (portalPromptEl && !portalPromptEl.hidden) {
+          portalPromptEl.hidden = true;
         }
       }
     }

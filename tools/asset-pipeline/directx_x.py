@@ -917,5 +917,113 @@ def parse_directx_scene(raw: bytes) -> XScene:
     raise ValueError(f"Unsupported DirectX xof header: {hdr!r}")
 
 
+def parse_kme(raw: bytes, name: str = "kme_mesh") -> list[XMesh]:
+    """Parses KOG binary static mesh (`KME `) files used by Elder & Altera Village `.Y` assets."""
+    if len(raw) < 60 or not raw.startswith(b"KME "):
+        raise ValueError(f"Not a KOG KME mesh file: {raw[:16]!r}")
+
+    (
+        _magic,
+        _version,
+        fvf,
+        options,
+        mat_count,
+        mat_offset,
+        vtx_count,
+        vtx_offset,
+        face_count,
+        idx_offset,
+        attr_offset,
+    ) = struct.unpack_from("<11I", raw, 0)
+
+    materials: list[XMaterial] = []
+    for i in range(mat_count):
+        moff = mat_offset + i * 72
+        if moff + 72 > len(raw):
+            break
+        r, g, b, a = struct.unpack_from("<4f", raw, moff)
+        tex_off = struct.unpack_from("<I", raw, moff + 68)[0]
+        tex_name: str | None = None
+        if tex_off and tex_off + 4 <= len(raw):
+            slen = struct.unpack_from("<I", raw, tex_off)[0]
+            if 0 < slen < 512 and tex_off + 4 + slen <= len(raw):
+                tex_name = raw[tex_off + 4 : tex_off + 4 + slen].decode("latin1", errors="replace").rstrip("\x00")
+        materials.append(XMaterial(name=f"kme_mat_{i}", diffuse=(r, g, b, a), texture=tex_name))
+
+    has_xyz = bool(fvf & 0x002)
+    has_normal = bool(fvf & 0x010)
+    has_diffuse = bool(fvf & 0x040)
+    has_specular = bool(fvf & 0x080)
+    tex_count = (fvf >> 8) & 0x0F
+
+    stride = (
+        (12 if has_xyz else 0)
+        + (12 if has_normal else 0)
+        + (4 if has_diffuse else 0)
+        + (4 if has_specular else 0)
+        + tex_count * 8
+    )
+    if stride <= 0 or not has_xyz:
+        raise ValueError(f"Unsupported KME FVF: 0x{fvf:x}")
+
+    positions: list[tuple[float, float, float]] = []
+    normals: list[tuple[float, float, float]] = []
+    uvs: list[tuple[float, float]] = []
+
+    for i in range(vtx_count):
+        cur = vtx_offset + i * stride
+        if cur + stride > len(raw):
+            break
+        px, py, pz = struct.unpack_from("<3f", raw, cur)
+        cur += 12
+        positions.append((px, py, pz))
+        if has_normal:
+            nx, ny, nz = struct.unpack_from("<3f", raw, cur)
+            cur += 12
+            normals.append((nx, ny, nz))
+        if has_diffuse:
+            cur += 4
+        if has_specular:
+            cur += 4
+        if tex_count > 0:
+            u, v = struct.unpack_from("<2f", raw, cur)
+            uvs.append((u, v))
+
+    use_32bit = bool(options & 0x01)
+    idx_fmt = "<3I" if use_32bit else "<3H"
+    idx_step = 12 if use_32bit else 6
+
+    faces: list[list[int]] = []
+    face_materials: list[int] = []
+    for f in range(face_count):
+        ioff = idx_offset + f * idx_step
+        if ioff + idx_step > len(raw):
+            break
+        i0, i1, i2 = struct.unpack_from(idx_fmt, raw, ioff)
+        faces.append([i0, i1, i2])
+        aoff = attr_offset + f * 4
+        if attr_offset and aoff + 4 <= len(raw):
+            face_materials.append(struct.unpack_from("<I", raw, aoff)[0])
+        else:
+            face_materials.append(0)
+
+    return [
+        XMesh(
+            name=name,
+            world_matrix=IDENTITY_MAT,
+            frame_name=name,
+            positions=positions,
+            faces=faces,
+            normals=normals,
+            normal_faces=[list(f) for f in faces] if normals else [],
+            uvs=uvs,
+            face_materials=face_materials,
+            materials=materials,
+        )
+    ]
+
+
 def parse_directx_x(raw: bytes) -> list[XMesh]:
+    if raw.startswith(b"KME "):
+        return parse_kme(raw)
     return parse_directx_scene(raw).all_meshes()

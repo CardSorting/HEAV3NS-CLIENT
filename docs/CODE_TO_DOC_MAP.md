@@ -44,6 +44,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `tools/asset-pipeline/hero_fx_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |
 | `tools/asset-pipeline/combat_framedata_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `tools/asset-pipeline/pvp_arena_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
+| `tools/asset-pipeline/world_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `tools/asset-pipeline/epic_npc_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `tools/asset-pipeline/gear_mesh_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) · [`PM-001`](post-mortems/PM-001-kom-idle-stubs-and-mesh-winding-alpha-defects.md) |
 | `tools/asset-pipeline/cashshop_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
@@ -74,6 +75,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/scene/equipmentEffects.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/scene/skillFxManager.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |
 | `web/src/scene/slashTrace.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |
+| `web/src/scene/worldPortals.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/scene/cameraZoom.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/scene/showcaseFraming.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/scene/orientation.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
@@ -186,6 +188,10 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/ui/skillTreeUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/splashScreen.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/touchDragScroll.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
+| `web/src/ui/worldMapUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
+| `web/src/worlds/types.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
+| `web/src/worlds/worldCatalogState.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
+| `web/src/worlds/worldGraph.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 
 ## 6. Governance & Documentation Tooling (`bin/`)
 

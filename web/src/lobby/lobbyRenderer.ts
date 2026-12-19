@@ -522,7 +522,7 @@ export function renderLobbyChrome(
                     <div class="lob-id-name">${escapeHtml(sel.nickname)}</div>
                     <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
                   </div>
-                  <div class="lob-id-sub">${escapeHtml(activeTpl.name)} · ${selEligible ? "⚔ PvP Arena &amp; Ruben" : "🏘 Ruben Village"}</div>
+                  <div class="lob-id-sub">${escapeHtml(activeTpl.name)} · ${selEligible ? "⚔ PvP Arena &amp; Elrios Worlds" : "🏘 Elrios Worlds"}</div>
                 </div>`
               : ""
           }
@@ -532,7 +532,14 @@ export function renderLobbyChrome(
         <aside class="lob-select-dock" aria-label="Character Roster">
           <div class="lob-dock-head">
             <span class="lob-dock-title">ROSTER</span>
-            <span class="lob-dock-count">${state.roster.length} / ${MAX_CHARACTER_SLOTS}</span>
+            <div class="lob-dock-head-right">
+              ${
+                state.roster.length < MAX_CHARACTER_SLOTS
+                  ? `<button type="button" class="lob-dock-new-btn" data-action="go-create" aria-label="Create new character">＋ New</button>`
+                  : ""
+              }
+              <span class="lob-dock-count">${state.roster.length} / ${MAX_CHARACTER_SLOTS}</span>
+            </div>
           </div>
           <div class="lob-gacha-strip">${gachaCards.join("")}</div>
           <div class="lob-dock-cta">
@@ -546,11 +553,12 @@ export function renderLobbyChrome(
     `;
   }
 
-  // Restore horizontal scroll position on portrait strips & bind smooth drag-to-scroll
+  // Restore scroll position on portrait strips & bind smooth drag-to-scroll on active axis
   const newStrip = chromeEl.querySelector<HTMLElement>(".lob-gacha-strip, .lob-pick-list");
   if (newStrip) {
-    if (prevStripScroll > 0) newStrip.scrollLeft = prevStripScroll;
-    bindDragScroll(newStrip, "x");
+    const isVertical = newStrip.scrollHeight > newStrip.clientHeight + 4;
+    if (prevStripScroll > 0 && !isVertical) newStrip.scrollLeft = prevStripScroll;
+    bindDragScroll(newStrip, isVertical ? "y" : "x");
   }
   const pedScroll = chromeEl.querySelector<HTMLElement>(".lob-ped-scroll");
   if (pedScroll) bindDragScroll(pedScroll, "y");

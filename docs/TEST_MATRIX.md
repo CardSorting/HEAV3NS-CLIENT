@@ -38,7 +38,7 @@ Complete inventory of automated verification suites across Rust (`core/`), Pytho
 | `web/tests/idle-animation-invariants.test.mjs` | Idle Loop Integrity | Enforces loop-closed KOG Wait/LobbyWait clips across all 8 heroes (prevents `0.033s`/`0.1s` bind-stub regressions). |
 | `web/tests/idle-poses.test.mjs` | Swappable Idle Poses | 8-hero pose factory registration, radial pose halo selection, and clean pose switching. |
 | `web/tests/inventory-equip.test.mjs` | Inventory & Paperdoll | Combat Equipment vs Avatar Costume layer separation, 8-slot accessory resolution, and desktop/mobile equip/unequip flows. |
-| `web/tests/lobby-state.test.mjs` | Character Lobby | Lv.65 2nd-class creation, select/delete lifecycle, and 6-slot character cap. |
+| `web/tests/lobby-state.test.mjs` | Character Lobby | Lv.65 2nd-class creation, select/delete lifecycle, and 16-slot character cap across all 8 iconic heroes. |
 | `web/tests/mobile-controls.test.mjs` | Mobile & Input Locks | Circular clear-glass joystick math, virtual D-pad dash/jump parity, Skill Page combat input block, and Aisha/Chung/Eve visual-only combat lock. |
 | `web/tests/mobile-skill-tree.test.mjs` | Mobile Skill Deck | Slot-first PvP Skill Deck filtering, `targetSlotIndex` binding, and 7-shape SVG 2.5D action diagrams. |
 | `web/tests/orientation-25d.test.mjs` | 2.5D Rail Orientation | Exact local `+X` forward axis alignment along flat and curved Ruben Village LineMap segments. |
@@ -50,4 +50,5 @@ Complete inventory of automated verification suites across Rust (`core/`), Pytho
 | `web/tests/skill-factory.test.mjs` | Curated 80-Skill Factory | KOG `XMeshPlayer` timeline interpolation, 10-skill packages across all 8 iconic heroes (80 unique skills, zero 300MP wipes or clones), and binary GLB + FX handler zero-fallback check. |
 | `web/tests/splash-lazy-loading.test.mjs` | Boot Splash & Lazy Assets | Zero-FOUC `#el-splash` shell & monotonic weighted stages, error recovery, `LazyAssetManager` deduplication/retry/idle-priority scheduling, lazy HUD images, and per-hero lazy `SkillFxManager` GLB loading. |
 | `web/tests/wasm-core.test.mjs` | Compiled WASM Integration | Compiled `elsword_client_core.wasm` LineMap physics, UDP `0x16`/`0x1a` codec, 2nd-job combo chains, `SK_<id>` zero-fallback guard, and KOG `SPEED_TIME` + `ANIM_SPEED` locomotion. |
+| `web/tests/worlds-catalog.test.mjs` | Restored Worlds Catalog | Validates `staging/assets/worlds_manifest.json` (8 Towns, 7 Rest Areas, Velder Ship to Hamel; zero skipped meshes, valid GLB/LineMap/minimap files) and `WorldCatalogState` filtering/lookup. |
 | `web/tests/live-server-proof.mjs` | Live Server E2E Proof | Standalone integration proof script validating live WebSocket tunnel connectivity against local `elsword-rust` on `127.0.0.1:8080`. |

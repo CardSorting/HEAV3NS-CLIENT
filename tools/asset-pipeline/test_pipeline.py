@@ -183,6 +183,33 @@ class TestKacAndPipeline(unittest.TestCase):
             self.assertTrue((STAGING_DIR / sk["icon"]).is_file(), f"Missing skill icon for {sid}")
             self.assertTrue((STAGING_DIR / sk["preview"]).is_file(), f"Missing skill preview screenshot for {sid}")
 
+    @unittest.skipUnless(KOM_DIR.is_dir(), "local KOM custody dir not present")
+    def test_real_kme_binary_world_meshes_parse(self) -> None:
+        idx = KomIndex(KOM_DIR)
+        for fname in ("Elder_Village_Bank_ground.Y", "Altera_village_alpa_plan2.Y"):
+            raw = idx.read_bytes(fname)
+            self.assertIsNotNone(raw)
+            self.assertTrue(raw.startswith(b"KME "))
+            meshes = parse_directx_x(raw)
+            self.assertEqual(len(meshes), 1)
+            self.assertGreater(len(meshes[0].positions), 0)
+            self.assertGreater(len(meshes[0].faces), 0)
+            self.assertGreater(len(meshes[0].materials), 0)
+            self.assertTrue(any(m.texture for m in meshes[0].materials))
+
+    @unittest.skipUnless((STAGING_DIR / "worlds_manifest.json").is_file(), "worlds manifest not built yet")
+    def test_staged_worlds_manifest_has_all_towns_rest_areas_and_hamel_ship(self) -> None:
+        wm = json.loads((STAGING_DIR / "worlds_manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(wm["world_count"], 16)
+        self.assertEqual(wm["town_count"], 8)
+        self.assertEqual(wm["rest_area_count"], 7)
+        self.assertEqual(wm["field_count"], 1)
+        for w in wm["worlds"]:
+            self.assertEqual(w["skipped_meshes"], [], f"Unexpected skipped meshes in {w['slug']}")
+            glb_path = STAGING_DIR / w["glb_path"]
+            self.assertTrue(glb_path.is_file(), f"Missing GLB {glb_path}")
+            self.assertEqual(glb_path.read_bytes()[:4], b"glTF")
+
 
 if __name__ == "__main__":
     unittest.main()

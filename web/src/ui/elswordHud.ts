@@ -17,7 +17,7 @@ import type {
   HudWidget,
   HudWidgetId,
 } from "../hud/types.ts";
-import type { CutinWidget } from "../hud/widgets/combatOverlayWidgets.ts";
+import type { CutinWidget, MinimapWidget } from "../hud/widgets/combatOverlayWidgets.ts";
 import type { SkillHotbarWidget } from "../hud/widgets/hotbarWidgets.ts";
 import type { StatusPlateWidget } from "../hud/widgets/statusPlateWidget.ts";
 import type { WindowManagerWidget } from "../hud/widgets/utilityWidgets.ts";
@@ -122,6 +122,15 @@ export class ElswordHud {
 
   public toggleWindow(id: string): void {
     this.getWidget<WindowManagerWidget>("windowManager")?.toggleWindow(id);
+  }
+
+  public setMinimapWorld(
+    minX: number,
+    maxX: number,
+    minimapUrl?: string,
+    worldName?: string
+  ): void {
+    this.getWidget<MinimapWidget>("minimap")?.setWorldBounds(minX, maxX, minimapUrl, worldName);
   }
 
   public closeWindows(): void {

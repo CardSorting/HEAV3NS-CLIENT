@@ -159,14 +159,35 @@ export class MinimapWidget implements HudWidget {
 
   private ctx!: HudContext;
   private mmMarker!: HTMLDivElement;
+  private mmImg: HTMLImageElement | null = null;
+  private minX = RUBEN_MIN_X;
+  private maxX = RUBEN_MAX_X;
 
   public mount(ctx: HudContext): void {
     this.ctx = ctx;
     this.mmMarker = $<HTMLDivElement>("el-mm-marker");
+    this.mmImg = document.querySelector<HTMLImageElement>("#el-minimap .el-mm-img");
+  }
+
+  public setWorldBounds(minX: number, maxX: number, minimapUrl?: string, worldName?: string): void {
+    if (Number.isFinite(minX) && Number.isFinite(maxX) && maxX > minX) {
+      this.minX = minX;
+      this.maxX = maxX;
+    } else {
+      this.minX = RUBEN_MIN_X;
+      this.maxX = RUBEN_MAX_X;
+    }
+    if (this.mmImg && minimapUrl) {
+      this.mmImg.src = minimapUrl;
+      if (worldName) {
+        this.mmImg.alt = `${worldName} Minimap`;
+      }
+    }
   }
 
   public update(pose: PlayerPose, _dt: number): void {
-    const normX = Math.max(0, Math.min(1, (pose.pos[0] - RUBEN_MIN_X) / (RUBEN_MAX_X - RUBEN_MIN_X)));
+    const span = Math.max(1, this.maxX - this.minX);
+    const normX = Math.max(0, Math.min(1, (pose.pos[0] - this.minX) / span));
     this.mmMarker.style.left = `${(6 + normX * 88).toFixed(1)}%`;
     this.mmMarker.classList.toggle("left", !pose.is_right);
     this.ctx.bus.emit("pos:updated", {

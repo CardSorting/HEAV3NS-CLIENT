@@ -1,9 +1,9 @@
 /**
  * Pure State Machine for PvP Character Select Roster & 2nd-Class Creation (`lobbyState.ts`).
  *
- * Manages up to 6 playable Lv.65 PvP character slots, 12 symmetric 2nd-job classes
- * (6 heroes × 2 paths), authentic KOG nickname validation, localStorage persistence, and automatic
- * migration/pruning of any legacy base-class or retired hero/path entries to valid Lv.65 PvP classes.
+ * Manages up to 16 playable Lv.65 character slots across all 8 iconic heroes,
+ * authentic KOG nickname validation, localStorage persistence, and automatic
+ * migration/pruning of any legacy base-class or retired hero/path entries to valid Lv.65 classes.
  */
 import { isCharacterPvpEligible } from "../characters/heroes/index.ts";
 import type {
@@ -19,7 +19,7 @@ const STORAGE_KEY = "heav3ns_lobby_roster_v1";
 const SELECTED_STORAGE_KEY = "heav3ns_lobby_selected_v1";
 const NICK_RE = /^[\p{L}\p{N}_-]{2,12}$/u;
 
-export const MAX_CHARACTER_SLOTS = 6;
+export const MAX_CHARACTER_SLOTS = 16;
 export const PVP_START_LEVEL = 65;
 
 export function validateNickname(
