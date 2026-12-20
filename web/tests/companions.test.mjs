@@ -597,7 +597,7 @@ test("Anime Gacha Large-Icon Companions Gallery renders ZERO pet/mount stats and
     assert.equal(getMountGachaTier(mt), "ssr");
   }
   assert.equal(PET_GALLERY_EMOTES.length, 6);
-  assert.deepEqual(PET_GALLERY_CATEGORIES, ["All", "Mascots", "Mythic", "Arcane", "Event"]);
+  assert.deepEqual(PET_GALLERY_CATEGORIES, ["Mascots", "Mythic", "Arcane", "Event"]);
   // Verify all 54 pets partition cleanly across the 4 consolidated collections (19 + 13 + 12 + 10 = 54)
   const catTotals = new Map();
   for (const p of m.pets) {
@@ -609,7 +609,8 @@ test("Anime Gacha Large-Icon Companions Gallery renders ZERO pet/mount stats and
   assert.equal(catTotals.get("Arcane"), 12);
   assert.equal(catTotals.get("Event"), 10);
   assert.equal(filterCompanionPets(m.pets, "Mythic", "").length, 13);
-  assert.ok(filterCompanionPets(m.pets, "All", "miho").some((p) => p.id === "silverfox_miho"));
+  // Global search works across categories even while viewing another tab
+  assert.ok(filterCompanionPets(m.pets, "Mascots", "miho").some((p) => p.id === "silverfox_miho"));
 
   // Render Pets & Mounts tabs into a headless mount element and verify ZERO stats appear anywhere
   const fakeMount = {
@@ -623,6 +624,7 @@ test("Anime Gacha Large-Icon Companions Gallery renders ZERO pet/mount stats and
 
   const petsHtml = fakeMount.innerHTML;
   assert.ok(petsHtml.includes("cg-card") && petsHtml.includes("cg-portrait"), "Pets tab must render gacha portrait cards");
+  assert.equal(petsHtml.includes('data-pet-family="All"'), false, "Pets ribbon must not include an All tab");
   assert.ok(petsHtml.includes("Silverfox Miho"), "Pets tab must showcase active pet");
   for (const forbidden of ["Satiety", "Affinity", "data-pet-feed", "Hunting Method", "Encouragement", "comp-bars"]) {
     assert.equal(petsHtml.includes(forbidden), false, `Pets gallery must NOT render stat clutter '${forbidden}'`);

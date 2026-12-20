@@ -23,10 +23,9 @@ export interface CompanionUiCallbacks {
 
 export type CompanionTab = "pets" | "mounts";
 export type GachaVisualTier = "ssr" | "sr" | "r";
-export type PetGalleryCategory = "All" | "Mascots" | "Mythic" | "Arcane" | "Event";
+export type PetGalleryCategory = "Mascots" | "Mythic" | "Arcane" | "Event";
 
 export const PET_GALLERY_CATEGORIES: readonly PetGalleryCategory[] = [
-  "All",
   "Mascots",
   "Mythic",
   "Arcane",
@@ -49,7 +48,6 @@ export const PET_GALLERY_EMOTES: readonly PetGalleryEmoteItem[] = [
 ];
 
 const CATEGORY_ICONS: Record<PetGalleryCategory, string> = {
-  All: "✦",
   Mascots: "🐾",
   Mythic: "✨",
   Arcane: "🔮",
@@ -63,7 +61,7 @@ const TIER_STARS: Record<GachaVisualTier, string> = {
 };
 
 /** Consolidates all 10 raw pet families into 4 intuitive, balanced anime gacha collections. */
-export function getPetCategory(pet: Pick<PetSpec, "family">): Exclude<PetGalleryCategory, "All"> {
+export function getPetCategory(pet: Pick<PetSpec, "family">): PetGalleryCategory {
   const fam = (pet.family || "").toLowerCase();
   if (fam === "nine-tails" || fam === "dragon" || fam === "spirit") return "Mythic";
   if (fam === "arcane" || fam === "forest" || fam === "nasod") return "Arcane";
@@ -95,25 +93,26 @@ export function getMountGachaTier(_mount: Pick<MountSpec, "id">): GachaVisualTie
   return "ssr";
 }
 
-/** Deterministic pet gallery filter matching consolidated category chip & search query. */
+/**
+ * Deterministic pet gallery filter matching consolidated category chip & search query.
+ * When `query` is non-empty, searches globally across all 4 collections so users can find any pet instantly.
+ */
 export function filterCompanionPets(
   pets: readonly PetSpec[],
-  category: string,
+  category: PetGalleryCategory,
   query: string
 ): PetSpec[] {
   const q = query.trim().toLowerCase();
   return pets.filter((p) => {
     const cat = getPetCategory(p);
-    if (category !== "All" && cat !== category) return false;
-    if (
-      q &&
-      !p.name.toLowerCase().includes(q) &&
-      !p.family.toLowerCase().includes(q) &&
-      !cat.toLowerCase().includes(q)
-    ) {
-      return false;
+    if (q) {
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.family.toLowerCase().includes(q) ||
+        cat.toLowerCase().includes(q)
+      );
     }
-    return true;
+    return cat === category;
   });
 }
 
@@ -132,7 +131,7 @@ export class CompanionController {
   private readonly assetBase: string;
 
   private activeTab: CompanionTab = "pets";
-  private activeFamily = "All";
+  private activeFamily: PetGalleryCategory = "Mascots";
   private searchQuery = "";
   private focusedPetId: string | null = null;
   private focusedMountId: string | null = null;
@@ -218,7 +217,8 @@ export class CompanionController {
 
       const famBtn = target.closest<HTMLButtonElement>("[data-pet-family]");
       if (famBtn?.dataset.petFamily) {
-        this.activeFamily = famBtn.dataset.petFamily;
+        this.activeFamily = famBtn.dataset.petFamily as PetGalleryCategory;
+        this.searchQuery = "";
         this.render();
         return;
       }
@@ -392,9 +392,8 @@ export class CompanionController {
       pets[0] ??
       null;
 
-    // Consolidated 5-category counts (All + 4 intuitive collections)
+    // Consolidated 4-category counts (Mascots / Mythic / Arcane / Event)
     const catCounts = new Map<PetGalleryCategory, number>();
-    catCounts.set("All", pets.length);
     for (const p of pets) {
       const c = getPetCategory(p);
       catCounts.set(c, (catCounts.get(c) ?? 0) + 1);
@@ -405,8 +404,9 @@ export class CompanionController {
         ${PET_GALLERY_CATEGORIES.map((c) => {
           const ico = CATEGORY_ICONS[c];
           const cnt = catCounts.get(c) ?? 0;
+          const isTabActive = !this.searchQuery.trim() && this.activeFamily === c;
           return `
-              <button type="button" class="cg-pill ${this.activeFamily === c ? "active" : ""}" data-pet-family="${escapeHtml(c)}">
+              <button type="button" class="cg-pill ${isTabActive ? "active" : ""}" data-pet-family="${escapeHtml(c)}">
                 <span class="cg-pill-ico" aria-hidden="true">${ico}</span>
                 <span>${escapeHtml(c)}</span>
                 <em>${cnt}</em>
