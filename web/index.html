@@ -227,7 +227,10 @@
           <span id="el-mm-title-text">Ruben Village</span>
           <span id="boot-badge" class="el-status-pill warn">BOOT</span>
         </div>
-        <button id="net-badge" class="el-status-pill" title="Open Production Server Connection (O)">OFFLINE</button>
+        <div class="el-mm-head-actions">
+          <button id="btn-bgm-toggle" class="el-bgm-pill" type="button" title="Toggle Town &amp; Zone Music" aria-label="Toggle Background Music">🔊</button>
+          <button id="net-badge" class="el-status-pill" title="Open Production Server Connection (O)">OFFLINE</button>
+        </div>
       </div>
       <div class="el-mm-canvas">
         <img class="el-mm-img" src="/staging/assets/ui/minimap_ruben.png" alt="Ruben Village Minimap" loading="lazy" decoding="async" />
@@ -339,6 +342,9 @@
       </button>
       <button id="btn-mobile-chat" class="mob-top-ico" type="button" title="Toggle Chat Log (Enter)" aria-label="Chat">
         💬
+      </button>
+      <button id="mob-btn-bgm" class="mob-top-ico" type="button" title="Toggle Background Music" aria-label="Toggle Background Music">
+        🔊
       </button>
       <button id="mob-btn-menu" class="mob-top-ico" type="button" title="Open Menu &amp; Settings" aria-label="Menu and Settings">
         ☰
@@ -541,6 +547,13 @@
         <div class="el-combo-row"><span>Walk / Double-Tap Dash / Jump</span><b>← · → · ←←/→→ (or Shift) · ↑</b></div>
         <div class="el-combo-row"><span>Camera Field-of-View Zoom</span><b>Mouse Wheel · + / - · 0 Reset</b></div>
         <div class="el-combo-row"><span>Interfaces</span><b>N Map · T Spar · G Guild · U Pets/Mounts · V Ride · F Talk NPC · I Bag · M Shop · B Pose · O Net · H Keys · Esc</b></div>
+        <div class="el-bgm-opt-row">
+          <span class="el-bgm-opt-label">♫ Music · <b id="el-bgm-now-playing">Celestial Sanctuary</b></span>
+          <div class="el-bgm-opt-controls">
+            <button id="btn-opt-bgm-mute" class="el-btn sec" type="button">🔊 On</button>
+            <input id="inp-bgm-vol" type="range" min="0" max="100" value="42" aria-label="Background Music Volume" />
+          </div>
+        </div>
         <div class="el-win-row" style="margin-top:12px;">
           <button id="btn-toggle-rail" class="el-btn sec">Toggle 2.5D LineMap Rail (`)</button>
         </div>

@@ -1,0 +1,525 @@
+/**
+ * Crossfading Town, Zone & Sanctuary Background Music Engine (`WorldBgmPlayer`).
+ *
+ * Powers original Lyria 4 instrumental BGM tracks (`/audio/bgm/*.mp3`) across
+ * all 17 restored worlds, Character Sanctuary Lobby, and Story Room stages:
+ *   - Deterministic zone -> track resolution (town + paired rest area share one
+ *     seamless track so walking across gates never restarts the melody).
+ *   - Smooth dual-deck crossfading (`1400ms`) with zero leaked Audio elements.
+ *   - Automatic first-gesture browser autoplay unlock (`pointerdown`/`keydown`/`touchstart`).
+ *   - Tab visibility auto-pause/resume and persisted mute/volume preferences.
+ */
+
+export type BgmTrackId =
+  | "ruben_village"
+  | "elder_village"
+  | "besma_village"
+  | "altera_village"
+  | "feita_village"
+  | "velder_village"
+  | "velder_ship_to_hamel"
+  | "hamel_village"
+  | "sander_village"
+  | "guild_hall"
+  | "lobby_sanctuary";
+
+export interface BgmTrackSpec {
+  id: BgmTrackId;
+  title: string;
+  url: string;
+  /** Subtle per-track loudness trim (`0.7..1.0`) for balanced perceived volume across biomes. */
+  gainTrim: number;
+}
+
+export interface BgmSnapshot {
+  trackId: BgmTrackId | null;
+  trackTitle: string;
+  zoneKey: string;
+  playing: boolean;
+  muted: boolean;
+  volume: number;
+  awaitingGesture: boolean;
+}
+
+export interface BgmAudioDeck {
+  src: string;
+  loop: boolean;
+  preload: string;
+  volume: number;
+  paused: boolean;
+  play(): Promise<void>;
+  pause(): void;
+}
+
+const PREFS_STORAGE_KEY = "heav3ns_bgm_prefs_v1";
+const DEFAULT_VOLUME = 0.42;
+const DEFAULT_CROSSFADE_MS = 1400;
+
+export const WORLD_BGM_TRACKS: Readonly<Record<BgmTrackId, BgmTrackSpec>> = Object.freeze({
+  ruben_village: {
+    id: "ruben_village",
+    title: "Ruben Village",
+    url: "/audio/bgm/ruben_village.mp3",
+    gainTrim: 0.96,
+  },
+  elder_village: {
+    id: "elder_village",
+    title: "Elder Village",
+    url: "/audio/bgm/elder_village.mp3",
+    gainTrim: 0.96,
+  },
+  besma_village: {
+    id: "besma_village",
+    title: "Bethma Canyon",
+    url: "/audio/bgm/besma_village.mp3",
+    gainTrim: 0.94,
+  },
+  altera_village: {
+    id: "altera_village",
+    title: "Altera Sky Citadel",
+    url: "/audio/bgm/altera_village.mp3",
+    gainTrim: 0.94,
+  },
+  feita_village: {
+    id: "feita_village",
+    title: "Feita Highlands",
+    url: "/audio/bgm/feita_village.mp3",
+    gainTrim: 0.95,
+  },
+  velder_village: {
+    id: "velder_village",
+    title: "Velder Capital",
+    url: "/audio/bgm/velder_village.mp3",
+    gainTrim: 0.92,
+  },
+  velder_ship_to_hamel: {
+    id: "velder_ship_to_hamel",
+    title: "Skyward Voyage",
+    url: "/audio/bgm/velder_ship_to_hamel.mp3",
+    gainTrim: 0.9,
+  },
+  hamel_village: {
+    id: "hamel_village",
+    title: "Hamel Water Capital",
+    url: "/audio/bgm/hamel_village.mp3",
+    gainTrim: 0.96,
+  },
+  sander_village: {
+    id: "sander_village",
+    title: "Sander Oasis",
+    url: "/audio/bgm/sander_village.mp3",
+    gainTrim: 0.94,
+  },
+  guild_hall: {
+    id: "guild_hall",
+    title: "Guild Sanctuary",
+    url: "/audio/bgm/guild_hall.mp3",
+    gainTrim: 0.94,
+  },
+  lobby_sanctuary: {
+    id: "lobby_sanctuary",
+    title: "Celestial Sanctuary",
+    url: "/audio/bgm/lobby_sanctuary.mp3",
+    gainTrim: 0.96,
+  },
+});
+
+const DIRECT_ZONE_MAP: Readonly<Record<string, BgmTrackId>> = Object.freeze({
+  ruben_village: "ruben_village",
+  elder_village: "elder_village",
+  elder_rest: "elder_village",
+  besma_village: "besma_village",
+  besma_rest: "besma_village",
+  altera_village: "altera_village",
+  altera_rest: "altera_village",
+  feita_village: "feita_village",
+  feita_rest: "feita_village",
+  velder_village: "velder_village",
+  velder_rest: "velder_village",
+  velder_ship_to_hamel: "velder_ship_to_hamel",
+  hamel_village: "hamel_village",
+  hamel_rest: "hamel_village",
+  sander_village: "sander_village",
+  sander_rest: "sander_village",
+  guild_hall: "guild_hall",
+  lobby: "lobby_sanctuary",
+  lobby_sanctuary: "lobby_sanctuary",
+});
+
+/**
+ * Resolves any world slug, lobby mode, or Story Room stage key to its canonical BGM track.
+ */
+export function resolveBgmTrackForZone(zoneKey: string): BgmTrackSpec {
+  const norm = zoneKey.trim().toLowerCase();
+  const direct = DIRECT_ZONE_MAP[norm];
+  if (direct) return WORLD_BGM_TRACKS[direct];
+
+  // Match Story Room / Arena stages cleanly to their regional biome theme
+  if (norm.includes("sander") || norm.includes("oasis")) return WORLD_BGM_TRACKS.sander_village;
+  if (norm.includes("hamel") || norm.includes("water") || norm.includes("sunken")) {
+    return WORLD_BGM_TRACKS.hamel_village;
+  }
+  if (norm.includes("ship")) return WORLD_BGM_TRACKS.velder_ship_to_hamel;
+  if (norm.includes("velder") || norm.includes("belder") || norm.includes("bridge")) {
+    return WORLD_BGM_TRACKS.velder_village;
+  }
+  if (norm.includes("feita") || norm.includes("peita") || norm.includes("cathedral") || norm.includes("altar")) {
+    return WORLD_BGM_TRACKS.feita_village;
+  }
+  if (norm.includes("altera") || norm.includes("nasod") || norm.includes("core")) {
+    return WORLD_BGM_TRACKS.altera_village;
+  }
+  if (norm.includes("besma") || norm.includes("bethma") || norm.includes("garpai") || norm.includes("dragon")) {
+    return WORLD_BGM_TRACKS.besma_village;
+  }
+  if (norm.includes("elder") || norm.includes("wally")) return WORLD_BGM_TRACKS.elder_village;
+  if (norm.includes("ruben") || norm.includes("druid") || norm.includes("forest")) {
+    return WORLD_BGM_TRACKS.ruben_village;
+  }
+  if (norm.includes("lobby") || norm.includes("sanctuary")) return WORLD_BGM_TRACKS.lobby_sanctuary;
+  return WORLD_BGM_TRACKS.guild_hall;
+}
+
+function clamp01(v: number): number {
+  if (!Number.isFinite(v)) return DEFAULT_VOLUME;
+  return Math.max(0, Math.min(1, v));
+}
+
+export class WorldBgmPlayer {
+  private readonly createDeck: (url: string) => BgmAudioDeck | null;
+  private readonly crossfadeMs: number;
+  private readonly listeners = new Set<(snap: BgmSnapshot) => void>();
+
+  private activeTrack: BgmTrackSpec | null = null;
+  private activeDeck: BgmAudioDeck | null = null;
+  private fadingOutDeck: BgmAudioDeck | null = null;
+  private activeZoneKey = "";
+  private muted = false;
+  private volume = DEFAULT_VOLUME;
+  private awaitingGesture = false;
+  private hiddenPaused = false;
+  private disposed = false;
+
+  private fadeTimer: ReturnType<typeof setInterval> | null = null;
+  private fadeSeq = 0;
+
+  private readonly onGestureBound: () => void;
+  private readonly onVisibilityBound: () => void;
+
+  constructor(opts?: {
+    createDeck?: (url: string) => BgmAudioDeck | null;
+    crossfadeMs?: number;
+    persistPrefs?: boolean;
+  }) {
+    this.crossfadeMs = Math.max(0, opts?.crossfadeMs ?? DEFAULT_CROSSFADE_MS);
+    this.createDeck =
+      opts?.createDeck ??
+      ((url: string) => {
+        if (typeof Audio === "undefined") return null;
+        const el = new Audio(url);
+        el.loop = true;
+        el.preload = "auto";
+        el.volume = 0;
+        return el as unknown as BgmAudioDeck;
+      });
+
+    if (opts?.persistPrefs !== false) {
+      this.hydratePrefs();
+    }
+
+    this.onGestureBound = () => this.handleFirstUserGesture();
+    this.onVisibilityBound = () => this.handleVisibilityChange();
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("pointerdown", this.onGestureBound, { passive: true });
+      window.addEventListener("keydown", this.onGestureBound, { passive: true });
+      window.addEventListener("touchstart", this.onGestureBound, { passive: true });
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.onVisibilityBound);
+    }
+  }
+
+  public subscribe(fn: (snap: BgmSnapshot) => void): () => void {
+    this.listeners.add(fn);
+    fn(this.getSnapshot());
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  public getSnapshot(): BgmSnapshot {
+    return {
+      trackId: this.activeTrack?.id ?? null,
+      trackTitle: this.activeTrack?.title ?? "Silent",
+      zoneKey: this.activeZoneKey,
+      playing: Boolean(this.activeDeck && !this.activeDeck.paused && !this.muted),
+      muted: this.muted,
+      volume: this.volume,
+      awaitingGesture: this.awaitingGesture,
+    };
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public getVolume(): number {
+    return this.volume;
+  }
+
+  public setMuted(muted: boolean): void {
+    if (this.muted === muted) return;
+    this.muted = muted;
+    this.persistPrefs();
+    this.stopFadeTimer();
+
+    if (this.activeDeck) {
+      if (this.muted) {
+        this.activeDeck.volume = 0;
+        this.activeDeck.pause();
+        this.awaitingGesture = false;
+      } else if (!this.hiddenPaused) {
+        this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(this.activeTrack));
+      }
+    }
+    this.emit();
+  }
+
+  public toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  public setVolume(vol: number): void {
+    this.volume = clamp01(vol);
+    if (this.volume > 0 && this.muted) {
+      this.muted = false;
+    }
+    this.persistPrefs();
+    if (this.activeDeck && !this.muted && !this.fadeTimer) {
+      this.activeDeck.volume = this.getTargetDeckVolume(this.activeTrack);
+      if (this.activeDeck.paused && !this.hiddenPaused) {
+        this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(this.activeTrack));
+      }
+    }
+    this.emit();
+  }
+
+  /**
+   * Transitions background music smoothly to the track registered for `zoneKey`.
+   * If the resolved track is already active (e.g., Town <-> paired Rest Area),
+   * playback continues uninterrupted with zero restart or fade dip.
+   */
+  public playForZone(zoneKey: string): BgmTrackSpec {
+    const nextTrack = resolveBgmTrackForZone(zoneKey);
+    this.activeZoneKey = zoneKey;
+
+    if (this.activeTrack?.id === nextTrack.id && this.activeDeck) {
+      if (!this.muted && !this.hiddenPaused && this.activeDeck.paused) {
+        this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(nextTrack));
+      }
+      this.emit();
+      return nextTrack;
+    }
+
+    const prevDeck = this.activeDeck;
+    this.stopFadeTimer();
+    this.releaseDeck(this.fadingOutDeck);
+    this.fadingOutDeck = prevDeck;
+
+    this.activeTrack = nextTrack;
+    const nextDeck = this.createDeck(nextTrack.url);
+    this.activeDeck = nextDeck;
+
+    if (!nextDeck) {
+      this.releaseDeck(this.fadingOutDeck);
+      this.fadingOutDeck = null;
+      this.emit();
+      return nextTrack;
+    }
+
+    nextDeck.loop = true;
+    nextDeck.volume = 0;
+
+    if (this.muted || this.hiddenPaused) {
+      this.releaseDeck(this.fadingOutDeck);
+      this.fadingOutDeck = null;
+      this.emit();
+      return nextTrack;
+    }
+
+    const targetVol = this.getTargetDeckVolume(nextTrack);
+    if (this.crossfadeMs <= 0 || !prevDeck) {
+      this.releaseDeck(this.fadingOutDeck);
+      this.fadingOutDeck = null;
+      this.startDeckPlayback(nextDeck, targetVol);
+      this.emit();
+      return nextTrack;
+    }
+
+    // Begin crossfade: start incoming deck at 0 and smoothly crossfade both decks
+    const startPrevVol = clamp01(prevDeck.volume);
+    const seq = ++this.fadeSeq;
+    const stepMs = 40;
+    const totalSteps = Math.max(1, Math.round(this.crossfadeMs / stepMs));
+    let step = 0;
+
+    this.startDeckPlayback(nextDeck, 0);
+
+    this.fadeTimer = setInterval(() => {
+      if (this.disposed || seq !== this.fadeSeq) {
+        this.stopFadeTimer();
+        return;
+      }
+      step += 1;
+      const t = Math.min(1, step / totalSteps);
+      // Smoothstep S-curve for warm, organic fade
+      const ease = t * t * (3 - 2 * t);
+      if (this.fadingOutDeck) {
+        this.fadingOutDeck.volume = Math.max(0, startPrevVol * (1 - ease));
+      }
+      if (this.activeDeck === nextDeck && !this.muted) {
+        nextDeck.volume = Math.min(1, targetVol * ease);
+      }
+      if (t >= 1) {
+        this.stopFadeTimer();
+        this.releaseDeck(this.fadingOutDeck);
+        this.fadingOutDeck = null;
+        if (this.activeDeck === nextDeck && !this.muted) {
+          nextDeck.volume = targetVol;
+        }
+        this.emit();
+      }
+    }, stepMs);
+
+    this.emit();
+    return nextTrack;
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.stopFadeTimer();
+    this.releaseDeck(this.fadingOutDeck);
+    this.fadingOutDeck = null;
+    this.releaseDeck(this.activeDeck);
+    this.activeDeck = null;
+    this.listeners.clear();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointerdown", this.onGestureBound);
+      window.removeEventListener("keydown", this.onGestureBound);
+      window.removeEventListener("touchstart", this.onGestureBound);
+    }
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibilityBound);
+    }
+  }
+
+  private getTargetDeckVolume(track: BgmTrackSpec | null): number {
+    if (this.muted) return 0;
+    const trim = track?.gainTrim ?? 1;
+    return clamp01(this.volume * trim);
+  }
+
+  private startDeckPlayback(deck: BgmAudioDeck, initialVol: number): void {
+    deck.volume = clamp01(initialVol);
+    try {
+      const p = deck.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          if (this.disposed) return;
+          if (this.awaitingGesture) {
+            this.awaitingGesture = false;
+            this.emit();
+          }
+        }).catch(() => {
+          if (this.disposed) return;
+          this.awaitingGesture = true;
+          this.emit();
+        });
+      }
+    } catch {
+      this.awaitingGesture = true;
+      this.emit();
+    }
+  }
+
+  private handleFirstUserGesture(): void {
+    if (this.disposed || this.muted || this.hiddenPaused) return;
+    if (this.activeDeck && (this.awaitingGesture || this.activeDeck.paused)) {
+      this.awaitingGesture = false;
+      this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(this.activeTrack));
+      this.emit();
+    }
+  }
+
+  private handleVisibilityChange(): void {
+    if (this.disposed || typeof document === "undefined") return;
+    if (document.visibilityState === "hidden") {
+      this.hiddenPaused = true;
+      this.stopFadeTimer();
+      this.releaseDeck(this.fadingOutDeck);
+      this.fadingOutDeck = null;
+      this.activeDeck?.pause();
+      this.emit();
+    } else if (this.hiddenPaused) {
+      this.hiddenPaused = false;
+      if (this.activeDeck && !this.muted) {
+        this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(this.activeTrack));
+      }
+      this.emit();
+    }
+  }
+
+  private stopFadeTimer(): void {
+    if (this.fadeTimer !== null) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+  }
+
+  private releaseDeck(deck: BgmAudioDeck | null): void {
+    if (!deck) return;
+    try {
+      deck.pause();
+      deck.volume = 0;
+      deck.src = "";
+    } catch {
+      // Ignore headless audio cleanup errors
+    }
+  }
+
+  private emit(): void {
+    const snap = this.getSnapshot();
+    for (const fn of this.listeners) {
+      fn(snap);
+    }
+  }
+
+  private hydratePrefs(): void {
+    try {
+      if (typeof localStorage === "undefined") return;
+      const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { muted?: unknown; volume?: unknown };
+      if (typeof parsed.muted === "boolean") this.muted = parsed.muted;
+      if (typeof parsed.volume === "number" && Number.isFinite(parsed.volume)) {
+        this.volume = clamp01(parsed.volume);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
+  private persistPrefs(): void {
+    try {
+      if (typeof localStorage === "undefined") return;
+      localStorage.setItem(
+        PREFS_STORAGE_KEY,
+        JSON.stringify({ muted: this.muted, volume: Number(this.volume.toFixed(2)) })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+}

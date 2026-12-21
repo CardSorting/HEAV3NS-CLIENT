@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  WORLD_BGM_TRACKS,
+  WorldBgmPlayer,
+  resolveBgmTrackForZone,
+} from "../src/audio/worldBgm.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WEB_DIR = path.resolve(__dirname, "..");
+const MANIFEST_PATH = path.resolve(__dirname, "../../staging/assets/worlds_manifest.json");
+
+test("All 11 Lyria 4 Town, Zone & Sanctuary BGM MP3 files exist on disk with valid MP3/ID3 headers", () => {
+  const entries = Object.values(WORLD_BGM_TRACKS);
+  assert.equal(entries.length, 11);
+
+  for (const track of entries) {
+    assert.ok(track.url.startsWith("/audio/bgm/"), `unexpected BGM URL: ${track.url}`);
+    const relPath = track.url.replace(/^\//, "");
+    const absPath = path.join(WEB_DIR, "public", relPath);
+    assert.ok(fs.existsSync(absPath), `Missing staged BGM MP3: ${absPath}`);
+    const buf = fs.readFileSync(absPath);
+    assert.ok(buf.byteLength > 1_000_000, `BGM MP3 unexpectedly small (${buf.byteLength} bytes): ${track.id}`);
+    const isId3 = buf.subarray(0, 3).toString("ascii") === "ID3";
+    const isMpegSync = buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0;
+    assert.ok(isId3 || isMpegSync, `Invalid MP3/ID3 header in ${track.id}`);
+  }
+});
+
+test("resolveBgmTrackForZone maps all 17 worlds, paired rest areas, Lobby, and Story Rooms cleanly", () => {
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  for (const w of manifest.worlds) {
+    const track = resolveBgmTrackForZone(w.slug);
+    assert.ok(track && track.url.endsWith(".mp3"), `Missing BGM track for world ${w.slug}`);
+  }
+
+  // Paired town + rest area share seamless track IDs (no jarring restart across gates)
+  assert.equal(resolveBgmTrackForZone("elder_village").id, resolveBgmTrackForZone("elder_rest").id);
+  assert.equal(resolveBgmTrackForZone("besma_village").id, resolveBgmTrackForZone("besma_rest").id);
+  assert.equal(resolveBgmTrackForZone("altera_village").id, resolveBgmTrackForZone("altera_rest").id);
+  assert.equal(resolveBgmTrackForZone("feita_village").id, resolveBgmTrackForZone("feita_rest").id);
+  assert.equal(resolveBgmTrackForZone("velder_village").id, resolveBgmTrackForZone("velder_rest").id);
+  assert.equal(resolveBgmTrackForZone("hamel_village").id, resolveBgmTrackForZone("hamel_rest").id);
+  assert.equal(resolveBgmTrackForZone("sander_village").id, resolveBgmTrackForZone("sander_rest").id);
+
+  // Distinct themes for Hamel Ship, Guild Hall, and Lobby Sanctuary
+  assert.equal(resolveBgmTrackForZone("velder_ship_to_hamel").id, "velder_ship_to_hamel");
+  assert.equal(resolveBgmTrackForZone("guild_hall").id, "guild_hall");
+  assert.equal(resolveBgmTrackForZone("lobby_sanctuary").id, "lobby_sanctuary");
+
+  // Story Room stages resolve intelligently to matching biome BGM
+  assert.equal(resolveBgmTrackForZone("sparring_sander_oasis").id, "sander_village");
+  assert.equal(resolveBgmTrackForZone("sparring_garpai_rock").id, "besma_village");
+  assert.equal(resolveBgmTrackForZone("sparring_druid_forest_glade").id, "ruben_village");
+});
+
+test("WorldBgmPlayer preserves seamless playback across paired zones, crossfades across biomes, and enforces mute/volume/dispose", async () => {
+  const decks = [];
+  const createDeck = (url) => {
+    const d = {
+      src: url,
+      loop: false,
+      preload: "auto",
+      volume: 0,
+      paused: true,
+      playCalls: 0,
+      pauseCalls: 0,
+      async play() {
+        this.playCalls += 1;
+        this.paused = false;
+      },
+      pause() {
+        this.pauseCalls += 1;
+        this.paused = true;
+      },
+    };
+    decks.push(d);
+    return d;
+  };
+
+  const bgm = new WorldBgmPlayer({ createDeck, crossfadeMs: 60, persistPrefs: false });
+  bgm.playForZone("elder_village");
+  assert.equal(decks.length, 1);
+  assert.equal(bgm.getSnapshot().trackId, "elder_village");
+  assert.equal(decks[0].loop, true);
+  assert.equal(decks[0].paused, false);
+
+  // Moving to paired Elder Rest Area MUST NOT spawn a second deck or restart the track
+  bgm.playForZone("elder_rest");
+  assert.equal(decks.length, 1, "paired town -> rest area must continue seamlessly without deck reset");
+  assert.equal(bgm.getSnapshot().zoneKey, "elder_rest");
+
+  // Moving to a new biome (Hamel Village) crossfades cleanly and releases previous deck
+  bgm.playForZone("hamel_village");
+  assert.equal(decks.length, 2);
+  assert.equal(bgm.getSnapshot().trackId, "hamel_village");
+
+  await new Promise((r) => setTimeout(r, 140));
+  assert.equal(decks[0].paused, true, "old deck must be paused after crossfade");
+  assert.equal(decks[0].src, "", "old deck src must be released to prevent memory leaks");
+  assert.ok(decks[1].volume > 0.3, `new deck should reach target volume, got ${decks[1].volume}`);
+
+  // Mute & unmute toggle
+  bgm.toggleMute();
+  assert.equal(bgm.isMuted(), true);
+  assert.equal(decks[1].paused, true);
+
+  bgm.setVolume(0.75);
+  assert.equal(bgm.isMuted(), false, "raising volume should cleanly unmute");
+  assert.equal(decks[1].paused, false);
+
+  bgm.dispose();
+  assert.equal(decks[1].paused, true);
+  assert.equal(decks[1].src, "");
+});

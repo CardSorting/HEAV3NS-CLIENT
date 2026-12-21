@@ -15394,6 +15394,67 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
   }
 }
 
+/* Town & Zone BGM Quick Toggle + Volume Controls */
+.el-mm-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.el-bgm-pill {
+  height: 20px;
+  min-width: 24px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  background: rgba(14, 165, 233, 0.16);
+  color: #e0f2fe;
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, opacity 0.18s ease;
+}
+.el-bgm-pill:hover {
+  border-color: #fde047;
+  background: rgba(250, 204, 21, 0.22);
+}
+.el-bgm-pill.is-muted,
+#mob-btn-bgm.is-muted {
+  opacity: 0.56;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+.el-bgm-opt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(125, 211, 252, 0.24);
+  flex-wrap: wrap;
+}
+.el-bgm-opt-label {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.el-bgm-opt-label b {
+  color: #fef08a;
+}
+.el-bgm-opt-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+#inp-bgm-vol {
+  width: 116px;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
 /* ==========================================================================
    CINEMATIC BUFFERED PAGE & REALM TRANSITION CURTAIN, ARRIVAL BANNER & PORTAL
    ========================================================================== */

@@ -7,6 +7,7 @@
  */
 import "./ui/elswordHud.css";
 import { SkillAudioPlayer } from "./audio/skillAudio";
+import { WorldBgmPlayer } from "./audio/worldBgm";
 import { createDefaultCharacterFactory } from "./characters/characterFactory";
 import { createDefaultClassFactory } from "./characters/classes/classFactory";
 import {
@@ -291,6 +292,47 @@ async function bootstrap(): Promise<void> {
   const classFactory = createDefaultClassFactory();
   const classSkillFactory = createDefaultClassSkillFactory();
   const skillAudio = new SkillAudioPlayer();
+  const worldBgm = new WorldBgmPlayer();
+
+  // Bind desktop minimap, mobile quick bar, and Options modal BGM controls
+  const bgmDeskBtn = document.getElementById("btn-bgm-toggle") as HTMLButtonElement | null;
+  const bgmMobBtn = document.getElementById("mob-btn-bgm") as HTMLButtonElement | null;
+  const bgmOptMuteBtn = document.getElementById("btn-opt-bgm-mute") as HTMLButtonElement | null;
+  const bgmOptVolEl = document.getElementById("inp-bgm-vol") as HTMLInputElement | null;
+  const bgmNowEl = document.getElementById("el-bgm-now-playing");
+
+  worldBgm.subscribe((snap) => {
+    const ico = snap.muted ? "🔇" : "🔊";
+    const title = snap.muted
+      ? `Music muted (${snap.trackTitle}) — Click to unmute`
+      : `♫ ${snap.trackTitle} — Click to mute`;
+    for (const btn of [bgmDeskBtn, bgmMobBtn]) {
+      if (!btn) continue;
+      btn.textContent = ico;
+      btn.title = title;
+      btn.classList.toggle("is-muted", snap.muted);
+      btn.setAttribute("aria-pressed", String(!snap.muted));
+    }
+    if (bgmOptMuteBtn) {
+      bgmOptMuteBtn.textContent = snap.muted ? "🔇 Muted" : "🔊 On";
+    }
+    if (bgmOptVolEl) {
+      bgmOptVolEl.value = String(Math.round(snap.volume * 100));
+    }
+    if (bgmNowEl) {
+      bgmNowEl.textContent = snap.trackTitle;
+    }
+  });
+
+  bgmDeskBtn?.addEventListener("click", () => worldBgm.toggleMute());
+  bgmMobBtn?.addEventListener("click", () => worldBgm.toggleMute());
+  bgmOptMuteBtn?.addEventListener("click", () => worldBgm.toggleMute());
+  bgmOptVolEl?.addEventListener("input", () => {
+    worldBgm.setVolume(Number(bgmOptVolEl.value) / 100);
+  });
+
+  // Start Celestial Sanctuary music cleanly for the Lobby
+  worldBgm.playForZone("lobby_sanctuary");
   const combatMetaCache = new Map<string, CombatMetaData | null>();
 
   async function loadHeroCombatMeta(profile: CharacterRuntimeProfile): Promise<CombatMetaData | null> {
@@ -455,6 +497,7 @@ async function bootstrap(): Promise<void> {
         npcDialogRef?.closeDialog(false);
         hud.closeWindows();
         touchControls.setMenuDrawerOpen(false);
+        worldBgm.playForZone("lobby_sanctuary");
       }
       syncCombatBlock();
     },
@@ -535,6 +578,7 @@ async function bootstrap(): Promise<void> {
       }
 
       skillAudio.setActiveCharacterProfile(profile);
+      worldBgm.playForZone(renderer.getActiveWorldKey() || "ruben_village");
       const cutinOverride = char.cutinImage ? `/staging/assets/${char.cutinImage}` : undefined;
       hud.applyCharacterProfile(profile, char.nickname, char.classTitle, char.level, cutinOverride);
       pvpArenaRef?.setFighterIdentity(char.nickname, char.classTitle, {
@@ -1290,6 +1334,7 @@ async function bootstrap(): Promise<void> {
         setStageHeaderLabels("Ruben Village", "Ruben");
         hud.setMinimapWorld(488, 5644, "/staging/assets/ui/minimap_ruben.png", "Ruben Village");
         worldMapRef?.setActiveSlug("ruben_village");
+        worldBgm.playForZone("ruben_village");
         void initInitialWorldPortals?.("ruben_village", lm);
       },
       onOpenLobby() {
@@ -1523,6 +1568,7 @@ async function bootstrap(): Promise<void> {
             world.name
           );
           worldMapRef?.setActiveSlug(world.slug);
+          worldBgm.playForZone(world.slug);
           if (world.slug !== "guild_hall") {
             lastTownSlugBeforeSpecial = world.slug;
           }
@@ -1859,6 +1905,7 @@ async function bootstrap(): Promise<void> {
               sparHudTitleEl.textContent = `🎭 ${room.title} · ${stage.name}`;
             }
             if (sparringBannerEl) sparringBannerEl.hidden = false;
+            worldBgm.playForZone(`sparring_${stage.slug}`);
 
             // Spawn room's selected 3D sparring partner (Wooden Mushroom dummy OR Official Epic NPC)
             const botPartner = room.participants.find((p) => p.isBot && p.botEpicId);
@@ -2249,6 +2296,7 @@ async function bootstrap(): Promise<void> {
     getRenderTelemetry: () => renderer.getTelemetry(),
     setQualityTier: (tier?: "high" | "balanced" | "mobile-lite") => renderer.setQualityTier(tier),
     splash,
+    bgm: worldBgm,
     lazyAssets,
     hud,
     input,
