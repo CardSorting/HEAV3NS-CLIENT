@@ -200,14 +200,19 @@ export class PackageBundleHandler implements CashShopItemHandler {
 export class SummonItemHandler implements CashShopItemHandler {
   readonly archetype = "summon" as const;
   readonly badgeLabel = "COMPANION";
-  readonly deliveryHint = "Delivers to Special Bag (Pet / Mount Companion)";
+  readonly deliveryHint = "Permanently unlocks in Companions Gallery (U)";
 
   buildClaimDeliveries(
     spec: CashShopProductSpec,
     quantity: number,
     baseUrl: string
   ): CashShopDeliveredBagItem[] {
-    const kind = spec.categoryNo === 63 ? "Mount" : spec.categoryNo === 61 ? "Pet" : "Pet Care";
+    const kind =
+      spec.companionKind === "mount" || spec.categoryNo === 63
+        ? "Mount"
+        : spec.companionKind === "pet" || spec.categoryNo === 61
+          ? "Pet"
+          : "Pet Care";
     return [
       {
         id: `cs_summon_${spec.productId}`,
@@ -220,6 +225,8 @@ export class SummonItemHandler implements CashShopItemHandler {
         equipSlot: spec.categoryNo === 62 ? undefined : "companion",
         isCashAvatar: spec.categoryNo !== 62,
         categoryLabel: spec.categoryLabel,
+        companionKind: spec.companionKind ?? (spec.categoryNo === 63 ? "mount" : spec.categoryNo === 61 ? "pet" : undefined),
+        companionId: spec.companionId,
       },
     ];
   }

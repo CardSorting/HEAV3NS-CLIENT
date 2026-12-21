@@ -907,6 +907,126 @@ def extract_cashshop_catalog_and_icons(
             "packageItems": pkg_details,
         })
 
+    # Replace partial/non-3D legacy summon stubs with ALL 54 authentic 3D Pets + 5 authentic 3D Riding Mounts
+    # from companions_manifest.json so every single companion in the Item Mall is a real, summonable 3D premium item!
+    companions_manifest_path = out_dir / "companions_manifest.json"
+    if companions_manifest_path.exists():
+        comp_data = json.loads(companions_manifest_path.read_text(encoding="utf-8"))
+        # Remove stale/non-3D summon entries and update universal counts
+        removed_summons = [p for p in selected_products if p["mainTab"] == "summon"]
+        selected_products = [p for p in selected_products if p["mainTab"] != "summon"]
+        for rp in removed_summons:
+            h = rp["heroId"]
+            by_hero_counts[h] = max(0, by_hero_counts.get(h, 0) - 1)
+            if rp.get("has3dMesh"):
+                by_hero_3d_counts[h] = max(0, by_hero_3d_counts.get(h, 0) - 1)
+
+        used_pnos = {p["productNo"] for p in selected_products}
+        next_comp_pno = 590_000
+
+        def _alloc_companion_pno(item_ids: list[int]) -> tuple[int, int]:
+            nonlocal next_comp_pno
+            for iid in item_ids:
+                if iid not in used_pnos:
+                    used_pnos.add(iid)
+                    return iid, iid
+            while next_comp_pno in used_pnos:
+                next_comp_pno += 1
+            pno = next_comp_pno
+            used_pnos.add(pno)
+            next_comp_pno += 1
+            return pno, (item_ids[0] if item_ids else pno)
+
+        def _pet_tier_and_category(pet: dict[str, Any]) -> tuple[str, str, int, str]:
+            fam = (pet.get("family") or "").lower()
+            pid = (pet.get("id") or "").lower()
+            if fam in ("nine-tails", "dragon", "spirit"):
+                cat = "Mythic"
+            elif fam in ("arcane", "forest", "nasod"):
+                cat = "Arcane"
+            elif fam == "seasonal":
+                cat = "Event"
+            else:
+                cat = "Mascots"
+
+            if fam in ("nine-tails", "dragon", "spirit") or "ancient" in pid or "death_scythe" in pid:
+                return "ssr", "IG_UNIQUE", 3800, cat
+            if fam in ("arcane", "martial", "nasod", "forest"):
+                return "sr", "IG_ELITE", 2400, cat
+            return "r", "IG_RARE", 1500, cat
+
+        for mount in comp_data.get("mounts", []):
+            pno, pid = _alloc_companion_pno(list(mount.get("itemIds") or []))
+            selected_products.append({
+                "productNo": pno,
+                "productId": pid,
+                "name": mount["name"],
+                "description": mount.get("description") or f"Premium 3D Riding Mount ({mount['subtitle']}).",
+                "categoryNo": 63,
+                "categoryLabel": "Mounts",
+                "mainTab": "summon",
+                "salePrice": 4800,
+                "realPrice": 4800,
+                "period": 0,
+                "quantity": 1,
+                "isSale": True,
+                "isHot": False,
+                "isNew": True,
+                "enableGift": True,
+                "limitLevel": 1,
+                "unitType": "UT_NONE",
+                "heroId": "all",
+                "equipPos": "",
+                "grade": "IG_UNIQUE",
+                "has3dMesh": True,
+                "hasSpecialFx": False,
+                "icon": mount["iconPath"],
+                "sourceImage": mount["iconPath"],
+                "companionKind": "mount",
+                "companionId": mount["id"],
+                "companionCategory": "Mounts",
+                "packageItems": [],
+            })
+            by_hero_counts["all"] = by_hero_counts.get("all", 0) + 1
+            by_hero_3d_counts["all"] = by_hero_3d_counts.get("all", 0) + 1
+
+        for pet in comp_data.get("pets", []):
+            pno, pid = _alloc_companion_pno(list(pet.get("itemIds") or []))
+            _tier, grade, price, comp_cat = _pet_tier_and_category(pet)
+            move_label = "Flying" if pet.get("isFlying") else "Ground"
+            selected_products.append({
+                "productNo": pno,
+                "productId": pid,
+                "name": pet["name"],
+                "description": f"Premium 3D {comp_cat} Pet Companion ({pet['family']} · {move_label}). Permanently unlocks in your Companions Gallery (U).",
+                "categoryNo": 61,
+                "categoryLabel": "Pets",
+                "mainTab": "summon",
+                "salePrice": price,
+                "realPrice": price,
+                "period": 0,
+                "quantity": 1,
+                "isSale": True,
+                "isHot": False,
+                "isNew": False,
+                "enableGift": True,
+                "limitLevel": 1,
+                "unitType": "UT_NONE",
+                "heroId": "all",
+                "equipPos": "",
+                "grade": grade,
+                "has3dMesh": True,
+                "hasSpecialFx": False,
+                "icon": pet["iconPath"],
+                "sourceImage": pet["iconPath"],
+                "companionKind": "pet",
+                "companionId": pet["id"],
+                "companionCategory": comp_cat,
+                "packageItems": [],
+            })
+            by_hero_counts["all"] = by_hero_counts.get("all", 0) + 1
+            by_hero_3d_counts["all"] = by_hero_3d_counts.get("all", 0) + 1
+
     # Ensure every single hero has featured Hot picks so every hero's Hot tab is rich on first open
     for hero_id in (*ALL_HERO_IDS, "all"):
         hero_hot = sum(1 for p in selected_products if p["heroId"] == hero_id and p["isHot"])

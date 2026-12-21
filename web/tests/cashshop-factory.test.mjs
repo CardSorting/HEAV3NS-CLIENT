@@ -236,11 +236,11 @@ test("Gacha Dress-Up Boutique shelves, rarity tiers, spotlight banner, and multi
   assert.ok((buyLook.deliveredItems?.length ?? 0) >= 4);
   assert.equal(st.getFittingRoomSummary().slots.length, 0);
 
-  // 7. Streamlined 2-Pillar Navigation (Showcase / Dress-Up), 2-Column Grid CSS, Banner Carousel, FX Quick Filter & Style Me!
+  // 7. 3-Pillar Navigation (Showcase / Dress-Up / Pets & Mounts), 2-Column Grid CSS, Banner Carousel, FX Quick Filter & Style Me!
   assert.deepEqual(
     BOUTIQUE_PILLARS.map((p) => p.id),
-    ["showcase", "dressup"],
-    "Cash Shop must expose exactly 2 pillars: Showcase and Dress-Up"
+    ["showcase", "dressup", "companions"],
+    "Cash Shop must expose 3 pillars: Showcase, Dress-Up, and Pets & Mounts"
   );
   const hudCss = fs.readFileSync(
     path.resolve(import.meta.dirname, "../src/ui/elswordHud.css"),
@@ -258,6 +258,29 @@ test("Gacha Dress-Up Boutique shelves, rarity tiers, spotlight banner, and multi
     gridRules.some((r) => r.includes("repeat(2, minmax(0, 1fr))")),
     "Cash Shop .cs-gacha-grid must use 2 columns (2 pillars)"
   );
+
+  // 8. Premium Item Mall Pets (54) & Riding Mounts (5) under the Pets & Mounts pillar
+  st.setBoutiquePillar("companions");
+  assert.equal(st.activeShelf, "pets");
+  const mallPets = st.queryVisibleItems();
+  assert.equal(mallPets.length, 54, "Item Mall Pets shelf must expose all 54 premium 3D pets");
+  assert.ok(mallPets.every((it) => it.spec.companionKind === "pet" && Boolean(it.spec.companionId)));
+
+  st.setCompanionCategoryFilter("Mythic");
+  assert.equal(st.queryVisibleItems().length, 13, "Mythic pet filter in Item Mall must match 13 pets");
+
+  st.setBoutiqueShelf("mounts");
+  const mallMounts = st.queryVisibleItems();
+  assert.equal(mallMounts.length, 5, "Item Mall Mounts shelf must expose all 5 premium 3D mounts");
+  assert.ok(mallMounts.every((it) => it.spec.companionKind === "mount" && it.spec.salePrice === 4800));
+
+  // Deep-link focusCompanionProduct jumps straight to exact pet/mount & buyAndClaimNow delivers companion unlock metadata
+  const mihoProd = st.focusCompanionProduct("pet", "silverfox_miho");
+  assert.ok(mihoProd && st.selectedProductNo === mihoProd.spec.productNo);
+  const buyMiho = st.buyAndClaimNow(mihoProd.spec.productNo, 1);
+  assert.equal(buyMiho.ok, true);
+  assert.equal(buyMiho.deliveredItems?.[0]?.companionKind, "pet");
+  assert.equal(buyMiho.deliveredItems?.[0]?.companionId, "silverfox_miho");
   st.setBoutiquePillar("showcase");
   assert.ok(st.getSpotlightBanners(3).length >= 2, "Spotlight Carousel must return multiple distinct SSR sets");
 

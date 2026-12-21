@@ -10,10 +10,12 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import {
   CompanionState,
+  MOUNT_MALL_PRICE_KC,
   PET_MAX_SATIETY,
   computeIntimacyPercent,
   computePetMood,
   computeSatietyPercent,
+  getPetMallPriceKc,
   getPetStepMaxIntimacy,
 } from "../src/companions/companionState.ts";
 import {
@@ -133,12 +135,21 @@ test("companions_manifest.json restores all 5 mounts, 54 pets, 8 hero Ride_1 cli
   }
 });
 
-test("CompanionState enforces authentic JoySwordCloud feeding, intimacy truncation, and pet commands", () => {
+test("CompanionState enforces Item Mall ownership lock at startup, JoySwordCloud feeding, and pet commands", () => {
   const m = loadManifest();
   const state = new CompanionState(false);
   state.loadManifest(m);
 
-  // Summon Ancient Phoru
+  // Zero companions are unlocked at startup — summoning an unowned pet MUST be blocked!
+  assert.equal(state.getOwnedPetCount(), 0);
+  assert.equal(state.getOwnedMountCount(), 0);
+  assert.equal(state.summonPet("ancient_pporu"), null, "Unowned pet must NOT summon before Item Mall unlock");
+  assert.equal(state.togglePet("ancient_pporu").locked, true);
+
+  // Unlock Ancient Phoru (as performed upon Item Mall purchase) and summon
+  assert.ok(state.unlockPet("ancient_pporu"));
+  assert.equal(state.isPetOwned("ancient_pporu"), true);
+  assert.equal(state.getOwnedPetCount(), 1);
   const summoned = state.summonPet("ancient_pporu");
   assert.ok(summoned);
   assert.equal(state.getActivePet()?.id, "ancient_pporu");
@@ -181,20 +192,31 @@ test("CompanionState enforces authentic JoySwordCloud feeding, intimacy truncati
   assert.equal(state.getActivePet(), null);
 });
 
-test("CompanionState handles mount riding, stamina rules, Cash Shop item linking, and PvP lock", () => {
+test("CompanionState enforces Item Mall ownership lock for mounts, Cash Shop unlock activation, and PvP lock", () => {
   const m = loadManifest();
   const state = new CompanionState(false);
   state.loadManifest(m);
 
-  // Mount Moby Chariot RT via authentic Summon Stone item ID 550000
+  // Unowned mounts MUST be blocked at startup (both mountUp and V-key toggleMount)
+  const lockedRide = state.mountUp("moby_chariot_rt");
+  assert.equal(lockedRide.ok, false);
+  assert.equal(lockedRide.locked, true);
+  assert.match(lockedRide.reason ?? "", /Item Mall/i);
+  const lockedQuick = state.toggleMount();
+  assert.equal(lockedQuick.mounted, false);
+  assert.equal(lockedQuick.locked, true);
+
+  // Purchase/Claim Moby Chariot RT via authentic Summon Stone item ID 550000 -> unlocks & mounts!
   const actMount = state.activateByItemId(550000);
   assert.deepEqual(actMount, { kind: "mount", id: "moby_chariot_rt", name: "Moby Chariot RT" });
+  assert.equal(state.isMountOwned("moby_chariot_rt"), true);
   assert.equal(state.isMounted(), true);
   assert.equal(state.getSelectedMount()?.id, "moby_chariot_rt");
 
-  // Summon Ancient Phoru via authentic Life Crystal item ID 500010
+  // Purchase/Claim Ancient Phoru via authentic Life Crystal item ID 500010 -> unlocks & summons!
   const actPet = state.activateByItemId(500010);
   assert.deepEqual(actPet, { kind: "pet", id: "ancient_pporu", name: "Ancient Phoru" });
+  assert.equal(state.isPetOwned("ancient_pporu"), true);
   assert.equal(state.getActivePet()?.id, "ancient_pporu");
 
   // Mount commands work while mounted
@@ -204,14 +226,15 @@ test("CompanionState handles mount riding, stamina rules, Cash Shop item linking
   // Competitive PvP lock must immediately dismount and reject new mount attempts
   state.setPvpLocked(true);
   assert.equal(state.isMounted(), false);
-  const blocked = state.mountUp("cockatigle");
+  const blocked = state.mountUp("moby_chariot_rt");
   assert.equal(blocked.ok, false);
   assert.match(blocked.reason ?? "", /PvP/i);
 
-  // Unlocking PvP allows riding Cockatigle & Ice Hameling cleanly
+  // Unlocking PvP still blocks unowned Ice Hameling until purchased in Item Mall!
   state.setPvpLocked(false);
-  const okRide = state.mountUp("ice_hameling");
-  assert.equal(okRide.ok, true);
+  assert.equal(state.mountUp("ice_hameling").locked, true);
+  assert.ok(state.unlockByCompanionSpec("mount", "ice_hameling", true));
+  assert.equal(state.isMountOwned("ice_hameling"), true);
   assert.equal(state.isMounted(), true);
   assert.equal(state.getSelectedMount()?.id, "ice_hameling");
 
@@ -582,20 +605,20 @@ test("Pet Weightless Radial Emote Halo matches Player Pose Halo layout, paginati
   assert.ok(pMob.top >= 10 && pMob.top + 140 <= 380);
 });
 
-test("Anime Gacha Large-Icon Companions Gallery renders ZERO pet/mount stats and preserves .el-window hidden default", () => {
+test("Anime Gacha Large-Icon Companions Gallery renders locked Item Mall state before purchase and ZERO pet/mount stats after unlock", () => {
   const m = loadManifest();
   const state = new CompanionState(false);
   state.loadManifest(m);
-  state.summonPet("silverfox_miho");
-  state.mountUp("moby_chariot_rt");
 
-  // All 54 pets and 5 mounts map to clean gacha visual tiers
+  // All 54 pets and 5 mounts map to clean gacha visual tiers & canonical Item Mall K-Ching prices
   for (const p of m.pets) {
     assert.ok(["ssr", "sr", "r"].includes(getPetGachaTier(p)), `Invalid tier for pet ${p.id}`);
+    assert.ok([1500, 2400, 3800].includes(getPetMallPriceKc(p)), `Invalid Mall price for pet ${p.id}`);
   }
   for (const mt of m.mounts) {
     assert.equal(getMountGachaTier(mt), "ssr");
   }
+  assert.equal(MOUNT_MALL_PRICE_KC, 4800);
   assert.equal(PET_GALLERY_EMOTES.length, 6);
   assert.deepEqual(PET_GALLERY_CATEGORIES, ["Mascots", "Mythic", "Arcane", "Event"]);
   // Verify all 54 pets partition cleanly across the 4 consolidated collections (19 + 13 + 12 + 10 = 54)
@@ -612,7 +635,6 @@ test("Anime Gacha Large-Icon Companions Gallery renders ZERO pet/mount stats and
   // Global search works across categories even while viewing another tab
   assert.ok(filterCompanionPets(m.pets, "Mascots", "miho").some((p) => p.id === "silverfox_miho"));
 
-  // Render Pets & Mounts tabs into a headless mount element and verify ZERO stats appear anywhere
   const fakeMount = {
     innerHTML: "",
     addEventListener() {},
@@ -622,7 +644,18 @@ test("Anime Gacha Large-Icon Companions Gallery renders ZERO pet/mount stats and
   };
   const ctrl = new CompanionController(fakeMount, state, { onLog() {}, onClose() {} });
 
+  // Before purchasing in Item Mall: 0/54 pets, 0/5 mounts, locked cards + Unlock in Item Mall CTA!
+  const lockedHtml = fakeMount.innerHTML;
+  assert.ok(lockedHtml.includes("0/54") && lockedHtml.includes("0/5"), "Header must show 0/54 pets and 0/5 mounts at start");
+  assert.ok(lockedHtml.includes("Unlock in Item Mall"), "Locked showcase must direct player to Item Mall");
+  assert.ok(lockedHtml.includes("cg-card") && lockedHtml.includes("is-locked"), "Unowned pets must render locked state");
+
+  // Unlock Silverfox Miho + Moby Chariot RT via Item Mall unlock path and verify unlocked render with ZERO stats
+  state.unlockByCompanionSpec("pet", "silverfox_miho", true);
+  state.unlockByCompanionSpec("mount", "moby_chariot_rt", true);
+
   const petsHtml = fakeMount.innerHTML;
+  assert.ok(petsHtml.includes("1/54") && petsHtml.includes("1/5"), "Header must reflect 1/54 pets and 1/5 mounts owned");
   assert.ok(petsHtml.includes("cg-card") && petsHtml.includes("cg-portrait"), "Pets tab must render gacha portrait cards");
   assert.equal(petsHtml.includes('data-pet-family="All"'), false, "Pets ribbon must not include an All tab");
   assert.ok(petsHtml.includes("Silverfox Miho"), "Pets tab must showcase active pet");

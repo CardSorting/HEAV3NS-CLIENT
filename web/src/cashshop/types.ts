@@ -12,7 +12,7 @@ export type CashShopMainTab =
   | "package"
   | "summon";
 
-export type CashShopBoutiquePillar = "showcase" | "dressup";
+export type CashShopBoutiquePillar = "showcase" | "dressup" | "companions";
 
 export type CashShopBoutiqueShelf =
   | "featured"
@@ -25,6 +25,8 @@ export type CashShopBoutiqueShelf =
   | "shoes"
   | "suit"
   | "acc"
+  | "pets"
+  | "mounts"
   | "more";
 
 export type CashShopRarityTier = "ssr" | "sr" | "r" | "n";
@@ -99,6 +101,9 @@ export interface CashShopProductSpec {
   hasSpecialFx?: boolean;
   icon: string;
   sourceImage: string;
+  companionKind?: "pet" | "mount";
+  companionId?: string;
+  companionCategory?: string;
   packageItems: CashShopPackageComponent[];
 }
 
@@ -134,6 +139,8 @@ export interface CashShopDeliveredBagItem {
   categoryLabel?: string;
   heroId?: string;
   unitType?: string;
+  companionKind?: "pet" | "mount";
+  companionId?: string;
 }
 
 /** Factory-constructed product behavior handler contract. */

@@ -143,6 +143,10 @@ export interface CompanionSnapshot {
   mountStamina: number;
   mountStaminaMax: number;
   pvpLocked: boolean;
+  ownedPetIds: string[];
+  ownedMountIds: string[];
+  ownedPetCount: number;
+  ownedMountCount: number;
   petCommand: PetCommandType | null;
   petCommandSeq: number;
   mountCommand: MountCommandType | null;

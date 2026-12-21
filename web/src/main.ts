@@ -899,22 +899,66 @@ async function bootstrap(): Promise<void> {
   });
   skillTreeRef = skillTree;
 
+  // Helper: permanently unlocks & activates any Pet or Mount purchased/claimed in the Item Mall (M)
+  const unlockDeliveredCompanions = (
+    items: import("./cashshop/types").CashShopDeliveredBagItem[]
+  ): { nonCompanionItems: import("./cashshop/types").CashShopDeliveredBagItem[]; unlockedCount: number } => {
+    const compItems: import("./cashshop/types").CashShopDeliveredBagItem[] = [];
+    const nonCompanionItems: import("./cashshop/types").CashShopDeliveredBagItem[] = [];
+    for (const it of items) {
+      if ((it.companionKind && it.companionId) || it.equipSlot === "companion") {
+        compItems.push(it);
+      } else {
+        nonCompanionItems.push(it);
+      }
+    }
+    if (compItems.length > 0) {
+      const applyUnlocks = () => {
+        for (const it of compItems) {
+          const unlocked =
+            it.companionKind && it.companionId
+              ? companionState.unlockByCompanionSpec(it.companionKind, it.companionId, true)
+              : companionState.activateByItemId(it.productId);
+          if (unlocked) {
+            hud.appendChat(
+              `[ITEM MALL] Unlocked & Activated ${unlocked.kind === "mount" ? "Mount" : "Pet"}: ${unlocked.name}! (Press U to manage)`,
+              "system"
+            );
+          }
+        }
+        if (cashShop.isLoaded()) cashShop.render();
+      };
+      if (companionState.getManifest()) {
+        applyUnlocks();
+      } else {
+        void renderer.companions.ensureManifest().then(applyUnlocks);
+      }
+    }
+    return { nonCompanionItems, unlockedCount: compItems.length };
+  };
+
   // Modular Modern Gacha & 3D Dress-Up Boutique Cash Shop (M) — Strictly Lazy-Loaded on Open!
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {
     onDeliverToBag(items) {
-      hud.addPurchasedBagItems(items);
-      for (const it of items) {
-        const activated = companionState.activateByItemId(it.productId);
-        if (activated) {
-          hud.appendChat(
-            `[COMPANION] Activated ${activated.kind === "mount" ? "Mount" : "Pet"}: ${activated.name}! (Press U to manage)`,
-            "system"
-          );
-        }
+      const { nonCompanionItems } = unlockDeliveredCompanions(items);
+      if (nonCompanionItems.length > 0) {
+        hud.addPurchasedBagItems(nonCompanionItems);
       }
     },
     onBuyAndEquip(items) {
-      return inventory.addAndEquipDeliveredItems(items);
+      const { nonCompanionItems, unlockedCount } = unlockDeliveredCompanions(items);
+      if (nonCompanionItems.length === 0) {
+        return { addedCount: unlockedCount, equippedCount: unlockedCount, skippedReasons: [] };
+      }
+      return inventory.addAndEquipDeliveredItems(nonCompanionItems);
+    },
+    isCompanionOwned(kind, id) {
+      return companionState.isCompanionOwned(kind, id);
+    },
+    onOpenCompanions(tab) {
+      hud.closeWindows();
+      companionRef?.setTab(tab);
+      hud.toggleWindow("win-companions");
     },
     onPreview3d(preview) {
       sparringRef?.setPlayerPreviewOverlay(preview);
@@ -1582,9 +1626,19 @@ async function bootstrap(): Promise<void> {
       onClose() {
         hud.closeWindows();
       },
+      onOpenItemMall(kind, companionId) {
+        hud.closeWindows();
+        hud.toggleWindow("win-shop");
+        void lazyAssets.ensure("cash_shop").then(() => {
+          cashShop.openToCompanion(kind, companionId);
+        });
+      },
     }
   );
   companionRef = companionCtrl;
+  companionState.onChange(() => {
+    if (cashShop.isLoaded()) cashShop.render();
+  });
 
   const petEmotePopover = new PetEmotePopoverUi(
     document.getElementById("el-pet-popover"),

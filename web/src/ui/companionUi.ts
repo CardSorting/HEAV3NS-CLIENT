@@ -13,12 +13,17 @@
  *       * Seamless 1-tap card activation: tapping any pet summons it immediately at your
  *         side in 3D; tapping any mount mounts or hot-swaps onto it immediately.
  */
-import type { CompanionState } from "../companions/companionState.ts";
+import {
+  CompanionState,
+  MOUNT_MALL_PRICE_KC,
+  getPetMallPriceKc,
+} from "../companions/companionState.ts";
 import type { MountCommandType, MountSpec, PetCommandType, PetSpec } from "../companions/types";
 
 export interface CompanionUiCallbacks {
   onLog: (msg: string) => void;
   onClose: () => void;
+  onOpenItemMall?: (kind: "pet" | "mount", companionId: string) => void;
 }
 
 export type CompanionTab = "pets" | "mounts";
@@ -223,11 +228,24 @@ export class CompanionController {
         return;
       }
 
-      // 1-Tap Gacha Pet Portrait Card: focuses in Showcase AND immediately summons in 3D!
+      // 1-Tap Gacha Pet Portrait Card:
+      // - Owned pet: focuses in Showcase AND immediately summons in 3D!
+      // - Locked pet: focuses in Showcase so player can preview & jump to Item Mall (M) to unlock!
       const petCard = target.closest<HTMLButtonElement>("[data-summon-pet]");
       if (petCard?.dataset.summonPet) {
         const pid = petCard.dataset.summonPet;
         this.focusedPetId = pid;
+        if (!this.state.isPetOwned(pid)) {
+          const spec = this.state.getPet(pid);
+          if (spec) {
+            this.setToast(
+              `${spec.name} is an Item Mall exclusive (${getPetMallPriceKc(spec).toLocaleString()} KC).`
+            );
+          } else {
+            this.render();
+          }
+          return;
+        }
         const alreadyActive = this.state.getActivePet()?.id === pid;
         if (alreadyActive) {
           this.render();
@@ -242,9 +260,26 @@ export class CompanionController {
         return;
       }
 
+      const unlockMallBtn = target.closest<HTMLButtonElement>("[data-unlock-mall-kind]");
+      if (unlockMallBtn?.dataset.unlockMallKind && unlockMallBtn.dataset.unlockMallId) {
+        const kind = unlockMallBtn.dataset.unlockMallKind === "mount" ? "mount" : "pet";
+        const cid = unlockMallBtn.dataset.unlockMallId;
+        if (this.cb.onOpenItemMall) {
+          this.cb.onOpenItemMall(kind, cid);
+        } else {
+          this.setToast("Open the Item Mall (M) → Pets & Mounts to unlock!", false);
+        }
+        return;
+      }
+
       const summonBtn = target.closest<HTMLButtonElement>("[data-pet-summon-focused]");
       if (summonBtn?.dataset.petSummonFocused) {
-        const summoned = this.state.summonPet(summonBtn.dataset.petSummonFocused);
+        const pid = summonBtn.dataset.petSummonFocused;
+        if (!this.state.isPetOwned(pid)) {
+          this.cb.onOpenItemMall?.("pet", pid);
+          return;
+        }
+        const summoned = this.state.summonPet(pid);
         if (summoned) {
           const msg = `Summoned ${summoned.name}!`;
           this.setToast(msg);
@@ -275,11 +310,24 @@ export class CompanionController {
         return;
       }
 
-      // 1-Tap Gacha Mount Portrait Card: focuses AND mounts/hot-swaps immediately in 3D!
+      // 1-Tap Gacha Mount Portrait Card:
+      // - Owned mount: focuses AND mounts/hot-swaps immediately in 3D!
+      // - Locked mount: focuses in Showcase to unlock in Item Mall (M)!
       const mountCard = target.closest<HTMLButtonElement>("[data-ride-mount]");
       if (mountCard?.dataset.rideMount) {
         const mid = mountCard.dataset.rideMount;
         this.focusedMountId = mid;
+        if (!this.state.isMountOwned(mid)) {
+          const spec = this.state.getMount(mid);
+          if (spec) {
+            this.setToast(
+              `${spec.name} is an Item Mall exclusive (${MOUNT_MALL_PRICE_KC.toLocaleString()} KC).`
+            );
+          } else {
+            this.render();
+          }
+          return;
+        }
         const isRidingThis = this.state.isMounted() && this.state.getSelectedMount()?.id === mid;
         if (isRidingThis) {
           this.render();
@@ -360,12 +408,12 @@ export class CompanionController {
             <button type="button" class="cg-seg-btn ${this.activeTab === "pets" ? "active" : ""}" data-comp-tab="pets" role="tab" aria-selected="${this.activeTab === "pets"}">
               <span class="cg-seg-ico" aria-hidden="true">🐾</span>
               <span>Pets</span>
-              <em class="cg-seg-cnt">${pets.length}</em>
+              <em class="cg-seg-cnt">${snap.ownedPetCount}/${pets.length}</em>
             </button>
             <button type="button" class="cg-seg-btn ${this.activeTab === "mounts" ? "active" : ""}" data-comp-tab="mounts" role="tab" aria-selected="${this.activeTab === "mounts"}">
               <span class="cg-seg-ico" aria-hidden="true">🐎</span>
               <span>Mounts</span>
-              <em class="cg-seg-cnt">${mounts.length}</em>
+              <em class="cg-seg-cnt">${snap.ownedMountCount}/${mounts.length}</em>
             </button>
           </nav>
           <div class="cg-top-spacer"></div>
@@ -382,9 +430,13 @@ export class CompanionController {
     const snap = this.state.getSnapshot();
     const pets = this.state.getAllPets();
     const activePet = snap.activePet;
-    const filtered = filterCompanionPets(pets, this.activeFamily, this.searchQuery);
+    const filtered = filterCompanionPets(pets, this.activeFamily, this.searchQuery).sort((a, b) => {
+      const aOwned = this.state.isPetOwned(a.id) ? 1 : 0;
+      const bOwned = this.state.isPetOwned(b.id) ? 1 : 0;
+      return bOwned - aOwned;
+    });
 
-    // Resolve Showcase Inspector focus: active pet -> last clicked -> first in list
+    // Resolve Showcase Inspector focus: last clicked -> active pet -> first in list
     const focused =
       (this.focusedPetId ? this.state.getPet(this.focusedPetId) : null) ??
       activePet ??
@@ -419,24 +471,33 @@ export class CompanionController {
     const cardsHtml = filtered
       .map((p) => {
         const tier = getPetGachaTier(p);
-        const isActive = activePet?.id === p.id;
+        const isOwned = this.state.isPetOwned(p.id);
+        const isActive = isOwned && activePet?.id === p.id;
         const isFocused = focused?.id === p.id;
+        const priceKc = getPetMallPriceKc(p);
         return `
           <button
             type="button"
-            class="cg-card tier-${tier}${isActive ? " is-active" : ""}${isFocused ? " is-focused" : ""}"
+            class="cg-card tier-${tier}${isActive ? " is-active" : ""}${isFocused ? " is-focused" : ""}${isOwned ? "" : " is-locked"}"
             data-summon-pet="${escapeHtml(p.id)}"
             aria-pressed="${isActive}"
           >
             <div class="cg-art-box">
               <div class="cg-aura" aria-hidden="true"></div>
               <span class="cg-kind-badge" title="${p.isFlying ? "Flying" : "Ground"}">${p.isFlying ? "🪽" : "🐾"}</span>
-              ${isActive ? `<span class="cg-on-badge">✦ ON</span>` : ""}
+              ${
+                isActive
+                  ? `<span class="cg-on-badge">✦ ON</span>`
+                  : isOwned
+                    ? `<span class="cg-owned-badge">✓</span>`
+                    : `<span class="cg-lock-badge" title="Unlock in Item Mall (M)">🔒</span>`
+              }
               <img class="cg-portrait" src="${this.assetBase}/${p.iconPath}" alt="${escapeHtml(p.name)}" loading="lazy" decoding="async" />
               <span class="cg-stars" aria-hidden="true">${TIER_STARS[tier]}</span>
             </div>
             <div class="cg-nameplate">
               <span class="cg-name">${escapeHtml(p.name)}</span>
+              ${isOwned ? "" : `<span class="cg-price-pill">◆ ${priceKc.toLocaleString()} KC</span>`}
             </div>
             <div class="cg-tier-beam" aria-hidden="true"></div>
           </button>
@@ -448,29 +509,39 @@ export class CompanionController {
     if (focused) {
       const tier = getPetGachaTier(focused);
       const cat = getPetCategory(focused);
-      const isActive = activePet?.id === focused.id;
-      const emotePadHtml = isActive
-        ? `
-          <div class="cg-section-lbl">QUICK EMOTES</div>
-          <div class="cg-emote-pad">
-            ${PET_GALLERY_EMOTES.map(
-              (em) => `
-                <button type="button" class="cg-emote-tile" data-pet-cmd="${em.cmd}">
-                  <span class="cg-emote-ico" aria-hidden="true">${em.icon}</span>
-                  <span class="cg-emote-lbl">${em.label}</span>
-                </button>
-              `
-            ).join("")}
-          </div>
-        `
-        : `<div class="cg-tip-card">Tap any portrait to summon your 3D companion at your side in town.</div>`;
+      const isOwned = this.state.isPetOwned(focused.id);
+      const isActive = isOwned && activePet?.id === focused.id;
+      const priceKc = getPetMallPriceKc(focused);
+      const emotePadHtml = !isOwned
+        ? `<div class="cg-tip-card">Premium Item Mall companion — unlock permanently with K-Ching in the Item Mall (<b>M</b>).</div>`
+        : isActive
+          ? `
+            <div class="cg-section-lbl">QUICK EMOTES</div>
+            <div class="cg-emote-pad">
+              ${PET_GALLERY_EMOTES.map(
+                (em) => `
+                  <button type="button" class="cg-emote-tile" data-pet-cmd="${em.cmd}">
+                    <span class="cg-emote-ico" aria-hidden="true">${em.icon}</span>
+                    <span class="cg-emote-lbl">${em.label}</span>
+                  </button>
+                `
+              ).join("")}
+            </div>
+          `
+          : `<div class="cg-tip-card">Tap Summon to call your unlocked 3D companion at your side in town.</div>`;
 
       inspectorHtml = `
         <aside class="cg-inspector tier-${tier}">
-          <div class="cg-medallion">
+          <div class="cg-medallion${isOwned ? "" : " is-locked"}">
             <div class="cg-medallion-ring" aria-hidden="true"></div>
             <img class="cg-medallion-img" src="${this.assetBase}/${focused.iconPath}" alt="${escapeHtml(focused.name)}" />
-            ${isActive ? `<span class="cg-medallion-status">✦ ACTIVE</span>` : ""}
+            ${
+              isActive
+                ? `<span class="cg-medallion-status">✦ ACTIVE</span>`
+                : !isOwned
+                  ? `<span class="cg-medallion-status is-locked">🔒 ITEM MALL</span>`
+                  : `<span class="cg-medallion-status is-owned">✓ OWNED</span>`
+            }
           </div>
           <div class="cg-insp-stars" aria-hidden="true">${TIER_STARS[tier]}</div>
           <h2 class="cg-insp-name">${escapeHtml(focused.name)}</h2>
@@ -480,13 +551,15 @@ export class CompanionController {
           </div>
           <div class="cg-cta-wrap">
             ${
-              isActive
-                ? `<button type="button" class="cg-cta is-dismiss" data-pet-dismiss="1">Dismiss Companion</button>`
-                : `<button type="button" class="cg-cta is-summon" data-pet-summon-focused="${escapeHtml(focused.id)}">✦ Summon Companion</button>`
+              !isOwned
+                ? `<button type="button" class="cg-cta is-summon" data-unlock-mall-kind="pet" data-unlock-mall-id="${escapeHtml(focused.id)}">🛍️ Unlock in Item Mall · ${priceKc.toLocaleString()} KC</button>`
+                : isActive
+                  ? `<button type="button" class="cg-cta is-dismiss" data-pet-dismiss="1">Dismiss Companion</button>`
+                  : `<button type="button" class="cg-cta is-summon" data-pet-summon-focused="${escapeHtml(focused.id)}">✦ Summon Companion</button>`
             }
           </div>
           ${emotePadHtml}
-          <div class="cg-foot-hint">Click your 3D pet anytime for the radial emote wheel</div>
+          <div class="cg-foot-hint">${isOwned ? "Click your 3D pet anytime for the radial emote wheel" : "Purchase once in Item Mall (M) to unlock forever"}</div>
         </aside>
       `;
     }
@@ -509,29 +582,46 @@ export class CompanionController {
       mounts[0] ??
       null;
 
-    const cardsHtml = mounts
+    const sortedMounts = [...mounts].sort((a, b) => {
+      const aOwned = this.state.isMountOwned(a.id) ? 1 : 0;
+      const bOwned = this.state.isMountOwned(b.id) ? 1 : 0;
+      return bOwned - aOwned;
+    });
+
+    const cardsHtml = sortedMounts
       .map((m) => {
         const tier = getMountGachaTier(m);
-        const isRiding = snap.mounted && snap.selectedMount?.id === m.id;
+        const isOwned = this.state.isMountOwned(m.id);
+        const isRiding = isOwned && snap.mounted && snap.selectedMount?.id === m.id;
         const isFocused = focused?.id === m.id;
         return `
           <button
             type="button"
-            class="cg-card is-mount tier-${tier}${isRiding ? " is-active" : ""}${isFocused ? " is-focused" : ""}"
+            class="cg-card is-mount tier-${tier}${isRiding ? " is-active" : ""}${isFocused ? " is-focused" : ""}${isOwned ? "" : " is-locked"}"
             data-ride-mount="${escapeHtml(m.id)}"
             aria-pressed="${isRiding}"
-            ${snap.pvpLocked ? "disabled" : ""}
+            ${snap.pvpLocked && isOwned ? "disabled" : ""}
           >
             <div class="cg-art-box">
               <div class="cg-aura" aria-hidden="true"></div>
               <span class="cg-kind-badge" title="${escapeHtml(m.specialMoveLabel)}">⚡</span>
-              ${isRiding ? `<span class="cg-on-badge">✦ RIDING</span>` : ""}
+              ${
+                isRiding
+                  ? `<span class="cg-on-badge">✦ RIDING</span>`
+                  : isOwned
+                    ? `<span class="cg-owned-badge">✓</span>`
+                    : `<span class="cg-lock-badge" title="Unlock in Item Mall (M)">🔒</span>`
+              }
               <img class="cg-portrait" src="${this.assetBase}/${m.iconPath}" alt="${escapeHtml(m.name)}" loading="lazy" decoding="async" />
               <span class="cg-stars" aria-hidden="true">${TIER_STARS[tier]}</span>
             </div>
             <div class="cg-nameplate">
               <span class="cg-name">${escapeHtml(m.name)}</span>
-              <span class="cg-subname">${escapeHtml(m.subtitle)}</span>
+              ${
+                isOwned
+                  ? `<span class="cg-subname">${escapeHtml(m.subtitle)}</span>`
+                  : `<span class="cg-price-pill">◆ ${MOUNT_MALL_PRICE_KC.toLocaleString()} KC</span>`
+              }
             </div>
             <div class="cg-tier-beam" aria-hidden="true"></div>
           </button>
@@ -542,7 +632,8 @@ export class CompanionController {
     let inspectorHtml = `<aside class="cg-inspector is-empty"><div class="cg-empty">Select a mount</div></aside>`;
     if (focused) {
       const tier = getMountGachaTier(focused);
-      const isRidingThis = snap.mounted && snap.selectedMount?.id === focused.id;
+      const isOwned = this.state.isMountOwned(focused.id);
+      const isRidingThis = isOwned && snap.mounted && snap.selectedMount?.id === focused.id;
       const actionPad = isRidingThis
         ? `
           <div class="cg-section-lbl">MOUNT ACTIONS</div>
@@ -561,10 +652,16 @@ export class CompanionController {
 
       inspectorHtml = `
         <aside class="cg-inspector tier-${tier}">
-          <div class="cg-medallion">
+          <div class="cg-medallion${isOwned ? "" : " is-locked"}">
             <div class="cg-medallion-ring" aria-hidden="true"></div>
             <img class="cg-medallion-img" src="${this.assetBase}/${focused.iconPath}" alt="${escapeHtml(focused.name)}" />
-            ${isRidingThis ? `<span class="cg-medallion-status">✦ RIDING</span>` : ""}
+            ${
+              isRidingThis
+                ? `<span class="cg-medallion-status">✦ RIDING</span>`
+                : !isOwned
+                  ? `<span class="cg-medallion-status is-locked">🔒 ITEM MALL</span>`
+                  : `<span class="cg-medallion-status is-owned">✓ OWNED</span>`
+            }
           </div>
           <div class="cg-insp-stars" aria-hidden="true">${TIER_STARS[tier]}</div>
           <h2 class="cg-insp-name">${escapeHtml(focused.name)}</h2>
@@ -574,13 +671,17 @@ export class CompanionController {
           </div>
           <p class="cg-insp-lore">${escapeHtml(focused.description)}</p>
           <div class="cg-cta-wrap">
-            <button type="button" class="cg-cta ${isRidingThis ? "is-dismiss" : "is-summon"}" data-mount-toggle-active="1" ${snap.pvpLocked ? "disabled" : ""}>
-              ${isRidingThis ? "⬇ Dismount (V)" : "🐎 Ride Mount (V)"}
-            </button>
+            ${
+              !isOwned
+                ? `<button type="button" class="cg-cta is-summon" data-unlock-mall-kind="mount" data-unlock-mall-id="${escapeHtml(focused.id)}">🛍️ Unlock in Item Mall · ${MOUNT_MALL_PRICE_KC.toLocaleString()} KC</button>`
+                : `<button type="button" class="cg-cta ${isRidingThis ? "is-dismiss" : "is-summon"}" data-mount-toggle-active="1" ${snap.pvpLocked ? "disabled" : ""}>
+                    ${isRidingThis ? "⬇ Dismount (V)" : "🐎 Ride Mount (V)"}
+                  </button>`
+            }
           </div>
-          ${snap.pvpLocked ? `<div class="cg-pvp-lock">Mounts are disabled inside Competitive PvP Arena.</div>` : ""}
+          ${snap.pvpLocked && isOwned ? `<div class="cg-pvp-lock">Mounts are disabled inside Competitive PvP Arena.</div>` : ""}
           ${actionPad}
-          <div class="cg-foot-hint">Press <b>V</b> anytime in town for instant Quick Mount</div>
+          <div class="cg-foot-hint">${isOwned ? "Press <b>V</b> anytime in town for instant Quick Mount" : "Unlock permanently in the Item Mall (<b>M</b>)"}</div>
         </aside>
       `;
     }

@@ -24,6 +24,7 @@ import {
   BOUTIQUE_PILLARS,
   CASHSHOP_HERO_LABELS,
   CASHSHOP_HERO_ORDER,
+  COMPANION_SHELVES,
   DRESSUP_SHELVES,
   type CashShopState,
 } from "./cashShopState";
@@ -78,6 +79,9 @@ export interface CashShopDomActions {
   onToggleAccRail: (open: boolean) => void;
   onSelectPillar: (pillar: CashShopBoutiquePillar) => void;
   onSelectShelf: (shelf: CashShopBoutiqueShelf) => void;
+  onSelectCompanionCategory: (cat: "All" | "Mascots" | "Mythic" | "Arcane" | "Event") => void;
+  isCompanionOwned?: (kind: "pet" | "mount", id: string) => boolean;
+  onOpenCompanions?: (tab: "pets" | "mounts") => void;
   onSelectAccSlotFilter: (slot: AccessorySlotId | "all") => void;
   onJumpToAccessorySlot: (slot: AccessorySlotId) => void;
   onClearFittingAccessories: () => void;
@@ -503,7 +507,17 @@ export function renderCashShopDom(
             </button>`;
           }).join("")}
         </div>`
-      : "";
+      : state.viewMode === "browse" && state.activePillar === "companions" && !state.searchQuery.trim()
+        ? `<div class="cs-shelf-rail" role="tablist" aria-label="Pets and Mounts Shelves">
+            ${COMPANION_SHELVES.map((sh) => {
+              const active = state.activeShelf === sh.id ? " active" : "";
+              return `<button type="button" class="cs-shelf-btn${active}" data-cs-shelf="${sh.id}">
+                <span class="cs-shelf-ico">${sh.icon}</span>
+                <span class="cs-shelf-lbl">${sh.label}</span>
+              </button>`;
+            }).join("")}
+          </div>`
+        : "";
 
   const wishCount = state.getWishlistCount();
   const quickFilterHtml =
@@ -522,7 +536,28 @@ export function renderCashShopDom(
     state.activePillar === "dressup" &&
     state.activeShelf === "acc";
 
-  const subCatsHtml = showAccSlotBar
+  const showCompanionCatBar =
+    state.viewMode === "browse" &&
+    !state.searchQuery.trim() &&
+    state.activePillar === "companions" &&
+    state.activeShelf === "pets";
+
+  const COMPANION_CAT_PILLS: readonly { id: "All" | "Mascots" | "Mythic" | "Arcane" | "Event"; label: string }[] = [
+    { id: "All", label: "✦ All Pets" },
+    { id: "Mascots", label: "🐾 Mascots" },
+    { id: "Mythic", label: "✨ Mythic" },
+    { id: "Arcane", label: "🔮 Arcane" },
+    { id: "Event", label: "🎃 Event" },
+  ];
+
+  const subCatsHtml = showCompanionCatBar
+    ? `<div class="cs-subcats" role="tablist" aria-label="Pet Collections">
+        ${COMPANION_CAT_PILLS.map((cp) => {
+          const active = state.activeCompanionCategory === cp.id;
+          return `<button type="button" role="tab" aria-selected="${active}" class="cs-sub-pill${active ? " active" : ""}" data-comp-cat="${cp.id}">${cp.label}</button>`;
+        }).join("")}
+      </div>`
+    : showAccSlotBar
     ? `<div class="cs-subcats cs-acc-subcats" role="tablist" aria-label="Accessory Sub-Slots">
         <button type="button" role="tab" aria-selected="${state.activeAccSlotFilter === "all"}" class="cs-sub-pill${state.activeAccSlotFilter === "all" ? " active" : ""}" data-acc-filter="all">
           ✦ All (${accTotalCount})
@@ -729,19 +764,28 @@ export function renderCashShopDom(
                 const tier = state.getItemRarityTier(item);
                 const isSel = s.productNo === state.selectedProductNo;
                 const isWorn = state.isProductInFittingRoom(s.productNo);
+                const isOwnedCompanion = Boolean(
+                  s.companionKind &&
+                    s.companionId &&
+                    actions.isCompanionOwned?.(s.companionKind, s.companionId)
+                );
                 const wished = state.isWishlisted(s.productNo);
                 const itemHero = state.getItemHeroId(item);
                 const resolvedSlot = state.resolveCatalogItemSlot(item);
                 const displayCat =
-                  isAccessorySlot(resolvedSlot)
-                    ? (SLOT_LABEL_BY_ID.get(resolvedSlot) ?? s.categoryLabel)
-                    : s.categoryLabel;
+                  s.companionKind === "mount"
+                    ? "Mount"
+                    : s.companionCategory
+                      ? s.companionCategory
+                      : isAccessorySlot(resolvedSlot)
+                        ? (SLOT_LABEL_BY_ID.get(resolvedSlot) ?? s.categoryLabel)
+                        : s.categoryLabel;
                 const subLabel =
                   state.heroFilter === "all" && itemHero !== "all"
                     ? `${CASHSHOP_HERO_LABELS[itemHero] ?? itemHero} · ${displayCat}`
                     : displayCat;
                 return `<div
-                  class="cs-gcard rarity-${tier}${isSel ? " selected" : ""}${isWorn ? " worn" : ""}"
+                  class="cs-gcard rarity-${tier}${isSel ? " selected" : ""}${isWorn || isOwnedCompanion ? " worn" : ""}"
                   data-cs-product="${s.productNo}"
                   role="button"
                   tabindex="0"
@@ -750,13 +794,15 @@ export function renderCashShopDom(
                     ${renderCardArtHtml(item, state.baseUrl)}
                     <span class="cs-gcard-tier tier-${tier}">${rarityBadgeText(tier)}</span>
                     ${
-                      isWorn
-                        ? `<span class="cs-gcard-pill worn">✓ WEARING</span>`
-                        : s.hasSpecialFx
-                          ? `<span class="cs-gcard-pill fx">✦ FX</span>`
-                          : s.packageItems.length > 0
-                            ? `<span class="cs-gcard-pill set">SET · ${s.packageItems.length}</span>`
-                            : ""
+                      isOwnedCompanion
+                        ? `<span class="cs-gcard-pill worn">✓ OWNED</span>`
+                        : isWorn
+                          ? `<span class="cs-gcard-pill worn">✓ WEARING</span>`
+                          : s.hasSpecialFx
+                            ? `<span class="cs-gcard-pill fx">✦ FX</span>`
+                            : s.packageItems.length > 0
+                              ? `<span class="cs-gcard-pill set">SET · ${s.packageItems.length}</span>`
+                              : ""
                     }
                     <button
                       type="button"
@@ -785,6 +831,10 @@ export function renderCashShopDom(
     const s = selItem.spec;
     const h = selItem.handler;
     const compat = state.isItemCompatibleWithActiveHero(selItem);
+    const isCompanion = h.archetype === "summon" && Boolean(s.companionKind && s.companionId);
+    const isOwnedCompanion = Boolean(
+      isCompanion && s.companionKind && s.companionId && actions.isCompanionOwned?.(s.companionKind, s.companionId)
+    );
     const canEquipInstant =
       compat && (h.archetype === "costume" || h.archetype === "accessory" || h.archetype === "package");
     const canAfford = state.balance >= s.salePrice;
@@ -796,21 +846,29 @@ export function renderCashShopDom(
         <div class="cs-dock-meta">
           <div class="cs-dock-name">${escapeHtml(s.name)}</div>
           <div class="cs-dock-sub">
-            ${escapeHtml(itemHeroName)} · ${escapeHtml(s.categoryLabel)} · <b>${s.salePrice.toLocaleString()} KC</b>
+            ${escapeHtml(isCompanion ? (s.companionKind === "mount" ? "Riding Mount" : "Pet Companion") : itemHeroName)} · ${escapeHtml(s.companionCategory ?? s.categoryLabel)} · <b>${s.salePrice.toLocaleString()} KC</b>
           </div>
         </div>
       </div>
       <div class="cs-dock-btns">
-        <button type="button" class="cs-btn-ghost sm" data-action="open-detail" title="Details, Bundle & Gift">ℹ</button>
-        <button type="button" class="cs-btn-ghost sm" data-add-cart="${s.productNo}" title="Add to Cart">+🛒</button>
+        <button type="button" class="cs-btn-ghost sm" data-action="open-detail" title="Details & Gift">ℹ</button>
+        ${!isOwnedCompanion ? `<button type="button" class="cs-btn-ghost sm" data-add-cart="${s.productNo}" title="Add to Cart">+🛒</button>` : ""}
         ${
-          canEquipInstant
-            ? `<button type="button" class="cs-btn-gacha-gold" data-buy-equip="${s.productNo}" ${canAfford ? "" : "disabled"}>
-                ⚡ Buy &amp; Equip
+          isOwnedCompanion
+            ? `<button type="button" class="cs-btn-green" data-open-comp-gallery="${s.companionKind === "mount" ? "mounts" : "pets"}">
+                ✓ Owned · Open Gallery
               </button>`
-            : `<button type="button" class="cs-btn-gacha-gold" data-buy-now="${s.productNo}" ${canAfford ? "" : "disabled"}>
-                Buy (${s.salePrice.toLocaleString()} KC)
-              </button>`
+            : isCompanion
+              ? `<button type="button" class="cs-btn-gacha-gold" data-buy-equip="${s.productNo}" ${canAfford ? "" : "disabled"}>
+                  ⚡ Buy &amp; Unlock
+                </button>`
+              : canEquipInstant
+                ? `<button type="button" class="cs-btn-gacha-gold" data-buy-equip="${s.productNo}" ${canAfford ? "" : "disabled"}>
+                    ⚡ Buy &amp; Equip
+                  </button>`
+                : `<button type="button" class="cs-btn-gacha-gold" data-buy-now="${s.productNo}" ${canAfford ? "" : "disabled"}>
+                    Buy (${s.salePrice.toLocaleString()} KC)
+                  </button>`
         }
       </div>
     </div>`;
@@ -1164,6 +1222,19 @@ export function renderCashShopDom(
     btn.onclick = () => {
       if (newGridScroll) newGridScroll.scrollTop = 0;
       actions.onSelectShelf(btn.dataset.csShelf as CashShopBoutiqueShelf);
+    };
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-comp-cat]").forEach((btn) => {
+    btn.onclick = () => {
+      if (newGridScroll) newGridScroll.scrollTop = 0;
+      actions.onSelectCompanionCategory(
+        (btn.dataset.compCat ?? "All") as "All" | "Mascots" | "Mythic" | "Arcane" | "Event"
+      );
+    };
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-open-comp-gallery]").forEach((btn) => {
+    btn.onclick = () => {
+      actions.onOpenCompanions?.(btn.dataset.openCompGallery === "mounts" ? "mounts" : "pets");
     };
   });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-pd-shelf]").forEach((btn) => {

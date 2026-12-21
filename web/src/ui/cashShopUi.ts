@@ -38,6 +38,8 @@ export interface CashShopCallbacks {
   onLog: (msg: string) => void;
   onOpenBag: () => void;
   onClose: () => void;
+  isCompanionOwned?: (kind: "pet" | "mount", id: string) => boolean;
+  onOpenCompanions?: (tab: "pets" | "mounts") => void;
 }
 
 export class CashShopController {
@@ -164,6 +166,23 @@ export class CashShopController {
     return this.state;
   }
 
+  /** Deep-links the Item Mall straight to the Pets & Mounts pillar and highlights a specific companion. */
+  public openToCompanion(kind: "pet" | "mount", companionId: string): void {
+    const st = this.state;
+    if (!st) return;
+    const found = st.focusCompanionProduct(kind, companionId);
+    this.ui.detailSheetOpen = false;
+    this.ui.heroPickerOpen = false;
+    this.ui.mobileToolsOpen = false;
+    if (found) {
+      this.flashToast(
+        `${found.spec.name} · ${found.spec.salePrice.toLocaleString()} KC — tap Buy & Unlock!`,
+        "info"
+      );
+    }
+    this.render();
+  }
+
   private flashToast(msg: string, kind: "ok" | "err" | "info"): void {
     this.ui.toastMessage = msg;
     this.ui.toastKind = kind;
@@ -233,6 +252,18 @@ export class CashShopController {
         this.ui.buyQty = 1;
         this.ui.detailSheetOpen = false;
         this.render();
+      },
+      onSelectCompanionCategory: (cat) => {
+        st.setCompanionCategoryFilter(cat);
+        this.ui.buyQty = 1;
+        this.ui.detailSheetOpen = false;
+        this.render();
+      },
+      isCompanionOwned: (kind, id) => Boolean(this.cb.isCompanionOwned?.(kind, id)),
+      onOpenCompanions: (tab) => {
+        this.clearPreview3d(false);
+        this.ui.detailSheetOpen = false;
+        this.cb.onOpenCompanions?.(tab);
       },
       onSelectAccSlotFilter: (slot: AccessorySlotId | "all") => {
         st.setAccessorySlotFilter(slot);
@@ -307,6 +338,21 @@ export class CashShopController {
         st.selectedProductNo = productNo;
         this.ui.buyQty = 1;
         const item = st.getItem(productNo);
+        if (item && item.handler.archetype === "summon") {
+          const owned = Boolean(
+            item.spec.companionKind &&
+              item.spec.companionId &&
+              this.cb.isCompanionOwned?.(item.spec.companionKind, item.spec.companionId)
+          );
+          this.flashToast(
+            owned
+              ? `${item.spec.name} is already in your Companions Gallery (U)!`
+              : `${item.spec.name} · ${item.spec.salePrice.toLocaleString()} KC — tap Buy & Unlock!`,
+            owned ? "ok" : "info"
+          );
+          this.render();
+          return;
+        }
         if (item && st.isItemCompatibleWithActiveHero(item) && item.spec.has3dMesh) {
           this.ui.compareBaseLook = false;
           const res = st.toggleFittingRoomProduct(productNo);
@@ -569,14 +615,28 @@ export class CashShopController {
         this.render();
       },
       onBuyAndEquip: (productNo) => {
+        const targetItem = st.getItem(productNo);
+        if (
+          targetItem?.spec.companionKind &&
+          targetItem.spec.companionId &&
+          this.cb.isCompanionOwned?.(targetItem.spec.companionKind, targetItem.spec.companionId)
+        ) {
+          this.flashToast(`${targetItem.spec.name} is already unlocked in your Companions Gallery (U)!`, "info");
+          this.render();
+          return;
+        }
         const res = st.buyAndClaimNow(productNo, 1);
         if (res.ok && res.deliveredItems && res.entry) {
-          st.clearFittingRoom();
-          this.cb.onPreview3d?.(null);
+          const isCompanionPurchase = res.deliveredItems.some((d) => Boolean(d.companionKind && d.companionId));
+          if (!isCompanionPurchase) {
+            st.clearFittingRoom();
+            this.cb.onPreview3d?.(null);
+          }
           if (this.cb.onBuyAndEquip) {
             const eq = this.cb.onBuyAndEquip(res.deliveredItems);
-            const msg =
-              eq.equippedCount > 0
+            const msg = isCompanionPurchase
+              ? `Unlocked & Activated ${res.entry.name}! (Press U to manage)`
+              : eq.equippedCount > 0
                 ? `Purchased & Equipped ${res.entry.name} (${eq.equippedCount} piece${eq.equippedCount > 1 ? "" : "s"})!`
                 : `Purchased ${res.entry.name} → Added to Item Bag!`;
             this.flashToast(msg, "ok");

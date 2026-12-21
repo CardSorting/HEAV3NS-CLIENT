@@ -25,12 +25,34 @@ import type {
 export const PET_MAX_SATIETY = 4800;
 export const DEFAULT_MOUNT_STAMINA_MAX = 100;
 export const DEFAULT_MOUNT_ENABLE_STAMINA = 10;
+export const MOUNT_MALL_PRICE_KC = 4800;
 
-const STORAGE_KEY = "heav3ns_companions_v1";
+/** Canonical Item Mall K-Ching price matching `cashshop_extractor.py` tier pricing. */
+export function getPetMallPriceKc(pet: Pick<PetSpec, "family" | "id">): number {
+  const fam = (pet.family || "").toLowerCase();
+  const id = (pet.id || "").toLowerCase();
+  if (
+    fam === "nine-tails" ||
+    fam === "dragon" ||
+    fam === "spirit" ||
+    id.includes("ancient") ||
+    id.includes("death_scythe")
+  ) {
+    return 3800;
+  }
+  if (fam === "arcane" || fam === "martial" || fam === "nasod" || fam === "forest") {
+    return 2400;
+  }
+  return 1500;
+}
+
+const STORAGE_KEY = "heav3ns_companions_v2";
 
 interface PersistedCompanions {
   activePetId: string | null;
   selectedMountId: string | null;
+  ownedPetIds: string[];
+  ownedMountIds: string[];
   petProgress: Record<string, PetProgressState>;
 }
 
@@ -63,6 +85,8 @@ export class CompanionState {
   private readonly mountsById = new Map<string, MountSpec>();
   private readonly itemToCompanion = new Map<number, { kind: "pet" | "mount"; id: string }>();
   private readonly petProgress = new Map<string, PetProgressState>();
+  private readonly ownedPetIds = new Set<string>();
+  private readonly ownedMountIds = new Set<string>();
 
   private activePetId: string | null = null;
   private selectedMountId: string | null = null;
@@ -112,16 +136,26 @@ export class CompanionState {
       }
     }
 
-    // Validate persisted selections against loaded catalog
-    if (this.activePetId && !this.petsById.has(this.activePetId)) {
+    // Validate persisted ownership & active selections against loaded catalog (zero unowned bypass!)
+    for (const pid of Array.from(this.ownedPetIds)) {
+      if (!this.petsById.has(pid)) this.ownedPetIds.delete(pid);
+    }
+    for (const mid of Array.from(this.ownedMountIds)) {
+      if (!this.mountsById.has(mid)) this.ownedMountIds.delete(mid);
+    }
+    if (this.activePetId && (!this.petsById.has(this.activePetId) || !this.ownedPetIds.has(this.activePetId))) {
       this.activePetId = null;
     }
-    if (this.selectedMountId && !this.mountsById.has(this.selectedMountId)) {
+    if (
+      this.selectedMountId &&
+      (!this.mountsById.has(this.selectedMountId) || !this.ownedMountIds.has(this.selectedMountId))
+    ) {
       this.selectedMountId = null;
       this.mounted = false;
     }
-    if (!this.selectedMountId && manifest.mounts.length > 0) {
-      this.selectedMountId = manifest.mounts[0]!.id;
+    if (!this.selectedMountId && this.ownedMountIds.size > 0) {
+      const firstOwned = Array.from(this.ownedMountIds)[0];
+      if (firstOwned) this.selectedMountId = firstOwned;
     }
     this.emit();
   }
@@ -176,9 +210,84 @@ export class CompanionState {
     return fresh;
   }
 
-  public summonPet(petId: string): PetSpec | null {
+  public isPetOwned(petId: string): boolean {
+    return this.ownedPetIds.has(petId);
+  }
+
+  public isMountOwned(mountId: string): boolean {
+    return this.ownedMountIds.has(mountId);
+  }
+
+  public isCompanionOwned(kind: "pet" | "mount", id: string): boolean {
+    return kind === "mount" ? this.ownedMountIds.has(id) : this.ownedPetIds.has(id);
+  }
+
+  public getOwnedPetIds(): string[] {
+    return Array.from(this.ownedPetIds);
+  }
+
+  public getOwnedMountIds(): string[] {
+    return Array.from(this.ownedMountIds);
+  }
+
+  public getOwnedPetCount(): number {
+    return this.ownedPetIds.size;
+  }
+
+  public getOwnedMountCount(): number {
+    return this.ownedMountIds.size;
+  }
+
+  /** Permanently unlocks a Pet (called upon Item Mall purchase / Cash Locker claim). */
+  public unlockPet(petId: string): PetSpec | null {
     const spec = this.petsById.get(petId);
     if (!spec) return null;
+    if (!this.ownedPetIds.has(petId)) {
+      this.ownedPetIds.add(petId);
+      this.emit();
+    }
+    return spec;
+  }
+
+  /** Permanently unlocks a Riding Mount (called upon Item Mall purchase / Cash Locker claim). */
+  public unlockMount(mountId: string): MountSpec | null {
+    const spec = this.mountsById.get(mountId);
+    if (!spec) return null;
+    if (!this.ownedMountIds.has(mountId)) {
+      this.ownedMountIds.add(mountId);
+      if (!this.selectedMountId) {
+        this.selectedMountId = mountId;
+      }
+      this.emit();
+    }
+    return spec;
+  }
+
+  /** Unlocks a Pet or Mount by canonical companion kind + id and optionally activates it immediately. */
+  public unlockByCompanionSpec(
+    kind: "pet" | "mount",
+    id: string,
+    autoActivate = true
+  ): { kind: "pet" | "mount"; id: string; name: string; newlyUnlocked: boolean } | null {
+    if (kind === "pet") {
+      const wasOwned = this.ownedPetIds.has(id);
+      const spec = this.unlockPet(id);
+      if (!spec) return null;
+      if (autoActivate) this.summonPet(id);
+      return { kind: "pet", id: spec.id, name: spec.name, newlyUnlocked: !wasOwned };
+    }
+    const wasOwned = this.ownedMountIds.has(id);
+    const spec = this.unlockMount(id);
+    if (!spec) return null;
+    if (autoActivate && !this.pvpLocked) {
+      this.mountUp(id);
+    }
+    return { kind: "mount", id: spec.id, name: spec.name, newlyUnlocked: !wasOwned };
+  }
+
+  public summonPet(petId: string): PetSpec | null {
+    const spec = this.petsById.get(petId);
+    if (!spec || !this.ownedPetIds.has(petId)) return null;
     this.activePetId = petId;
     this.getPetProgress(petId);
     this.petCommand = "hello";
@@ -194,10 +303,15 @@ export class CompanionState {
     this.emit();
   }
 
-  public togglePet(petId: string): { summoned: boolean; pet: PetSpec | null } {
+  public togglePet(petId: string): { summoned: boolean; locked?: boolean; pet: PetSpec | null } {
+    const spec = this.petsById.get(petId) ?? null;
+    if (!spec) return { summoned: false, pet: null };
+    if (!this.ownedPetIds.has(petId)) {
+      return { summoned: false, locked: true, pet: spec };
+    }
     if (this.activePetId === petId) {
       this.dismissPet();
-      return { summoned: false, pet: this.petsById.get(petId) ?? null };
+      return { summoned: false, pet: spec };
     }
     const pet = this.summonPet(petId);
     return { summoned: pet !== null, pet };
@@ -313,23 +427,42 @@ export class CompanionState {
 
   public selectMount(mountId: string): MountSpec | null {
     const spec = this.mountsById.get(mountId);
-    if (!spec) return null;
+    if (!spec || !this.ownedMountIds.has(mountId)) return null;
     this.selectedMountId = mountId;
     this.emit();
     return spec;
   }
 
-  public mountUp(mountId?: string): { ok: boolean; reason?: string; mount: MountSpec | null } {
+  public mountUp(mountId?: string): {
+    ok: boolean;
+    locked?: boolean;
+    reason?: string;
+    mount: MountSpec | null;
+  } {
     if (this.pvpLocked) {
       return { ok: false, reason: "Mounts are disabled inside PvP Arena.", mount: null };
     }
-    const targetId = mountId ?? this.selectedMountId ?? this.manifest?.mounts[0]?.id ?? null;
+    const fallbackOwned = Array.from(this.ownedMountIds)[0] ?? null;
+    const targetId = mountId ?? this.selectedMountId ?? fallbackOwned;
     if (!targetId) {
-      return { ok: false, reason: "No mounts available.", mount: null };
+      return {
+        ok: false,
+        locked: true,
+        reason: "No mounts owned yet — unlock a Riding Mount in the Item Mall (M) → Pets & Mounts!",
+        mount: null,
+      };
     }
     const spec = this.mountsById.get(targetId);
     if (!spec) {
       return { ok: false, reason: "Mount not found.", mount: null };
+    }
+    if (!this.ownedMountIds.has(spec.id)) {
+      return {
+        ok: false,
+        locked: true,
+        reason: `Unlock ${spec.name} in the Item Mall (M) to ride!`,
+        mount: spec,
+      };
     }
     const minStam = spec.enableStamina ?? DEFAULT_MOUNT_ENABLE_STAMINA;
     if (this.mountStamina < minStam) {
@@ -353,14 +486,19 @@ export class CompanionState {
     this.emit();
   }
 
-  public toggleMount(mountId?: string): { mounted: boolean; reason?: string; mount: MountSpec | null } {
+  public toggleMount(mountId?: string): {
+    mounted: boolean;
+    locked?: boolean;
+    reason?: string;
+    mount: MountSpec | null;
+  } {
     const targetId = mountId ?? this.selectedMountId;
     if (this.mounted && (!mountId || mountId === this.selectedMountId)) {
       this.dismount();
       return { mounted: false, mount: targetId ? this.mountsById.get(targetId) ?? null : null };
     }
     const res = this.mountUp(mountId);
-    return { mounted: res.ok, reason: res.reason, mount: res.mount };
+    return { mounted: res.ok, locked: res.locked, reason: res.reason, mount: res.mount };
   }
 
   public issueMountCommand(cmd: MountCommandType): boolean {
@@ -401,23 +539,16 @@ export class CompanionState {
   }
 
   /**
-   * Resolves a Cash Shop / Inventory item ID (e.g. `550000` Summon Stone or `500010` Life Crystal)
-   * and immediately activates the matching restored Pet or Mount!
+   * Resolves a Cash Shop / Inventory item ID (e.g. `550000` Summon Stone or `500010` Life Crystal),
+   * permanently unlocks ownership, and immediately activates the matching restored Pet or Mount!
    */
   public activateByItemId(
     itemId: number
   ): { kind: "pet" | "mount"; name: string; id: string } | null {
     const match = this.itemToCompanion.get(itemId);
     if (!match) return null;
-    if (match.kind === "pet") {
-      const pet = this.summonPet(match.id);
-      return pet ? { kind: "pet", id: pet.id, name: pet.name } : null;
-    }
-    const res = this.mountUp(match.id);
-    if (res.mount) {
-      return { kind: "mount", id: res.mount.id, name: res.mount.name };
-    }
-    return null;
+    const unlocked = this.unlockByCompanionSpec(match.kind, match.id, true);
+    return unlocked ? { kind: unlocked.kind, id: unlocked.id, name: unlocked.name } : null;
   }
 
   public getSnapshot(): CompanionSnapshot {
@@ -432,6 +563,10 @@ export class CompanionState {
       mountStamina: this.mountStamina,
       mountStaminaMax: selectedMount?.staminaMax ?? DEFAULT_MOUNT_STAMINA_MAX,
       pvpLocked: this.pvpLocked,
+      ownedPetIds: Array.from(this.ownedPetIds),
+      ownedMountIds: Array.from(this.ownedMountIds),
+      ownedPetCount: this.ownedPetIds.size,
+      ownedMountCount: this.ownedMountIds.size,
       petCommand: this.petCommand,
       petCommandSeq: this.petCommandSeq,
       mountCommand: this.mountCommand,
@@ -445,6 +580,8 @@ export class CompanionState {
       const data: PersistedCompanions = {
         activePetId: this.activePetId,
         selectedMountId: this.selectedMountId,
+        ownedPetIds: Array.from(this.ownedPetIds),
+        ownedMountIds: Array.from(this.ownedMountIds),
         petProgress: Object.fromEntries(this.petProgress.entries()),
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -459,11 +596,25 @@ export class CompanionState {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<PersistedCompanions>;
-      if (typeof parsed.activePetId === "string" || parsed.activePetId === null) {
-        this.activePetId = parsed.activePetId ?? null;
+      if (Array.isArray(parsed.ownedPetIds)) {
+        for (const id of parsed.ownedPetIds) {
+          if (typeof id === "string" && id) this.ownedPetIds.add(id);
+        }
       }
-      if (typeof parsed.selectedMountId === "string" || parsed.selectedMountId === null) {
-        this.selectedMountId = parsed.selectedMountId ?? null;
+      if (Array.isArray(parsed.ownedMountIds)) {
+        for (const id of parsed.ownedMountIds) {
+          if (typeof id === "string" && id) this.ownedMountIds.add(id);
+        }
+      }
+      if (typeof parsed.activePetId === "string" && this.ownedPetIds.has(parsed.activePetId)) {
+        this.activePetId = parsed.activePetId;
+      } else {
+        this.activePetId = null;
+      }
+      if (typeof parsed.selectedMountId === "string" && this.ownedMountIds.has(parsed.selectedMountId)) {
+        this.selectedMountId = parsed.selectedMountId;
+      } else {
+        this.selectedMountId = null;
       }
       if (parsed.petProgress && typeof parsed.petProgress === "object") {
         for (const [k, v] of Object.entries(parsed.petProgress)) {

@@ -75,6 +75,16 @@ export const BOUTIQUE_PILLARS: readonly {
 }[] = [
   { id: "showcase", icon: "✦", label: "Showcase" },
   { id: "dressup", icon: "👗", label: "Dress-Up" },
+  { id: "companions", icon: "🐾", label: "Pets & Mounts" },
+];
+
+export const COMPANION_SHELVES: readonly {
+  id: Extract<CashShopBoutiqueShelf, "pets" | "mounts">;
+  icon: string;
+  label: string;
+}[] = [
+  { id: "pets", icon: "🐾", label: "Pets" },
+  { id: "mounts", icon: "🐎", label: "Mounts" },
 ];
 
 export const DRESSUP_SHELVES: readonly {
@@ -182,6 +192,7 @@ export class CashShopState {
   public activeAccSlotFilter: AccessorySlotId | "all" = "all";
   public activePillar: CashShopBoutiquePillar = "showcase";
   public activeShelf: CashShopBoutiqueShelf = "featured";
+  public activeCompanionCategory: "All" | "Mascots" | "Mythic" | "Arcane" | "Event" = "All";
   public quickFilter: CashShopQuickFilter = "all";
   public searchQuery = "";
   public sortMode: CashShopSortMode = "featured";
@@ -274,10 +285,15 @@ export class CashShopState {
     if (s.hasSpecialFx || item.handler.archetype === "package" || s.grade === "IG_UNIQUE") {
       return "ssr";
     }
-    if (s.grade === "IG_ELITE" || s.categoryNo === 17 || item.handler.archetype === "summon") {
+    if (s.grade === "IG_ELITE" || s.categoryNo === 17) {
       return "sr";
     }
-    if (item.handler.archetype === "costume" || item.handler.archetype === "accessory") {
+    if (
+      s.grade === "IG_RARE" ||
+      item.handler.archetype === "summon" ||
+      item.handler.archetype === "costume" ||
+      item.handler.archetype === "accessory"
+    ) {
       return "r";
     }
     return "n";
@@ -330,7 +346,7 @@ export class CashShopState {
     return this.wishlist.size;
   }
 
-  /** Switches between the 2 focused Gacha Boutique pillars (Showcase / Dress-Up). */
+  /** Switches between the 3 Gacha Boutique pillars (Showcase / Dress-Up / Pets & Mounts). */
   setBoutiquePillar(pillar: CashShopBoutiquePillar): void {
     this.activePillar = pillar;
     this.quickFilter = "all";
@@ -342,17 +358,64 @@ export class CashShopState {
       this.activeSubCategory = 0;
       this.activeAccSlotFilter = "all";
     } else if (pillar === "dressup") {
-      if (this.activeShelf === "featured" || this.activeShelf === "more") {
+      if (
+        this.activeShelf === "featured" ||
+        this.activeShelf === "more" ||
+        this.activeShelf === "pets" ||
+        this.activeShelf === "mounts"
+      ) {
         this.activeShelf = "sets";
         this.activeTab = "package";
         this.activeSubCategory = 0;
         this.activeAccSlotFilter = "all";
       }
+    } else if (pillar === "companions") {
+      if (this.activeShelf !== "pets" && this.activeShelf !== "mounts") {
+        this.activeShelf = "pets";
+      }
+      this.activeTab = "summon";
+      this.activeSubCategory = this.activeShelf === "mounts" ? 63 : 61;
+      this.activeAccSlotFilter = "all";
     }
     const visible = this.queryVisibleItems();
     if (visible.length > 0 && !visible.some((i) => i.spec.productNo === this.selectedProductNo)) {
       this.selectedProductNo = visible[0].spec.productNo;
     }
+  }
+
+  setCompanionCategoryFilter(cat: "All" | "Mascots" | "Mythic" | "Arcane" | "Event"): void {
+    this.activePillar = "companions";
+    this.activeShelf = "pets";
+    this.activeTab = "summon";
+    this.activeSubCategory = 61;
+    this.activeCompanionCategory = cat;
+    this.quickFilter = "all";
+    this.viewMode = "browse";
+    this.page = 1;
+    const visible = this.queryVisibleItems();
+    if (visible.length > 0 && !visible.some((i) => i.spec.productNo === this.selectedProductNo)) {
+      this.selectedProductNo = visible[0].spec.productNo;
+    }
+  }
+
+  /** Deep-links straight into the Item Mall's Pets & Mounts pillar and highlights a specific Pet or Mount. */
+  focusCompanionProduct(kind: "pet" | "mount", companionId: string): CashShopCatalogItem | null {
+    const match = this.items.find(
+      (it) => it.spec.companionKind === kind && it.spec.companionId === companionId
+    );
+    this.searchQuery = "";
+    this.quickFilter = "all";
+    this.activeCompanionCategory = "All";
+    this.viewMode = "browse";
+    this.setBoutiqueShelf(kind === "mount" ? "mounts" : "pets");
+    if (!match) return null;
+    const visible = this.queryVisibleItems();
+    const idx = visible.findIndex((it) => it.spec.productNo === match.spec.productNo);
+    if (idx >= 0) {
+      this.page = Math.floor(idx / this.pageSize) + 1;
+    }
+    this.selectedProductNo = match.spec.productNo;
+    return match;
   }
 
   hasFittingInShelf(shelf: CashShopBoutiqueShelf): boolean {
@@ -643,7 +706,12 @@ export class CashShopState {
   /** Switches the iconic 1-tap Dress-Up Boutique shelf (maps cleanly onto canonical KOG tabs/subcats). */
   setBoutiqueShelf(shelf: CashShopBoutiqueShelf): void {
     this.activeShelf = shelf;
-    this.activePillar = shelf === "featured" ? "showcase" : "dressup";
+    this.activePillar =
+      shelf === "featured"
+        ? "showcase"
+        : shelf === "pets" || shelf === "mounts" || shelf === "more"
+          ? "companions"
+          : "dressup";
     this.viewMode = "browse";
     this.page = 1;
     switch (shelf) {
@@ -686,6 +754,16 @@ export class CashShopState {
       case "acc":
         this.activeTab = "accessory";
         this.activeSubCategory = 0;
+        break;
+      case "pets":
+        this.activeTab = "summon";
+        this.activeSubCategory = 61;
+        this.activeAccSlotFilter = "all";
+        break;
+      case "mounts":
+        this.activeTab = "summon";
+        this.activeSubCategory = 63;
+        this.activeAccSlotFilter = "all";
         break;
       case "more":
         this.activeTab = "summon";
@@ -855,6 +933,14 @@ export class CashShopState {
         if (this.resolveCatalogItemSlot(item) !== this.activeAccSlotFilter) return false;
       }
       if (this.activeSubCategory > 0 && s.categoryNo !== this.activeSubCategory) return false;
+      if (
+        this.activeTab === "summon" &&
+        this.activeShelf === "pets" &&
+        this.activeCompanionCategory !== "All" &&
+        s.companionCategory !== this.activeCompanionCategory
+      ) {
+        return false;
+      }
       return true;
     });
 
@@ -1106,7 +1192,7 @@ export class CashShopState {
   setTab(tab: CashShopMainTab): void {
     this.activeTab = tab;
     this.activeSubCategory = 0;
-    this.activePillar = tab === "hot" ? "showcase" : "dressup";
+    this.activePillar = tab === "hot" ? "showcase" : tab === "summon" ? "companions" : "dressup";
     this.activeShelf =
       tab === "hot"
         ? "featured"
@@ -1114,9 +1200,14 @@ export class CashShopState {
           ? "sets"
           : tab === "accessory"
             ? "acc"
-            : tab === "fashion"
-              ? "weapon"
-              : "more";
+            : tab === "summon"
+              ? "pets"
+              : tab === "fashion"
+                ? "weapon"
+                : "more";
+    if (tab === "summon") {
+      this.activeSubCategory = 0;
+    }
     if (tab === "fashion") {
       this.activeSubCategory = 0;
       this.activeShelf = "featured"; // preserve full fashion tab when called directly
