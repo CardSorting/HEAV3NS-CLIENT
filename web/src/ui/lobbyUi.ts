@@ -13,6 +13,7 @@ import type { IdlePoseController } from "../poses/idlePoseController";
 
 export interface LobbyCallbacks {
   onEnterWorld: (char: SavedLobbyCharacter) => void | Promise<void>;
+  onBufferedEnterWorld?: (char: SavedLobbyCharacter, run: () => Promise<void>) => Promise<void>;
   onCharacterCreated?: (char: SavedLobbyCharacter) => void;
   onModeChanged?: (mode: LobbyScreenMode) => void;
   onOpenServerModal: () => void;
@@ -32,6 +33,8 @@ export class LobbyController {
   private enteringWorld = false;
   private createMobileTab: LobbyCreateMobileTab = "create";
   private initialStagePromise: Promise<void> = Promise.resolve();
+  private modeSwitchTimer: ReturnType<typeof setTimeout> | null = null;
+  private modeSwitchSeq = 0;
 
   constructor(rootEl: HTMLElement, cb: LobbyCallbacks) {
     this.rootEl = rootEl;
@@ -125,8 +128,41 @@ export class LobbyController {
     });
   }
 
+  /** Smoothly crossfades between Lobby Character Select and Create screens. */
+  public switchLobbyMode(mode: "select" | "create"): void {
+    if (!this.state || this.state.screen === mode) return;
+    if (this.modeSwitchTimer !== null) {
+      clearTimeout(this.modeSwitchTimer);
+      this.modeSwitchTimer = null;
+    }
+    const seq = ++this.modeSwitchSeq;
+    if (!this.chromeEl || this.state.screen === "world") {
+      this.openScreen(mode);
+      return;
+    }
+    this.chromeEl.classList.add("is-switching");
+    this.modeSwitchTimer = setTimeout(() => {
+      this.modeSwitchTimer = null;
+      if (seq !== this.modeSwitchSeq) return;
+      this.openScreen(mode);
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (seq === this.modeSwitchSeq) {
+            this.chromeEl?.classList.remove("is-switching");
+          }
+        });
+      } else {
+        this.chromeEl?.classList.remove("is-switching");
+      }
+    }, 240);
+  }
+
   public openScreen(mode: LobbyScreenMode): void {
     if (!this.state) return;
+    if (this.modeSwitchTimer !== null) {
+      clearTimeout(this.modeSwitchTimer);
+      this.modeSwitchTimer = null;
+    }
     this.createMobileTab = "create";
     if (mode === "create") {
       this.state.openCreateLobby();
@@ -174,9 +210,16 @@ export class LobbyController {
     this.enteringWorld = true;
     this.render();
     try {
-      // Strictly await full 3D character, skill, audio, and Cut-In swap BEFORE closing the lobby overlay!
-      await this.cb.onEnterWorld(char);
-      this.openScreen("world");
+      const performSwap = async () => {
+        // Strictly await full 3D character, skill, audio, and Cut-In swap BEFORE closing the lobby overlay!
+        await this.cb.onEnterWorld(char);
+        this.openScreen("world");
+      };
+      if (this.cb.onBufferedEnterWorld) {
+        await this.cb.onBufferedEnterWorld(char, performSwap);
+      } else {
+        await performSwap();
+      }
     } finally {
       this.enteringWorld = false;
       if (this.state && this.state.screen !== "world") {
@@ -239,10 +282,10 @@ export class LobbyController {
         }
       },
       onOpenCreateLobby: () => {
-        this.openScreen("create");
+        this.switchLobbyMode("create");
       },
       onOpenSelectScreen: () => {
-        this.openScreen("select");
+        this.switchLobbyMode("select");
       },
       onSelectRosterChar: (uid) => {
         const ch = st.selectCharacter(uid);

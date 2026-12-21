@@ -613,6 +613,41 @@ html, body {
 .el-window.open {
   display: flex;
   flex-direction: column;
+  animation: elWindowEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.el-window.is-closing {
+  display: flex;
+  flex-direction: column;
+  pointer-events: none !important;
+  animation: elWindowExit 0.38s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.el-window.spar-fullscreen-win.open,
+.el-window.comp-window.open,
+.el-window.inv-window.open,
+.el-window.cs-window.open {
+  animation: elFullPageEnter 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.el-window.spar-fullscreen-win.is-closing,
+.el-window.comp-window.is-closing,
+.el-window.inv-window.is-closing,
+.el-window.cs-window.is-closing {
+  animation: elFullPageExit 0.38s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+@keyframes elWindowEnter {
+  from { opacity: 0; transform: translateX(-50%) translateY(10px) scale(0.985); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+@keyframes elWindowExit {
+  from { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  to   { opacity: 0; transform: translateX(-50%) translateY(8px) scale(0.988); }
+}
+@keyframes elFullPageEnter {
+  from { opacity: 0; filter: blur(3px); }
+  to   { opacity: 1; filter: blur(0px); }
+}
+@keyframes elFullPageExit {
+  from { opacity: 1; filter: blur(0px); }
+  to   { opacity: 0; filter: blur(2px); }
 }
 .el-window.el-win-quest { width: min(590px, 92vw); }
 .el-window.el-win-server { width: min(540px, 92vw); }
@@ -1142,16 +1177,21 @@ body.mobile-ui #mob-top-actions {
 
 /* Slide-Over Frosted Glass Mobile Menu & Settings Drawer */
 #mob-menu-backdrop {
-  display: none;
   position: fixed;
   inset: 0;
   z-index: 54;
-  background: rgba(5, 9, 18, 0.48);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  background: rgba(5, 9, 18, 0.52);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.44s ease;
 }
 #mob-menu-backdrop.open {
-  display: block;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 #mob-menu-drawer {
   position: fixed;
@@ -1174,7 +1214,7 @@ body.mobile-ui #mob-top-actions {
   gap: 10px;
   overflow-y: auto;
   transform: translateX(106%);
-  transition: transform 0.22s cubic-bezier(0.2, 0.85, 0.25, 1);
+  transition: transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
 }
 #mob-menu-drawer.open {
@@ -1633,6 +1673,12 @@ body.mobile-ui #el-hotbar {
   }
   .el-window.open {
     display: flex; flex-direction: column;
+    animation: elFullPageEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .el-window.is-closing {
+    display: flex; flex-direction: column;
+    pointer-events: none !important;
+    animation: elFullPageExit 0.36s cubic-bezier(0.4, 0, 0.2, 1) forwards;
   }
   .el-window .el-win-body {
     flex: 1; overflow-y: auto; max-height: none !important;
@@ -5035,6 +5081,7 @@ body.lobby-mode #el-cutin {
 }
 .lobby-overlay.open {
   display: block;
+  animation: elFullPageEnter 0.62s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .lob-bg-wrap {
@@ -5051,7 +5098,7 @@ body.lobby-mode #el-cutin {
   object-position: center 22%;
   opacity: 0.72;
   filter: saturate(1.06) contrast(1.04);
-  transition: opacity 0.25s ease;
+  transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1), transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .lob-bg-vignette {
   position: absolute;
@@ -5089,6 +5136,14 @@ body.lobby-mode #el-cutin {
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.46s cubic-bezier(0.22, 1, 0.36, 1), transform 0.46s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lob-chrome.is-switching {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.24s ease-out, transform 0.24s ease-out;
 }
 
 /* --- Flagship Minimal Single-Row Top Bar (Never Wraps) --- */
@@ -10929,7 +10984,7 @@ body.skill-tree-open #el-fov-whisper {
   background-size: cover;
   background-repeat: no-repeat;
   will-change: transform, opacity;
-  transition: opacity 1.35s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 2.6s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .el-splash-bg-sky {
@@ -11513,7 +11568,7 @@ body.splash-active > :not(#el-splash):not(#el-rotate-hint) {
   border-radius: 999px;
   background: linear-gradient(90deg, #0284c7 0%, #38bdf8 46%, #7dd3fc 76%, #fde047 100%);
   box-shadow: 0 0 18px rgba(56, 189, 248, 0.72), 0 0 8px rgba(253, 224, 71, 0.48);
-  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: width 0.62s cubic-bezier(0.22, 1, 0.36, 1);
   overflow: hidden;
 }
 
@@ -11856,7 +11911,11 @@ body.splash-active > :not(#el-splash):not(#el-rotate-hint) {
   .el-splash-crest-art,
   .el-splash-status-gem,
   .el-splash-bar-fill::before,
-  .el-splash-chip.is-active .el-splash-chip-ico {
+  .el-splash-chip.is-active .el-splash-chip-ico,
+  .zone-transition-bar i,
+  .el-window.open,
+  .el-window.is-closing,
+  .lobby-overlay.open {
     animation: none !important;
   }
 }
@@ -14621,7 +14680,7 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
 }
 
 /* ==========================================================================
-   CINEMATIC ZONE TRANSITION CURTAIN, ARRIVAL BANNER & EDGE PORTAL PROMPT
+   CINEMATIC BUFFERED PAGE & REALM TRANSITION CURTAIN, ARRIVAL BANNER & PORTAL
    ========================================================================== */
 .zone-transition-curtain {
   position: fixed;
@@ -14629,62 +14688,133 @@ body.mobile-ui #el-chat .imvu-bubble-feed {
   z-index: 8200;
   pointer-events: none;
   opacity: 0;
+  visibility: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   background:
-    radial-gradient(circle at 50% 48%, rgba(56, 189, 248, 0.18), transparent 56%),
-    rgba(5, 9, 18, 0.96);
-  transition: opacity 0.22s ease;
+    radial-gradient(ellipse 68% 58% at 50% 48%, rgba(56, 189, 248, 0.16) 0%, rgba(250, 204, 21, 0.06) 42%, transparent 72%),
+    linear-gradient(170deg, #050914 0%, #091328 52%, #040812 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition:
+    opacity 0.78s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0.78s ease;
 }
 .zone-transition-curtain.is-active {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transition:
+    opacity 0.54s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0.54s ease;
+}
+.zone-transition-aura {
+  position: absolute;
+  width: min(62vw, 460px);
+  height: min(62vw, 460px);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.22) 0%, rgba(253, 224, 71, 0.09) 46%, transparent 74%);
+  filter: blur(32px);
+  opacity: 0;
+  transform: scale(0.92);
+  transition: opacity 0.8s ease, transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+.zone-transition-curtain.is-active .zone-transition-aura {
+  opacity: 1;
+  transform: scale(1.04);
 }
 .zone-transition-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
-  transform: translateY(6px);
-  transition: transform 0.24s ease;
+  gap: 8px;
+  padding: 0 24px;
+  opacity: 0;
+  transform: translateY(14px) scale(0.982);
+  transition:
+    opacity 0.58s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.64s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .zone-transition-curtain.is-active .zone-transition-inner {
-  transform: translateY(0);
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+.zone-transition-emblem {
+  width: 14px;
+  height: 14px;
+  margin-bottom: 4px;
+  transform: rotate(45deg);
+  border: 1.5px solid rgba(253, 224, 71, 0.85);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(125, 211, 252, 0.55) 60%, transparent 100%);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.7), 0 0 26px rgba(253, 224, 71, 0.45);
 }
 .zone-transition-kicker {
   font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.22em;
-  color: #7dd3fc;
+  font-weight: 800;
+  letter-spacing: 0.26em;
+  color: #fde68a;
   text-transform: uppercase;
-  margin-bottom: 6px;
 }
 .zone-transition-title {
-  font-size: clamp(24px, 4vw, 38px);
+  font-family: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
+  font-size: clamp(26px, 4.4vw, 44px);
   font-weight: 900;
-  color: #f8fafc;
-  letter-spacing: 0.04em;
-  text-shadow: 0 4px 24px rgba(56, 189, 248, 0.35);
+  letter-spacing: 0.08em;
+  background: linear-gradient(178deg, #ffffff 0%, #e0f2fe 58%, #fde047 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 6px 24px rgba(56, 189, 248, 0.35));
+}
+.zone-transition-bar {
+  position: relative;
+  width: min(220px, 54vw);
+  height: 2px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: rgba(148, 197, 255, 0.2);
+  overflow: hidden;
+}
+.zone-transition-bar i {
+  display: block;
+  width: 44%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #7dd3fc 42%, #fde047 64%, transparent);
+  animation: zoneCurtainSweep 1.6s ease-in-out infinite;
+}
+@keyframes zoneCurtainSweep {
+  0%   { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
 }
 
 .zone-arrival-banner {
   position: fixed;
   top: clamp(58px, 11vh, 102px);
   left: 50%;
-  transform: translate(-50%, -10px);
+  transform: translate(-50%, -14px) scale(0.98);
   z-index: 55;
   pointer-events: none;
   opacity: 0;
   text-align: center;
-  padding: 9px 26px 11px;
+  padding: 10px 28px 12px;
   border-radius: 999px;
   border: 1px solid rgba(253, 224, 71, 0.45);
   background: linear-gradient(90deg, rgba(6, 10, 22, 0.2), rgba(11, 18, 36, 0.88) 22%, rgba(11, 18, 36, 0.88) 78%, rgba(6, 10, 22, 0.2));
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(8px);
-  transition: opacity 0.32s ease, transform 0.32s ease;
+  backdrop-filter: blur(10px);
+  transition:
+    opacity 0.68s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.68s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .zone-arrival-banner.is-visible {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translate(-50%, 0) scale(1);
 }
 .zone-arrival-kicker {
   font-size: 10px;

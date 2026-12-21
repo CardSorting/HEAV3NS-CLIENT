@@ -205,7 +205,7 @@ export class SplashScreenController {
     this.syncDom();
   }
 
-  public dismiss(fadeMs = 450): void {
+  public dismiss(fadeMs = 980): void {
     if (this.dismissed) return;
     this.dismissed = true;
     this.progress = 100;
@@ -239,6 +239,57 @@ export class SplashScreenController {
     }
   }
 
+  /**
+   * Gracefully buffers splash dismissal so fast/cached loads never snap or flash:
+   * locks progress to 100%, waits for `minVisibleMs` total display time + `readyHoldMs`
+   * settled beat + `settleFrames` painted frames, then slowly dissolves over `fadeMs`.
+   */
+  public async dismissBuffered(opts?: {
+    minVisibleMs?: number;
+    readyHoldMs?: number;
+    fadeMs?: number;
+    settleFrames?: number;
+    nowMs?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+  }): Promise<void> {
+    if (this.dismissed || this.error) return;
+    const minVisibleMs = opts?.minVisibleMs ?? 1250;
+    const readyHoldMs = opts?.readyHoldMs ?? 360;
+    const fadeMs = opts?.fadeMs ?? 980;
+    const settleFrames = Math.max(0, opts?.settleFrames ?? 2);
+    const getNow =
+      opts?.nowMs ??
+      (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
+    const sleep =
+      opts?.sleep ??
+      ((ms: number) =>
+        ms <= 0 ? Promise.resolve() : new Promise<void>((r) => setTimeout(r, ms)));
+
+    this.progress = 100;
+    this.statusLabel = "Ready";
+    for (const s of this.stages) {
+      if (s.status !== "error") s.status = "done";
+    }
+    this.syncDom();
+
+    const elapsed = Math.max(0, getNow() - this.startTimeMs);
+    const minRemaining = Math.max(0, minVisibleMs - elapsed);
+    const waitMs = Math.max(readyHoldMs, minRemaining);
+    if (waitMs > 0) {
+      await sleep(waitMs);
+    }
+    if (this.dismissed || this.error) return;
+
+    if (typeof requestAnimationFrame === "function") {
+      for (let i = 0; i < settleFrames; i += 1) {
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        if (this.dismissed || this.error) return;
+      }
+    }
+
+    this.dismiss(fadeMs);
+  }
+
   public getSnapshot(nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()): SplashSnapshot {
     return {
       visible: this.visible,
@@ -270,7 +321,7 @@ export class SplashScreenController {
         if (this.tipEl) {
           this.tipEl.textContent = SPLASH_TIPS[this.tipIndex];
         }
-      }, 3200);
+      }, 4800);
     }
     this.resetSceneCycle();
   }
@@ -285,7 +336,7 @@ export class SplashScreenController {
       if (this.dismissed) return;
       this.activeScene = this.activeScene === "sky" ? "portal" : "sky";
       this.syncSceneDom();
-    }, 5200);
+    }, 8200);
   }
 
   private stopAmbientCycles(): void {

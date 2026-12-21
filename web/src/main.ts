@@ -51,6 +51,7 @@ import { LobbyController } from "./ui/lobbyUi";
 import { PosePickerUi } from "./ui/posePickerUi";
 import { PvpArenaController } from "./ui/pvpUi";
 import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
+import { PageTransitionController } from "./ui/pageTransitions";
 import { SplashScreenController } from "./ui/splashScreen";
 import { WorldMapController } from "./ui/worldMapUi";
 import { GuildController } from "./ui/guildUi";
@@ -76,6 +77,9 @@ const bootStart = performance.now();
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const splash = new SplashScreenController(document.getElementById("el-splash"), undefined, bootStart);
+const pageTransitions = new PageTransitionController(
+  document.getElementById("el-zone-transition")
+);
 const bootBadge = $<HTMLSpanElement>("boot-badge");
 const netBadge = $<HTMLButtonElement>("net-badge");
 const poseLine = $<HTMLSpanElement>("pose-line");
@@ -454,6 +458,17 @@ async function bootstrap(): Promise<void> {
       }
       syncCombatBlock();
     },
+    async onBufferedEnterWorld(char, performSwap) {
+      await pageTransitions.runBuffered(
+        {
+          kicker: "ENTERING REALM",
+          title: char.nickname,
+        },
+        async () => {
+          await performSwap();
+        }
+      );
+    },
     async onEnterWorld(char) {
       // Single source of truth: build full hero profile via CharacterFactory
       const profile = characterFactory.create(char.characterId);
@@ -558,16 +573,31 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  const returnToLobbyBuffered = async (): Promise<void> => {
+    if (inLobby || pageTransitions.isInFlight()) return;
+    await pageTransitions.runBuffered(
+      {
+        kicker: "RETURNING TO",
+        title: "Character Sanctuary",
+        fadeInMs: 480,
+        minHoldMs: 220,
+        postSettleMs: 160,
+      },
+      async () => {
+        touchControls.setMenuDrawerOpen(false);
+        posePickerRef?.close();
+        hud.closeWindows();
+        lobby.openScreen("select");
+        await lobby.waitForInitialStageReady();
+      }
+    );
+  };
+
   document.getElementById("menu-lobby")?.addEventListener("click", () => {
-    posePickerRef?.close();
-    hud.closeWindows();
-    lobby.openScreen("select");
+    void returnToLobbyBuffered();
   });
   document.getElementById("mob-btn-lobby")?.addEventListener("click", () => {
-    touchControls.setMenuDrawerOpen(false);
-    posePickerRef?.close();
-    hud.closeWindows();
-    lobby.openScreen("select");
+    void returnToLobbyBuffered();
   });
 
   lobby.setPoseController(poseController);
@@ -612,11 +642,15 @@ async function bootstrap(): Promise<void> {
   );
   activeCharacterProfile = initialProfile;
 
-  // Wait for the initial hero sanctuary to finish its first render before dismissing Splash Screen!
+  // Wait for the initial hero sanctuary to finish its first render before smoothly dissolving Splash Screen!
   splash.setStageActive("stage", "Opening the Sanctuary gates...");
   await lobby.waitForInitialStageReady();
   splash.setStageDone("stage", "Welcome to HEAV3NS");
-  splash.dismiss(450);
+  await splash.dismissBuffered({
+    minVisibleMs: 1250,
+    readyHoldMs: 360,
+    fadeMs: 980,
+  });
 
   inventory.setActiveHero(initialProfile.id);
   poseController.setActiveHeroAndClass(initialProfile.id, initialSelected?.secondClassId);
@@ -1259,9 +1293,7 @@ async function bootstrap(): Promise<void> {
         void initInitialWorldPortals?.("ruben_village", lm);
       },
       onOpenLobby() {
-        hud.closeWindows();
-        touchControls.setMenuDrawerOpen(false);
-        lobby.openScreen("select");
+        void returnToLobbyBuffered();
       },
       onOpenWindow() {
         if (!inLobby) hud.toggleWindow("win-pvp");
@@ -1287,9 +1319,6 @@ async function bootstrap(): Promise<void> {
 
   // Restored Elsword World Travel, Seamless Warp Portals & Neighbor Prefetching
   const worldLineMapCache = new Map<string, WorldLineMapData>();
-  const zoneTransitionEl = document.getElementById("el-zone-transition");
-  const ztKickerEl = document.getElementById("el-zt-kicker");
-  const ztTitleEl = document.getElementById("el-zt-title");
   const zoneBannerEl = document.getElementById("el-zone-banner");
   const zbKickerEl = document.getElementById("el-zb-kicker");
   const zbTitleEl = document.getElementById("el-zb-title");
@@ -1304,6 +1333,7 @@ async function bootstrap(): Promise<void> {
   let zoneTransitionSeq = 0;
   let zoneTransitionInFlight = false;
   let zoneBannerTimer: ReturnType<typeof setTimeout> | null = null;
+  let zoneBannerDelayTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Clicking the top-right Minimap canvas opens the World Travel Map (universal MMO shortcut)
   document.querySelector("#el-minimap .el-mm-canvas")?.addEventListener("click", () => {
@@ -1312,27 +1342,38 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-  const showZoneArrivalBanner = (world: WorldStageEntry) => {
+  const showZoneArrivalBanner = (world: WorldStageEntry, delayMs = 340) => {
     if (!zoneBannerEl) return;
+    if (zoneBannerDelayTimer) {
+      clearTimeout(zoneBannerDelayTimer);
+      zoneBannerDelayTimer = null;
+    }
     if (zoneBannerTimer) {
       clearTimeout(zoneBannerTimer);
       zoneBannerTimer = null;
     }
-    const catLabel =
-      world.category === "town"
-        ? "TOWN"
-        : world.category === "rest_area"
-          ? "REST AREA"
-          : "FIELD";
-    if (zbKickerEl) zbKickerEl.textContent = `${world.region.toUpperCase()} · ${catLabel}`;
-    if (zbTitleEl) zbTitleEl.textContent = world.name;
-    zoneBannerEl.classList.add("is-visible");
-    zoneBannerTimer = setTimeout(() => {
-      zoneBannerEl.classList.remove("is-visible");
-      zoneBannerTimer = null;
-    }, 2400);
+    zoneBannerEl.classList.remove("is-visible");
+    const reveal = () => {
+      zoneBannerDelayTimer = null;
+      const catLabel =
+        world.category === "town"
+          ? "TOWN"
+          : world.category === "rest_area"
+            ? "REST AREA"
+            : "FIELD";
+      if (zbKickerEl) zbKickerEl.textContent = `${world.region.toUpperCase()} · ${catLabel}`;
+      if (zbTitleEl) zbTitleEl.textContent = world.name;
+      zoneBannerEl.classList.add("is-visible");
+      zoneBannerTimer = setTimeout(() => {
+        zoneBannerEl.classList.remove("is-visible");
+        zoneBannerTimer = null;
+      }, 3100);
+    };
+    if (delayMs > 0) {
+      zoneBannerDelayTimer = setTimeout(reveal, delayMs);
+    } else {
+      reveal();
+    }
   };
 
   const fetchWorldLineMapCached = async (world: WorldStageEntry): Promise<WorldLineMapData> => {
@@ -1422,99 +1463,99 @@ async function bootstrap(): Promise<void> {
         ? "ENTERING FROM WEST GATE"
         : opts?.entrySide === "east"
           ? "ENTERING FROM EAST GATE"
-          : "WORLD WARP";
-    if (ztKickerEl) ztKickerEl.textContent = entryKicker;
-    if (ztTitleEl) ztTitleEl.textContent = world.name;
-    zoneTransitionEl?.classList.add("is-active");
+          : "TRAVELING TO";
 
     try {
-      // Let the 220ms fade-out cover the scene swap while fetching/decoding in parallel
-      const [lm] = await Promise.all([
-        fetchWorldLineMapCached(world),
-        sleepMs(190),
-      ]);
-      if (seq !== zoneTransitionSeq) return;
-      const { meshCount, fromCache } = await renderer.switchWorldStage(
-        world.slug,
-        `/staging/assets/${world.glb_path}`,
-        lm.segments,
+      const completed = await pageTransitions.runBuffered(
         {
-          isArena: false,
-          atmosphere: {
-            skyColor: world.atmosphere.sky_color,
-            fogColor: world.atmosphere.fog_color,
-            fogNear: world.atmosphere.fog_near,
-            fogFar: world.atmosphere.fog_far,
-          },
+          kicker: entryKicker,
+          title: world.name,
+        },
+        async (isCurrent) => {
+          const lm = await fetchWorldLineMapCached(world);
+          if (seq !== zoneTransitionSeq || !isCurrent()) return false;
+          const { meshCount, fromCache } = await renderer.switchWorldStage(
+            world.slug,
+            `/staging/assets/${world.glb_path}`,
+            lm.segments,
+            {
+              isArena: false,
+              atmosphere: {
+                skyColor: world.atmosphere.sky_color,
+                fogColor: world.atmosphere.fog_color,
+                fogNear: world.atmosphere.fog_near,
+                fogFar: world.atmosphere.fog_far,
+              },
+            }
+          );
+          if (seq !== zoneTransitionSeq || !isCurrent()) return false;
+          document.body.classList.remove("pvp-active");
+          renderer.setPvpCombatMode(false);
+          companionState.setPvpLocked(false);
+          sparringEpicPose = null;
+          renderer.epicNpc.despawn();
+          activeStageWorldId = lm.world_id;
+          activeStageLineMap = lm.segments;
+          activeStageSpawn = resolveWorldEntrySpawn(lm, opts?.entrySide);
+          const walkableYs = lm.segments
+            .filter((s) => s.line_type === 0)
+            .flatMap((s) => [s.start[1], s.end[1]]);
+          const minWalkY = walkableYs.length > 0 ? Math.min(...walkableYs) : lm.land_height;
+          activeStageLandHeight = Math.min(lm.land_height, minWalkY) - 400;
+          pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+          // Orient hero inward into the newly entered zone (West arrival -> face East/+X; East arrival -> face West/-X)
+          if (opts?.entrySide) {
+            const inwardDir: -1 | 1 = opts.entrySide === "west" ? 1 : -1;
+            const oriented = core.stepPlayer({
+              move_x: inwardDir,
+              sprint: false,
+              jump: false,
+              dt: 0.001,
+            });
+            if (oriented) pose = oriented;
+          }
+          portalCooldownSecs = 1.4;
+          setStageHeaderLabels(world.name, world.short_name);
+          hud.setMinimapWorld(
+            lm.metrics.min_x,
+            lm.metrics.max_x,
+            `/staging/assets/${world.minimap_path}`,
+            world.name
+          );
+          worldMapRef?.setActiveSlug(world.slug);
+          if (world.slug !== "guild_hall") {
+            lastTownSlugBeforeSpecial = world.slug;
+          }
+          if (guildRef) {
+            guildRef.state.inGuildHall = world.slug === "guild_hall";
+          }
+          if (guildHallBannerEl) {
+            guildHallBannerEl.hidden = world.slug !== "guild_hall";
+          }
+          if (guildHallTitleEl && world.slug === "guild_hall") {
+            const g = guildRef?.state.guild;
+            guildHallTitleEl.textContent = g
+              ? `${g.emblem} ${g.name} · Guild Hall (Lv.${g.level})`
+              : "🏰 Guild Hall";
+          }
+          if (sparringRef) {
+            sparringRef.state.inActiveStage = false;
+          }
+          if (sparringBannerEl) sparringBannerEl.hidden = true;
+          syncActiveWorldPortals(world.slug, lm);
+          void renderer.loadWorldTownNpcs(world.slug);
+          hud.appendChat(
+            `[WORLD] ${opts?.entrySide ? "Warped" : "Traveled"} to ${world.name} (${world.region}) — ${meshCount} meshes${fromCache ? " (instant cache)" : ""}, ${lm.segments.length} rails`,
+            "system"
+          );
+          return true;
         }
       );
-      if (seq !== zoneTransitionSeq) return;
-      document.body.classList.remove("pvp-active");
-      renderer.setPvpCombatMode(false);
-      companionState.setPvpLocked(false);
-      sparringEpicPose = null;
-      renderer.epicNpc.despawn();
-      activeStageWorldId = lm.world_id;
-      activeStageLineMap = lm.segments;
-      activeStageSpawn = resolveWorldEntrySpawn(lm, opts?.entrySide);
-      const walkableYs = lm.segments
-        .filter((s) => s.line_type === 0)
-        .flatMap((s) => [s.start[1], s.end[1]]);
-      const minWalkY = walkableYs.length > 0 ? Math.min(...walkableYs) : lm.land_height;
-      activeStageLandHeight = Math.min(lm.land_height, minWalkY) - 400;
-      pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
-      // Orient hero inward into the newly entered zone (West arrival -> face East/+X; East arrival -> face West/-X)
-      if (opts?.entrySide) {
-        const inwardDir: -1 | 1 = opts.entrySide === "west" ? 1 : -1;
-        const oriented = core.stepPlayer({
-          move_x: inwardDir,
-          sprint: false,
-          jump: false,
-          dt: 0.001,
-        });
-        if (oriented) pose = oriented;
+      if (completed && seq === zoneTransitionSeq) {
+        showZoneArrivalBanner(world);
       }
-      portalCooldownSecs = 1.4;
-      setStageHeaderLabels(world.name, world.short_name);
-      hud.setMinimapWorld(
-        lm.metrics.min_x,
-        lm.metrics.max_x,
-        `/staging/assets/${world.minimap_path}`,
-        world.name
-      );
-      worldMapRef?.setActiveSlug(world.slug);
-      if (world.slug !== "guild_hall") {
-        lastTownSlugBeforeSpecial = world.slug;
-      }
-      if (guildRef) {
-        guildRef.state.inGuildHall = world.slug === "guild_hall";
-      }
-      if (guildHallBannerEl) {
-        guildHallBannerEl.hidden = world.slug !== "guild_hall";
-      }
-      if (guildHallTitleEl && world.slug === "guild_hall") {
-        const g = guildRef?.state.guild;
-        guildHallTitleEl.textContent = g
-          ? `${g.emblem} ${g.name} · Elrios Guild Hall (Lv.${g.level})`
-          : "🏰 Elrios Guild Hall";
-      }
-      if (sparringRef) {
-        sparringRef.state.inActiveStage = false;
-      }
-      if (sparringBannerEl) sparringBannerEl.hidden = true;
-      syncActiveWorldPortals(world.slug, lm);
-      void renderer.loadWorldTownNpcs(world.slug);
-      hud.appendChat(
-        `[WORLD] ${opts?.entrySide ? "Warped" : "Traveled"} to ${world.name} (${world.region}) — ${meshCount} meshes${fromCache ? " (instant cache)" : ""}, ${lm.segments.length} rails`,
-        "system"
-      );
-      await sleepMs(50);
-      if (seq !== zoneTransitionSeq) return;
-      zoneTransitionEl?.classList.remove("is-active");
-      showZoneArrivalBanner(world);
     } finally {
       if (seq === zoneTransitionSeq) {
-        zoneTransitionEl?.classList.remove("is-active");
         zoneTransitionInFlight = false;
       }
     }
@@ -1759,92 +1800,90 @@ async function bootstrap(): Promise<void> {
       renderer.setWorldPortals([]);
       activeWorldPortals = [];
       if (portalPromptEl) portalPromptEl.hidden = true;
-      if (ztKickerEl) ztKickerEl.textContent = `STORY ROOM #${room.roomNumber}`;
-      if (ztTitleEl) ztTitleEl.textContent = stage.name;
-      zoneTransitionEl?.classList.add("is-active");
 
       try {
-        const [lmResp] = await Promise.all([
-          fetch(`/staging/assets/${stage.linemap_path}`),
-          sleepMs(190),
-        ]);
-        if (seq !== zoneTransitionSeq) return;
-        if (!lmResp.ok) throw new Error(`Missing Sparring LineMap (${lmResp.status})`);
-        const stageLm = (await lmResp.json()) as PvpStageLineMap;
-        await renderer.switchWorldStage(
-          `sparring_${stage.slug}`,
-          `/staging/assets/${stage.glb_path}`,
-          stageLm.segments,
+        await pageTransitions.runBuffered(
           {
-            isArena: false,
-            atmosphere: {
-              skyColor: stage.atmosphere.sky_color,
-              fogColor: stage.atmosphere.fog_color,
-              fogNear: stage.atmosphere.fog_near,
-              fogFar: stage.atmosphere.fog_far,
-            },
+            kicker: `STORY ROOM #${room.roomNumber}`,
+            title: stage.name,
+          },
+          async (isCurrent) => {
+            const lmResp = await fetch(`/staging/assets/${stage.linemap_path}`);
+            if (seq !== zoneTransitionSeq || !isCurrent()) return;
+            if (!lmResp.ok) throw new Error(`Missing Sparring LineMap (${lmResp.status})`);
+            const stageLm = (await lmResp.json()) as PvpStageLineMap;
+            await renderer.switchWorldStage(
+              `sparring_${stage.slug}`,
+              `/staging/assets/${stage.glb_path}`,
+              stageLm.segments,
+              {
+                isArena: false,
+                atmosphere: {
+                  skyColor: stage.atmosphere.sky_color,
+                  fogColor: stage.atmosphere.fog_color,
+                  fogNear: stage.atmosphere.fog_near,
+                  fogFar: stage.atmosphere.fog_far,
+                },
+              }
+            );
+            if (seq !== zoneTransitionSeq || !isCurrent()) return;
+            sparringEpicPose = null;
+            renderer.epicNpc.despawn();
+            activeStageWorldId = stageLm.world_id;
+            activeStageLineMap = stageLm.segments;
+            activeStageSpawn = [...(stageLm.red_spawns[0]?.pos ?? stageLm.spawn)];
+            const blueSpawn = stageLm.blue_spawns[0]?.pos ?? [
+              activeStageSpawn[0] + 550,
+              activeStageSpawn[1],
+              activeStageSpawn[2],
+            ];
+            sparringBlueSpawnPos = [blueSpawn[0], blueSpawn[1], blueSpawn[2]];
+            const walkYs = stageLm.segments
+              .filter((s) => s.line_type === 0)
+              .flatMap((s) => [s.start[1], s.end[1]]);
+            const minY = walkYs.length > 0 ? Math.min(...walkYs) : stageLm.land_height;
+            activeStageLandHeight = Math.min(stageLm.land_height, minY) - 400;
+            pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+            const xs = stageLm.segments.flatMap((s) => [s.start[0], s.end[0]]);
+            const minX = xs.length > 0 ? Math.min(...xs) : -2000;
+            const maxX = xs.length > 0 ? Math.max(...xs) : 2000;
+            hud.setMinimapWorld(
+              minX,
+              maxX,
+              stage.thumbnail_path ? `/staging/assets/${stage.thumbnail_path}` : "/staging/assets/pvp/ui/minimap_arena.png",
+              `Scene · ${stage.name}`
+            );
+            if (guildHallBannerEl) guildHallBannerEl.hidden = true;
+            setStageHeaderLabels(`Scene · ${stage.name}`, stage.name.split(" ")[0] ?? "Scene");
+            if (sparHudTitleEl) {
+              sparHudTitleEl.textContent = `🎭 ${room.title} · ${stage.name}`;
+            }
+            if (sparringBannerEl) sparringBannerEl.hidden = false;
+
+            // Spawn room's selected 3D sparring partner (Wooden Mushroom dummy OR Official Epic NPC)
+            const botPartner = room.participants.find((p) => p.isBot && p.botEpicId);
+            const partnerId =
+              botPartner?.botEpicId ?? (room.mode === "free_training" ? "wooden_mushroom" : "none");
+            if (sparPartnerSelEl) sparPartnerSelEl.value = partnerId;
+            await spawnSparringPartnerById(partnerId, sparringBlueSpawnPos, seq);
+
+            if (startSfxPath && typeof Audio !== "undefined") {
+              try {
+                const audio = new Audio(`/staging/assets/${startSfxPath}`);
+                audio.volume = 0.65;
+                void audio.play().catch(() => {});
+              } catch {
+                // Non-fatal autoplay block
+              }
+            }
+            hud.appendChat(
+              `[SPARRING] Entered Room #${room.roomNumber} '${room.title}' on ${stage.name} (${room.itemsEnabled ? "Item Mode" : "Power Mode"}, ${stageLm.segments.length} rails)`,
+              "system"
+            );
           }
         );
-        if (seq !== zoneTransitionSeq) return;
-        sparringEpicPose = null;
-        renderer.epicNpc.despawn();
-        activeStageWorldId = stageLm.world_id;
-        activeStageLineMap = stageLm.segments;
-        activeStageSpawn = [...(stageLm.red_spawns[0]?.pos ?? stageLm.spawn)];
-        const blueSpawn = stageLm.blue_spawns[0]?.pos ?? [
-          activeStageSpawn[0] + 550,
-          activeStageSpawn[1],
-          activeStageSpawn[2],
-        ];
-        sparringBlueSpawnPos = [blueSpawn[0], blueSpawn[1], blueSpawn[2]];
-        const walkYs = stageLm.segments
-          .filter((s) => s.line_type === 0)
-          .flatMap((s) => [s.start[1], s.end[1]]);
-        const minY = walkYs.length > 0 ? Math.min(...walkYs) : stageLm.land_height;
-        activeStageLandHeight = Math.min(stageLm.land_height, minY) - 400;
-        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
-        const xs = stageLm.segments.flatMap((s) => [s.start[0], s.end[0]]);
-        const minX = xs.length > 0 ? Math.min(...xs) : -2000;
-        const maxX = xs.length > 0 ? Math.max(...xs) : 2000;
-        hud.setMinimapWorld(
-          minX,
-          maxX,
-          stage.thumbnail_path ? `/staging/assets/${stage.thumbnail_path}` : "/staging/assets/pvp/ui/minimap_arena.png",
-          `Scene · ${stage.name}`
-        );
-        if (guildHallBannerEl) guildHallBannerEl.hidden = true;
-        setStageHeaderLabels(`Scene · ${stage.name}`, stage.name.split(" ")[0] ?? "Scene");
-        if (sparHudTitleEl) {
-          sparHudTitleEl.textContent = `🎭 ${room.title} · ${stage.name}`;
-        }
-        if (sparringBannerEl) sparringBannerEl.hidden = false;
-
-        // Spawn room's selected 3D sparring partner (Wooden Mushroom dummy OR Official Epic NPC)
-        const botPartner = room.participants.find((p) => p.isBot && p.botEpicId);
-        const partnerId =
-          botPartner?.botEpicId ?? (room.mode === "free_training" ? "wooden_mushroom" : "none");
-        if (sparPartnerSelEl) sparPartnerSelEl.value = partnerId;
-        await spawnSparringPartnerById(partnerId, sparringBlueSpawnPos, seq);
-
-        if (startSfxPath && typeof Audio !== "undefined") {
-          try {
-            const audio = new Audio(`/staging/assets/${startSfxPath}`);
-            audio.volume = 0.65;
-            void audio.play().catch(() => {});
-          } catch {
-            // Non-fatal autoplay block
-          }
-        }
-        hud.appendChat(
-          `[SPARRING] Entered Room #${room.roomNumber} '${room.title}' on ${stage.name} (${room.itemsEnabled ? "Item Mode" : "Power Mode"}, ${stageLm.segments.length} rails)`,
-          "system"
-        );
-        await sleepMs(50);
-        if (seq !== zoneTransitionSeq) return;
-        zoneTransitionEl?.classList.remove("is-active");
       } finally {
         if (seq === zoneTransitionSeq) {
-          zoneTransitionEl?.classList.remove("is-active");
           zoneTransitionInFlight = false;
         }
       }

@@ -637,6 +637,8 @@ export class WindowManagerWidget implements HudWidget {
   private overlayWindowId: string | null = null;
   private readonly disabledWindowIds = new Set<string>();
   private readonly sparringOverlayAllowed = new Set<string>(["win-bag", "win-shop"]);
+  private readonly closingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly windowCloseBufferMs = 380;
   private readonly windowIds = [
     "win-worlds",
     "win-sparring",
@@ -710,7 +712,29 @@ export class WindowManagerWidget implements HudWidget {
       const el = typeof document !== "undefined" ? document.getElementById(wid) : null;
       if (!el) continue;
       const isOpen = wid === this.openWindowId || wid === this.overlayWindowId;
-      el.classList.toggle("open", isOpen);
+      const wasOpen = el.classList.contains("open");
+      const pendingTimer = this.closingTimers.get(wid);
+      if (isOpen) {
+        if (pendingTimer !== undefined) {
+          clearTimeout(pendingTimer);
+          this.closingTimers.delete(wid);
+        }
+        el.classList.remove("is-closing");
+        el.classList.add("open");
+      } else if (wasOpen) {
+        if (pendingTimer !== undefined) {
+          clearTimeout(pendingTimer);
+        }
+        el.classList.remove("open");
+        el.classList.add("is-closing");
+        const timer = setTimeout(() => {
+          this.closingTimers.delete(wid);
+          el.classList.remove("is-closing");
+        }, this.windowCloseBufferMs);
+        this.closingTimers.set(wid, timer);
+      } else if (pendingTimer === undefined) {
+        el.classList.remove("is-closing");
+      }
       el.classList.toggle("is-sparring-overlay", isSparringOverlay && wid === this.overlayWindowId);
     }
     if (typeof document !== "undefined") {
@@ -771,5 +795,15 @@ export class WindowManagerWidget implements HudWidget {
     this.overlayWindowId = null;
     this.openWindowId = null;
     this.applyWindowDomState();
+  }
+
+  public dispose(): void {
+    for (const [wid, timer] of this.closingTimers) {
+      clearTimeout(timer);
+      if (typeof document !== "undefined") {
+        document.getElementById(wid)?.classList.remove("is-closing");
+      }
+    }
+    this.closingTimers.clear();
   }
 }

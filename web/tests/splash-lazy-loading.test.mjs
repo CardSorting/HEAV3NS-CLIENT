@@ -9,6 +9,10 @@ import * as THREE from "three";
 import { LazyAssetManager } from "../src/scene/lazyAssetManager.ts";
 import { SkillFxManager } from "../src/scene/skillFxManager.ts";
 import {
+  DEFAULT_PAGE_TRANSITION_TIMINGS,
+  PageTransitionController,
+} from "../src/ui/pageTransitions.ts";
+import {
   SplashScreenController,
   sanitizeSplashErrorForDisplay,
 } from "../src/ui/splashScreen.ts";
@@ -158,6 +162,129 @@ test("Splash screen prevents leaking technical internals and removes all Elsword
     sanitizeSplashErrorForDisplay("Please check your network and try again."),
     "Please check your network and try again."
   );
+});
+
+test("PageTransitionController buffers fade-in, min-hold, GPU frame settle, and preemption safely", async () => {
+  const events = [];
+  let fakeClock = 0;
+  let curtainActive = false;
+  const fakeCurtain = {
+    classList: {
+      add(cls) {
+        if (cls === "is-active") {
+          curtainActive = true;
+          events.push(`curtain:on@${fakeClock}`);
+        }
+      },
+      remove(cls) {
+        if (cls === "is-active") {
+          curtainActive = false;
+          events.push(`curtain:off@${fakeClock}`);
+        }
+      },
+    },
+    setAttribute() {},
+    querySelector() {
+      return null;
+    },
+  };
+  const fakeKicker = { textContent: "" };
+  const fakeTitle = { textContent: "" };
+
+  const ctrl = new PageTransitionController(fakeCurtain, {
+    kickerEl: fakeKicker,
+    titleEl: fakeTitle,
+    now: () => fakeClock,
+    sleep: async (ms) => {
+      events.push(`sleep:${ms}`);
+      fakeClock += ms;
+    },
+    nextFrame: async () => {
+      events.push("raf");
+      fakeClock += 16;
+    },
+  });
+
+  // Verify default timings are intentionally unhurried (no jarring 190ms snap)
+  assert.ok(DEFAULT_PAGE_TRANSITION_TIMINGS.fadeInMs >= 500, "fadeInMs should be >= 500ms");
+  assert.ok(DEFAULT_PAGE_TRANSITION_TIMINGS.minHoldMs >= 200, "minHoldMs should be >= 200ms");
+  assert.ok(DEFAULT_PAGE_TRANSITION_TIMINGS.settleFrames >= 2, "settleFrames should wait >= 2 frames");
+
+  const res = await ctrl.runBuffered(
+    { kicker: "ENTERING REALM", title: "Ruben Village" },
+    async () => {
+      events.push(`work@${fakeClock}`);
+      fakeClock += 40;
+      return "ok";
+    }
+  );
+
+  assert.equal(res, "ok");
+  assert.equal(curtainActive, false);
+  assert.equal(ctrl.isInFlight(), false);
+  assert.equal(fakeKicker.textContent, "ENTERING REALM");
+  assert.equal(fakeTitle.textContent, "Ruben Village");
+  assert.deepEqual(events, [
+    "curtain:on@0",
+    "sleep:540",
+    "work@540",
+    "sleep:220",
+    "raf",
+    "raf",
+    "sleep:180",
+    "curtain:off@1012",
+  ]);
+
+  // Verify preemption: a second transition superseding an in-flight one keeps the curtain intact
+  let releaseFirst;
+  const firstDone = new Promise((r) => {
+    releaseFirst = r;
+  });
+  const p1 = ctrl.runBuffered(
+    { kicker: "FIRST", title: "Alpha", fadeInMs: 0, minHoldMs: 0, postSettleMs: 0, settleFrames: 0 },
+    async () => {
+      await firstDone;
+      return "first";
+    }
+  );
+  const p2 = ctrl.runBuffered(
+    { kicker: "SECOND", title: "Beta", fadeInMs: 0, minHoldMs: 0, postSettleMs: 0, settleFrames: 0 },
+    async () => "second"
+  );
+  assert.equal(await p2, "second");
+  releaseFirst();
+  assert.equal(await p1, undefined);
+  assert.equal(curtainActive, false);
+  assert.equal(ctrl.isInFlight(), false);
+});
+
+test("SplashScreenController.dismissBuffered enforces minimum dwell before slow dissolve", async () => {
+  let fakeNow = 1000;
+  const slept = [];
+  const splash = new SplashScreenController(null, undefined, fakeNow);
+  splash.setStageDone("wasm");
+  splash.setStageDone("manifests");
+  splash.setStageDone("lobby");
+  splash.setStageDone("stage");
+
+  // Simulate very fast cached load (only 200ms elapsed since boot)
+  fakeNow = 1200;
+  await splash.dismissBuffered({
+    minVisibleMs: 1250,
+    readyHoldMs: 360,
+    fadeMs: 0,
+    settleFrames: 0,
+    nowMs: () => fakeNow,
+    sleep: async (ms) => {
+      slept.push(ms);
+      fakeNow += ms;
+    },
+  });
+
+  assert.deepEqual(slept, [1050], "must wait remaining minVisibleMs (1250 - 200 = 1050ms) so splash never flashes");
+  assert.equal(splash.getSnapshot(fakeNow).dismissed, true);
+  assert.equal(splash.getSnapshot(fakeNow).progress, 100);
+  splash.dispose();
 });
 
 test("LazyAssetManager deduplicates concurrent ensure() calls and retries cleanly after failure", async () => {

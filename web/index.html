@@ -29,9 +29,9 @@
         color: #f8fafc;
         font-family: "Segoe UI", Tahoma, sans-serif;
         overflow: hidden;
-        transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), filter 0.45s ease;
+        transition: opacity 0.98s cubic-bezier(0.22, 1, 0.36, 1), transform 0.98s cubic-bezier(0.22, 1, 0.36, 1), filter 0.98s cubic-bezier(0.22, 1, 0.36, 1);
       }
-      #el-splash.is-fading { opacity: 0; transform: scale(1.035); filter: blur(4px); pointer-events: none; }
+      #el-splash.is-fading { opacity: 0; transform: scale(1.028); filter: blur(5px); pointer-events: none; }
       #el-splash.is-hidden { display: none; }
     </style>
   </head>
@@ -169,15 +169,18 @@
 
     <canvas id="viewport"></canvas>
 
-    <!-- CINEMATIC ZONE WARP CROSSFADE, ARRIVAL BANNER & EDGE PORTAL PROMPT -->
+    <!-- CINEMATIC BUFFERED PAGE & REALM TRANSITION CURTAIN, ARRIVAL BANNER & EDGE PORTAL PROMPT -->
     <div id="el-zone-transition" class="zone-transition-curtain" aria-hidden="true">
+      <div class="zone-transition-aura" aria-hidden="true"></div>
       <div class="zone-transition-inner">
-        <div id="el-zt-kicker" class="zone-transition-kicker">WARPING TO ZONE</div>
+        <div class="zone-transition-emblem" aria-hidden="true"></div>
+        <div id="el-zt-kicker" class="zone-transition-kicker">TRAVELING TO</div>
         <div id="el-zt-title" class="zone-transition-title">Ruben Village</div>
+        <div class="zone-transition-bar" aria-hidden="true"><i></i></div>
       </div>
     </div>
     <div id="el-zone-banner" class="zone-arrival-banner" aria-live="polite" aria-hidden="true">
-      <div id="el-zb-kicker" class="zone-arrival-kicker">ELRIOS · TOWN</div>
+      <div id="el-zb-kicker" class="zone-arrival-kicker">REALM · TOWN</div>
       <div id="el-zb-title" class="zone-arrival-title">Ruben Village</div>
     </div>
     <button id="el-portal-prompt" class="zone-portal-prompt" type="button" hidden>
