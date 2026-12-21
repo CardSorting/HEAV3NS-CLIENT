@@ -571,26 +571,26 @@ async function bootstrap(): Promise<void> {
   });
 
   lobby.setPoseController(poseController);
-  splash.setStageActive("wasm", "Compiling elsword_client_core.wasm...");
-  splash.setStageActive("manifests", "Loading staged asset & frame-data manifests...");
-  splash.setStageActive("lobby", "Loading character roster & poses...");
+  splash.setStageActive("wasm", "Synchronizing celestial realm...");
+  splash.setStageActive("manifests", "Charting realms and sanctuaries...");
+  splash.setStageActive("lobby", "Gathering heroes and emotes...");
 
   const wasmPromise = WasmCoreBridge.load("/wasm/elsword_client_core.wasm").then((c) => {
-    splash.setStageDone("wasm", `WASM ready (${(c.byteLength / 1024).toFixed(0)} KB)`);
+    splash.setStageDone("wasm", "Realm synchronized");
     return c;
   });
   const manifestsPromise = Promise.all([
     loadVerifiedManifest("/staging/assets"),
     combatFrameData.loadFromUrl("/staging/assets/combat_framedata_manifest.json"),
   ]).then(([m]) => {
-    splash.setStageDone("manifests", "Verified asset & combat frame-data manifests");
+    splash.setStageDone("manifests", "Realms charted");
     return m;
   });
   const lobbyAndPosePromise = Promise.all([
     lobby.load("/staging/assets"),
     poseController.loadManifest("/staging/assets"),
   ]).then(([lm, pm]) => {
-    splash.setStageDone("lobby", `${lm.character_count} heroes ready in Lobby`);
+    splash.setStageDone("lobby", "Heroes standing by");
     return [lm, pm] as const;
   });
 
@@ -612,11 +612,11 @@ async function bootstrap(): Promise<void> {
   );
   activeCharacterProfile = initialProfile;
 
-  // Wait for the 3D Lobby hero pedestal to finish its first render before dismissing Splash Screen!
-  splash.setStageActive("stage", `Rendering ${initialProfile.name} on 3D Lobby stage...`);
+  // Wait for the initial hero sanctuary to finish its first render before dismissing Splash Screen!
+  splash.setStageActive("stage", "Opening the Sanctuary gates...");
   await lobby.waitForInitialStageReady();
-  splash.setStageDone("stage", `${initialProfile.name} ready`);
-  splash.dismiss(360);
+  splash.setStageDone("stage", "Welcome to HEAV3NS");
+  splash.dismiss(450);
 
   inventory.setActiveHero(initialProfile.id);
   poseController.setActiveHeroAndClass(initialProfile.id, initialSelected?.secondClassId);
@@ -2591,6 +2591,6 @@ async function bootstrap(): Promise<void> {
 bootstrap().catch((err) => {
   bootBadge.textContent = "ERROR";
   bootBadge.className = "el-status-pill";
-  splash.setError(err instanceof Error ? err.message : String(err));
+  splash.setError("Unable to enter HEAV3NS right now. Please try again.");
   console.error(err);
 });

@@ -1,12 +1,15 @@
 /**
  * Boot Splash Screen Controller (`SplashScreenController`).
  *
- * Drives the zero-FOUC `#el-splash` overlay embedded in `index.html`, updating
- * weighted stage progress, status detail, and error recovery before fading out
- * smoothly once the critical boot path (WASM + Lobby + 3D Stage) is ready.
+ * Drives the full-bleed `#el-splash` cinematic overlay embedded in `index.html`,
+ * updating weighted stage progress, player-facing realm copy, dual key-art
+ * vista crossfade, curated world tips, and sanitized error recovery before
+ * dissolving smoothly once the initial sanctuary stage is ready.
  */
 
 export type SplashStageStatus = "pending" | "active" | "done" | "error";
+
+export type SplashSceneId = "sky" | "portal";
 
 export interface SplashStage {
   id: string;
@@ -24,6 +27,7 @@ export interface SplashSnapshot {
   detail: string;
   error: string | null;
   elapsedMs: number;
+  scene: SplashSceneId;
   stages: ReadonlyArray<SplashStage>;
 }
 
@@ -34,11 +38,38 @@ export interface SplashStageInput {
 }
 
 const DEFAULT_STAGES: SplashStageInput[] = [
-  { id: "wasm", label: "WASM Core", weight: 25 },
-  { id: "manifests", label: "Asset Manifests", weight: 25 },
-  { id: "lobby", label: "Character Lobby", weight: 25 },
-  { id: "stage", label: "3D Hero Stage", weight: 25 },
+  { id: "wasm", label: "Realm", weight: 25 },
+  { id: "manifests", label: "World", weight: 25 },
+  { id: "lobby", label: "Heroes", weight: 25 },
+  { id: "stage", label: "Sanctuary", weight: 25 },
 ];
+
+const SPLASH_SCENE_LABELS: Record<SplashSceneId, string> = {
+  sky: "CELESTIAL SANCTUM",
+  portal: "STARLIGHT GATE",
+};
+
+const SPLASH_TIPS: ReadonlyArray<string> = [
+  "Press N in town to travel across floating realms and villages",
+  "Press M to try on outfits and accessories in the Boutique",
+  "Press B to strike custom idle poses and expressive emotes",
+  "Press U to summon loyal companions or ride mounts with V",
+  "Press T to gather with friends in Story & Roleplay Rooms",
+];
+
+const INTERNAL_ERROR_LEAK_RE =
+  /(?:elsword|elrios|wasm|webassembly|webgl|manifest|\.json|\.glb|\.kom|staging\/|http:\/\/|https:\/\/|127\.0\.0\.1|localhost|x2\.exe|ec-client|frame-data|typeerror|referenceerror|syntaxerror|error:|stack|\b404\b|\b500\b|\b503\b)/i;
+
+const GENERIC_SAFE_ERROR =
+  "Unable to enter HEAV3NS right now. Please check your connection and try again.";
+
+export function sanitizeSplashErrorForDisplay(rawMessage: string): string {
+  const trimmed = rawMessage.trim();
+  if (!trimmed || INTERNAL_ERROR_LEAK_RE.test(trimmed)) {
+    return GENERIC_SAFE_ERROR;
+  }
+  return trimmed;
+}
 
 export class SplashScreenController {
   private readonly rootEl: HTMLElement | null;
@@ -46,6 +77,9 @@ export class SplashScreenController {
   private readonly pctEl: HTMLElement | null;
   private readonly statusEl: HTMLElement | null;
   private readonly detailEl: HTMLElement | null;
+  private readonly tipEl: HTMLElement | null;
+  private readonly sceneNameEl: HTMLElement | null;
+  private readonly sceneDotEls: HTMLButtonElement[];
   private readonly stagesEl: HTMLElement | null;
   private readonly errorBoxEl: HTMLElement | null;
   private readonly errorTextEl: HTMLElement | null;
@@ -56,10 +90,14 @@ export class SplashScreenController {
   private visible = true;
   private dismissed = false;
   private progress = 4;
-  private statusLabel = "Initializing HEAV3NS-CLIENT...";
-  private detail = "Booting browser-native WebGL2 + WebAssembly runtime";
+  private statusLabel = "Awakening the Realm...";
+  private detail = "Opening the gates to the Celestial Sanctum...";
   private error: string | null = null;
+  private activeScene: SplashSceneId = "sky";
+  private tipIndex = 0;
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
+  private tipTimer: ReturnType<typeof setInterval> | null = null;
+  private sceneTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     rootEl: HTMLElement | null,
@@ -79,6 +117,11 @@ export class SplashScreenController {
     this.pctEl = rootEl?.querySelector<HTMLElement>("#el-splash-pct") ?? null;
     this.statusEl = rootEl?.querySelector<HTMLElement>("#el-splash-status") ?? null;
     this.detailEl = rootEl?.querySelector<HTMLElement>("#el-splash-detail") ?? null;
+    this.tipEl = rootEl?.querySelector<HTMLElement>("#el-splash-tip") ?? null;
+    this.sceneNameEl = rootEl?.querySelector<HTMLElement>("#el-splash-scene-name") ?? null;
+    this.sceneDotEls = rootEl
+      ? Array.from(rootEl.querySelectorAll<HTMLButtonElement>(".el-splash-scene-dot"))
+      : [];
     this.stagesEl = rootEl?.querySelector<HTMLElement>("#el-splash-stages") ?? null;
     this.errorBoxEl = rootEl?.querySelector<HTMLElement>("#el-splash-error") ?? null;
     this.errorTextEl = rootEl?.querySelector<HTMLElement>("#el-splash-error-text") ?? null;
@@ -92,7 +135,24 @@ export class SplashScreenController {
         window.location.reload();
       }
     });
+    for (const btn of this.sceneDotEls) {
+      btn.addEventListener("click", () => {
+        const nextScene = btn.dataset.scene === "portal" ? "portal" : "sky";
+        this.setScene(nextScene);
+        this.resetSceneCycle();
+      });
+    }
+
+    if (rootEl && typeof window !== "undefined") {
+      this.startAmbientCycles();
+    }
     this.syncDom();
+  }
+
+  public setScene(scene: SplashSceneId): void {
+    if (this.dismissed) return;
+    this.activeScene = scene;
+    this.syncSceneDom();
   }
 
   public setStageActive(id: string, detail?: string): void {
@@ -106,7 +166,7 @@ export class SplashScreenController {
       stage.detail = detail;
       this.detail = detail;
     }
-    this.statusLabel = `Loading ${stage.label}...`;
+    this.statusLabel = `Preparing ${stage.label}...`;
     this.recomputeProgress();
     this.syncDom();
   }
@@ -122,7 +182,7 @@ export class SplashScreenController {
     }
     const nextActive = this.stages.find((s) => s.status === "active");
     if (nextActive) {
-      this.statusLabel = `Loading ${nextActive.label}...`;
+      this.statusLabel = `Preparing ${nextActive.label}...`;
     } else if (this.stages.every((s) => s.status === "done")) {
       this.statusLabel = "Ready";
     }
@@ -133,7 +193,7 @@ export class SplashScreenController {
   public setError(message: string, stageId?: string): void {
     this.error = message;
     this.statusLabel = "Startup Failed";
-    this.detail = "Unable to initialize HEAV3NS-CLIENT";
+    this.detail = "Connection to HEAV3NS was interrupted";
     if (stageId) {
       const st = this.stages.find((s) => s.id === stageId);
       if (st) st.status = "error";
@@ -141,10 +201,11 @@ export class SplashScreenController {
       const active = this.stages.find((s) => s.status === "active");
       if (active) active.status = "error";
     }
+    this.stopAmbientCycles();
     this.syncDom();
   }
 
-  public dismiss(fadeMs = 360): void {
+  public dismiss(fadeMs = 450): void {
     if (this.dismissed) return;
     this.dismissed = true;
     this.progress = 100;
@@ -152,6 +213,7 @@ export class SplashScreenController {
     for (const s of this.stages) {
       if (s.status !== "error") s.status = "done";
     }
+    this.stopAmbientCycles();
     this.syncDom();
 
     if (this.rootEl) {
@@ -186,14 +248,54 @@ export class SplashScreenController {
       detail: this.detail,
       error: this.error,
       elapsedMs: Math.max(0, Math.round(nowMs - this.startTimeMs)),
+      scene: this.activeScene,
       stages: this.stages.map((s) => ({ ...s })),
     };
   }
 
   public dispose(): void {
+    this.stopAmbientCycles();
     if (this.hideTimer !== null) {
       clearTimeout(this.hideTimer);
       this.hideTimer = null;
+    }
+  }
+
+  private startAmbientCycles(): void {
+    this.stopAmbientCycles();
+    if (this.tipEl) {
+      this.tipTimer = setInterval(() => {
+        if (this.dismissed) return;
+        this.tipIndex = (this.tipIndex + 1) % SPLASH_TIPS.length;
+        if (this.tipEl) {
+          this.tipEl.textContent = SPLASH_TIPS[this.tipIndex];
+        }
+      }, 3200);
+    }
+    this.resetSceneCycle();
+  }
+
+  private resetSceneCycle(): void {
+    if (this.sceneTimer !== null) {
+      clearInterval(this.sceneTimer);
+      this.sceneTimer = null;
+    }
+    if (!this.rootEl || this.dismissed) return;
+    this.sceneTimer = setInterval(() => {
+      if (this.dismissed) return;
+      this.activeScene = this.activeScene === "sky" ? "portal" : "sky";
+      this.syncSceneDom();
+    }, 5200);
+  }
+
+  private stopAmbientCycles(): void {
+    if (this.tipTimer !== null) {
+      clearInterval(this.tipTimer);
+      this.tipTimer = null;
+    }
+    if (this.sceneTimer !== null) {
+      clearInterval(this.sceneTimer);
+      this.sceneTimer = null;
     }
   }
 
@@ -213,8 +315,25 @@ export class SplashScreenController {
     this.progress = Math.max(this.progress, Math.min(100, Math.max(4, rawPct)));
   }
 
+  private syncSceneDom(): void {
+    if (!this.rootEl) return;
+    this.rootEl.dataset.scene = this.activeScene;
+    if (this.sceneNameEl) {
+      this.sceneNameEl.textContent = SPLASH_SCENE_LABELS[this.activeScene];
+    }
+    for (const btn of this.sceneDotEls) {
+      const active = btn.dataset.scene === this.activeScene;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+  }
+
   private syncDom(): void {
     if (!this.rootEl) return;
+    this.rootEl.dataset.progressTier =
+      this.progress >= 95 ? "ready" : this.progress >= 50 ? "high" : "boot";
+    this.syncSceneDom();
+
     if (this.barFillEl) {
       this.barFillEl.style.width = `${this.progress}%`;
     }
@@ -227,25 +346,44 @@ export class SplashScreenController {
     if (this.detailEl) {
       this.detailEl.textContent = this.detail;
     }
+    if (this.tipEl && !this.tipEl.textContent) {
+      this.tipEl.textContent = SPLASH_TIPS[this.tipIndex];
+    }
     if (this.stagesEl) {
-      this.stagesEl.innerHTML = this.stages
-        .map((s) => {
+      if (typeof document !== "undefined" && typeof document.createElement === "function") {
+        this.stagesEl.replaceChildren();
+        for (let i = 0; i < this.stages.length; i += 1) {
+          const s = this.stages[i];
           const icon =
             s.status === "done"
-              ? "✓"
+              ? "✦"
               : s.status === "error"
                 ? "✕"
                 : s.status === "active"
                   ? "◆"
-                  : "○";
-          return `<span class="el-splash-chip is-${s.status}" data-stage="${s.id}"><span class="el-splash-chip-ico" aria-hidden="true">${icon}</span>${s.label}</span>`;
-        })
-        .join("");
+                  : "✧";
+          const chip = document.createElement("span");
+          chip.className = `el-splash-chip is-${s.status}`;
+          chip.dataset.step = String(i + 1);
+
+          const icoEl = document.createElement("span");
+          icoEl.className = "el-splash-chip-ico";
+          icoEl.setAttribute("aria-hidden", "true");
+          icoEl.textContent = icon;
+
+          const labelEl = document.createElement("span");
+          labelEl.className = "el-splash-chip-label";
+          labelEl.textContent = s.label;
+
+          chip.append(icoEl, labelEl);
+          this.stagesEl.appendChild(chip);
+        }
+      }
     }
     if (this.errorBoxEl && this.errorTextEl) {
       if (this.error) {
         this.errorBoxEl.hidden = false;
-        this.errorTextEl.textContent = this.error;
+        this.errorTextEl.textContent = sanitizeSplashErrorForDisplay(this.error);
       } else {
         this.errorBoxEl.hidden = true;
       }

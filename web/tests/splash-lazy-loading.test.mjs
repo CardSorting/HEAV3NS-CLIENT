@@ -8,7 +8,10 @@ import * as THREE from "three";
 
 import { LazyAssetManager } from "../src/scene/lazyAssetManager.ts";
 import { SkillFxManager } from "../src/scene/skillFxManager.ts";
-import { SplashScreenController } from "../src/ui/splashScreen.ts";
+import {
+  SplashScreenController,
+  sanitizeSplashErrorForDisplay,
+} from "../src/ui/splashScreen.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(__dirname, "..");
@@ -71,6 +74,90 @@ test("SplashScreenController records error state on failed boot stage", () => {
   assert.equal(snap.statusLabel, "Startup Failed");
   assert.equal(snap.stages.find((s) => s.id === "manifests")?.status, "error");
   splash.dispose();
+});
+
+test("SplashScreenController switches dual key-art backdrop scenes until dismissed", () => {
+  const splash = new SplashScreenController(null, undefined, 0);
+  assert.equal(splash.getSnapshot(10).scene, "sky");
+  splash.setScene("portal");
+  assert.equal(splash.getSnapshot(20).scene, "portal");
+  splash.setScene("sky");
+  assert.equal(splash.getSnapshot(30).scene, "sky");
+  splash.dismiss(0);
+  splash.setScene("portal");
+  assert.equal(splash.getSnapshot(40).scene, "sky", "post-dismiss scene switches must be ignored");
+  splash.dispose();
+});
+
+test("Splash screen prevents leaking technical internals and removes all Elsword references", () => {
+  const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const mainTs = fs.readFileSync(path.join(WEB_DIR, "src", "main.ts"), "utf8");
+  const manifest = fs.readFileSync(path.join(WEB_DIR, "public", "manifest.webmanifest"), "utf8");
+
+  const titleMatch = html.match(/<title>([\s\S]*?)<\/title>/i);
+  assert.ok(titleMatch, "index.html must include <title>");
+  assert.equal(titleMatch[1].trim(), "HEAV3NS", "document title must not mention Elsword or runtime internals");
+
+  const splashStart = html.indexOf('<div id="el-splash"');
+  const canvasStart = html.indexOf('<canvas id="viewport"');
+  assert.ok(splashStart > 0 && canvasStart > splashStart, "must locate #el-splash markup block");
+  const splashBlock = html.slice(splashStart, canvasStart);
+
+  const forbiddenSplashRe =
+    /\b(?:elsword|elrios|wasm|webassembly|webgl2?|x2\.exe|ec-client|manifest|manifests|frame-data|2\.5d|3d\s+hero|3d\s+lobby|kom|glb|staging)\b/i;
+
+  assert.ok(
+    !forbiddenSplashRe.test(splashBlock),
+    `#el-splash markup leaked internal or Elsword text: ${splashBlock.match(forbiddenSplashRe)?.[0]}`
+  );
+  assert.ok(
+    !forbiddenSplashRe.test(manifest),
+    `manifest.webmanifest leaked internal or Elsword text: ${manifest.match(forbiddenSplashRe)?.[0]}`
+  );
+
+  // Verify default SplashScreenController stage labels, status, and detail leak zero internals
+  const splash = new SplashScreenController(null, undefined, 0);
+  const snap = splash.getSnapshot(10);
+  for (const field of [snap.statusLabel, snap.detail, ...snap.stages.map((s) => s.label)]) {
+    assert.ok(
+      !forbiddenSplashRe.test(field),
+      `SplashScreenController exposed forbidden text: "${field}"`
+    );
+  }
+  splash.dispose();
+
+  // Verify every splash.setStageActive / setStageDone / setError call in main.ts leaks zero internals
+  const splashCalls = [...mainTs.matchAll(/splash\.(?:setStageActive|setStageDone|setError)\(([^)]*)\)/g)];
+  assert.ok(splashCalls.length >= 8, `expected >= 8 splash status calls in main.ts, got ${splashCalls.length}`);
+  for (const m of splashCalls) {
+    // Inspect message argument (2nd arg for setStage*, 1st arg for setError)
+    const argsStr = m[1];
+    const msgPart = m[0].includes("setError")
+      ? argsStr
+      : argsStr.slice(argsStr.indexOf(",") + 1);
+    assert.ok(
+      !forbiddenSplashRe.test(msgPart),
+      `main.ts splash call leaked internal or Elsword text: ${m[0]}`
+    );
+  }
+
+  // Verify error sanitizer scrubs raw technical errors before displaying to players
+  for (const leaky of [
+    "Missing manifest.json (404)",
+    "Failed to fetch /wasm/elsword_client_core.wasm",
+    "TypeError: WebGL2 context lost",
+    "http://127.0.0.1:5178/staging/assets/world.glb",
+  ]) {
+    const safe = sanitizeSplashErrorForDisplay(leaky);
+    assert.ok(
+      !forbiddenSplashRe.test(safe),
+      `sanitizeSplashErrorForDisplay failed to scrub "${leaky}" -> "${safe}"`
+    );
+  }
+  assert.equal(
+    sanitizeSplashErrorForDisplay("Please check your network and try again."),
+    "Please check your network and try again."
+  );
 });
 
 test("LazyAssetManager deduplicates concurrent ensure() calls and retries cleanly after failure", async () => {
@@ -169,13 +256,30 @@ test("LazyAssetManager runs idle prefetches sequentially by priority and promote
   mgr.dispose();
 });
 
-test("index.html embeds zero-FOUC #el-splash shell and lazy-loads offscreen HUD images", () => {
+test("index.html embeds zero-FOUC #el-splash shell, bespoke WebP splash art, and lazy-loads offscreen HUD images", () => {
   const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(WEB_DIR, "src", "ui", "elswordHud.css"), "utf8");
   assert.ok(html.includes('id="el-splash"'), "index.html must include #el-splash overlay");
   assert.ok(html.includes('id="el-splash-bar-fill"'), "index.html must include splash progress bar");
   assert.ok(html.includes('id="el-splash-stages"'), "index.html must include splash stage chips");
   assert.ok(html.includes('id="el-splash-retry"'), "index.html must include splash error retry button");
+  assert.ok(html.includes('id="el-splash-scene-name"'), "index.html must include splash backdrop scene label");
+  assert.ok(html.includes('id="el-splash-tip"'), "index.html must include splash world tip whisper");
   assert.ok(html.includes("z-index: 9500"), "splash z-index must sit above lobby/modals and below mobile portrait lock (99999)");
+  assert.ok(html.includes("/splash/splash-keyart-sky.webp"), "index.html must preload primary sky-sanctum key art");
+  assert.ok(html.includes("/splash/splash-crest.webp"), "index.html must preload celestial crest artwork");
+  assert.ok(css.includes("/splash/splash-keyart-sky.webp"), "CSS must reference sky-sanctum key art");
+  assert.ok(css.includes("/splash/splash-keyart-portal.webp"), "CSS must reference starlight gate key art");
+  assert.ok(css.includes("/splash/splash-crest.webp"), "CSS must reference celestial crest artwork");
+
+  for (const assetName of ["splash-keyart-sky.webp", "splash-keyart-portal.webp", "splash-crest.webp"]) {
+    const assetPath = path.join(WEB_DIR, "public", "splash", assetName);
+    assert.ok(fs.existsSync(assetPath), `splash artwork must exist: ${assetPath}`);
+    const buf = fs.readFileSync(assetPath);
+    assert.ok(buf.byteLength > 10_000, `splash artwork must be non-trivial WebP: ${assetName}`);
+    assert.equal(buf.subarray(0, 4).toString("ascii"), "RIFF", `${assetName} must start with RIFF header`);
+    assert.equal(buf.subarray(8, 12).toString("ascii"), "WEBP", `${assetName} must be valid WEBP container`);
+  }
 
   const imgTags = html.match(/<img\b[^>]*>/g) ?? [];
   assert.ok(imgTags.length >= 10, `expected >= 10 HUD/drawer images in index.html, got ${imgTags.length}`);

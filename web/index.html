@@ -12,74 +12,157 @@
     <meta name="theme-color" content="#0d1320" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="data:," />
-    <title>Elsword — HEAV3NS-CLIENT (Mobile-First Browser-Native)</title>
+    <link rel="preload" as="image" type="image/webp" href="/splash/splash-keyart-sky.webp" fetchpriority="high" />
+    <link rel="preload" as="image" type="image/webp" href="/splash/splash-crest.webp" fetchpriority="high" />
+    <title>HEAV3NS</title>
     <style>
-      /* Critical first-paint splash shell (zero FOUC before main bundle & CSS arrive) */
-      html, body { background: #070b14; margin: 0; padding: 0; }
+      /* Critical first-paint splash shell */
+      html, body { background: #050914; margin: 0; padding: 0; }
       #el-splash {
         position: fixed; inset: 0; z-index: 9500;
-        display: flex; align-items: center; justify-content: center;
+        display: flex; flex-direction: column; align-items: center; justify-content: space-between;
         background:
-          radial-gradient(circle at 50% 34%, rgba(56, 189, 248, 0.16), transparent 52%),
-          radial-gradient(circle at 50% 72%, rgba(250, 204, 21, 0.10), transparent 56%),
-          linear-gradient(165deg, #070b14 0%, #0b1324 52%, #060912 100%);
+          linear-gradient(180deg, rgba(5, 9, 20, 0.44) 0%, rgba(5, 9, 20, 0.10) 38%, rgba(4, 8, 18, 0.90) 100%),
+          url("/splash/splash-keyart-sky.webp") center / cover no-repeat,
+          linear-gradient(165deg, #060b18 0%, #0d1a33 52%, #050914 100%);
+        background-color: #050914;
         color: #f8fafc;
         font-family: "Segoe UI", Tahoma, sans-serif;
-        transition: opacity 0.36s ease, transform 0.36s ease;
+        overflow: hidden;
+        transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), filter 0.45s ease;
       }
-      #el-splash.is-fading { opacity: 0; transform: scale(1.015); pointer-events: none; }
+      #el-splash.is-fading { opacity: 0; transform: scale(1.035); filter: blur(4px); pointer-events: none; }
       #el-splash.is-hidden { display: none; }
     </style>
   </head>
   <body class="splash-active">
-    <!-- ZERO-FOUC BOOT SPLASH SCREEN (Paints at 0ms; dismisses smoothly once Lobby 3D Stage is ready) -->
-    <div id="el-splash" class="el-splash" role="status" aria-live="polite" aria-label="Loading HEAV3NS-CLIENT">
-      <div class="el-splash-aura" aria-hidden="true"></div>
-      <div class="el-splash-card">
-        <div class="el-splash-emblem" aria-hidden="true">
-          <svg class="el-splash-crystal" viewBox="0 0 96 96" width="76" height="76" fill="none">
+    <!-- CINEMATIC FULL-BLEED SPLASH SCREEN -->
+    <div id="el-splash" class="el-splash" data-scene="sky" role="status" aria-live="polite" aria-label="Loading HEAV3NS">
+      <!-- Dual Full-Bleed Key Art Stage with Ken Burns Drift & Atmospheric Crossfade -->
+      <div class="el-splash-stage" aria-hidden="true">
+        <div class="el-splash-bg-layer el-splash-bg-sky"></div>
+        <div class="el-splash-bg-layer el-splash-bg-portal"></div>
+        <div class="el-splash-rays"></div>
+        <div class="el-splash-horizon-mist"></div>
+        <div class="el-splash-vignette"></div>
+        <div class="el-splash-particles">
+          <span class="el-mote m1"></span>
+          <span class="el-mote m2"></span>
+          <span class="el-mote m3"></span>
+          <span class="el-mote m4"></span>
+          <span class="el-mote m5"></span>
+          <span class="el-mote m6"></span>
+          <span class="el-mote m7"></span>
+          <span class="el-mote m8"></span>
+          <span class="el-mote m9"></span>
+          <span class="el-mote m10"></span>
+          <span class="el-mote m11"></span>
+          <span class="el-mote m12"></span>
+        </div>
+      </div>
+
+      <!-- Delicate Celestial Corner Filigree Frame -->
+      <div class="el-splash-frame" aria-hidden="true">
+        <span class="el-splash-corner tl"></span>
+        <span class="el-splash-corner tr"></span>
+        <span class="el-splash-corner bl"></span>
+        <span class="el-splash-corner br"></span>
+      </div>
+
+      <!-- Top Atmospheric Realm Header -->
+      <header class="el-splash-topbar">
+        <div class="el-splash-pill el-splash-pill-live">
+          <span class="el-splash-live-dot" aria-hidden="true"></span>
+          <span>HEAV3NS</span>
+          <span class="el-splash-pill-sep" aria-hidden="true">✦</span>
+          <span>SANCTUARY REALM</span>
+        </div>
+        <div class="el-splash-scene-controls">
+          <div class="el-splash-pill el-splash-scene-pill">
+            <span id="el-splash-scene-name" class="el-splash-scene-name">CELESTIAL SANCTUM</span>
+            <span class="el-splash-scene-dots" role="group" aria-label="Realm Vista">
+              <button type="button" class="el-splash-scene-dot is-active" data-scene="sky" aria-label="Celestial Sanctum vista" aria-pressed="true"></button>
+              <button type="button" class="el-splash-scene-dot" data-scene="portal" aria-label="Starlight Gate vista" aria-pressed="false"></button>
+            </span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Heroic Centerpiece Celestial Crest & Brand Lockup -->
+      <div class="el-splash-hero">
+        <div class="el-splash-crest-stage" aria-hidden="true">
+          <div class="el-splash-aura"></div>
+          <svg class="el-splash-astrolabe" viewBox="0 0 240 240" fill="none">
             <defs>
-              <linearGradient id="elCrystalGrad" x1="16" y1="8" x2="80" y2="88" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#7dd3fc" />
-                <stop offset="48%" stop-color="#38bdf8" />
-                <stop offset="100%" stop-color="#facc15" />
-              </linearGradient>
-              <linearGradient id="elCrystalCore" x1="48" y1="14" x2="48" y2="82" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92" />
-                <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.22" />
+              <linearGradient id="elAstrolabeGold" x1="20" y1="20" x2="220" y2="220" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#fde68a" stop-opacity="0.88" />
+                <stop offset="50%" stop-color="#7dd3fc" stop-opacity="0.72" />
+                <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.88" />
               </linearGradient>
             </defs>
-            <polygon points="48,6 76,34 64,88 32,88 20,34" stroke="url(#elCrystalGrad)" stroke-width="2.5" fill="rgba(14,165,233,0.14)" />
-            <polygon points="48,15 66,37 57,78 39,78 30,37" fill="url(#elCrystalCore)" opacity="0.88" />
-            <line x1="48" y1="6" x2="48" y2="88" stroke="#e0f2fe" stroke-opacity="0.55" stroke-width="1.2" />
-            <line x1="20" y1="34" x2="76" y2="34" stroke="#bae6fd" stroke-opacity="0.45" stroke-width="1.2" />
+            <g class="el-astro-outer">
+              <circle cx="120" cy="120" r="108" stroke="url(#elAstrolabeGold)" stroke-width="1" stroke-dasharray="6 8" opacity="0.78" />
+              <circle cx="120" cy="120" r="98" stroke="#7dd3fc" stroke-width="0.75" opacity="0.38" />
+              <polygon points="120,6 125,16 120,22 115,16" fill="#fde68a" opacity="0.92" />
+              <polygon points="120,234 125,224 120,218 115,224" fill="#fde68a" opacity="0.92" />
+              <polygon points="6,120 16,115 22,120 16,125" fill="#7dd3fc" opacity="0.92" />
+              <polygon points="234,120 224,115 218,120 224,125" fill="#7dd3fc" opacity="0.92" />
+            </g>
+            <g class="el-astro-inner">
+              <circle cx="120" cy="120" r="84" stroke="url(#elAstrolabeGold)" stroke-width="1.1" stroke-dasharray="26 14 4 14" opacity="0.68" />
+            </g>
           </svg>
+          <div class="el-splash-crest-art"></div>
         </div>
-        <div class="el-splash-kicker">BROWSER-NATIVE WEBGL2 · WEBASSEMBLY</div>
-        <h1 class="el-splash-title">HEAV3NS</h1>
-        <div class="el-splash-sub">Elsword Presentation Client · Zero x2.exe</div>
 
+        <div class="el-splash-brand">
+          <div class="el-splash-kicker">
+            <span class="el-splash-kicker-line" aria-hidden="true"></span>
+            <span>✦ CELESTIAL REALM OF LIGHT ✦</span>
+            <span class="el-splash-kicker-line" aria-hidden="true"></span>
+          </div>
+          <h1 class="el-splash-title">HEAV3NS</h1>
+          <div class="el-splash-ornament" aria-hidden="true">
+            <span class="el-splash-orn-wing"></span>
+            <span class="el-splash-orn-gem"></span>
+            <span class="el-splash-orn-wing"></span>
+          </div>
+          <div class="el-splash-sub">Floating Sanctums · Endless Skies</div>
+        </div>
+      </div>
+
+      <!-- Bottom Floating Glass Loading Bar & Constellation Progress -->
+      <div class="el-splash-dock">
         <div class="el-splash-progress-wrap">
           <div class="el-splash-progress-head">
-            <span id="el-splash-status" class="el-splash-status">Initializing HEAV3NS-CLIENT...</span>
+            <span class="el-splash-status-group">
+              <span class="el-splash-status-gem" aria-hidden="true"></span>
+              <span id="el-splash-status" class="el-splash-status">Awakening the Realm...</span>
+            </span>
             <span id="el-splash-pct" class="el-splash-pct">4%</span>
           </div>
           <div class="el-splash-bar-track">
+            <div class="el-splash-bar-ticks" aria-hidden="true">
+              <i></i><i></i><i></i>
+            </div>
             <div id="el-splash-bar-fill" class="el-splash-bar-fill" style="width: 4%;"></div>
           </div>
-          <div id="el-splash-detail" class="el-splash-detail">Booting browser-native WebGL2 + WebAssembly runtime</div>
+          <div class="el-splash-meta-row">
+            <span id="el-splash-detail" class="el-splash-detail">Opening the gates to the Celestial Sanctum...</span>
+            <span id="el-splash-tip" class="el-splash-tip">Press N in town to travel across floating realms and villages</span>
+          </div>
         </div>
 
-        <div id="el-splash-stages" class="el-splash-stages" aria-label="Boot Stages">
-          <span class="el-splash-chip is-pending" data-stage="wasm"><span class="el-splash-chip-ico" aria-hidden="true">○</span>WASM Core</span>
-          <span class="el-splash-chip is-pending" data-stage="manifests"><span class="el-splash-chip-ico" aria-hidden="true">○</span>Asset Manifests</span>
-          <span class="el-splash-chip is-pending" data-stage="lobby"><span class="el-splash-chip-ico" aria-hidden="true">○</span>Character Lobby</span>
-          <span class="el-splash-chip is-pending" data-stage="stage"><span class="el-splash-chip-ico" aria-hidden="true">○</span>3D Hero Stage</span>
+        <div id="el-splash-stages" class="el-splash-stages" aria-label="Loading Progress">
+          <span class="el-splash-chip is-pending" data-step="1"><span class="el-splash-chip-ico" aria-hidden="true">✧</span><span class="el-splash-chip-label">Realm</span></span>
+          <span class="el-splash-chip is-pending" data-step="2"><span class="el-splash-chip-ico" aria-hidden="true">✧</span><span class="el-splash-chip-label">World</span></span>
+          <span class="el-splash-chip is-pending" data-step="3"><span class="el-splash-chip-ico" aria-hidden="true">✧</span><span class="el-splash-chip-label">Heroes</span></span>
+          <span class="el-splash-chip is-pending" data-step="4"><span class="el-splash-chip-ico" aria-hidden="true">✧</span><span class="el-splash-chip-label">Sanctuary</span></span>
         </div>
 
         <div id="el-splash-error" class="el-splash-error" hidden>
           <div id="el-splash-error-text" class="el-splash-error-text"></div>
-          <button id="el-splash-retry" class="el-splash-retry" type="button">Retry Launch</button>
+          <button id="el-splash-retry" class="el-splash-retry" type="button">↻ Retry</button>
         </div>
       </div>
     </div>
