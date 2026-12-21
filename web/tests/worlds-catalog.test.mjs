@@ -7,6 +7,17 @@ import { fileURLToPath } from "node:url";
 import * as THREE from "three";
 import { WorldGroundConformer } from "../src/scene/worldGroundConformer.ts";
 import { WorldPortalVisuals } from "../src/scene/worldPortals.ts";
+import {
+  ATLAS_CANVAS_HEIGHT,
+  ATLAS_CANVAS_WIDTH,
+  ATLAS_MIN_NODE_SPACING_PX,
+  buildAtlasRoutePaths,
+  computeAtlasCenterScroll,
+  formatWorldDisplayName,
+  getAllAtlasPlacements,
+  getAtlasPlacement,
+  getCategoryIcon,
+} from "../src/worlds/worldAtlasLayout.ts";
 import { WorldCatalogState } from "../src/worlds/worldCatalogState.ts";
 import {
   ELRIOS_WORLD_CHAIN,
@@ -113,6 +124,84 @@ test("WorldCatalogState filters categories, resolves slugs/IDs, and tracks activ
   state.setActiveSlug("velder_ship_to_hamel");
   assert.equal(state.getActiveWorld()?.name, "Velder Ship to Hamel");
   assert.equal(WorldCatalogState.formatCategoryLabel("rest_area"), "Rest Area");
+
+  // Hardened focus traversal, favorites pinning, and recent warp tracking
+  state.setFocusedSlug("ruben_village");
+  assert.equal(state.stepFocusedAlongChain(-1)?.slug, "ruben_village", "west edge must clamp");
+  assert.equal(state.stepFocusedAlongChain(1)?.slug, "elder_village");
+
+  assert.equal(state.toggleFavorite("hamel_village"), true);
+  assert.equal(state.isFavorite("hamel_village"), true);
+  assert.equal(state.getFavoriteCount(), 1);
+  state.setFavoritesOnly(true);
+  assert.deepEqual(
+    state.getFilteredWorlds().map((w) => w.slug),
+    ["hamel_village"]
+  );
+  state.setCategoryFilter("all");
+  assert.equal(state.isFavoritesOnly(), false);
+  assert.equal(state.getFilteredWorlds().length, 17);
+  assert.equal(state.toggleFavorite("hamel_village"), false);
+  assert.equal(state.getFavoriteCount(), 0);
+  assert.ok(state.getRecentSlugs().includes("velder_ship_to_hamel"));
+});
+
+test("Gacha World Atlas enforces zero pin overlap, safe margins, right-inspector clearance, minimal text, and >=44px touch targets", () => {
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  const placements = getAllAtlasPlacements();
+  assert.equal(placements.length, manifest.world_count);
+
+  // 1. Every world has an explicit landmark placement inside safe bounds with >=130px pairwise spacing
+  for (const w of manifest.worlds) {
+    const p = getAtlasPlacement(w.slug);
+    assert.ok(p.x >= 90 && p.x <= ATLAS_CANVAS_WIDTH - 90, `${w.slug} X out of safe bounds: ${p.x}`);
+    assert.ok(p.y >= 130 && p.y <= ATLAS_CANVAS_HEIGHT - 130, `${w.slug} Y out of safe bounds: ${p.y}`);
+    assert.ok(getCategoryIcon(w.category).length > 0);
+  }
+  for (let i = 0; i < placements.length; i += 1) {
+    for (let j = i + 1; j < placements.length; j += 1) {
+      const d = Math.hypot(placements[i].x - placements[j].x, placements[i].y - placements[j].y);
+      assert.ok(
+        d >= ATLAS_MIN_NODE_SPACING_PX,
+        `Atlas pins overlap: ${placements[i].slug} & ${placements[j].slug} only ${d.toFixed(1)}px apart`
+      );
+    }
+  }
+
+  // 2. Bezier leylines cover all 15 chain links + 1 Guild Hall tether and highlight adjacent routes
+  const routes = buildAtlasRoutePaths("velder_ship_to_hamel");
+  assert.equal(routes.length, ELRIOS_WORLD_CHAIN.length);
+  const adjacentRoutes = routes.filter((r) => r.isAdjacentToActive);
+  assert.equal(adjacentRoutes.length, 2, "Hamel Ship must highlight both Velder Rest and Hamel Village routes");
+  assert.equal(formatWorldDisplayName({ slug: "guild_hall", name: "Elrios Guild Hall", short_name: "Guild Hall" }), "Guild Hall");
+
+  // 3. Far-eastern nodes scroll completely clear of the floating right-hand inspector sheet
+  const sander = getAtlasPlacement("sander_village");
+  const scrollWithInspector = computeAtlasCenterScroll(sander.x, sander.y, 1600, 900, 1200, 720, 332, 1932);
+  const sanderScreenX = sander.x - scrollWithInspector.scrollLeft;
+  assert.ok(
+    sanderScreenX < 1200 - 332,
+    `sander_village screen X (${sanderScreenX}) must sit left of 332px inspector (${1200 - 332})`
+  );
+
+  // 4. Bespoke illustrated WebP atlas backdrop exists and is a valid RIFF/WEBP image
+  const atlasImg = path.resolve(__dirname, "../public/worlds/world-atlas-bg.webp");
+  assert.ok(fs.existsSync(atlasImg), "web/public/worlds/world-atlas-bg.webp must exist");
+  const buf = fs.readFileSync(atlasImg);
+  assert.ok(buf.byteLength > 50_000, "world-atlas-bg.webp must be a full-resolution illustration");
+  assert.equal(buf.subarray(0, 4).toString("ascii"), "RIFF");
+  assert.equal(buf.subarray(8, 12).toString("ascii"), "WEBP");
+
+  // 5. Minimal text discipline (zero developer metrics / raw MB / rails in worldMapUi.ts) & ergonomic CSS targets
+  const uiSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/worldMapUi.ts"), "utf8");
+  assert.equal(/width_m|segment_count|glb_bytes|\brails\b|\bMB\b/.test(uiSrc), false, "worldMapUi.ts must not display raw metrics");
+  assert.equal(/Elrios|Elsword/i.test(uiSrc), false, "worldMapUi.ts must not leak Elsword/Elrios copy");
+
+  const css = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
+  assert.ok(css.includes("/worlds/world-atlas-bg.webp"), "CSS must reference bespoke world-atlas-bg.webp");
+  assert.ok(css.includes(".wm-cat-guild_hall"), "CSS must style .wm-cat-guild_hall");
+  assert.ok(css.includes("min-width: 78px") && css.includes("min-height: 78px"), "Atlas pins must provide >=78px touch hitboxes");
+  assert.ok(css.includes("height: 52px"), "Primary Teleport CTA must provide a 52px touch target");
 });
 
 test("World Travel modal CSS (.wm-window) does not override .el-window hidden default", () => {

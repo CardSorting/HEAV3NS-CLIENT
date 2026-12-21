@@ -192,7 +192,7 @@ async function bootstrap(): Promise<void> {
       if (bagOpen) {
         void lazyAssets.ensure("gear_manifest");
       } else if (openWinId === "win-worlds") {
-        void lazyAssets.ensure("worlds_manifest").then(() => worldMapRef?.render());
+        void lazyAssets.ensure("worlds_manifest").then(() => worldMapRef?.onOpen());
       } else if (openWinId === "win-sparring") {
         void lazyAssets.ensure("sparring_stages").then(() => sparringRef?.render());
       } else if (openWinId === "win-guild") {
