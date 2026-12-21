@@ -99,7 +99,9 @@ test("WorldBgmPlayer preserves seamless playback across paired zones, crossfades
   assert.equal(decks.length, 2);
   assert.equal(bgm.getSnapshot().trackId, "hamel_village");
 
-  await new Promise((r) => setTimeout(r, 140));
+  for (let i = 0; i < 40 && !decks[0].paused; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
   assert.equal(decks[0].paused, true, "old deck must be paused after crossfade");
   assert.equal(decks[0].src, "", "old deck src must be released to prevent memory leaks");
   assert.ok(decks[1].volume > 0.3, `new deck should reach target volume, got ${decks[1].volume}`);

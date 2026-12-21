@@ -17,7 +17,11 @@ import type {
   SpicyFocusLane,
   SpicyHeatLevel,
 } from "../cashshop/styling/types";
-import type { CashShopDeliveredBagItem, CashShopManifest } from "../cashshop/types";
+import type {
+  CashShopDeliveredBagItem,
+  CashShopManifest,
+  CashShopRemasterManifest,
+} from "../cashshop/types";
 import type { AccessorySlotId, EquipSlotId, InventoryItem } from "../inventory/types";
 
 export interface CashShopCallbacks {
@@ -97,9 +101,10 @@ export class CashShopController {
     }
     this.loadPromise = (async () => {
       try {
-        const [resp, styleResp] = await Promise.all([
+        const [resp, styleResp, remasterResp] = await Promise.all([
           fetch(`${baseUrl}/cashshop_manifest.json`),
           fetch(`${baseUrl}/fashion_style_index.json`).catch(() => null),
+          fetch(`${baseUrl}/cashshop_remaster_manifest.json`).catch(() => null),
         ]);
         if (!resp.ok) {
           throw new Error(`Failed to fetch cashshop_manifest.json (${resp.status})`);
@@ -113,8 +118,19 @@ export class CashShopController {
             styleIndex = null;
           }
         }
+        let remasterManifest: CashShopRemasterManifest | null = null;
+        if (remasterResp && remasterResp.ok) {
+          try {
+            remasterManifest = (await remasterResp.json()) as CashShopRemasterManifest;
+          } catch {
+            remasterManifest = null;
+          }
+        }
         const factory = createDefaultCashShopFactory();
         this.state = new CashShopState(manifest, factory, baseUrl, styleIndex);
+        if (remasterManifest) {
+          this.state.applyRemasterManifest(remasterManifest);
+        }
         this.state.setActiveHero(this.pendingHeroId);
         this.loadedManifest = manifest;
         this.render();

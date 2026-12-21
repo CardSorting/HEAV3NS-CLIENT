@@ -55,6 +55,7 @@ import type {
   CashShopPurchaseResult,
   CashShopQuickFilter,
   CashShopRarityTier,
+  CashShopRemasterManifest,
   CashShopSortMode,
   CashShopViewMode,
 } from "./types.ts";
@@ -208,6 +209,7 @@ export class CashShopState {
   private nextTransNo = 1001;
   private readonly stylistFactory: FashionStylistFactory;
   private fashionStyleIndex: FashionStyleIndex | null = null;
+  private remasterIconMap = new Map<string, string>();
   private readonly heroFashionPools = new Map<string, HeroFashionPool>();
   private pinnedSlots = new Set<EquipSlotId>();
   private lookHistory: StyledLookPlan[] = [];
@@ -268,6 +270,50 @@ export class CashShopState {
 
   getEffectiveHeroFilter(): string {
     return this.heroFilter === "active" ? this.activeHeroId : this.heroFilter;
+  }
+
+  /**
+   * Applies the visible-only Cash Shop icon remaster manifest (`cashshop_remaster_manifest.json`),
+   * upgrading all visible products & package pieces to 192×192 Retina WebP icons while strictly
+   * omitting all disabled items.
+   */
+  public applyRemasterManifest(remaster: CashShopRemasterManifest | null): void {
+    this.remasterIconMap.clear();
+    if (remaster?.icons) {
+      for (const [origRel, remRel] of Object.entries(remaster.icons)) {
+        if (origRel && remRel) {
+          this.remasterIconMap.set(origRel, remRel);
+        }
+      }
+    }
+    for (const item of this.items) {
+      const s = item.spec;
+      if (s.categoryNo === 51 && (s.packageItems?.filter((c) => Boolean(c.icon)).length ?? 0) < 2) {
+        item.iconUrl = this.resolvePackageBoxIconUrl(this.getItemRarityTier(item));
+      } else {
+        item.iconUrl = this.resolveIconUrl(s.icon);
+      }
+    }
+  }
+
+  public resolveIconUrl(relIconPath: string): string {
+    const clean = (relIconPath || "").trim().replace(/^\/+/, "");
+    if (!clean) return "";
+    const remastered = this.remasterIconMap.get(clean);
+    if (remastered) {
+      return `${this.baseUrl}/${remastered}`;
+    }
+    return `${this.baseUrl}/${clean}`;
+  }
+
+  public resolvePackageBoxIconUrl(tier: CashShopRarityTier): string {
+    if (tier === "ssr") return "/cashshop/pkg_ssr_couture_box.webp";
+    if (tier === "sr") return "/cashshop/pkg_sr_wardrobe_case.webp";
+    return "/cashshop/pkg_r_gift_coffer.webp";
+  }
+
+  public getRemasteredIconCount(): number {
+    return this.remasterIconMap.size;
   }
 
   getItemHeroId(item: CashShopCatalogItem): string {

@@ -134,6 +134,7 @@ export class CompanionController {
   private readonly mount: HTMLElement;
   private readonly cb: CompanionUiCallbacks;
   private readonly assetBase: string;
+  private readonly remasterIconMap = new Map<string, string>();
 
   private activeTab: CompanionTab = "pets";
   private activeFamily: PetGalleryCategory = "Mascots";
@@ -157,6 +158,37 @@ export class CompanionController {
     this.bindEvents();
     this.state.onChange(() => this.render());
     this.render();
+    this.loadRecreatedCompanionIcons();
+  }
+
+  public applyRemasterIcons(icons: Record<string, string> | null | undefined): void {
+    this.remasterIconMap.clear();
+    if (icons) {
+      for (const [origRel, recreatedRel] of Object.entries(icons)) {
+        if (origRel && recreatedRel) {
+          this.remasterIconMap.set(origRel, recreatedRel);
+        }
+      }
+    }
+    this.render();
+  }
+
+  private resolveIconUrl(iconPath: string): string {
+    const clean = iconPath.replace(/^\/+/, "");
+    const mapped = this.remasterIconMap.get(clean) ?? clean;
+    return `${this.assetBase}/${mapped}`;
+  }
+
+  private loadRecreatedCompanionIcons(): void {
+    if (typeof window === "undefined" || typeof fetch !== "function") return;
+    void fetch(`${this.assetBase}/cashshop_remaster_manifest.json`)
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data: { icons?: Record<string, string> } | null) => {
+        if (data?.icons && Object.keys(data.icons).length > 0) {
+          this.applyRemasterIcons(data.icons);
+        }
+      })
+      .catch(() => {});
   }
 
   public setTab(tab: CompanionTab): void {
@@ -492,7 +524,7 @@ export class CompanionController {
                     ? `<span class="cg-owned-badge">✓</span>`
                     : `<span class="cg-lock-badge" title="Unlock in Item Mall (M)">🔒</span>`
               }
-              <img class="cg-portrait" src="${this.assetBase}/${p.iconPath}" alt="${escapeHtml(p.name)}" loading="lazy" decoding="async" />
+              <img class="cg-portrait" src="${this.resolveIconUrl(p.iconPath)}" alt="${escapeHtml(p.name)}" loading="lazy" decoding="async" />
               <span class="cg-stars" aria-hidden="true">${TIER_STARS[tier]}</span>
             </div>
             <div class="cg-nameplate">
@@ -534,7 +566,7 @@ export class CompanionController {
         <aside class="cg-inspector tier-${tier}">
           <div class="cg-medallion${isOwned ? "" : " is-locked"}">
             <div class="cg-medallion-ring" aria-hidden="true"></div>
-            <img class="cg-medallion-img" src="${this.assetBase}/${focused.iconPath}" alt="${escapeHtml(focused.name)}" />
+            <img class="cg-medallion-img" src="${this.resolveIconUrl(focused.iconPath)}" alt="${escapeHtml(focused.name)}" />
             ${
               isActive
                 ? `<span class="cg-medallion-status">✦ ACTIVE</span>`
@@ -612,7 +644,7 @@ export class CompanionController {
                     ? `<span class="cg-owned-badge">✓</span>`
                     : `<span class="cg-lock-badge" title="Unlock in Item Mall (M)">🔒</span>`
               }
-              <img class="cg-portrait" src="${this.assetBase}/${m.iconPath}" alt="${escapeHtml(m.name)}" loading="lazy" decoding="async" />
+              <img class="cg-portrait" src="${this.resolveIconUrl(m.iconPath)}" alt="${escapeHtml(m.name)}" loading="lazy" decoding="async" />
               <span class="cg-stars" aria-hidden="true">${TIER_STARS[tier]}</span>
             </div>
             <div class="cg-nameplate">
@@ -654,7 +686,7 @@ export class CompanionController {
         <aside class="cg-inspector tier-${tier}">
           <div class="cg-medallion${isOwned ? "" : " is-locked"}">
             <div class="cg-medallion-ring" aria-hidden="true"></div>
-            <img class="cg-medallion-img" src="${this.assetBase}/${focused.iconPath}" alt="${escapeHtml(focused.name)}" />
+            <img class="cg-medallion-img" src="${this.resolveIconUrl(focused.iconPath)}" alt="${escapeHtml(focused.name)}" />
             ${
               isRidingThis
                 ? `<span class="cg-medallion-status">✦ RIDING</span>`

@@ -32,6 +32,16 @@ function serveLocalArtifactsPlugin() {
                 ? "model/gltf-binary"
                 : ext === ".json"
                 ? "application/json"
+                : ext === ".webp"
+                ? "image/webp"
+                : ext === ".png"
+                ? "image/png"
+                : ext === ".jpg" || ext === ".jpeg"
+                ? "image/jpeg"
+                : ext === ".mp3"
+                ? "audio/mpeg"
+                : ext === ".ogg"
+                ? "audio/ogg"
                 : "application/octet-stream";
             res.setHeader("Content-Type", mime);
             res.setHeader("Cache-Control", "no-store");

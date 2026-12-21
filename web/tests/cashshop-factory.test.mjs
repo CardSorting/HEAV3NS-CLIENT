@@ -377,3 +377,116 @@ test("Gacha Dress-Up Boutique shelves, rarity tiers, spotlight banner, and multi
     `Expected >= 100 universal accessories with KOG <HERO>_ITEM_SCALE_ROTATE transforms, got ${srItems.length}`
   );
 });
+
+test("Google Flow Gacha Boutique studio assets & phased micro-batch Cash Shop icon recreation strictly omit disabled items", () => {
+  const manifest = loadManifest();
+  const stagingRoot = path.resolve(import.meta.dirname, "../../staging/assets");
+  const remasterPath = path.join(stagingRoot, "cashshop_remaster_manifest.json");
+  const batchPlanPath = path.join(stagingRoot, "cashshop_batch_plan.json");
+  assert.ok(fs.existsSync(remasterPath), "cashshop_remaster_manifest.json must exist");
+  assert.ok(fs.existsSync(batchPlanPath), "cashshop_batch_plan.json must exist");
+
+  const remaster = JSON.parse(fs.readFileSync(remasterPath, "utf8"));
+  const batchPlan = JSON.parse(fs.readFileSync(batchPlanPath, "utf8"));
+
+  const st = new CashShopState(manifest, createDefaultCashShopFactory(), "/staging/assets");
+  assert.equal(remaster.schema_version, 2);
+  assert.equal(remaster.pipeline, "heav3ns-client/google-flow-phased-recreation");
+  assert.equal(remaster.visible_product_count, st.items.length);
+  assert.equal(
+    remaster.omitted_disabled_count,
+    manifest.products.length - st.items.length,
+    "phased recreation pipeline must omit every disabled/non-3D product"
+  );
+  assert.equal(batchPlan.visible_product_count, st.items.length);
+  assert.equal(batchPlan.omitted_disabled_count, manifest.products.length - st.items.length);
+  assert.equal(remaster.missing_source_count, 0);
+  assert.equal(
+    remaster.completed_batches?.length,
+    592,
+    `Expected all 592 verified Flow micro-batches (100% Phase 1A + 1B + 2), got ${remaster.completed_batches?.length}`
+  );
+  assert.equal(
+    remaster.remastered_icon_count,
+    5313,
+    `Expected all 5,313 verified Flow-recreated icons (59 Phase 1A + 120 Phase 1B + 5,134 Phase 2), got ${remaster.remastered_icon_count}`
+  );
+
+  // Verify ZERO disabled-only icons appear in the batch plan OR remaster manifest
+  const visibleIconSet = new Set();
+  for (const it of st.items) {
+    if (it.spec.icon) visibleIconSet.add(it.spec.icon);
+    for (const c of it.spec.packageItems || []) {
+      if (c.has3dMesh && c.icon) visibleIconSet.add(c.icon);
+    }
+  }
+  for (const batch of batchPlan.batches) {
+    for (const entry of batch.items) {
+      assert.ok(
+        visibleIconSet.has(entry.icon),
+        `Disabled-only icon leaked into cashshop_batch_plan.json (${batch.batch_id}): ${entry.icon}`
+      );
+    }
+  }
+  for (const [origRel, recreatedRel] of Object.entries(remaster.icons)) {
+    assert.ok(
+      visibleIconSet.has(origRel),
+      `Disabled-only icon leaked into cashshop_remaster_manifest.json: ${origRel}`
+    );
+    assert.ok(
+      recreatedRel.startsWith("cashshop_recreated/") && recreatedRel.endsWith(".webp"),
+      `Unexpected recreated icon path: ${recreatedRel}`
+    );
+    const abs = path.join(stagingRoot, recreatedRel);
+    assert.ok(fs.existsSync(abs), `Missing recreated WebP icon on disk: ${abs}`);
+    const buf = fs.readFileSync(abs);
+    assert.equal(buf.subarray(0, 4).toString("ascii"), "RIFF");
+    assert.equal(buf.subarray(8, 12).toString("ascii"), "WEBP");
+  }
+
+  // Apply full 100% recreated manifest to CashShopState: every single visible product & companion
+  // icon upgrades to cashshop_recreated/*.webp with ZERO disabled-item leakage.
+  st.applyRemasterManifest(remaster);
+  assert.equal(st.getRemasteredIconCount(), 5313);
+
+  const companionItems = st.items.filter((it) => Boolean(it.spec.companionKind));
+  assert.equal(companionItems.length, 59, "Expected all 59 Item Mall Pets & Mounts");
+  for (const comp of companionItems) {
+    assert.ok(
+      comp.iconUrl.includes("/cashshop_recreated/") && comp.iconUrl.endsWith(".webp"),
+      `Expected Phase 1A recreated WebP iconUrl for ${comp.spec.name}, got ${comp.iconUrl}`
+    );
+  }
+  const unupgraded = st.items.filter(
+    (it) =>
+      (!it.iconUrl.includes("/cashshop_recreated/") && !it.iconUrl.startsWith("/cashshop/pkg_")) ||
+      !it.iconUrl.endsWith(".webp") ||
+      !remaster.icons[it.spec.icon]
+  );
+  assert.equal(
+    unupgraded.length,
+    0,
+    `Expected 100% of visible Cash Shop products to have recreated WebP icons (or bespoke Flow studio package boxes), found ${unupgraded.length} fallback(s)`
+  );
+
+  // Verify all 10 Google Flow studio assets exist on disk as valid RIFF/WEBP files
+  const studioDir = path.resolve(import.meta.dirname, "../public/cashshop");
+  for (const name of [
+    "gacha_bg_ssr.webp",
+    "gacha_bg_sr.webp",
+    "gacha_bg_r.webp",
+    "gacha_bg_n.webp",
+    "spotlight_couture.webp",
+    "spotlight_companions.webp",
+    "pkg_ssr_couture_box.webp",
+    "pkg_sr_wardrobe_case.webp",
+    "pkg_r_gift_coffer.webp",
+    "boutique_emblem.webp",
+  ]) {
+    const abs = path.join(studioDir, name);
+    assert.ok(fs.existsSync(abs), `Missing Google Flow studio asset: ${abs}`);
+    const buf = fs.readFileSync(abs);
+    assert.equal(buf.subarray(0, 4).toString("ascii"), "RIFF");
+    assert.equal(buf.subarray(8, 12).toString("ascii"), "WEBP");
+  }
+});

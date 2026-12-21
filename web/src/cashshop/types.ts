@@ -159,7 +159,22 @@ export interface CashShopItemHandler {
 export interface CashShopCatalogItem {
   readonly spec: CashShopProductSpec;
   readonly handler: CashShopItemHandler;
-  readonly iconUrl: string;
+  iconUrl: string;
+}
+
+export interface CashShopRemasterManifest {
+  schema_version: number;
+  pipeline: string;
+  target_size: number;
+  total_manifest_products: number;
+  visible_product_count: number;
+  omitted_disabled_count: number;
+  total_unique_visible_icons?: number;
+  remastered_icon_count: number;
+  completed_batches?: string[];
+  missing_source_count?: number;
+  studio_assets?: Record<string, string>;
+  icons: Record<string, string>;
 }
 
 export interface CashShopCartEntry {

@@ -163,8 +163,8 @@ function rarityBadgeText(tier: "ssr" | "sr" | "r" | "n"): string {
   return "N";
 }
 
-/** Builds a 2×2 real-piece Lookbook Mosaic for Costume Packages (Hair/Top/Bottom/Weapon) instead of generic gift boxes! */
-function renderCardArtHtml(item: CashShopCatalogItem, baseUrl: string): string {
+/** Builds a 2×2 real-piece Lookbook Mosaic for Costume Packages (Hair/Top/Bottom/Weapon) using remastered icons! */
+function renderCardArtHtml(item: CashShopCatalogItem, state: CashShopState): string {
   const s = item.spec;
   if (s.packageItems.length >= 2) {
     const priorityOrder = [
@@ -187,14 +187,15 @@ function renderCardArtHtml(item: CashShopCatalogItem, baseUrl: string): string {
       return `<div class="cs-gcard-icon-frame mosaic">
         ${tiles
           .map(
-            (c) => `<img src="${baseUrl}/${c.icon}" alt="${escapeHtml(c.name)}" loading="lazy" />`
+            (c) =>
+              `<img src="${state.resolveIconUrl(c.icon ?? "")}" alt="${escapeHtml(c.name)}" loading="lazy" decoding="async" />`
           )
           .join("")}
       </div>`;
     }
   }
   return `<div class="cs-gcard-icon-frame">
-    <img src="${item.iconUrl}" alt="${escapeHtml(s.name)}" loading="lazy" />
+    <img src="${item.iconUrl}" alt="${escapeHtml(s.name)}" loading="lazy" decoding="async" />
   </div>`;
 }
 
@@ -630,9 +631,9 @@ export function renderCashShopDom(
                 ? bs.packageItems
                     .filter((c) => Boolean(c.icon))
                     .slice(0, 4)
-                    .map((c) => `<img src="${state.baseUrl}/${c.icon}" alt="${escapeHtml(c.name)}" />`)
+                    .map((c) => `<img src="${state.resolveIconUrl(c.icon ?? "")}" alt="${escapeHtml(c.name)}" decoding="async" />`)
                     .join("")
-                : `<img src="${bannerItem.iconUrl}" alt="${escapeHtml(bs.name)}" />`
+                : `<img src="${bannerItem.iconUrl}" alt="${escapeHtml(bs.name)}" decoding="async" />`
             }
             <span class="cs-banner-ssr">SSR ★★★★★</span>
           </div>
@@ -791,7 +792,7 @@ export function renderCashShopDom(
                   tabindex="0"
                 >
                   <div class="cs-gcard-art">
-                    ${renderCardArtHtml(item, state.baseUrl)}
+                    ${renderCardArtHtml(item, state)}
                     <span class="cs-gcard-tier tier-${tier}">${rarityBadgeText(tier)}</span>
                     ${
                       isOwnedCompanion
@@ -923,7 +924,7 @@ export function renderCashShopDom(
               ${s.packageItems
                 .map(
                   (c) => `<div class="cs-pkg-piece">
-                    ${c.icon ? `<img src="${state.baseUrl}/${c.icon}" alt="${escapeHtml(c.name)}" />` : ""}
+                    ${c.icon ? `<img src="${state.resolveIconUrl(c.icon)}" alt="${escapeHtml(c.name)}" loading="lazy" decoding="async" />` : ""}
                     <span>${escapeHtml(c.name)}</span>
                   </div>`
                 )
