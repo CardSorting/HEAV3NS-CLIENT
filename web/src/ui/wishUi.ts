@@ -137,6 +137,10 @@ export class WishController {
       onWishAgain: (count) => {
         this.executeWish(count);
       },
+      onOpenExchange: () => {
+        this.drawer = "exchange";
+        this.render();
+      },
       onClaimAbundanceMilestone: (threshold) => {
         const res = this.engine.claimAbundanceMilestone(threshold);
         if (res.ok && res.milestone) {
@@ -145,12 +149,47 @@ export class WishController {
         }
         return false;
       },
-      getClaimableMilestone: () => this.engine.getAbundanceMilestoneState().firstClaimable,
+      getRevealContext: () => {
+        const banner = getBannerSpec(this.activeBannerId);
+        const pity = this.engine.getLanePity(banner.lane);
+        const wallet = this.economy.getWallet();
+        const ab = this.engine.getAbundanceMilestoneState();
+        const cost1 = this.engine.getPullCost(banner.id, 1);
+        const cost10 = this.engine.getPullCost(banner.id, 10);
+        const aff1 = this.economy.canAffordPull(cost1.currencyKind, cost1.ticketCost, cost1.singleCostAstrals);
+        const aff10 = this.economy.canAffordPull(cost10.currencyKind, cost10.ticketCost, cost10.singleCostAstrals);
+        const icon = banner.currencyKind === "limited" ? "🎫" : "🎟️";
+        const haveTickets = banner.currencyKind === "limited" ? wallet.limitedVouchers : wallet.standardTickets;
+        const cost1Label = haveTickets >= 1 ? `${icon} 1` : `✦ ${cost1.singleCostAstrals}`;
+        const cost10Label =
+          haveTickets >= cost10.ticketCost
+            ? `${icon} ${cost10.ticketCost}`
+            : aff10.ticketsToUse > 0
+              ? `${icon}${aff10.ticketsToUse} + ✦${aff10.astralsNeeded.toLocaleString()}`
+              : `✦ ${banner.rules.tenCostAstrals.toLocaleString()}`;
+        const pool = this.getPool(this.activeBannerId, this.resonanceHeroId);
+        return {
+          pityCurrent: pity.fiveStarPity,
+          softPityStart: banner.rules.softPityStart,
+          hardPity: banner.rules.hardPity,
+          guaranteedFeatured: pity.guaranteedFeaturedFiveStar,
+          crestsCurrent: this.engine.getBannerCrests(banner.id),
+          sparkThreshold: banner.rules.sparkThreshold,
+          claimableMilestone: ab.firstClaimable,
+          nextMilestone: ab.nextTarget,
+          totalWishes: ab.totalWishes,
+          featuredTeaser: pool?.featuredSuperRare[0] ?? null,
+          cost1Label,
+          cost10Label,
+          canWish1: aff1.ok,
+          canWish10: aff10.ok,
+          isDepartureDone: banner.id === "departure_skies" && this.engine.isDepartureCompleted(),
+        };
+      },
       onCompleteReveal: (outcome) => {
-        // Deferred until after Blind-Box unboxing completes so chat NEVER spoils rarity early!
         const fiveCount = outcome.results.filter((r) => r.rarity === 5).length;
         this.cb.onLog?.(
-          `[WISH] Unboxed ${outcome.count}× on ${getBannerSpec(outcome.bannerId).title} (${fiveCount}× 5★ · Pity ${outcome.pityAfter.fiveStarPity})`
+          `[WISH] Cast ${outcome.count}× on ${getBannerSpec(outcome.bannerId).title} (${fiveCount}× 5★ · Pity ${outcome.pityAfter.fiveStarPity})`
         );
       },
       onClose: () => {
@@ -347,7 +386,7 @@ export class WishController {
       this.cb.onGrantPrize(r.prize, false);
     }
 
-    // Pause background hall media while full-screen Blind-Box Ritual takes over (0 dual decode cost & 0 chat spoiler!)
+    // Pause background hall media while full-screen Celestial Ritual takes over (0 dual decode cost & 0 chat spoiler!)
     this.atmosphere.stop();
     this.videoEl.pause();
     this.ritual.start(outcome);

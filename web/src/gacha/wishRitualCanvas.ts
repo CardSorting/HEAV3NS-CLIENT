@@ -1,26 +1,25 @@
 /**
- * True Blind-Box Four-Act Triple-AAA Celestial Summon Ritual Stage (`gacha/wishRitualCanvas.ts`).
+ * Mobile-First Open-Cosmos Four-Act Triple-AAA Celestial Summon Ritual Stage (`gacha/wishRitualCanvas.ts`).
  *
- * ZERO-SPOILER BLIND BOX PSYCHOLOGY + RULE OF ABUNDANCE:
+ * ZERO-SPOILER SEALED MYSTERY PSYCHOLOGY + RULE OF ABUNDANCE + GRAVITY DOCK:
  *   - Act I (Neutral Starfall): Identical mystical pearl-silver comet & astrolabe descent for EVERY pull
  *     (ZERO early rarity color or audio spoiler!).
- *   - Act II (100% Blind 3D Painted Ceremonial Envelope):
+ *   - Act II (100% Neutral 3D Painted Ceremonial Envelope):
  *       * All 5 alpha-extracted painted layers (`env_body`, `env_flap`, `env_wax_seal`, `env_ornament_ring`,
  *         `env_letter_card`) unseal in strict neutral pearl-gold ceremony (`z-index: 2` flap strictly behind
  *         the rising `? ? ?` invitation card!).
- *       * THE ENVELOPE NEVER REVEALS THE RARITY! Unsealing it releases 10 (or 1) IDENTICAL FACE-DOWN
- *         SEALED BLIND CARDS onto the velvet Starlight Table!
- *   - Act III (Interactive Blind-Box Flip Table + On-Flip Surprise Debuts):
- *       * Every pulled item begins FACE-DOWN as an identical ornate Celestial Mystery Card (`✦ ? ✦`).
- *       * Players click/tap cards one-by-one, swipe across a row to peel them in a tactile wave, or
+ *       * THE ENVELOPE NEVER REVEALS THE RARITY! Unsealing it deals 10 (or 1) IDENTICAL FACE-DOWN
+ *         SEALED CELESTIAL CARDS onto the open-cosmos stage!
+ *   - Act III (Interactive Open-Cosmos Sealed Card Table + On-Flip Surprise Debuts + Gravity Dock):
+ *       * Every pulled item begins FACE-DOWN as an identical ornate Sealed Celestial Card (`✦ ? ✦`).
+ *       * Players tap cards one-by-one, swipe across a row to peel them in a tactile wave, or
  *         press **`✦ Reveal All`** for an escalating cascade!
  *       * Flipping a `4★ IB Rare` ignites Royal Amethyst; flipping a **`5★ Super Rare`** freezes the
- *         table in a heart-stopping Amethyst-to-Solar-Gold Lightning Miracle / Supernova and launches
- *         the Giant `218px` Full-Screen Spotlight Debut — then returns seamlessly to finish unboxing
+ *         stage in a heart-stopping Amethyst-to-Solar-Gold Lightning Miracle / Supernova and launches
+ *         the Giant `218px` Full-Screen Spotlight Debut — then returns seamlessly to reveal
  *         any remaining face-down cards!
- *       * Live **Rule of Abundance Treasure Tally** increments in real time as each card flips (`+NEW`,
- *         `+Stardust`, `+Shards`, `+160 ✦ Celebration Rebate`, plus 1-click **`🎁 Claim Milestone Bonus`**
- *         and **`📸 Save Pull Card PNG`** exporter!).
+ *       * Live **Rule of Abundance Treasure Tally** + mobile-first **Gravity Dock** (Featured `5★` Teaser,
+ *         Soft Pity & Spark proximity, 1-tap Abundance Chest, and dominant golden **`🌠 WISH ×10`** CTA!).
  */
 import type { WishAudioSynth } from "../audio/wishAudioSynth.ts";
 import { getHeroDisplayName } from "../branding/brandIdentity.ts";
@@ -33,12 +32,31 @@ import type {
 } from "./types.ts";
 import { attachHoloTilt } from "./wishRenderer.ts";
 
+export interface WishRevealGravityContext {
+  readonly pityCurrent: number;
+  readonly softPityStart: number;
+  readonly hardPity: number;
+  readonly guaranteedFeatured: boolean;
+  readonly crestsCurrent: number;
+  readonly sparkThreshold: number;
+  readonly claimableMilestone: AbundanceMilestoneStatus | null;
+  readonly nextMilestone: AbundanceMilestoneStatus | null;
+  readonly totalWishes: number;
+  readonly featuredTeaser: GachaPullItemResult["prize"] | null;
+  readonly cost1Label: string;
+  readonly cost10Label: string;
+  readonly canWish1: boolean;
+  readonly canWish10: boolean;
+  readonly isDepartureDone: boolean;
+}
+
 export interface WishRitualCallbacks {
   onEquipPrize: (prize: GachaPullItemResult["prize"]) => void;
   onOpenPhotoMode: () => void;
   onWishAgain: (count: 1 | 10) => void;
+  onOpenExchange?: () => void;
   onClaimAbundanceMilestone?: (threshold: number) => boolean;
-  getClaimableMilestone?: () => AbundanceMilestoneStatus | null;
+  getRevealContext?: () => WishRevealGravityContext | null;
   onCompleteReveal?: (outcome: GachaRollOutcome) => void;
   onClose: () => void;
 }
@@ -133,7 +151,7 @@ export class WishRitualStage {
   private outcome: GachaRollOutcome | null = null;
   private revealNotified = false;
 
-  // Interactive Blind-Box Table State
+  // Interactive Sealed Reveal Table State
   private revealedIndices = new Set<number>();
   private flippingIndices = new Set<number>();
   private autoRevealing = false;
@@ -225,10 +243,11 @@ export class WishRitualStage {
 
     this.hostEl.hidden = false;
     this.hostEl.classList.add("is-active");
-    // Always begins in strict neutral tier-mystery — ZERO early rarity spoiler!
+    // Always begins in strict neutral tier-mystery — ZERO early rarity spoiler & ZERO green hue-shift!
     this.hostEl.innerHTML = `
       <div class="h3-ritual-sky" style="background-image:url('/gacha/wish_starfall_ritual.webp');"></div>
       <video class="h3-ritual-video tier-mystery" src="/gacha/wish_starfall_ritual.mp4" poster="/gacha/wish_starfall_ritual.webp" autoplay muted playsinline preload="auto"></video>
+      <div class="h3-ritual-grade tier-mystery" aria-hidden="true"></div>
       <canvas class="h3-ritual-canvas"></canvas>
       <div class="h3-ritual-layer"></div>
       <button type="button" class="h3-ritual-skip" data-ritual-skip="1">Skip &raquo;</button>
@@ -415,6 +434,19 @@ export class WishRitualStage {
     }, 1620);
   }
 
+  private setBackdropTier(tier: "mystery" | GachaRarity, miracle = false): void {
+    const cls = tier === "mystery" ? "tier-mystery" : `tier-${tier}`;
+    for (const el of [
+      this.starfallVideo,
+      this.hostEl.querySelector<HTMLElement>(".h3-ritual-grade"),
+    ]) {
+      if (!el) continue;
+      el.classList.remove("tier-mystery", "tier-2", "tier-3", "tier-4", "tier-5", "is-miracle");
+      el.classList.add(cls);
+      if (miracle) el.classList.add("is-miracle");
+    }
+  }
+
   private enterSeal(): void {
     this.phase = "seal";
     this.phaseStartMs = performance.now();
@@ -425,7 +457,7 @@ export class WishRitualStage {
     if (!this.overlayEl) return;
 
     const bannerTitle = this.outcome ? getBannerSpec(this.outcome.bannerId).title : "Astral Resonance";
-    const cardLabel = this.outcome?.count === 10 ? "10 SEALED MYSTERY CARDS" : "1 SEALED MYSTERY CARD";
+    const cardLabel = this.outcome?.count === 10 ? "10 SEALED CELESTIAL CARDS" : "CELESTIAL INVITATION";
     this.overlayEl.innerHTML = `
       <div class="h3-seal-stage tier-mystery" style="--r-col:${MYSTERY_THEME.primary};--r-glow:${MYSTERY_THEME.glow};">
         <div class="h3-seal-envelope h3-holo-card" data-seal-pad="1" style="--seal-charge:0;">
@@ -473,7 +505,7 @@ export class WishRitualStage {
           </div>
 
           <div class="h3-env-hud">
-            <div class="h3-seal-crest">✦ HEAV3NS BLIND INVITATION ✦</div>
+            <div class="h3-seal-crest">✦ HEAV3NS ASTRAL INVITATION ✦</div>
             <div class="h3-seal-prompt">⟶ Swipe across the wax seal to unseal — or tap ⟶</div>
             <div class="h3-seal-meter"><i class="h3-seal-meter-fill" style="width:0%"></i></div>
           </div>
@@ -525,7 +557,7 @@ export class WishRitualStage {
     });
   }
 
-  // ── Act III: Interactive Blind-Box Flip Table (TRUE ZERO-SPOILER UNBOXING!) ──
+  // ── Act III: Interactive Sealed Card Flip Stage (ZERO-SPOILER REVEAL!) ──
 
   private enterBlindBoxTable(preserveRevealed = false): void {
     if (!this.outcome || !this.overlayEl) return;
@@ -562,17 +594,13 @@ export class WishRitualStage {
     const remainingCount = this.outcome.results.length - this.revealedIndices.size;
 
     const bestRevealed = [...revealedList].sort((a, b) => b.rarity - a.rarity)[0];
-    const claimableMilestone = allDone ? this.cb.getClaimableMilestone?.() ?? null : null;
+    const gravity = this.cb.getRevealContext?.() ?? null;
+    const claimableMilestone = allDone ? gravity?.claimableMilestone ?? null : null;
+    const nextMilestone = gravity?.nextMilestone ?? null;
+    const banner = getBannerSpec(this.outcome.bannerId);
+    const isSingle = this.outcome.count === 1;
 
-    const tierSummaryHtml = [
-      rev5 > 0 ? `<span class="h3-sp-sum t5">★★★★★ ${rev5} Super Rare</span>` : "",
-      rev4 > 0 ? `<span class="h3-sp-sum t4">★★★★ ${rev4} IB Rare</span>` : "",
-      rev3 > 0 ? `<span class="h3-sp-sum t3">★★★ ${rev3} Rare</span>` : "",
-      rev2 > 0 ? `<span class="h3-sp-sum t2">★★ ${rev2} Common Equip</span>` : "",
-      remainingCount > 0 ? `<span class="h3-sp-sum mystery">✦ ${remainingCount} Sealed</span>` : "",
-    ]
-      .filter(Boolean)
-      .join("");
+    const crestLabel = this.outcome.crestsEarned === 1 ? "Crest" : "Crests";
 
     const cardsHtml = this.outcome.results
       .map((r, idx) => {
@@ -586,27 +614,35 @@ export class WishRitualStage {
               : "";
 
         if (!isRev) {
-          // 100% IDENTICAL SEALED MYSTERY BLIND CARD — ZERO rarity class, ZERO color hint!
           return `
-            <button type="button" class="h3-blind-card h3-holo-card" data-blind-idx="${idx}" style="animation-delay:${idx * 34}ms;" aria-label="Tap to unbox sealed relic ${idx + 1}">
+            <button type="button" class="h3-sealed-card h3-holo-card${isSingle ? " is-single" : ""}" data-sealed-idx="${idx}" style="animation-delay:${idx * 34}ms;" aria-label="Tap to reveal relic ${idx + 1}">
               <span class="h3-holo-glare" aria-hidden="true"></span>
-              <img class="h3-blind-bg" src="/gacha/envelope/env_letter_card.webp" alt="" draggable="false" />
-              <div class="h3-blind-inner">
-                <span class="h3-blind-num">#${idx + 1}</span>
-                <div class="h3-blind-crest">
+              <img class="h3-sealed-bg" src="/gacha/envelope/env_letter_card.webp" alt="" draggable="false" />
+              <div class="h3-sealed-inner">
+                <span class="h3-sealed-num">#${idx + 1}</span>
+                <div class="h3-sealed-crest">
                   <img src="/gacha/envelope/env_wax_seal.webp" alt="" draggable="false" />
                 </div>
-                <span class="h3-blind-q">✦ ? ✦</span>
-                <small class="h3-blind-cta">TAP TO UNBOX</small>
+                <span class="h3-sealed-q">✦ ? ✦</span>
+                <small class="h3-sealed-cta">TAP TO REVEAL</small>
               </div>
             </button>
           `;
         }
 
+        const equipWord =
+          r.prize.companionKind === "mount"
+            ? "🐎 Ride"
+            : r.prize.companionKind === "pet"
+              ? "🐾 Summon"
+              : r.prize.kind === "ib_weapon"
+                ? "⚔ Wield"
+                : "✦ Wear";
+
         return `
-          <button type="button" class="h3-spread-card h3-holo-card tier-${r.rarity} is-revealed" data-spread-idx="${idx}" style="--r-col:${th.primary};--r-glow:${th.glow};">
+          <button type="button" class="h3-spread-card h3-holo-card tier-${r.rarity}${isSingle ? " is-single" : ""} is-revealed" data-spread-idx="${idx}" style="--r-col:${th.primary};--r-glow:${th.glow};">
             <span class="h3-holo-glare" aria-hidden="true"></span>
-            ${r.rarity === 5 ? `<span class="h3-sp-beam" aria-hidden="true"></span>` : ""}
+            ${r.rarity >= 4 ? `<span class="h3-sp-beam" aria-hidden="true"></span>` : ""}
             <div class="h3-sp-top">
               <span class="h3-sp-stars">${th.stars}</span>
               ${r.isNew ? `<span class="h3-sp-new">NEW</span>` : ""}
@@ -619,49 +655,126 @@ export class WishRitualStage {
               <span class="h3-sp-kind">${escapeHtml(spreadKindLabel(r.prize))}</span>
               ${refundTag}
             </div>
+            ${isSingle ? `<span class="h3-sp-single-cta">${equipWord} Live in 3D</span>` : ""}
           </button>
         `;
       })
       .join("");
 
-    this.overlayEl.innerHTML = `
-      <div class="h3-spread-wrap">
-        <div class="h3-spread-head">
-          <div>
-            <span class="h3-spread-kicker">${allDone ? `CELESTIAL HARVEST COMPLETE · ${escapeHtml(this.outcome.receiptId)}` : `BLIND BOX UNBOXING · ${this.revealedIndices.size} / ${this.outcome.results.length} UNSEALED`}</span>
-            <h3>${allDone ? (this.outcome.count === 10 ? "10× Astral Resonance Harvest" : "Astral Resonance Harvest") : "Tap or Swipe Any Sealed Card to Reveal Destiny!"}</h3>
-          </div>
-          <div class="h3-spread-totals">
-            ${revNew > 0 ? `<span class="h3-pill new">✦ +${revNew} NEW</span>` : ""}
-            ${allDone && this.outcome.celebrationAstralsAwarded > 0 ? `<span class="h3-pill celebration">🎉 +${this.outcome.celebrationAstralsAwarded} ✦ First 5★ Rebate!</span>` : ""}
-            ${this.outcome.crestsEarned > 0 ? `<span class="h3-pill crest">+${this.outcome.crestsEarned} Spark Crests</span>` : ""}
-            ${revDust > 0 ? `<span class="h3-pill dust">+${revDust} ✨ Stardust</span>` : ""}
-            ${revShards > 0 ? `<span class="h3-pill shard">+${revShards} ✧ Shards${allDone && this.outcome.count === 10 ? " (+15 Cascade)" : ""}</span>` : ""}
-          </div>
-        </div>
-        <div class="h3-spread-tierbar">
-          <div class="h3-spread-tiers">${tierSummaryHtml}</div>
-          <span class="h3-spread-tip">${allDone ? "✦ Click any revealed card to equip live in 3D" : "✦ Drag across cards to peel in a wave — or press Space to Reveal All"}</span>
-        </div>
-        <div class="h3-spread-grid count-${this.outcome.count}" data-blind-grid="1">${cardsHtml}</div>
-        <div class="h3-spread-actions">
+    // Goal-Gradient + Zeigarnik Proximity + Endowed Progress Strip (Whale-Catching Gravity!)
+    let proximityHtml = "";
+    if (allDone && gravity) {
+      const pullsToSoft = Math.max(0, gravity.softPityStart - gravity.pityCurrent);
+      const inSoft = gravity.pityCurrent >= gravity.softPityStart;
+      const pityPct = Math.min(100, Math.round((gravity.pityCurrent / Math.max(1, gravity.hardPity)) * 100));
+      const pityText = gravity.guaranteedFeatured
+        ? inSoft
+          ? `👑 100% FEATURED · SOFT PITY SURGING (${gravity.pityCurrent}/${gravity.hardPity})`
+          : `👑 NEXT 5★ GUARANTEED FEATURED · ${pullsToSoft} to Soft Pity`
+        : inSoft
+          ? `⚡ SOFT PITY ACTIVE! Rate Surging (${gravity.pityCurrent}/${gravity.hardPity})`
+          : `✦ ${pullsToSoft} Pulls to Soft Pity (${gravity.pityCurrent}/${gravity.hardPity})`;
+
+      const showTeaser = rev5 === 0 && gravity.featuredTeaser;
+      const chestBlock = claimableMilestone
+        ? `<button type="button" class="h3-grav-chest is-ready" data-spread-claim-ab="${claimableMilestone.threshold}">
+            <span>🎁 FREE BONUS READY!</span>
+            <b>Claim ${escapeHtml(claimableMilestone.label)}</b>
+          </button>`
+        : nextMilestone
+          ? `<div class="h3-grav-chest">
+              <span>🎁 ${Math.max(1, nextMilestone.threshold - gravity.totalWishes)} Wishes to FREE ${escapeHtml(nextMilestone.label)}</span>
+              <div class="h3-grav-bar"><i style="width:${Math.min(100, Math.round((gravity.totalWishes / nextMilestone.threshold) * 100))}%"></i></div>
+            </div>`
+          : "";
+
+      proximityHtml = `
+        <div class="h3-gravity-strip">
           ${
-            !allDone
-              ? `<button type="button" class="h3-wish-btn gold" data-reveal-all="1">✦ Reveal All (${remainingCount} Left)</button>`
-              : `
-                ${claimableMilestone ? `<button type="button" class="h3-wish-btn abundance-claim" data-spread-claim-ab="${claimableMilestone.threshold}">🎁 Claim ${escapeHtml(claimableMilestone.label)}!</button>` : ""}
-                ${bestRevealed ? `<button type="button" class="h3-wish-btn gold" data-spread-equip-best="1">✦ Equip Best (${escapeHtml(bestRevealed.prize.name.slice(0, 22))})</button>` : ""}
-                <button type="button" class="h3-wish-btn primary" data-spread-again="1">🌠 Wish ×${this.outcome.count} Again</button>
-                <button type="button" class="h3-wish-btn ghost" data-spread-png="1">📸 Save Pull Card PNG</button>
-                <button type="button" class="h3-wish-btn ghost" data-spread-close="1">Return to Banner Hall</button>
-              `
+            showTeaser && gravity.featuredTeaser
+              ? `<div class="h3-grav-teaser">
+                  <img src="${escapeHtml(gravity.featuredTeaser.icon)}" alt="" />
+                  <div>
+                    <span class="h3-gt-tag">★★★★★ AWAITING YOUR CALL</span>
+                    <b>${escapeHtml(gravity.featuredTeaser.name)}</b>
+                  </div>
+                </div>`
+              : ""
           }
+          <div class="h3-grav-pity${inSoft || gravity.guaranteedFeatured ? " is-hot" : ""}">
+            <div class="h3-gp-row">
+              <span>${pityText}</span>
+              ${gravity.sparkThreshold > 0 ? `<em>🌟 ${gravity.crestsCurrent}/${gravity.sparkThreshold}</em>` : ""}
+            </div>
+            <div class="h3-grav-bar"><i style="width:${pityPct}%"></i></div>
+          </div>
+          ${chestBlock}
         </div>
+      `;
+    }
+
+    const canTen = gravity ? gravity.canWish10 && !gravity.isDepartureDone : true;
+    const canOne = gravity ? gravity.canWish1 && !gravity.isDepartureDone : true;
+    const tenSub = gravity ? gravity.cost10Label : "Wish ×10";
+    const oneSub = gravity ? gravity.cost1Label : "Wish ×1";
+
+    this.overlayEl.innerHTML = `
+      <div class="h3-open-reveal${allDone ? " is-complete" : ""}">
+        <header class="h3-rev-topbar">
+          <div class="h3-rev-left">
+            <button type="button" class="h3-rev-back" data-spread-close="1" aria-label="Return to Banner Hall">‹</button>
+            <div class="h3-rev-title-wrap">
+              <span class="h3-rev-kicker">${allDone ? escapeHtml(banner.title) : `${this.revealedIndices.size} / ${this.outcome.results.length} REVEALED`}</span>
+              <h3>${allDone ? "Astral Resonance" : "Tap or Swipe to Reveal"}</h3>
+            </div>
+          </div>
+          <div class="h3-rev-tally">
+            ${revNew > 0 ? `<span class="h3-pill new">✦ +${revNew} NEW</span>` : ""}
+            ${allDone && this.outcome.celebrationAstralsAwarded > 0 ? `<span class="h3-pill celebration">🎉 +${this.outcome.celebrationAstralsAwarded} ✦ Rebate</span>` : ""}
+            ${this.outcome.crestsEarned > 0 ? `<span class="h3-pill crest">+${this.outcome.crestsEarned} ${crestLabel}</span>` : ""}
+            ${revDust > 0 ? `<span class="h3-pill dust">+${revDust} ✨</span>` : ""}
+            ${revShards > 0 ? `<span class="h3-pill shard">+${revShards} ✧</span>` : ""}
+            ${allDone ? `<button type="button" class="h3-rev-ico-btn" data-spread-png="1" title="Save Pull Card PNG" aria-label="Save Pull Card PNG">📸</button>` : ""}
+          </div>
+        </header>
+
+        <section class="h3-rev-stage">
+          <div class="h3-spread-grid count-${this.outcome.count}" data-sealed-grid="1">${cardsHtml}</div>
+        </section>
+
+        <footer class="h3-reveal-dock">
+          ${proximityHtml}
+          <div class="h3-gravity-ctas">
+            ${
+              !allDone
+                ? `<button type="button" class="h3-grav-btn hero-gold full" data-reveal-all="1">
+                    <i class="h3-pull-sheen" aria-hidden="true"></i>
+                    <b>✦ Reveal All (${remainingCount})</b>
+                    <small>Tap or swipe any card above</small>
+                  </button>`
+                : `
+                  <div class="h3-grav-sec-row">
+                    ${bestRevealed ? `<button type="button" class="h3-grav-btn glass" data-spread-equip-best="1">✦ Equip ${escapeHtml(bestRevealed.prize.name.slice(0, 18))}</button>` : ""}
+                    <button type="button" class="h3-grav-btn glass-wish" data-spread-again-1="1" ${gravity?.isDepartureDone ? "disabled" : ""}>
+                      <b>Wish ×1</b>
+                      <small>${escapeHtml(oneSub)}${!canOne ? " · Get ✦" : ""}</small>
+                    </button>
+                  </div>
+                  <button type="button" class="h3-grav-btn hero-gold" data-spread-again-10="1" ${gravity?.isDepartureDone ? "disabled" : ""}>
+                    <i class="h3-pull-sheen" aria-hidden="true"></i>
+                    <span class="h3-pull-badge">4★+ GUARANTEED · +15 ✧ BONUS</span>
+                    <b>🌠 WISH ×10</b>
+                    <small>${escapeHtml(tenSub)}${!canTen ? " · Tap for Bonus ✦" : ""}</small>
+                  </button>
+                `
+            }
+          </div>
+        </footer>
       </div>
     `;
 
-    // Wire tactile click & swipe-peel unboxing on all sealed face-down cards!
-    const grid = this.overlayEl.querySelector<HTMLElement>("[data-blind-grid]");
+    // Wire tactile tap & thumb-swipe peeling across all sealed cards!
+    const grid = this.overlayEl.querySelector<HTMLElement>("[data-sealed-grid]");
     if (grid && !allDone) {
       grid.addEventListener("pointerdown", () => {
         this.swipePeeling = true;
@@ -675,9 +788,9 @@ export class WishRitualStage {
       );
     }
 
-    this.overlayEl.querySelectorAll<HTMLButtonElement>("[data-blind-idx]").forEach((btn) => {
+    this.overlayEl.querySelectorAll<HTMLButtonElement>("[data-sealed-idx]").forEach((btn) => {
       attachHoloTilt(btn, 10);
-      const idx = Number(btn.dataset.blindIdx ?? -1);
+      const idx = Number(btn.dataset.sealedIdx ?? -1);
       btn.addEventListener("click", () => {
         this.flipBlindCard(idx, btn);
       });
@@ -714,17 +827,30 @@ export class WishRitualStage {
       if (bestRevealed) this.cb.onEquipPrize(bestRevealed.prize);
       this.close();
     });
-    this.overlayEl.querySelector<HTMLButtonElement>("[data-spread-again]")?.addEventListener("click", () => {
-      const cnt = this.outcome?.count ?? 10;
+    this.overlayEl.querySelector<HTMLButtonElement>("[data-spread-again-1]")?.addEventListener("click", () => {
+      if (!canOne && this.cb.onOpenExchange) {
+        this.close();
+        this.cb.onOpenExchange();
+        return;
+      }
       this.close();
-      this.cb.onWishAgain(cnt);
+      this.cb.onWishAgain(1);
+    });
+    this.overlayEl.querySelector<HTMLButtonElement>("[data-spread-again-10]")?.addEventListener("click", () => {
+      if (!canTen && this.cb.onOpenExchange) {
+        this.close();
+        this.cb.onOpenExchange();
+        return;
+      }
+      this.close();
+      this.cb.onWishAgain(10);
     });
     this.overlayEl.querySelector<HTMLButtonElement>("[data-spread-png]")?.addEventListener("click", (ev) => {
       const btn = ev.currentTarget as HTMLButtonElement;
       void this.exportPullCardPng(btn);
     });
-    this.overlayEl.querySelector<HTMLButtonElement>("[data-spread-close]")?.addEventListener("click", () => {
-      this.close();
+    this.overlayEl.querySelectorAll<HTMLButtonElement>("[data-spread-close]").forEach((btn) => {
+      btn.addEventListener("click", () => this.close());
     });
   }
 
@@ -754,12 +880,8 @@ export class WishRitualStage {
 
       const th = rarityTheme(item.rarity);
       if (item.rarity === 5) {
-        // 5★ SUPER RARE SURPRISE! Stop auto-cascade & erupt into Miracle Lightning OR Giant Spotlight Debut!
         this.canvasRarityColor = 5;
-        if (this.starfallVideo) {
-          this.starfallVideo.classList.remove("tier-mystery", "tier-2", "tier-3", "tier-4");
-          this.starfallVideo.classList.add("tier-5");
-        }
+        this.setBackdropTier(5, Boolean(item.miracleFakeout));
         if (item.miracleFakeout) {
           // Heart-stopping Amethyst fakeout flash -> Jagged Lightning Miracle Shatter -> Spotlight Debut!
           this.audio.playTierIgnition(4);
@@ -815,7 +937,7 @@ export class WishRitualStage {
     }
     this.schedulePhaseTimer(() => {
       if (!this.autoRevealing || this.phase !== "blindbox") return;
-      const btn = this.overlayEl?.querySelector<HTMLElement>(`[data-blind-idx="${nextIdx}"]`) ?? undefined;
+      const btn = this.overlayEl?.querySelector<HTMLElement>(`[data-sealed-idx="${nextIdx}"]`) ?? undefined;
       this.flipBlindCard(nextIdx, btn);
     }, 150);
   }
@@ -829,15 +951,12 @@ export class WishRitualStage {
       this.revealedIndices.add(i);
     }
     this.canvasRarityColor = this.outcome.highestRarity;
-    if (this.starfallVideo) {
-      this.starfallVideo.classList.remove("tier-mystery", "tier-2", "tier-3", "tier-4", "tier-5");
-      this.starfallVideo.classList.add(`tier-${this.outcome.highestRarity}`);
-    }
+    this.setBackdropTier(this.outcome.highestRarity);
     this.audio.playCardFlip(this.outcome.highestRarity);
     this.enterBlindBoxTable(true);
   }
 
-  // ── Act III-B: 12% Blind-Box "Celestial Miracle" Lightning Shatter ────────
+  // ── Act III-B: 12% Sealed Reveal "Celestial Miracle" Lightning Shatter ────
 
   private spawnLightningBolt(x1: number, y1: number, x2: number, y2: number, color: string): void {
     const pts: Array<{ x: number; y: number }> = [{ x: x1, y: y1 }];
@@ -860,10 +979,7 @@ export class WishRitualStage {
     this.canvasRarityColor = 5;
     this.flashAlpha = 0.94;
     this.shakeAmp = 13;
-    if (this.starfallVideo) {
-      this.starfallVideo.classList.remove("tier-mystery", "tier-3", "tier-4");
-      this.starfallVideo.classList.add("tier-5", "is-miracle");
-    }
+    this.setBackdropTier(5, true);
     this.audio.playMiracleUpgrade();
 
     const w = this.hostEl.clientWidth || window.innerWidth;
@@ -890,7 +1006,7 @@ export class WishRitualStage {
     if (this.overlayEl) {
       this.overlayEl.innerHTML = `
         <div class="h3-miracle-flash">
-          <div class="h3-miracle-kicker">✦ BLIND-BOX RESONANCE SURGE ✦</div>
+          <div class="h3-miracle-kicker">✦ CELESTIAL RESONANCE SURGE ✦</div>
           <div class="h3-miracle-title">CELESTIAL MIRACLE!</div>
           <div class="h3-miracle-sub">Amethyst shatters into Prismatic Solar Gold!</div>
         </div>
@@ -904,7 +1020,7 @@ export class WishRitualStage {
     }, 1020);
   }
 
-  // ── Act III-C: Giant 5★ Super Rare Spotlight Debut (Returns to Blind-Box Table!) ──
+  // ── Act III-C: Giant 5★ Super Rare Spotlight Debut (Returns to Reveal Stage!) ──
 
   private enterSpotlightDebut(item: GachaPullItemResult): void {
     if (!this.outcome || !this.overlayEl) return;
@@ -975,7 +1091,7 @@ export class WishRitualStage {
           <button type="button" class="h3-wish-btn gold" data-debut-equip="1">${equipLabel}</button>
           <button type="button" class="h3-wish-btn ghost" data-debut-photo="1">📸 Photo Mode</button>
           <button type="button" class="h3-wish-btn primary" data-debut-next="1">
-            ${remaining > 0 ? `Continue Unboxing (${remaining} Sealed) ›` : "View Full Harvest ›"}
+            ${remaining > 0 ? `Continue Revealing (${remaining} Left) ›` : "View Full Harvest ›"}
           </button>
         </div>
       </div>
@@ -1038,7 +1154,7 @@ export class WishRitualStage {
 
       ctx.fillStyle = "#fde68a";
       ctx.font = "800 15px system-ui, sans-serif";
-      ctx.fillText(`HEAV3NS · ASTRAL RESONANCE · ${this.outcome.receiptId}`, 44, 48);
+      ctx.fillText(`HEAV3NS · ASTRAL RESONANCE`, 44, 48);
       ctx.fillStyle = "#ffffff";
       ctx.font = "900 30px system-ui, sans-serif";
       ctx.fillText(`${banner.title} (${getHeroDisplayName(this.outcome.heroId, this.outcome.heroId)})`, 44, 86);

@@ -491,16 +491,39 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
     assert.equal(fs.readFileSync(abs).subarray(0, 4).toString("ascii"), "RIFF", `Invalid WebP header: ${rel}`);
   }
 
-  // Verify giant 3D unsealing Celestial Invitation Envelope, post-open z-index flap drop & large mobile Wish icons
+  // Verify full-bleed mobile-first Open-Cosmos Reveal Stage, Wish x10 gravity dock, zero green hue-rotate, and zero "blind box" UI leaks
   const hudCss = fs.readFileSync(path.join(WEB_ROOT, "src/ui/elswordHud.css"), "utf8");
   assert.ok(hudCss.includes(".h3-ritual-video.tier-mystery"), "Act I & II MUST start in neutral mystery palette with zero early rarity spoiler");
-  assert.ok(hudCss.includes(".h3-blind-card"), "Missing identical face-down Sealed Blind-Box card CSS");
+  assert.ok(hudCss.includes(".h3-ritual-grade"), "Missing studio cosmic radial color-grading overlay");
+  assert.equal(hudCss.includes("hue-rotate(155deg)"), false, "Must NOT apply green-shifting hue-rotate(155deg) to golden ritual video");
+  assert.equal(hudCss.includes("hue-rotate(175deg)"), false, "Must NOT apply green-shifting hue-rotate(175deg) to golden ritual video");
+  assert.ok(hudCss.includes(".h3-open-reveal"), "Missing full-bleed open-cosmos reveal stage CSS");
+  assert.ok(hudCss.includes(".h3-reveal-dock"), "Missing mobile-first bottom thumb-zone gravity dock CSS");
+  assert.ok(hudCss.includes(".h3-gravity-strip"), "Missing pity/spark/abundance/teaser proximity gravity strip CSS");
+  assert.ok(hudCss.includes(".h3-sealed-card"), "Missing identical face-down Sealed Celestial card CSS");
+  assert.ok(hudCss.includes(".h3-spread-card.is-single"), "Missing giant collector x1 showcase pedestal CSS");
   assert.ok(hudCss.includes(".h3-wal-free-gift"), "Missing Daily Free Starlight Voucher Abundance CTA CSS");
+
   const ritualTs = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRitualCanvas.ts"), "utf8");
-  assert.ok(ritualTs.includes("data-blind-idx"), "Blind-box ritual must deal interactive face-down sealed cards");
-  assert.ok(ritualTs.includes("enterBlindBoxTable"), "Unsealing envelope must lead to Blind-Box Table without spoiling rarity");
+  const wishRendererTs = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRenderer.ts"), "utf8");
   const wishUiTs = fs.readFileSync(path.join(WEB_ROOT, "src/ui/wishUi.ts"), "utf8");
-  assert.ok(wishUiTs.includes("onCompleteReveal:"), "WishController must defer chat rarity log until blind-box reveal completes");
+  assert.ok(ritualTs.includes("data-sealed-idx"), "Ritual must deal identical interactive face-down sealed cards");
+  assert.ok(ritualTs.includes("data-spread-again-10"), "Reveal dock must always surface the high-gravity Wish x10 CTA");
+  assert.ok(ritualTs.includes("h3-gravity-strip"), "Reveal dock must render Goal-Gradient pity/spark/chest/teaser gravity hooks");
+  assert.ok(ritualTs.includes("enterBlindBoxTable"), "Unsealing envelope must deal sealed cards without spoiling rarity");
+  assert.ok(wishUiTs.includes("onCompleteReveal:"), "WishController must defer chat rarity log until reveal completes");
+  assert.ok(wishUiTs.includes("getRevealContext:"), "WishController must supply live pity/spark/abundance/teaser gravity context");
+
+  // Strict anti-leak invariant: ZERO player-visible "blind box" / "BLIND INVITATION" / "BLIND-BOX" / "UNBOX" strings in Wish UI!
+  for (const [label, src] of [
+    ["wishRitualCanvas.ts", ritualTs],
+    ["wishRenderer.ts", wishRendererTs],
+    ["wishUi.ts", wishUiTs],
+  ]) {
+    assert.equal(/BLIND BOX|BLIND INVITATION|BLIND-BOX|TAP TO UNBOX/i.test(src), false, `Player-visible blind-box jargon leaked in ${label}`);
+  }
+  assert.equal(ritualTs.includes("CELESTIAL HARVEST COMPLETE"), false, "Must NOT display raw receipt/harvest kicker in reveal topbar");
+
   assert.ok(hudCss.includes(".h3-env-flap"), "Missing 3D hinged envelope flap CSS");
   assert.ok(hudCss.includes(".h3-seal-envelope.is-flap-behind .h3-env-flap"), "Opened flap MUST drop strictly behind body & rising letter (z-index: 2)");
   assert.ok(hudCss.includes(".h3-seal-envelope.is-presented .h3-env-letter"), "Missing center-stage letter presentation elevation (z-index: 12)");

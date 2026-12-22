@@ -182,7 +182,7 @@ export function renderWishHallDom(
     .map((p, idx) => {
       const badge = p.slotTag || (p.kind === "ib_weapon" ? "IB Weapon" : "Super Rare");
       return `
-      <button type="button" class="h3-feat-chip h3-holo-card" data-tryon-feat="${idx}" style="--stagger:${idx * 55}ms;" title="Click to preview ${escapeHtml(p.name)} live in 3D">
+      <button type="button" class="h3-feat-chip h3-holo-card" data-tryon-feat="${idx}" style="--stagger:${idx * 55}ms;" title="Tap to preview ${escapeHtml(p.name)} live in 3D">
         <span class="h3-holo-glare" aria-hidden="true"></span>
         <div class="h3-fc-art-frame">
           <img src="${escapeHtml(p.icon)}" alt="${escapeHtml(p.name)}" />
@@ -265,7 +265,7 @@ export function renderWishHallDom(
             IB Rare = Ice Burner Body Pieces (Top, Bottom, Gloves, Shoes);
             Super Rare = ${escapeHtml(activeBanner.superRareLabel)}.
             Soft pity begins at Pull ${activeBanner.rules.softPityStart}, hard pity at Pull ${activeBanner.rules.hardPity}.
-            Click any costume, weapon, wing, pet, or mount chip below to preview in 3D!
+            Tap any costume, weapon, wing, pet, or mount chip below to preview live in 3D!
           </p>
           <div class="h3-tier-filters" role="tablist">
             ${(
@@ -635,8 +635,8 @@ export function renderWishHallDom(
             </button>
             <button type="button" class="h3-pull-btn ten" data-wish-pull="10" ${isDepartureDone ? "disabled" : ""}>
               <i class="h3-pull-sheen" aria-hidden="true"></i>
-              <span class="h3-pull-badge">4★+ GUARANTEED</span>
-              <b>🌠 Wish ×10</b>
+              <span class="h3-pull-badge">4★+ GUARANTEED · +15 ✧ BONUS</span>
+              <b>🌠 WISH ×10</b>
               <small>${
                 haveTickets >= cost10.ticketCost
                   ? `${ticketIcon} ${cost10.ticketCost} ${ticketName}`
