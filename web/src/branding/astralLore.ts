@@ -22,8 +22,6 @@ export const ZONE_MICRO_LORE: Readonly<Record<string, string>> = Object.freeze({
     "On the glass terrace, snow falls upward for a heartbeat whenever the chimes strike noon.",
   feita_village:
     "High above the mist sea, weathered stone arches still frame constellations long forgotten.",
-  feita_rest:
-    "Travelers ring the overlook bell once at twilight to guide stray skyships safely home.",
   velder_village:
     "Golden banners ripple along marble avenues built to greet the very first sunrise.",
   velder_rest:

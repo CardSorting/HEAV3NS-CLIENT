@@ -157,7 +157,6 @@ const DIRECT_ZONE_MAP: Readonly<Record<string, BgmTrackId>> = Object.freeze({
   altera_village: "altera_village",
   altera_rest: "altera_village",
   feita_village: "feita_village",
-  feita_rest: "feita_village",
   velder_village: "velder_village",
   velder_rest: "velder_village",
   velder_ship_to_hamel: "velder_ship_to_hamel",

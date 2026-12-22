@@ -48,21 +48,21 @@ const EXPECTED_REST_AREA_SLUGS = [
   "elder_rest",
   "besma_rest",
   "altera_rest",
-  "feita_rest",
   "velder_rest",
   "hamel_rest",
   "sander_rest",
 ];
 
-test("worlds_manifest.json exports all 8 Towns, 7 Rest Areas, Velder Ship to Hamel, and 3D Guild Hall with zero skipped meshes", () => {
+test("worlds_manifest.json exports all 8 Towns, 6 Rest Areas, Velder Ship to Hamel, and 3D Guild Hall with zero skipped meshes", () => {
   assert.ok(fs.existsSync(MANIFEST_PATH), "staging/assets/worlds_manifest.json must exist");
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
 
-  assert.equal(manifest.world_count, 17);
+  assert.equal(manifest.world_count, 16);
   assert.equal(manifest.town_count, 8);
-  assert.equal(manifest.rest_area_count, 7);
+  assert.equal(manifest.rest_area_count, 6);
   assert.equal(manifest.field_count, 1);
   assert.equal(manifest.guild_hall_count, 1);
+  assert.equal(manifest.worlds.some((w) => w.slug === "feita_rest"), false, "Duplicate feita_rest must stay removed");
 
   const townSlugs = manifest.worlds.filter((w) => w.category === "town").map((w) => w.slug);
   const restSlugs = manifest.worlds.filter((w) => w.category === "rest_area").map((w) => w.slug);
@@ -103,14 +103,15 @@ test("WorldCatalogState filters categories, resolves slugs/IDs, and tracks activ
   const state = new WorldCatalogState();
   state.loadManifest(manifest);
 
-  assert.deepEqual(state.getCounts(), { all: 17, town: 8, rest_area: 7, field: 1, guild_hall: 1 });
+  assert.deepEqual(state.getCounts(), { all: 16, town: 8, rest_area: 6, field: 1, guild_hall: 1 });
+  assert.equal(state.getWorldBySlug("feita_rest"), undefined);
   assert.equal(state.getActiveSlug(), "ruben_village");
 
   state.setCategoryFilter("town");
   assert.equal(state.getFilteredWorlds().length, 8);
 
   state.setCategoryFilter("rest_area");
-  assert.equal(state.getFilteredWorlds().length, 7);
+  assert.equal(state.getFilteredWorlds().length, 6);
 
   state.setCategoryFilter("field");
   const fields = state.getFilteredWorlds();
@@ -140,7 +141,7 @@ test("WorldCatalogState filters categories, resolves slugs/IDs, and tracks activ
   );
   state.setCategoryFilter("all");
   assert.equal(state.isFavoritesOnly(), false);
-  assert.equal(state.getFilteredWorlds().length, 17);
+  assert.equal(state.getFilteredWorlds().length, 16);
   assert.equal(state.toggleFavorite("hamel_village"), false);
   assert.equal(state.getFavoriteCount(), 0);
   assert.ok(state.getRecentSlugs().includes("velder_ship_to_hamel"));
@@ -224,9 +225,11 @@ test("World Travel modal CSS (.wm-window) does not override .el-window hidden de
   );
 });
 
-test("Elrios world graph stitches all 16 worlds bidirectionally with safe inset entry spawns and auto-warp triggers", () => {
+test("Elrios world graph stitches all 15 continental worlds bidirectionally with safe inset entry spawns and auto-warp triggers", () => {
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
-  assert.equal(ELRIOS_WORLD_CHAIN.length, 16);
+  assert.equal(ELRIOS_WORLD_CHAIN.length, 15);
+  assert.equal(ELRIOS_WORLD_CHAIN.includes("feita_rest"), false);
+  assert.deepEqual(getAdjacentWorldSlugs("feita_village"), { west: "altera_rest", east: "velder_village" });
   const bySlug = new Map(manifest.worlds.map((w) => [w.slug, w]));
 
   // Verify every slug in chain exists and West/East links are strictly symmetric

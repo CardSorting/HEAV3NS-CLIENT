@@ -45,7 +45,6 @@ export const ELRIOS_WORLD_CHAIN: readonly string[] = [
   "altera_village",
   "altera_rest",
   "feita_village",
-  "feita_rest",
   "velder_village",
   "velder_rest",
   "velder_ship_to_hamel",

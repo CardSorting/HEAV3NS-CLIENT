@@ -14,6 +14,8 @@ import { ELRIOS_WORLD_CHAIN } from "./worldGraph.ts";
 const FAVORITES_STORAGE_KEY = "heav3ns_world_favorites_v1";
 const MAX_RECENT_WORLDS = 4;
 
+const REMOVED_DUPLICATE_SLUGS = new Set<string>(["feita_rest"]);
+
 export class WorldCatalogState {
   private manifest: WorldsManifest | null = null;
   private readonly bySlug = new Map<string, WorldStageEntry>();
@@ -33,15 +35,24 @@ export class WorldCatalogState {
   }
 
   public loadManifest(manifest: WorldsManifest): void {
-    this.manifest = manifest;
+    const filteredWorlds = manifest.worlds.filter((w) => !REMOVED_DUPLICATE_SLUGS.has(w.slug));
+    this.manifest = {
+      ...manifest,
+      worlds: filteredWorlds,
+      world_count: filteredWorlds.length,
+      town_count: filteredWorlds.filter((w) => w.category === "town").length,
+      rest_area_count: filteredWorlds.filter((w) => w.category === "rest_area").length,
+      field_count: filteredWorlds.filter((w) => w.category === "field").length,
+      guild_hall_count: filteredWorlds.filter((w) => w.category === "guild_hall").length,
+    };
     this.bySlug.clear();
     this.byWorldId.clear();
-    for (const w of manifest.worlds) {
+    for (const w of filteredWorlds) {
       this.bySlug.set(w.slug, w);
       this.byWorldId.set(w.world_id, w);
     }
-    if (!this.bySlug.has(this.activeSlug) && manifest.worlds.length > 0) {
-      this.activeSlug = manifest.worlds[0].slug;
+    if (!this.bySlug.has(this.activeSlug) && filteredWorlds.length > 0) {
+      this.activeSlug = filteredWorlds[0].slug;
     }
     if (!this.bySlug.has(this.focusedSlug)) {
       this.focusedSlug = this.activeSlug;

@@ -72,9 +72,9 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
 
-test("brandIdentity remaps all 17 worlds, 8 heroes, 3 NPCs, and scrubs legacy brand text", () => {
+test("brandIdentity remaps all 16 worlds, 8 heroes, 3 NPCs, and scrubs legacy brand text", () => {
   const worlds = Object.keys(WORLD_DISPLAY_IDENTITY);
-  assert.equal(worlds.length, 17);
+  assert.equal(worlds.length, 16);
   for (const slug of worlds) {
     const info = WORLD_DISPLAY_IDENTITY[slug];
     assert.ok(info.displayName.length > 0);
@@ -355,7 +355,7 @@ test("Wave 2: PWA icons, manifest, hero lobby backdrops, zero legacy UI sprites,
 });
 
 test("Wave 3: Astralyn micro-lore, Daily Style Muse, and automatic BGM follow without obtrusive Jukebox UI", () => {
-  assert.equal(Object.keys(ZONE_MICRO_LORE).length, 17);
+  assert.equal(Object.keys(ZONE_MICRO_LORE).length, 16);
   assert.ok(GENERAL_ASTRAL_LORE.length >= 4);
   for (const slug of Object.keys(WORLD_DISPLAY_IDENTITY)) {
     const lore = getLoreForZone(slug);
@@ -449,9 +449,9 @@ test("Wave 4: NPC role emblems, surface footsteps, portal hum, and Story Room in
 });
 
 test("Wave 5: ExplorerPassport tracks visited realms and WorldMapUi remaps display names", () => {
-  assert.equal(ALL_PASSPORT_REALM_SLUGS.length, 17);
+  assert.equal(ALL_PASSPORT_REALM_SLUGS.length, 16);
   const pp = new ExplorerPassport(false);
-  assert.deepEqual(pp.getSummary(), { visited: 0, total: 17, pct: 0 });
+  assert.deepEqual(pp.getSummary(), { visited: 0, total: 16, pct: 0 });
   assert.equal(pp.stampZone("ruben_village"), true);
   assert.equal(pp.stampZone("ruben_village"), false, "Duplicate stamp must return false");
   assert.equal(pp.stampZone("nonexistent_realm"), false);

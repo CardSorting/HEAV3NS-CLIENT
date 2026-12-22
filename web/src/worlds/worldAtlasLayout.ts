@@ -49,7 +49,6 @@ const RAW_ATLAS_PLACEMENTS: ReadonlyArray<AtlasNodePlacement> = [
   { slug: "altera_village",       x: 745,  y: 380, pinLabel: "Aetheria",     accent: "#22d3ee", tier: "major" },
   { slug: "altera_rest",          x: 835,  y: 535, pinLabel: "Cloudglass",   accent: "#67e8f9", tier: "minor" },
   { slug: "feita_village",        x: 985,  y: 295, pinLabel: "Starfall",     accent: "#a78bfa", tier: "major" },
-  { slug: "feita_rest",           x: 1035, y: 435, pinLabel: "Moonlit",      accent: "#c084fc", tier: "minor" },
   { slug: "velder_village",       x: 1135, y: 305, pinLabel: "Solstice",     accent: "#f472b6", tier: "major" },
   { slug: "velder_rest",          x: 1195, y: 485, pinLabel: "Amber Prom.",  accent: "#fb7185", tier: "minor" },
   { slug: "velder_ship_to_hamel", x: 1225, y: 655, pinLabel: "Galleon",      accent: "#fde047", tier: "major" },

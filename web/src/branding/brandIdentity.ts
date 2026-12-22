@@ -125,16 +125,6 @@ export const WORLD_DISPLAY_IDENTITY: Readonly<Record<string, WorldDisplayIdentit
     defaultWeather: "mist",
     postcardUrl: "/postcards/postcard_citadel.webp",
   },
-  feita_rest: {
-    slug: "feita_rest",
-    displayName: "Moonlit Overlook",
-    regionKicker: "REST HAVEN",
-    tagline: "Silver bells echoing through pale twilight",
-    ambienceId: "highland_mist",
-    defaultAtmosphere: "aurora",
-    defaultWeather: "mist",
-    postcardUrl: "/postcards/postcard_citadel.webp",
-  },
   velder_village: {
     slug: "velder_village",
     displayName: "Solstice Capital",

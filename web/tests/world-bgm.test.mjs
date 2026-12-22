@@ -43,7 +43,7 @@ test("resolveBgmTrackForZone maps all 17 worlds, paired rest areas, Lobby, and S
   assert.equal(resolveBgmTrackForZone("elder_village").id, resolveBgmTrackForZone("elder_rest").id);
   assert.equal(resolveBgmTrackForZone("besma_village").id, resolveBgmTrackForZone("besma_rest").id);
   assert.equal(resolveBgmTrackForZone("altera_village").id, resolveBgmTrackForZone("altera_rest").id);
-  assert.equal(resolveBgmTrackForZone("feita_village").id, resolveBgmTrackForZone("feita_rest").id);
+  assert.equal(resolveBgmTrackForZone("feita_village").id, "feita_village");
   assert.equal(resolveBgmTrackForZone("velder_village").id, resolveBgmTrackForZone("velder_rest").id);
   assert.equal(resolveBgmTrackForZone("hamel_village").id, resolveBgmTrackForZone("hamel_rest").id);
   assert.equal(resolveBgmTrackForZone("sander_village").id, resolveBgmTrackForZone("sander_rest").id);
