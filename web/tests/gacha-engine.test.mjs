@@ -35,12 +35,14 @@ import {
 } from "../src/gacha/economyLedger.ts";
 import {
   ABUNDANCE_MILESTONES,
+  CRYSTAL_GRADE_YIELDS,
   FIRST_FIVE_STAR_ASTRAL_REBATE,
   GachaEngine,
   SHARDS_DUPE_2,
   SHARDS_DUPE_3,
   SHARDS_NEW_2,
   SHARDS_NEW_3,
+  SHATTER_PITY_THRESHOLD,
   STANDARD_SELECTOR_THRESHOLD,
   STARDUST_DUPE_4,
   STARDUST_DUPE_5,
@@ -280,6 +282,11 @@ test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Crystal Relics (1★), Dungeo
         assert.equal(cf.rarity, 1);
         assert.equal(cf.kind, "crystal_filler");
         assert.ok((cf.shatterAstrals ?? 0) >= 4 && (cf.shatterShards ?? 0) >= 4);
+        assert.equal(
+          /summon\s*stone|photo|fury|\(\d+\)|\bEl\b|Nasod|Elrios|Phoru|Ponggo/i.test(cf.name),
+          false,
+          `Impure/confusing crystal filler name leaked: ${cf.name}`
+        );
       }
 
       // STRICT COMMON TIER RULE: ONLY JoySwordCloud Dungeon & NPC Equipment (weapon, top, bottom, gloves, shoes)
@@ -394,24 +401,37 @@ test("GachaEngine atomic commit, Spark (pity preserved), Separate Pets & Mounts 
   assert.equal(r10.astralsSpent, 800);
   assert.equal(engine.getBannerCrests("ib_starlight_choir"), 10);
   assert.ok(r10.results.some((x) => x.rarity >= 4), "10-pull must guarantee at least one 4★+ IB Rare or Super Rare");
-  // Crystal Filler Pity Loop: pulling 1★ Stars/Crystals/Stones populates pouch & shattering converts to Astrals + Shards!
+  // Hardened Relic Shatter-for-Rolls Pity Forge: locks, adversarial inputs, grade batch, 50-relic pity voucher & save sanitization
   const pouchBefore = engine.getCrystalPouchSummary();
   assert.ok(pouchBefore.totalCount >= 3, `Expected >=3 collected crystal filler drops in 10-pull, got ${pouchBefore.totalCount}`);
+  const firstCrystal = pouchBefore.items[0];
+  // Adversarial qty inputs MUST fail cleanly with zero wallet mutation
+  assert.equal(engine.shatterCrystal(firstCrystal.itemId, Number.NaN).ok, false);
+  assert.equal(engine.shatterCrystal(firstCrystal.itemId, 0).ok, false);
+  assert.equal(engine.shatterCrystal(firstCrystal.itemId, -3).ok, false);
+  assert.equal(engine.shatterCrystal(firstCrystal.itemId, Number.POSITIVE_INFINITY).ok, false);
+  assert.equal(engine.shatterCrystal(99999999, 1).ok, false);
+  // Collector Lock protection: locked relics are 100% immune to single & Break-All shattering
+  assert.equal(engine.toggleCrystalLock(firstCrystal.itemId), true);
+  assert.equal(engine.shatterCrystal(firstCrystal.itemId, 1).ok, false);
   const astralsPreShatter = eco.getWallet().astrals;
   const shardsPreShatter = eco.getWallet().lumenShards;
-  const firstCrystal = pouchBefore.items[0];
-  const shOne = engine.shatterCrystal(firstCrystal.itemId, 1);
+  const shUnlocked = engine.shatterAllCrystals();
+  assert.equal(shUnlocked.ok, true);
+  assert.equal(engine.getCrystalPouchSummary().lockedCount, firstCrystal.count);
+  assert.equal(engine.getCrystalPouchSummary().unlockedCount, 0);
+  // Unlock and shatter the protected crystal cleanly
+  assert.equal(engine.toggleCrystalLock(firstCrystal.itemId), false);
+  const shOne = engine.shatterCrystal(firstCrystal.itemId, firstCrystal.count);
   assert.equal(shOne.ok, true);
-  assert.equal(eco.getWallet().astrals, astralsPreShatter + firstCrystal.shatterAstrals);
-  assert.equal(eco.getWallet().lumenShards, shardsPreShatter + firstCrystal.shatterShards);
-  const shAll = engine.shatterAllCrystals();
-  assert.equal(shAll.ok, true);
   assert.equal(engine.getCrystalPouchSummary().totalCount, 0);
   assert.equal(engine.shatterAllCrystals().ok, false);
+  assert.equal(eco.getWallet().astrals, astralsPreShatter + shUnlocked.astralsGained + shOne.astralsGained);
+  assert.equal(eco.getWallet().lumenShards, shardsPreShatter + shUnlocked.shardsGained + shOne.shardsGained);
   // Restore pre-shatter Astrals/Shards so downstream ticket/voucher math remains deterministic
   eco.applyDelta({
-    astrals: -(shOne.astralsGained + shAll.astralsGained),
-    lumenShards: -(shOne.shardsGained + shAll.shardsGained),
+    astrals: -(shUnlocked.astralsGained + shOne.astralsGained),
+    lumenShards: -(shUnlocked.shardsGained + shOne.shardsGained),
   });
   // Rule of Abundance: zero dead pulls (every 10-pull yields Cascade Shards + unlocks 10-wish Abundance Milestone!)
   assert.ok(r10.totalLumenShardsAwarded >= TEN_PULL_ABUNDANCE_SHARDS, "10-pull must grant Abundance Cascade shards");
@@ -465,6 +485,73 @@ test("GachaEngine atomic commit, Spark (pity preserved), Separate Pets & Mounts 
   }
   assert.equal(engine.getStandardSelectorState().canClaim, true);
   assert.equal(engine.redeemStandardSelector(stdPool.standardSuperRare[0]).ok, true);
+
+  // Verify 50-Relic Shatter Pity Rollover + Grade Batch Shatter + Save-Tampering Sanitization + Unlimited Shard Exchange
+  const pouchAfterHeavyPulls = engine.getCrystalPouchSummary();
+  assert.ok(
+    pouchAfterHeavyPulls.totalCount >= SHATTER_PITY_THRESHOLD,
+    `Expected >=${SHATTER_PITY_THRESHOLD} relics accumulated after heavy wishing, got ${pouchAfterHeavyPulls.totalCount}`
+  );
+  const vouchersBeforePityShatter = eco.getWallet().limitedVouchers;
+  const fragOnly = engine.shatterByGrade("fragment");
+  assert.equal(fragOnly.ok, true, "shatterByGrade('fragment') must shatter only Relic Stones");
+  assert.equal(engine.getCrystalPouchSummary().byGrade.fragment.unlockedCount, 0);
+  assert.ok(engine.getCrystalPouchSummary().byGrade.crystal.count > 0, "Crystals must remain untouched by fragment-only shatter");
+  const restShatter = engine.shatterAllCrystals();
+  assert.equal(restShatter.ok, true);
+  const totalForgedVouchers = fragOnly.vouchersForged + restShatter.vouchersForged;
+  assert.ok(totalForgedVouchers >= 1, "Breaking >=50 relics MUST forge at least 1 Bonus Starlight Voucher");
+  assert.equal(eco.getWallet().limitedVouchers, vouchersBeforePityShatter + totalForgedVouchers);
+  assert.equal(
+    engine.getCrystalPouchSummary().shatterPityProgress,
+    engine.getCrystalPouchSummary().totalCrystalsShattered % SHATTER_PITY_THRESHOLD,
+    "Shatter pity modulo rollover must preserve exact overflow with zero lost relics"
+  );
+
+  // Verify unlimited scarce Shard-to-Roll forging (150 ✧ -> 1 🎫 & 120 ✧ -> 1 🎟️) never hits a monthly dead end
+  eco.applyDelta({ lumenShards: 400 });
+  assert.equal(eco.redeemExchangeOffer("shards_unlimited_limited", 1).ok, true);
+  assert.equal(eco.redeemExchangeOffer("shards_unlimited_standard", 1).ok, true);
+
+  // Adversarial save-tampering test: corrupt localStorage yields/Infinity/invalid grades must be neutralized on restore()
+  const store = new Map();
+  const prevLS = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+  try {
+    store.set(
+      "heav3ns_gacha_engine_v2",
+      JSON.stringify({
+        crystalPouch: {
+          "92317": {
+            itemId: 92317,
+            name: "Moonstone",
+            icon: "/staging/assets/crystal_fillers/cf_92317.webp",
+            grade: "star_core",
+            shatterAstrals: 999999,
+            shatterShards: 999999,
+            count: 3.9,
+          },
+          "999": { itemId: 999, name: "BadInf", icon: "x", grade: "hacked", count: null },
+        },
+        lockedCrystalIds: [92317, -5, "bad"],
+        shatterPityProgress: 127,
+      })
+    );
+    const restoredEngine = new GachaEngine(new EconomyLedger(false), { persist: true });
+    const rs = restoredEngine.getCrystalPouchSummary();
+    assert.equal(rs.totalCount, 3, "Fractional count must floor cleanly and corrupt Infinity/null entries dropped");
+    assert.equal(rs.items[0].shatterAstrals, CRYSTAL_GRADE_YIELDS.star_core.astrals, "Tampered shatterAstrals must clamp to canonical table");
+    assert.equal(rs.items[0].shatterShards, CRYSTAL_GRADE_YIELDS.star_core.shards, "Tampered shatterShards must clamp to canonical table");
+    assert.equal(rs.items[0].locked, true, "Valid locked IDs restored cleanly");
+    assert.equal(rs.shatterPityProgress, 127 % SHATTER_PITY_THRESHOLD, "Out-of-range shatterPityProgress wrapped safely");
+  } finally {
+    if (prevLS === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevLS;
+  }
 
   assert.equal(STARDUST_DUPE_5, 25);
   assert.equal(STARDUST_NEW_5, 10);
@@ -545,11 +632,6 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   assert.ok(hudCss.includes(".h3-spotlight-overlay"), "Missing non-destructive 5★ Debut overlay layer CSS");
   assert.ok(hudCss.includes(".h3-shatter-panel"), "Missing Relic Shatter Forge UI panel CSS");
   assert.ok(hudCss.includes("align-items: flex-start;"), ".h3-rev-stage MUST use align-items: flex-start + margin: auto 0 to prevent top-row clipping");
-  assert.equal(
-    ritualTs.includes(`<footer class="h3-reveal-dock" data-rev-dock="1"></footer>\n        <div class="h3-spotlight-overlay"`),
-    false,
-    ".h3-spotlight-overlay MUST be mounted outside .h3-open-reveal flex column so it never stacks under Reveal All"
-  );
   assert.ok(hudCss.includes(".h3-sealed-card"), "Missing identical face-down Sealed Celestial card CSS");
   assert.ok(hudCss.includes(".h3-spread-card.is-single"), "Missing giant collector x1 showcase pedestal CSS");
   assert.ok(hudCss.includes(".h3-cf-banner"), "Missing full-bleed color-coded SSR/SR/R/N rarity header ribbon CSS");
@@ -562,6 +644,11 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   const ritualTs = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRitualCanvas.ts"), "utf8");
   const wishRendererTs = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRenderer.ts"), "utf8");
   const wishUiTs = fs.readFileSync(path.join(WEB_ROOT, "src/ui/wishUi.ts"), "utf8");
+  assert.equal(
+    ritualTs.includes(`<footer class="h3-reveal-dock" data-rev-dock="1"></footer>\n        <div class="h3-spotlight-overlay"`),
+    false,
+    ".h3-spotlight-overlay MUST be mounted outside .h3-open-reveal flex column so it never stacks under Reveal All"
+  );
   assert.ok(ritualTs.includes("mountRevealStageOnce"), "Wish x10 reveal stage must mount ONCE without destructive innerHTML resets");
   assert.ok(ritualTs.includes("commitCardFlipInPlace"), "Each card reveal must flip in-place without re-mounting sibling cards");
   assert.ok(ritualTs.includes("patchRevealHudInPlace"), "Topbar tally & dock must patch surgically without touching the card grid");

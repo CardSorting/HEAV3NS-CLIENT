@@ -19,6 +19,7 @@ import { CASHSHOP_HERO_ORDER } from "../cashshop/cashShopState.ts";
 import { analyzeBannerMarkovRates } from "./gachaMath.ts";
 import type { GachaEngine } from "./gachaEngine.ts";
 import type {
+  CrystalFillerGrade,
   DailyCommissionId,
   GachaBannerId,
   GachaBannerPool,
@@ -28,10 +29,12 @@ import type {
 
 export type WishDrawerMode = "none" | "rates" | "history" | "exchange" | "diary" | "spark";
 export type WishRatesFilter = "all" | "5" | "4" | "3" | "2" | "1";
+export type WishShatterFilter = "all" | CrystalFillerGrade;
 
 export interface WishRenderOptions {
   readonly animateStage?: boolean;
   readonly ratesFilter?: WishRatesFilter;
+  readonly shatterFilter?: WishShatterFilter;
   readonly focusedFeaturedIndex?: number;
 }
 
@@ -42,6 +45,7 @@ export interface WishDomActions {
   onTryOnPrize: (prize: GachaPrizeSpec) => void;
   onOpenDrawer: (mode: WishDrawerMode) => void;
   onChangeRatesFilter?: (filter: WishRatesFilter) => void;
+  onChangeShatterFilter?: (filter: WishShatterFilter) => void;
   onClaimDiary: () => void;
   onClaimDailyFreeVoucher?: () => void;
   onClaimAbundanceMilestone?: (threshold: number) => void;
@@ -49,7 +53,9 @@ export interface WishDomActions {
   onClaimDailyBonus: () => void;
   onRedeemExchange: (offerId: string) => void;
   onShatterCrystal?: (itemId: number, qty: number) => void;
+  onShatterByGrade?: (grade: CrystalFillerGrade) => void;
   onShatterAllCrystals?: () => void;
+  onToggleCrystalLock?: (itemId: number) => void;
   onActivateBlessing: () => void;
   onClaimDailyBlessing: () => void;
   onRedeemSpark: (prize: GachaPrizeSpec) => void;
@@ -138,6 +144,7 @@ export function renderWishHallDom(
   const isDepartureDone = activeBanner.id === "departure_skies" && engine.isDepartureCompleted();
   const isSoftPityActive = pity.fiveStarPity >= activeBanner.rules.softPityStart;
   const ratesFilter: WishRatesFilter = opts.ratesFilter ?? "all";
+  const shatterFilter: WishShatterFilter = opts.shatterFilter ?? "all";
 
   const cost1 = engine.getPullCost(activeBanner.id, 1);
   const cost10 = engine.getPullCost(activeBanner.id, 10);
@@ -356,31 +363,85 @@ export function renderWishHallDom(
             <div class="h3-shatter-head">
               <div>
                 <span class="h3-bl-kicker">RELIC SHATTER PITY FORGE · BREAK CRYSTALS FOR NEW ROLLS</span>
-                <h5>⚒ Break Stars, Crystals &amp; Stones (${crystalPouch.totalCount} Held)</h5>
+                <h5>⚒ Break Stars, Crystals &amp; Stones (${crystalPouch.unlockedCount} Unlocked${crystalPouch.lockedCount > 0 ? ` · ${crystalPouch.lockedCount} 🔒` : ""})</h5>
               </div>
-              <button type="button" class="h3-wish-btn gold" data-shatter-all="1" ${crystalPouch.totalCount > 0 ? "" : "disabled"}>
-                ${crystalPouch.totalCount > 0 ? `⚒ Break All (+${crystalPouch.totalShatterAstrals} ✦ · +${crystalPouch.totalShatterShards} ✧)` : "No Relics Held"}
-              </button>
+              <div class="h3-shatter-head-ctas">
+                ${
+                  crystalPouch.byGrade.fragment.unlockedCount > 0 && crystalPouch.byGrade.fragment.unlockedCount < crystalPouch.unlockedCount
+                    ? `<button type="button" class="h3-wish-btn ghost" data-shatter-grade="fragment" title="Break only unlocked Relic Stones (keeps Crystals & Star Cores safe)">🪨 Stones (${crystalPouch.byGrade.fragment.unlockedCount})</button>`
+                    : ""
+                }
+                <button type="button" class="h3-wish-btn gold" data-shatter-all="1" ${crystalPouch.unlockedCount > 0 ? "" : "disabled"}>
+                  ${
+                    crystalPouch.unlockedCount > 0
+                      ? `⚒ Break All (+${crystalPouch.unlockedAstrals} ✦ · +${crystalPouch.unlockedShards} ✧${crystalPouch.projectedVouchersOnBreakAll > 0 ? ` · +${crystalPouch.projectedVouchersOnBreakAll} 🎫!` : ""})`
+                      : crystalPouch.lockedCount > 0
+                        ? "All Relics Locked 🔒"
+                        : "No Relics Held"
+                  }
+                </button>
+              </div>
             </div>
+
+            <div class="h3-shatter-pity">
+              <div class="h3-sp-pity-row">
+                <span>🔥 Shatter Pity Forge: <b>${crystalPouch.shatterPityProgress} / ${crystalPouch.shatterPityThreshold}</b> (${crystalPouch.shatterPityRemaining} to FREE +1 🎫)</span>
+                <em>${crystalPouch.totalCrystalsShattered} Broken · ${crystalPouch.totalVouchersForged} 🎫 Forged</em>
+              </div>
+              <div class="h3-grav-bar"><i style="width:${Math.min(100, Math.round((crystalPouch.shatterPityProgress / crystalPouch.shatterPityThreshold) * 100))}%"></i></div>
+            </div>
+
             ${
               crystalPouch.items.length === 0
-                ? `<p class="h3-wd-note">Dungeon &amp; Quest Stars, Crystals, and Stones pulled from Wishes collect here. Break them apart to forge Astrals (✦) and Lumen Shards (✧) for fresh Wishes!</p>`
-                : `<div class="h3-shatter-grid">
+                ? `<p class="h3-wd-note">Dungeon &amp; Quest Stars, Crystals, and Stones pulled from Wishes collect here. Break them apart for scarce Astrals (✦), Lumen Shards (✧), and <b>+1 FREE Starlight Voucher every 50 broken relics</b>!</p>`
+                : `
+                  <div class="h3-tier-filters" role="tablist">
+                    ${(
+                      [
+                        ["all", `All (${crystalPouch.totalCount})`],
+                        ["star_core", `⭐ Star Cores (${crystalPouch.byGrade.star_core.count})`],
+                        ["crystal", `💎 Crystals (${crystalPouch.byGrade.crystal.count})`],
+                        ["fragment", `🪨 Stones (${crystalPouch.byGrade.fragment.count})`],
+                      ] as const
+                    )
+                      .map(
+                        ([key, label]) =>
+                          `<button type="button" class="h3-tf-pill${shatterFilter === key ? " is-active" : ""}" data-shatter-filter="${key}">${label}</button>`
+                      )
+                      .join("")}
+                  </div>
+                  <div class="h3-shatter-grid">
                     ${crystalPouch.items
-                      .slice(0, 24)
+                      .filter((c) => shatterFilter === "all" || c.grade === shatterFilter)
                       .map(
                         (c) => `
-                        <div class="h3-shatter-card grade-${c.grade}">
-                          <img src="${escapeHtml(c.icon)}" alt="${escapeHtml(c.name)}" />
+                        <div class="h3-shatter-card grade-${c.grade}${c.locked ? " is-locked" : ""}">
+                          <img src="${escapeHtml(c.icon)}" alt="${escapeHtml(c.name)}" loading="lazy" />
                           <div class="h3-sh-info">
                             <b>${escapeHtml(c.name)} <em>×${c.count}</em></b>
                             <small>${escapeHtml(c.gradeLabel)} · +${c.shatterAstrals} ✦ · +${c.shatterShards} ✧</small>
                           </div>
-                          <button type="button" class="h3-wish-btn primary" data-shatter-one="${c.itemId}" data-shatter-qty="${c.count}">⚒ Break</button>
+                          <div class="h3-sh-actions">
+                            <button type="button" class="h3-sh-lock${c.locked ? " is-locked" : ""}" data-shatter-lock="${c.itemId}" title="${c.locked ? "Unlock relic" : "Lock relic to protect from Break All"}" aria-label="Toggle lock for ${escapeHtml(c.name)}">${c.locked ? "🔒" : "🔓"}</button>
+                            <button type="button" class="h3-sh-btn" data-shatter-one="${c.itemId}" data-shatter-qty="1" ${c.locked ? "disabled" : ""}>×1</button>
+                            ${c.count > 1 ? `<button type="button" class="h3-sh-btn all" data-shatter-one="${c.itemId}" data-shatter-qty="${c.count}" ${c.locked ? "disabled" : ""}>All</button>` : ""}
+                          </div>
                         </div>`
                       )
                       .join("")}
+                  </div>
+                `
+            }
+            ${
+              totalPullsReady >= 1 && !isDepartureDone
+                ? `<div class="h3-shatter-bridge">
+                    <span>🌠 <b>${totalPullsReady}</b> ${totalPullsReady === 1 ? "Wish" : "Wishes"} Ready on ${escapeHtml(activeBanner.title)}</span>
+                    <div class="h3-sh-bridge-ctas">
+                      <button type="button" class="h3-wish-btn primary" data-wish-pull="1">Wish ×1</button>
+                      ${totalPullsReady >= 10 ? `<button type="button" class="h3-wish-btn gold" data-wish-pull="10">🌠 WISH ×10</button>` : ""}
+                    </div>
                   </div>`
+                : ""
             }
           </div>
           <div class="h3-ex-grid">
@@ -764,6 +825,23 @@ export function renderWishHallDom(
   });
   container.querySelector<HTMLButtonElement>("[data-shatter-all]")?.addEventListener("click", () => {
     actions.onShatterAllCrystals?.();
+  });
+  container.querySelectorAll<HTMLButtonElement>("[data-shatter-grade]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const grade = btn.dataset.shatterGrade as CrystalFillerGrade | undefined;
+      if (grade) actions.onShatterByGrade?.(grade);
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>("[data-shatter-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      actions.onChangeShatterFilter?.((btn.dataset.shatterFilter ?? "all") as WishShatterFilter);
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>("[data-shatter-lock]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.shatterLock ?? 0);
+      if (id > 0) actions.onToggleCrystalLock?.(id);
+    });
   });
   container.querySelectorAll<HTMLButtonElement>("[data-shatter-one]").forEach((btn) => {
     btn.addEventListener("click", () => {

@@ -20,6 +20,7 @@ import {
   renderWishHallDom,
   type WishDrawerMode,
   type WishRatesFilter,
+  type WishShatterFilter,
 } from "../gacha/wishRenderer.ts";
 import { WishRitualStage } from "../gacha/wishRitualCanvas.ts";
 
@@ -75,6 +76,7 @@ export class WishController {
   private resonanceHeroId = "elsword";
   private drawer: WishDrawerMode = "none";
   private ratesFilter: WishRatesFilter = "all";
+  private shatterFilter: WishShatterFilter = "all";
   private animateStageNext = false;
   private toastMsg = "";
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -144,10 +146,13 @@ export class WishController {
       onShatterAllCrystals: () => {
         const res = this.engine.shatterAllCrystals();
         if (res.ok) {
-          this.showToast(`⚒ Shattered ${res.countBroken} Relics → +${res.astralsGained} ✦ & +${res.shardsGained} ✧!`);
-          return true;
+          const bonus = res.vouchersForged > 0 ? ` · 🎉 FORGED +${res.vouchersForged} 🎫!` : "";
+          this.showToast(
+            `⚒ Shattered ${res.countBroken} Relics → +${res.astralsGained} ✦ · +${res.shardsGained} ✧${bonus}`
+          );
+          return `⚒ Broke ${res.countBroken} Relics → +${res.astralsGained} ✦ · +${res.shardsGained} ✧ · Forge Pity ${res.shatterPityProgress}/${res.shatterPityThreshold}${bonus}`;
         }
-        return false;
+        return null;
       },
       onClaimAbundanceMilestone: (threshold) => {
         const res = this.engine.claimAbundanceMilestone(threshold);
@@ -193,9 +198,12 @@ export class WishController {
           canWish1: aff1.ok,
           canWish10: aff10.ok,
           isDepartureDone: banner.id === "departure_skies" && this.engine.isDepartureCompleted(),
-          crystalCount: pouch.totalCount,
-          crystalAstrals: pouch.totalShatterAstrals,
-          crystalShards: pouch.totalShatterShards,
+          crystalCount: pouch.unlockedCount,
+          crystalAstrals: pouch.unlockedAstrals,
+          crystalShards: pouch.unlockedShards,
+          crystalProjectedVouchers: pouch.projectedVouchersOnBreakAll,
+          shatterPityProgress: pouch.shatterPityProgress,
+          shatterPityThreshold: pouch.shatterPityThreshold,
         };
       },
       onCompleteReveal: (outcome) => {
@@ -450,6 +458,11 @@ export class WishController {
           this.ratesFilter = filter;
           this.render();
         },
+        onChangeShatterFilter: (filter) => {
+          this.cb.onClickSfx?.();
+          this.shatterFilter = filter;
+          this.render();
+        },
         onClaimDiary: () => {
           const res = this.economy.claimDailyDiary();
           this.showToast(res.ok ? `✦ Claimed ${res.reward?.label}!` : res.error ?? "Already claimed.");
@@ -488,19 +501,42 @@ export class WishController {
           const res = this.engine.shatterCrystal(itemId, qty);
           if (res.ok) {
             this.audio.playCrystalShatter();
-            this.showToast(`⚒ Broke ${res.countBroken}× ${res.name} → +${res.astralsGained} ✦ & +${res.shardsGained} ✧!`);
+            const bonus = res.vouchersForged > 0 ? ` · 🎉 FORGED +${res.vouchersForged} 🎫!` : "";
+            this.showToast(
+              `⚒ Broke ${res.countBroken}× ${res.name} → +${res.astralsGained} ✦ · +${res.shardsGained} ✧${bonus}`
+            );
           } else {
             this.showToast(res.error ?? "Cannot break crystal.");
+          }
+        },
+        onShatterByGrade: (grade) => {
+          const res = this.engine.shatterByGrade(grade);
+          if (res.ok) {
+            this.audio.playCrystalShatter();
+            const bonus = res.vouchersForged > 0 ? ` · 🎉 FORGED +${res.vouchersForged} 🎫!` : "";
+            this.showToast(
+              `⚒ Broke ${res.countBroken} ${res.name}s → +${res.astralsGained} ✦ · +${res.shardsGained} ✧${bonus}`
+            );
+          } else {
+            this.showToast(res.error ?? "No unlocked relics in this grade.");
           }
         },
         onShatterAllCrystals: () => {
           const res = this.engine.shatterAllCrystals();
           if (res.ok) {
             this.audio.playCrystalShatter();
-            this.showToast(`⚒ Shattered ${res.countBroken} Relics → +${res.astralsGained} ✦ & +${res.shardsGained} ✧!`);
+            const bonus = res.vouchersForged > 0 ? ` · 🎉 FORGED +${res.vouchersForged} 🎫!` : "";
+            this.showToast(
+              `⚒ Shattered ${res.countBroken} Relics → +${res.astralsGained} ✦ · +${res.shardsGained} ✧${bonus}`
+            );
           } else {
-            this.showToast(res.error ?? "No relics held.");
+            this.showToast(res.error ?? "No unlocked relics held.");
           }
+        },
+        onToggleCrystalLock: (itemId) => {
+          this.cb.onClickSfx?.();
+          const nowLocked = this.engine.toggleCrystalLock(itemId);
+          this.showToast(nowLocked ? "🔒 Relic locked (protected from Break All)." : "🔓 Relic unlocked.");
         },
         onActivateBlessing: () => {
           const res = this.economy.activateBlessingPass(30);
@@ -541,7 +577,7 @@ export class WishController {
           this.close();
         },
       },
-      { animateStage, ratesFilter: this.ratesFilter }
+      { animateStage, ratesFilter: this.ratesFilter, shatterFilter: this.shatterFilter }
     );
   }
 }

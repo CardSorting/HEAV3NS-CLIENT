@@ -51,6 +51,9 @@ export interface WishRevealGravityContext {
   readonly crystalCount: number;
   readonly crystalAstrals: number;
   readonly crystalShards: number;
+  readonly crystalProjectedVouchers?: number;
+  readonly shatterPityProgress?: number;
+  readonly shatterPityThreshold?: number;
 }
 
 export interface WishRitualCallbacks {
@@ -58,7 +61,7 @@ export interface WishRitualCallbacks {
   onOpenPhotoMode: () => void;
   onWishAgain: (count: 1 | 10) => void;
   onOpenExchange?: () => void;
-  onShatterAllCrystals?: () => boolean;
+  onShatterAllCrystals?: () => string | null;
   onClaimAbundanceMilestone?: (threshold: number) => boolean;
   getRevealContext?: () => WishRevealGravityContext | null;
   onCompleteReveal?: (outcome: GachaRollOutcome) => void;
@@ -206,6 +209,7 @@ export class WishRitualStage {
   private flippingIndices = new Set<number>();
   private stageMounted = false;
   private dockCompleteRendered = false;
+  private dockShatterFeedback = "";
   private autoRevealing = false;
   private swipePeeling = false;
   private activeDebutItem: GachaPullItemResult | null = null;
@@ -284,6 +288,7 @@ export class WishRitualStage {
     this.flippingIndices.clear();
     this.stageMounted = false;
     this.dockCompleteRendered = false;
+    this.dockShatterFeedback = "";
     this.autoRevealing = false;
     this.swipePeeling = false;
     this.activeDebutItem = null;
@@ -342,6 +347,7 @@ export class WishRitualStage {
     this.spotlightOverlayEl = null;
     this.stageMounted = false;
     this.dockCompleteRendered = false;
+    this.dockShatterFeedback = "";
     this.prewarmImages.length = 0;
     this.phase = "idle";
     this.outcome = null;
@@ -1042,19 +1048,21 @@ export class WishRitualStage {
     const oneSub = gravity ? gravity.cost1Label : "Wish ×1";
 
     const hasCrystals = Boolean(gravity && gravity.crystalCount > 0);
+    const vBonus = gravity?.crystalProjectedVouchers ? ` · +${gravity.crystalProjectedVouchers} 🎫` : "";
     const secActionHtml = bestEquipable
       ? `<button type="button" class="h3-grav-btn glass" data-spread-equip-best="1">✦ Equip ${escapeHtml(bestEquipable.prize.name.slice(0, 16))}</button>`
       : hasCrystals && gravity
-        ? `<button type="button" class="h3-grav-btn glass-crystal" data-spread-shatter="1"><b>⚒ Break ${gravity.crystalCount} Relics</b><small>+${gravity.crystalAstrals} ✦ · +${gravity.crystalShards} ✧</small></button>`
+        ? `<button type="button" class="h3-grav-btn glass-crystal" data-spread-shatter="1"><b>⚒ Break ${gravity.crystalCount} Relics</b><small>+${gravity.crystalAstrals} ✦ · +${gravity.crystalShards} ✧${vBonus}</small></button>`
         : "";
 
     dockEl.classList.add("is-dock-entering");
     dockEl.innerHTML = `
+      ${this.dockShatterFeedback ? `<div class="h3-dock-shatter-toast">${escapeHtml(this.dockShatterFeedback)}</div>` : ""}
       ${proximityHtml}
       <div class="h3-gravity-ctas">
         <div class="h3-grav-sec-row">
           ${secActionHtml}
-          ${bestEquipable && hasCrystals && gravity ? `<button type="button" class="h3-grav-btn glass-crystal compact" data-spread-shatter="1" title="Break all collected crystals apart for new rolls"><b>⚒ ${gravity.crystalCount}</b><small>+${gravity.crystalAstrals} ✦</small></button>` : ""}
+          ${bestEquipable && hasCrystals && gravity ? `<button type="button" class="h3-grav-btn glass-crystal compact" data-spread-shatter="1" title="Break all unlocked crystals apart for new rolls"><b>⚒ ${gravity.crystalCount}</b><small>+${gravity.crystalAstrals} ✦${vBonus}</small></button>` : ""}
           <button type="button" class="h3-grav-btn glass-wish" data-spread-again-1="1" ${gravity?.isDepartureDone ? "disabled" : ""}>
             <b>Wish ×1</b>
             <small>${escapeHtml(oneSub)}${!canOne ? " · Get ✦" : ""}</small>
@@ -1078,7 +1086,9 @@ export class WishRitualStage {
       }
     });
     dockEl.querySelector<HTMLButtonElement>("[data-spread-shatter]")?.addEventListener("click", () => {
-      if (this.cb.onShatterAllCrystals?.()) {
+      const msg = this.cb.onShatterAllCrystals?.() ?? null;
+      if (msg) {
+        this.dockShatterFeedback = msg;
         this.audio.playCrystalShatter();
         this.renderDockContent(true);
       }

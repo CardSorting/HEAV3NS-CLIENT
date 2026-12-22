@@ -22,7 +22,9 @@ import type {
   AbundanceMilestoneSpec,
   AbundanceMilestoneStatus,
   BannerLaneId,
+  CrystalFillerGrade,
   CrystalPouchEntry,
+  CrystalShatterResult,
   GachaBannerId,
   GachaBannerPool,
   GachaHistoryEntry,
@@ -49,6 +51,21 @@ export const SHARDS_NEW_2 = 5;
 export const SHARDS_CRYSTAL_RESONANCE = 2;
 export const TEN_PULL_ABUNDANCE_SHARDS = 15;
 export const FIRST_FIVE_STAR_ASTRAL_REBATE = 160;
+/** Every 50 shattered dungeon/quest crystal relics forges +1 Bonus Starlight Voucher (scarce pity forge!). */
+export const SHATTER_PITY_THRESHOLD = 50;
+export const MAX_CRYSTAL_STACK = 99_999;
+
+export const CRYSTAL_GRADE_YIELDS: Readonly<
+  Record<CrystalFillerGrade, { readonly astrals: number; readonly shards: number; readonly label: string }>
+> = Object.freeze({
+  fragment: { astrals: 4, shards: 4, label: "Relic Stone" },
+  crystal: { astrals: 8, shards: 7, label: "Astral Crystal" },
+  star_core: { astrals: 16, shards: 12, label: "Starlight Core" },
+});
+
+function isValidCrystalGrade(v: unknown): v is CrystalFillerGrade {
+  return v === "fragment" || v === "crystal" || v === "star_core";
+}
 
 export const ABUNDANCE_MILESTONES: readonly AbundanceMilestoneSpec[] = Object.freeze([
   { threshold: 10, title: "First Resonance Cascade", label: "+2 Starlight Vouchers", icon: "🎫", limitedVouchers: 2 },
@@ -81,6 +98,11 @@ interface PersistedGachaState {
   claimedAbundanceMilestones?: number[];
   firstFiveStarRebateLanes?: BannerLaneId[];
   crystalPouch?: Record<string, CrystalPouchEntry>;
+  lockedCrystalIds?: number[];
+  shatterPityProgress?: number;
+  totalCrystalsShattered?: number;
+  totalAstralsForged?: number;
+  totalVouchersForged?: number;
   rollSeq: number;
 }
 
@@ -111,6 +133,11 @@ export class GachaEngine {
   private readonly claimedAbundanceMilestones = new Set<number>();
   private readonly firstFiveStarRebateLanes = new Set<BannerLaneId>();
   private crystalPouch: Record<number, CrystalPouchEntry> = {};
+  private readonly lockedCrystalIds = new Set<number>();
+  private shatterPityProgress = 0;
+  private totalCrystalsShattered = 0;
+  private totalAstralsForged = 0;
+  private totalVouchersForged = 0;
   private rollSeq = 0;
 
   constructor(
@@ -166,87 +193,292 @@ export class GachaEngine {
     return Array.from(this.unlockedVignettes);
   }
 
-  /** Returns all collected Crystal/Star/Stone filler relics ready to shatter into Astrals & Lumen Shards. */
+  public isCrystalLocked(itemId: number): boolean {
+    return this.lockedCrystalIds.has(itemId);
+  }
+
+  /** Toggles collector lock protection so Break All / Batch Shatter never destroys prized Starlight Cores. */
+  public toggleCrystalLock(itemId: number): boolean {
+    if (!Number.isSafeInteger(itemId) || itemId <= 0) return false;
+    if (this.lockedCrystalIds.has(itemId)) {
+      this.lockedCrystalIds.delete(itemId);
+    } else {
+      this.lockedCrystalIds.add(itemId);
+    }
+    this.emit();
+    return this.lockedCrystalIds.has(itemId);
+  }
+
+  /** Returns full hardened telemetry for the Relic Shatter-for-Rolls Pity Forge. */
   public getCrystalPouchSummary(): {
     items: readonly CrystalPouchEntry[];
     totalCount: number;
+    unlockedCount: number;
+    lockedCount: number;
     totalShatterAstrals: number;
     totalShatterShards: number;
+    unlockedAstrals: number;
+    unlockedShards: number;
+    projectedVouchersOnBreakAll: number;
+    shatterPityProgress: number;
+    shatterPityThreshold: number;
+    shatterPityRemaining: number;
+    totalCrystalsShattered: number;
+    totalAstralsForged: number;
+    totalVouchersForged: number;
+    byGrade: Readonly<
+      Record<
+        CrystalFillerGrade,
+        { count: number; unlockedCount: number; unlockedAstrals: number; unlockedShards: number }
+      >
+    >;
   } {
-    const gradeOrder = { star_core: 0, crystal: 1, fragment: 2 } as const;
+    const gradeOrder: Readonly<Record<CrystalFillerGrade, number>> = {
+      star_core: 0,
+      crystal: 1,
+      fragment: 2,
+    };
     const items = Object.values(this.crystalPouch)
-      .filter((e) => e.count > 0)
-      .map((e) => ({ ...e }))
-      .sort((a, b) => gradeOrder[a.grade] - gradeOrder[b.grade] || b.count - a.count || a.itemId - b.itemId);
+      .filter((e) => Number.isSafeInteger(e.count) && e.count > 0)
+      .map((e) => {
+        const canonical = CRYSTAL_GRADE_YIELDS[e.grade] ?? CRYSTAL_GRADE_YIELDS.fragment;
+        return {
+          ...e,
+          shatterAstrals: canonical.astrals,
+          shatterShards: canonical.shards,
+          gradeLabel: canonical.label,
+          locked: this.lockedCrystalIds.has(e.itemId),
+        };
+      })
+      .sort(
+        (a, b) =>
+          (gradeOrder[a.grade] ?? 2) - (gradeOrder[b.grade] ?? 2) ||
+          b.count - a.count ||
+          a.itemId - b.itemId
+      );
+
+    const byGrade: Record<
+      CrystalFillerGrade,
+      { count: number; unlockedCount: number; unlockedAstrals: number; unlockedShards: number }
+    > = {
+      fragment: { count: 0, unlockedCount: 0, unlockedAstrals: 0, unlockedShards: 0 },
+      crystal: { count: 0, unlockedCount: 0, unlockedAstrals: 0, unlockedShards: 0 },
+      star_core: { count: 0, unlockedCount: 0, unlockedAstrals: 0, unlockedShards: 0 },
+    };
+
     let totalCount = 0;
+    let unlockedCount = 0;
+    let lockedCount = 0;
     let totalShatterAstrals = 0;
     let totalShatterShards = 0;
+    let unlockedAstrals = 0;
+    let unlockedShards = 0;
+
     for (const it of items) {
+      const a = it.count * it.shatterAstrals;
+      const s = it.count * it.shatterShards;
       totalCount += it.count;
-      totalShatterAstrals += it.count * it.shatterAstrals;
-      totalShatterShards += it.count * it.shatterShards;
+      totalShatterAstrals += a;
+      totalShatterShards += s;
+      const gBucket = byGrade[it.grade];
+      gBucket.count += it.count;
+      if (it.locked) {
+        lockedCount += it.count;
+      } else {
+        unlockedCount += it.count;
+        unlockedAstrals += a;
+        unlockedShards += s;
+        gBucket.unlockedCount += it.count;
+        gBucket.unlockedAstrals += a;
+        gBucket.unlockedShards += s;
+      }
     }
-    return { items, totalCount, totalShatterAstrals, totalShatterShards };
+
+    const projectedVouchersOnBreakAll = Math.floor(
+      (this.shatterPityProgress + unlockedCount) / SHATTER_PITY_THRESHOLD
+    );
+
+    return {
+      items,
+      totalCount,
+      unlockedCount,
+      lockedCount,
+      totalShatterAstrals,
+      totalShatterShards,
+      unlockedAstrals,
+      unlockedShards,
+      projectedVouchersOnBreakAll,
+      shatterPityProgress: this.shatterPityProgress,
+      shatterPityThreshold: SHATTER_PITY_THRESHOLD,
+      shatterPityRemaining: SHATTER_PITY_THRESHOLD - this.shatterPityProgress,
+      totalCrystalsShattered: this.totalCrystalsShattered,
+      totalAstralsForged: this.totalAstralsForged,
+      totalVouchersForged: this.totalVouchersForged,
+      byGrade,
+    };
   }
 
-  /** Breaks apart `qty` of a specific collected Star/Crystal/Stone into Astrals (`✦`) & Lumen Shards (`✧`). */
-  public shatterCrystal(
-    itemId: number,
-    qty = 1
-  ): { ok: boolean; error?: string; countBroken: number; astralsGained: number; shardsGained: number; name?: string } {
-    const entry = this.crystalPouch[itemId];
-    const want = Math.max(1, Math.floor(qty));
-    if (!entry || entry.count < want) {
-      return { ok: false, error: "Not enough crystals to break apart.", countBroken: 0, astralsGained: 0, shardsGained: 0 };
-    }
-    entry.count -= want;
-    const astralsGained = want * entry.shatterAstrals;
-    const shardsGained = want * entry.shatterShards;
-    if (entry.count <= 0) delete this.crystalPouch[itemId];
-    this.economy.applyDelta({ astrals: astralsGained, lumenShards: shardsGained });
-    this.emit();
-    return { ok: true, countBroken: want, astralsGained, shardsGained, name: entry.name };
-  }
+  private commitShatterTransaction(
+    countBroken: number,
+    astralsGained: number,
+    shardsGained: number,
+    name?: string
+  ): CrystalShatterResult {
+    const totalPity = this.shatterPityProgress + countBroken;
+    const vouchersForged = Math.floor(totalPity / SHATTER_PITY_THRESHOLD);
+    this.shatterPityProgress = totalPity % SHATTER_PITY_THRESHOLD;
+    this.totalCrystalsShattered += countBroken;
+    this.totalAstralsForged += astralsGained;
+    this.totalVouchersForged += vouchersForged;
 
-  /** Breaks apart ALL collected Stars, Crystals & Stones in one tap to forge new Wishes! */
-  public shatterAllCrystals(): {
-    ok: boolean;
-    error?: string;
-    countBroken: number;
-    astralsGained: number;
-    shardsGained: number;
-  } {
-    const sum = this.getCrystalPouchSummary();
-    if (sum.totalCount <= 0) {
-      return { ok: false, error: "No crystal relics in your pouch to break apart.", countBroken: 0, astralsGained: 0, shardsGained: 0 };
-    }
-    this.crystalPouch = {};
-    this.economy.applyDelta({ astrals: sum.totalShatterAstrals, lumenShards: sum.totalShatterShards });
+    this.economy.applyDelta({
+      astrals: astralsGained,
+      lumenShards: shardsGained,
+      limitedVouchers: vouchersForged,
+    });
     this.emit();
+
     return {
       ok: true,
-      countBroken: sum.totalCount,
-      astralsGained: sum.totalShatterAstrals,
-      shardsGained: sum.totalShatterShards,
+      countBroken,
+      astralsGained,
+      shardsGained,
+      vouchersForged,
+      shatterPityProgress: this.shatterPityProgress,
+      shatterPityThreshold: SHATTER_PITY_THRESHOLD,
+      name,
     };
+  }
+
+  /** Breaks apart `qty` of a specific unlocked Star/Crystal/Stone into Astrals (`✦`), Shards (`✧`), and Shatter Pity (`1/50 → 🎫`). */
+  public shatterCrystal(itemId: number, qty = 1): CrystalShatterResult {
+    const fail = (error: string): CrystalShatterResult => ({
+      ok: false,
+      error,
+      countBroken: 0,
+      astralsGained: 0,
+      shardsGained: 0,
+      vouchersForged: 0,
+      shatterPityProgress: this.shatterPityProgress,
+      shatterPityThreshold: SHATTER_PITY_THRESHOLD,
+    });
+    if (!Number.isSafeInteger(itemId) || itemId <= 0) return fail("Invalid relic ID.");
+    if (!Number.isFinite(qty) || qty < 1) return fail("Quantity must be at least 1.");
+    if (this.lockedCrystalIds.has(itemId)) {
+      return fail("This relic is locked — unlock 🔒 before breaking it apart.");
+    }
+    const entry = this.crystalPouch[itemId];
+    const want = Math.floor(qty);
+    if (!entry || !Number.isSafeInteger(entry.count) || entry.count < want) {
+      return fail("Not enough crystals to break apart.");
+    }
+    const canonical = CRYSTAL_GRADE_YIELDS[entry.grade] ?? CRYSTAL_GRADE_YIELDS.fragment;
+    entry.count -= want;
+    const astralsGained = want * canonical.astrals;
+    const shardsGained = want * canonical.shards;
+    const relicName = entry.name;
+    if (entry.count <= 0) delete this.crystalPouch[itemId];
+    return this.commitShatterTransaction(want, astralsGained, shardsGained, relicName);
+  }
+
+  /** Breaks apart all UNLOCKED relics of a specific grade (`fragment`, `crystal`, or `star_core`). */
+  public shatterByGrade(grade: CrystalFillerGrade): CrystalShatterResult {
+    if (!isValidCrystalGrade(grade)) {
+      return {
+        ok: false,
+        error: "Invalid crystal grade.",
+        countBroken: 0,
+        astralsGained: 0,
+        shardsGained: 0,
+        vouchersForged: 0,
+        shatterPityProgress: this.shatterPityProgress,
+        shatterPityThreshold: SHATTER_PITY_THRESHOLD,
+      };
+    }
+    const canonical = CRYSTAL_GRADE_YIELDS[grade];
+    let countBroken = 0;
+    const toDelete: number[] = [];
+    for (const entry of Object.values(this.crystalPouch)) {
+      if (entry.grade !== grade || entry.count <= 0 || this.lockedCrystalIds.has(entry.itemId)) {
+        continue;
+      }
+      countBroken += entry.count;
+      toDelete.push(entry.itemId);
+    }
+    if (countBroken <= 0) {
+      return {
+        ok: false,
+        error: `No unlocked ${canonical.label}s to break apart.`,
+        countBroken: 0,
+        astralsGained: 0,
+        shardsGained: 0,
+        vouchersForged: 0,
+        shatterPityProgress: this.shatterPityProgress,
+        shatterPityThreshold: SHATTER_PITY_THRESHOLD,
+      };
+    }
+    for (const id of toDelete) delete this.crystalPouch[id];
+    return this.commitShatterTransaction(
+      countBroken,
+      countBroken * canonical.astrals,
+      countBroken * canonical.shards,
+      canonical.label
+    );
+  }
+
+  /** Breaks apart ALL UNLOCKED collected Stars, Crystals & Stones in one tap while protecting 🔒 locked relics! */
+  public shatterAllCrystals(): CrystalShatterResult {
+    let countBroken = 0;
+    let astralsGained = 0;
+    let shardsGained = 0;
+    const toDelete: number[] = [];
+
+    for (const entry of Object.values(this.crystalPouch)) {
+      if (entry.count <= 0 || this.lockedCrystalIds.has(entry.itemId)) continue;
+      const canonical = CRYSTAL_GRADE_YIELDS[entry.grade] ?? CRYSTAL_GRADE_YIELDS.fragment;
+      countBroken += entry.count;
+      astralsGained += entry.count * canonical.astrals;
+      shardsGained += entry.count * canonical.shards;
+      toDelete.push(entry.itemId);
+    }
+
+    if (countBroken <= 0) {
+      return {
+        ok: false,
+        error: this.lockedCrystalIds.size > 0
+          ? "All held relics are locked 🔒 — unlock to break apart."
+          : "No crystal relics in your pouch to break apart.",
+        countBroken: 0,
+        astralsGained: 0,
+        shardsGained: 0,
+        vouchersForged: 0,
+        shatterPityProgress: this.shatterPityProgress,
+        shatterPityThreshold: SHATTER_PITY_THRESHOLD,
+      };
+    }
+
+    for (const id of toDelete) delete this.crystalPouch[id];
+    return this.commitShatterTransaction(countBroken, astralsGained, shardsGained);
   }
 
   private addCrystalToPouch(prize: GachaPrizeSpec): void {
     const itemId = prize.crystalItemId;
-    if (!itemId) return;
+    if (!itemId || !Number.isSafeInteger(itemId) || itemId <= 0) return;
+    const grade: CrystalFillerGrade = isValidCrystalGrade(prize.crystalGrade) ? prize.crystalGrade : "fragment";
+    const canonical = CRYSTAL_GRADE_YIELDS[grade];
     const existing = this.crystalPouch[itemId];
     if (existing) {
-      existing.count += 1;
+      existing.count = Math.min(MAX_CRYSTAL_STACK, existing.count + 1);
       return;
     }
     this.crystalPouch[itemId] = {
       itemId,
       name: prize.name,
       icon: prize.icon,
-      grade: prize.crystalGrade ?? "fragment",
-      gradeLabel: prize.slotTag ?? "Relic Stone",
-      shatterAstrals: prize.shatterAstrals ?? 4,
-      shatterShards: prize.shatterShards ?? 4,
+      grade,
+      gradeLabel: canonical.label,
+      shatterAstrals: canonical.astrals,
+      shatterShards: canonical.shards,
       count: 1,
     };
   }
@@ -652,6 +884,11 @@ export class GachaEngine {
         crystalPouch: Object.fromEntries(
           Object.entries(this.crystalPouch).map(([k, v]) => [k, { ...v }])
         ),
+        lockedCrystalIds: Array.from(this.lockedCrystalIds),
+        shatterPityProgress: this.shatterPityProgress,
+        totalCrystalsShattered: this.totalCrystalsShattered,
+        totalAstralsForged: this.totalAstralsForged,
+        totalVouchersForged: this.totalVouchersForged,
         rollSeq: this.rollSeq,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -682,11 +919,46 @@ export class GachaEngine {
       for (const l of parsed.firstFiveStarRebateLanes ?? []) this.firstFiveStarRebateLanes.add(l);
       if (parsed.crystalPouch && typeof parsed.crystalPouch === "object") {
         this.crystalPouch = {};
-        for (const [k, v] of Object.entries(parsed.crystalPouch)) {
-          if (v && typeof v.itemId === "number" && v.count > 0) {
-            this.crystalPouch[Number(k)] = { ...v };
-          }
+        for (const v of Object.values(parsed.crystalPouch)) {
+          if (!v || typeof v !== "object") continue;
+          const id = Number(v.itemId);
+          const rawCnt = Number(v.count);
+          if (!Number.isSafeInteger(id) || id <= 0) continue;
+          if (!Number.isFinite(rawCnt) || rawCnt < 1) continue;
+          const count = Math.min(MAX_CRYSTAL_STACK, Math.floor(rawCnt));
+          const grade: CrystalFillerGrade = isValidCrystalGrade(v.grade) ? v.grade : "fragment";
+          const canonical = CRYSTAL_GRADE_YIELDS[grade];
+          const name = typeof v.name === "string" && v.name.trim() ? v.name.trim() : canonical.label;
+          const icon = typeof v.icon === "string" && v.icon.trim() ? v.icon.trim() : `/staging/assets/crystal_fillers/cf_${id}.webp`;
+          this.crystalPouch[id] = {
+            itemId: id,
+            name,
+            icon,
+            grade,
+            gradeLabel: canonical.label,
+            shatterAstrals: canonical.astrals,
+            shatterShards: canonical.shards,
+            count,
+          };
         }
+      }
+      if (Array.isArray(parsed.lockedCrystalIds)) {
+        for (const lid of parsed.lockedCrystalIds) {
+          if (Number.isSafeInteger(lid) && lid > 0) this.lockedCrystalIds.add(lid);
+        }
+      }
+      if (typeof parsed.shatterPityProgress === "number" && Number.isFinite(parsed.shatterPityProgress)) {
+        this.shatterPityProgress =
+          Math.max(0, Math.floor(parsed.shatterPityProgress)) % SHATTER_PITY_THRESHOLD;
+      }
+      if (typeof parsed.totalCrystalsShattered === "number" && Number.isFinite(parsed.totalCrystalsShattered)) {
+        this.totalCrystalsShattered = Math.max(0, Math.floor(parsed.totalCrystalsShattered));
+      }
+      if (typeof parsed.totalAstralsForged === "number" && Number.isFinite(parsed.totalAstralsForged)) {
+        this.totalAstralsForged = Math.max(0, Math.floor(parsed.totalAstralsForged));
+      }
+      if (typeof parsed.totalVouchersForged === "number" && Number.isFinite(parsed.totalVouchersForged)) {
+        this.totalVouchersForged = Math.max(0, Math.floor(parsed.totalVouchersForged));
       }
       if (parsed.historyByLane) {
         for (const lane of Object.keys(this.historyByLane) as BannerLaneId[]) {

@@ -32,17 +32,26 @@ INCLUDE_RE = re.compile(
     re.I,
 )
 EXCLUDE_RE = re.compile(
-    r"(monster\s*card|skill\s*book|pouch|bag|box|cube|chest|apple|potion|elixir|scroll|"
+    r"(summon\s*stone|monster\s*card|skill\s*book|photo|fury|pouch|bag|box|cube|chest|apple|potion|elixir|scroll|"
     r"ticket|coupon|event|pc\s*bang|old|dummy|test|temp|exchange|bundle|package|random|"
-    r"lv\.\d|hair|coat|suit|dress|weapon|armor|ring|necklace|earring|bracelet|sword|staff|"
-    r"bow|blade|cannon|spear|drone|machine|device|parts|beads|teach|book|card|recipe|dye)",
+    r"lv\.\d|\(\d+\)|hair|coat|suit|dress|weapon|armor|ring|necklace|earring|bracelet|sword|staff|"
+    r"bow|blade|cannon|spear|drone|machine|device|parts|beads|teach|book|card|recipe|dye|key\s*fragment|pendant)",
     re.I,
 )
 
-STAR_CORE_RE = re.compile(r"\b(star|moonstone|sunstone|prism|divine|huge|radiant|astral|fluorite|purified|advanced\s*magic\s*stone)\b", re.I)
-CRYSTAL_RE = re.compile(r"\b(crystal|magic\s*stone|guardian\s*stone|spirit\s*stone|gem|jewel|orb|core|emerald|sapphire|ruby|amethyst|diamond)\b", re.I)
+FRAGMENT_FORCE_RE = re.compile(r"\b(weakened|faded|rough|tiny|pieces?|fragment|tangled|zinc|copper|nickel)\b", re.I)
+STAR_CORE_RE = re.compile(
+    r"\b(star(?!\s*dust)|moonstone|sunstone|prism|divine|huge|radiant|fluorite|purified|advanced\s*magic\s*stone|time\s+and\s+space)\b",
+    re.I,
+)
+CRYSTAL_RE = re.compile(
+    r"\b(crystal|magic\s*stone|guardian\s*stone|spirit\s*stone|gem|jewel|orb|core|emerald|sapphire|ruby|amethyst|diamond|shard)\b",
+    re.I,
+)
 
 BRAND_SANITIZE: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bDark\s+El\b", re.I), "Umbral Astral"),
+    (re.compile(r"\bEl\s+Water\b", re.I), "Tidal Astral"),
     (re.compile(r"\bEl\s+Shard\b", re.I), "Astral Shard"),
     (re.compile(r"\bEl\s+Crystal\b", re.I), "Astral Crystal"),
     (re.compile(r"\bEl\s+Gem\b", re.I), "Lumen Gem"),
@@ -57,6 +66,8 @@ BRAND_SANITIZE: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bVelder\b", re.I), "Solstice"),
     (re.compile(r"\bHamel\b", re.I), "Tidewater"),
     (re.compile(r"\bSander\b", re.I), "Mirage Oasis"),
+    (re.compile(r"\bPhoru\b|\bPonggo\b", re.I), "Sylph"),
+    (re.compile(r"\bEl\b"), "Astral"),
 )
 
 
@@ -85,6 +96,8 @@ def _convert_dds_icon_to_webp(raw: bytes, size: int = 192) -> bytes | None:
 
 def _classify_grade(name: str) -> tuple[str, int, int, str]:
     """Returns (grade, shatterAstrals, shatterShards, gradeLabel) with scarce balanced yields."""
+    if FRAGMENT_FORCE_RE.search(name):
+        return ("fragment", 4, 4, "Relic Stone")
     if STAR_CORE_RE.search(name):
         return ("star_core", 16, 12, "Starlight Core")
     if CRYSTAL_RE.search(name):

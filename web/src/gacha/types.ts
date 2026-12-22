@@ -49,7 +49,20 @@ export interface CrystalPouchEntry {
   readonly gradeLabel: string;
   readonly shatterAstrals: number;
   readonly shatterShards: number;
+  readonly locked?: boolean;
   count: number;
+}
+
+export interface CrystalShatterResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly countBroken: number;
+  readonly astralsGained: number;
+  readonly shardsGained: number;
+  readonly vouchersForged: number;
+  readonly shatterPityProgress: number;
+  readonly shatterPityThreshold: number;
+  readonly name?: string;
 }
 
 export type BannerLaneId =
