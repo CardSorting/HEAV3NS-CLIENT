@@ -213,6 +213,16 @@ export class EquipmentVisualManager {
     return this.manifest;
   }
 
+  /** Merges additional modular 3D GLB entries (e.g. extracted JoySwordCloud Dungeon/NPC Equipment) into the live manifest. */
+  public mergeManifestEntries(entries: Record<string, GearManifestEntry>): void {
+    if (!this.manifest) return;
+    for (const [key, entry] of Object.entries(entries)) {
+      if (!this.manifest.items[key]) {
+        this.manifest.items[key] = entry;
+      }
+    }
+  }
+
   private manifestLoadPromise: Promise<GearManifest | null> | null = null;
 
   async loadManifest(baseUrl = "/staging/assets"): Promise<GearManifest | null> {

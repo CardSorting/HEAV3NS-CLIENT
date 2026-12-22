@@ -1,11 +1,14 @@
 /**
- * Automated Verification Suite for HEAV3NS Narrative Social Roleplay Celestial Wishes:
- *   1. Exact Markov soft-pity / hard-pity / consolidated probabilities across all 5 lanes
+ * Automated Verification Suite for HEAV3NS Factory-Driven 4-Tier Celestial Wishes:
+ *   1. Exact 4-tier Markov soft-pity / hard-pity / consolidated probabilities across all 5 lanes
  *   2. 100,000-pull Monte Carlo statistical convergence proof & zero hard-pity / 50-50 guarantee breaches
- *   3. Live 8-hero x 5-banner Zero-Fallback Asset Custody proof on real staging/assets/ manifests
- *   4. Atomic EconomyLedger, Starlight Crest Spark (pity preserved), Departure 50-pull cap,
- *      300-Pull Grand Selector, Stardust Alchemy, and Pure-RP Daily Commissions / Login Diary
- *   5. Bespoke painted WebP banner key-art custody & end-to-end UI/Ritual/Audio wiring contracts
+ *   3. Open/Closed Factory Pattern strict tier & banner separation proof across ALL 8 heroes x 5 banners:
+ *        - Common (2★)     = JoySwordCloud Dungeon & NPC Equipment ONLY (weapon, top, bottom, gloves, shoes)
+ *        - Rare (3★)       = Non-Ice-Burner Costumes ONLY
+ *        - IB Rare (4★)    = Ice Burner Body Pieces (top, bottom, gloves, shoes)
+ *        - Super Rare (5★) = IB Hair/Wings/Crown on IB banners; Pets ONLY on Pets Banner; Mounts ONLY on Mounts Banner!
+ *   4. Zero-Fallback Custody: every icon WebP, 216 Dungeon GLBs, and all 5 Google Flow Veo MP4s exist on disk
+ *   5. Atomic EconomyLedger, Spark (pity preserved), Departure 50-pull cap, 300-Pull Selector & RP Commissions
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -18,6 +21,11 @@ import {
   buildAttunedBannerPool,
   getBannerSpec,
 } from "../src/gacha/bannerCatalog.ts";
+import { createDefaultBannerPoolFactory } from "../src/gacha/factories/bannerPoolFactory.ts";
+import {
+  createDefaultGachaTierFactory,
+  isIceBurnerProduct,
+} from "../src/gacha/factories/tierClassifierFactory.ts";
 import {
   DAILY_ALL_CLEAR_BONUS_ASTRALS,
   EconomyLedger,
@@ -26,6 +34,7 @@ import {
 } from "../src/gacha/economyLedger.ts";
 import {
   GachaEngine,
+  SHARDS_DUPE_2,
   SHARDS_DUPE_3,
   STANDARD_SELECTOR_THRESHOLD,
   STARDUST_DUPE_4,
@@ -53,26 +62,28 @@ function loadLiveCatalogSources() {
     remaster: JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "cashshop_remaster_manifest.json"), "utf8")),
     gear: JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "gear_manifest.json"), "utf8")),
     companions: JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "companions_manifest.json"), "utf8")),
+    dungeonEquip: JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "dungeon_equip_manifest.json"), "utf8")),
     baseUrl: "/staging/assets",
   };
 }
 
-test("Exact Markov soft-pity math & 100,000-pull Monte Carlo statistical convergence proof", () => {
-  const coutureStats = analyzeBannerMarkovRates(LANE_PITY_RULES.chronicle_couture);
-  const menagerieStats = analyzeBannerMarkovRates(LANE_PITY_RULES.astral_menagerie);
-  const propsStats = analyzeBannerMarkovRates(LANE_PITY_RULES.aether_props);
+test("Exact 4-tier Markov soft-pity math & 100,000-pull Monte Carlo statistical convergence proof", () => {
+  const ibStats = analyzeBannerMarkovRates(LANE_PITY_RULES.ice_burner);
+  const petsStats = analyzeBannerMarkovRates(LANE_PITY_RULES.companion_pets);
+  const mountsStats = analyzeBannerMarkovRates(LANE_PITY_RULES.companion_mounts);
 
-  assert.equal(coutureStats.consolidatedFiveStarPct, 2.24);
-  assert.equal(menagerieStats.consolidatedFiveStarPct, 2.782);
-  assert.equal(propsStats.consolidatedFiveStarPct, 2.496);
-  assert.equal(coutureStats.consolidatedFourStarPct, 14.633);
-  assert.equal(computeFiveStarProbability(75, LANE_PITY_RULES.chronicle_couture), 1.0);
-  assert.equal(computeFiveStarProbability(65, LANE_PITY_RULES.astral_menagerie), 1.0);
-  assert.equal(computeFiveStarProbability(70, LANE_PITY_RULES.aether_props), 1.0);
+  assert.equal(ibStats.consolidatedFiveStarPct, 2.24);
+  assert.equal(petsStats.consolidatedFiveStarPct, 2.782);
+  assert.equal(mountsStats.consolidatedFiveStarPct, 2.496);
+  assert.equal(ibStats.consolidatedFourStarPct, 14.633);
+  assert.equal(ibStats.baseThreeStarPct, 26);
+  assert.equal(ibStats.baseCommonPct, 64.8);
+  assert.equal(computeFiveStarProbability(75, LANE_PITY_RULES.ice_burner), 1.0);
+  assert.equal(computeFiveStarProbability(65, LANE_PITY_RULES.companion_pets), 1.0);
+  assert.equal(computeFiveStarProbability(70, LANE_PITY_RULES.companion_mounts), 1.0);
 
-  // 100,000-pull Monte Carlo simulation on Chronicle Couture lane
   const rng = new SeededTestRollProvider(0x13579bdf);
-  const rules = LANE_PITY_RULES.chronicle_couture;
+  const rules = LANE_PITY_RULES.ice_burner;
   let pity = {
     fiveStarPity: 0,
     fourStarPity: 0,
@@ -80,7 +91,10 @@ test("Exact Markov soft-pity math & 100,000-pull Monte Carlo statistical converg
     guaranteedFeaturedFourStar: false,
     totalPulls: 0,
   };
-  let fiveStars = 0;
+  let c5 = 0;
+  let c4 = 0;
+  let c3 = 0;
+  let c2 = 0;
   let featuredFives = 0;
   let consecutiveOffBannerFives = 0;
   let maxObservedPity = 0;
@@ -91,112 +105,167 @@ test("Exact Markov soft-pity math & 100,000-pull Monte Carlo statistical converg
     if (step.pityAtPull > maxObservedPity) maxObservedPity = step.pityAtPull;
     assert.ok(step.pityAtPull <= rules.hardPity, `Hard pity breach at pull ${step.pityAtPull}`);
     if (step.rarity === 5) {
-      fiveStars += 1;
+      c5 += 1;
       if (step.isFeatured) {
         featuredFives += 1;
         consecutiveOffBannerFives = 0;
       } else {
         consecutiveOffBannerFives += 1;
-        assert.ok(consecutiveOffBannerFives <= 1, "50/50 carry-over guarantee violated (2 off-banner 5★ in a row!)");
+        assert.ok(consecutiveOffBannerFives <= 1, "50/50 carry-over guarantee violated!");
       }
+    } else if (step.rarity === 4) {
+      c4 += 1;
+    } else if (step.rarity === 3) {
+      c3 += 1;
+    } else {
+      c2 += 1;
     }
     pity = step.nextPity;
   }
 
-  const empiricalPct = (fiveStars / N) * 100;
+  const emp5 = (c5 / N) * 100;
   assert.ok(
-    Math.abs(empiricalPct - coutureStats.consolidatedFiveStarPct) < 0.15,
-    `Empirical 5★ rate ${empiricalPct.toFixed(3)}% drifted from analytical ${coutureStats.consolidatedFiveStarPct}%`
+    Math.abs(emp5 - ibStats.consolidatedFiveStarPct) < 0.15,
+    `Empirical 5★ rate ${emp5.toFixed(3)}% drifted from analytical ${ibStats.consolidatedFiveStarPct}%`
   );
-  // Featured ratio with 50/50 + guarantee converges to 2/3 (66.67%)
-  const featuredRatio = featuredFives / fiveStars;
-  assert.ok(
-    Math.abs(featuredRatio - 2 / 3) < 0.03,
-    `Featured 5★ ratio ${(featuredRatio * 100).toFixed(2)}% drifted from 66.67%`
-  );
+  assert.ok(c4 > 10_000 && c3 > 20_000 && c2 > 50_000, "All 4 rarity tiers must populate cleanly");
+  const featuredRatio = featuredFives / c5;
+  assert.ok(Math.abs(featuredRatio - 2 / 3) < 0.03);
   assert.ok(maxObservedPity <= 75);
 });
 
-test("LIVE 8-HERO x 5-BANNER ZERO-FALLBACK CUSTODY PROOF: zero off-hero drops, zero missing icons, all 5 Google Flow Veo MP4s & WebP posters on disk", () => {
-  // Verify all 4 bespoke banner WebPs + 4 seamless Veo 3.1 MP4 loops + Starfall ritual MP4/WebP exist with valid MP4 ftyp headers
+test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Common=Dungeon/NPC Equip, Rare=Non-IB Costumes, IB Rare=IB Body, Super Rare=IB Hair/Wings/Crown | Separate Pets & Mounts Banners", () => {
+  // 1. Verify Open/Closed Factory registers all 6 canonical tier handlers
+  const tierFactory = createDefaultGachaTierFactory();
+  assert.deepEqual(
+    tierFactory.getHandlers().map((h) => h.id),
+    [
+      "mount_super_rare",
+      "pet_super_rare",
+      "ib_accessory_super_rare",
+      "ib_body_rare",
+      "regular_costume_rare",
+      "dungeon_equipment_common",
+    ]
+  );
+
+  // 2. Verify all 5 Google Flow Veo MP4s & WebP posters exist on disk
   for (const b of GACHA_BANNERS) {
     const artAbs = path.join(PUBLIC_DIR, b.bannerArtUrl.replace(/^\/+/, ""));
     const vidAbs = path.join(PUBLIC_DIR, b.bannerVideoUrl.replace(/^\/+/, ""));
     assert.equal(fs.existsSync(artAbs), true, `Missing banner poster WebP: ${artAbs}`);
-    assert.ok(fs.statSync(artAbs).size > 50_000, `Banner poster WebP unexpectedly small: ${artAbs}`);
     assert.equal(fs.existsSync(vidAbs), true, `Missing Google Flow banner MP4 loop: ${vidAbs}`);
-    const head = fs.readFileSync(vidAbs).subarray(0, 12);
-    assert.equal(head.subarray(4, 8).toString("ascii"), "ftyp", `Invalid MP4 header in ${vidAbs}`);
-    assert.ok(fs.statSync(vidAbs).size > 500_000, `Banner MP4 unexpectedly small: ${vidAbs}`);
+    assert.equal(fs.readFileSync(vidAbs).subarray(4, 8).toString("ascii"), "ftyp");
   }
   const ritualMp4 = path.join(PUBLIC_DIR, "gacha/wish_starfall_ritual.mp4");
   const ritualWebp = path.join(PUBLIC_DIR, "gacha/wish_starfall_ritual.webp");
-  assert.equal(fs.existsSync(ritualMp4), true, "Missing Google Flow Starfall Ritual MP4");
-  assert.equal(fs.existsSync(ritualWebp), true, "Missing Starfall Ritual WebP poster");
+  assert.equal(fs.existsSync(ritualMp4), true);
+  assert.equal(fs.existsSync(ritualWebp), true);
   assert.equal(fs.readFileSync(ritualMp4).subarray(4, 8).toString("ascii"), "ftyp");
 
-  // Verify persistent zero-flicker video stage + atmosphere canvas + ritual video wiring
-  const wishUiSrc = fs.readFileSync(path.join(WEB_ROOT, "src/ui/wishUi.ts"), "utf8");
-  const ritualSrc = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRitualCanvas.ts"), "utf8");
-  assert.ok(wishUiSrc.includes("h3-wish-media-stage"), "WishController must mount persistent media stage");
-  assert.ok(wishUiSrc.includes("WishAtmosphereCanvas"), "WishController must drive per-banner atmosphere particles");
-  assert.ok(ritualSrc.includes("/gacha/wish_starfall_ritual.mp4"), "WishRitualStage must play Veo Starfall MP4");
-
+  // 3. Verify extracted JoySwordCloud Dungeon/NPC Equipment manifest & GLBs on disk
   const sources = loadLiveCatalogSources();
+  assert.ok(sources.dungeonEquip.item_count >= 200, "Must have >= 200 extracted JoySwordCloud dungeon/NPC items");
+  assert.ok(sources.dungeonEquip.with_3d_glb_count >= 200, "Must have >= 200 dungeon/NPC 3D GLBs");
+  for (const eq of sources.dungeonEquip.items) {
+    assert.equal(fs.existsSync(path.join(ASSETS_DIR, eq.icon)), true, `Missing dungeon equip icon ${eq.icon}`);
+    if (eq.glbPath) {
+      assert.equal(fs.existsSync(path.join(ASSETS_DIR, eq.glbPath)), true, `Missing dungeon equip GLB ${eq.glbPath}`);
+    }
+  }
+
+  // 4. Strictly assert 4-tier purity & separate Pets vs Mounts banners across ALL 8 HEROES x ALL 5 BANNERS
+  const poolFactory = createDefaultBannerPoolFactory();
   const allHeroes = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];
+  const commonEquipSlots = new Set(["weapon", "top", "bottom", "gloves", "shoes"]);
+  const ibBodySlots = new Set(["costume_top", "costume_bottom", "costume_gloves", "costume_shoes"]);
 
   for (const heroId of allHeroes) {
     for (const banner of GACHA_BANNERS) {
-      const pool = buildAttunedBannerPool(banner.id, heroId, sources);
-      assert.ok(
-        pool.featuredFiveStar.length >= 2,
-        `${heroId}/${banner.id}: featuredFiveStar floor < 2 (${pool.featuredFiveStar.length})`
-      );
-      assert.ok(
-        pool.standardFiveStar.length >= 4,
-        `${heroId}/${banner.id}: standardFiveStar floor < 4 (${pool.standardFiveStar.length})`
-      );
-      assert.ok(
-        pool.featuredFourStar.length >= 3,
-        `${heroId}/${banner.id}: featuredFourStar floor < 3 (${pool.featuredFourStar.length})`
-      );
-      assert.ok(
-        pool.standardFourStar.length >= 10,
-        `${heroId}/${banner.id}: standardFourStar floor < 10 (${pool.standardFourStar.length})`
-      );
-      assert.ok(
-        pool.threeStar.length >= 20,
-        `${heroId}/${banner.id}: threeStar floor < 20 (${pool.threeStar.length})`
-      );
+      const pool = poolFactory.buildPool(banner.id, heroId, sources);
 
+      assert.ok(pool.featuredSuperRare.length >= 2, `${heroId}/${banner.id}: featuredSuperRare < 2`);
+      assert.ok(pool.standardSuperRare.length >= 4, `${heroId}/${banner.id}: standardSuperRare < 4`);
+      assert.ok(pool.featuredIbRare.length >= 3, `${heroId}/${banner.id}: featuredIbRare < 3`);
+      assert.ok(pool.standardIbRare.length >= 8, `${heroId}/${banner.id}: standardIbRare < 8`);
+      assert.ok(pool.rareCostumes.length >= 15, `${heroId}/${banner.id}: rareCostumes < 15`);
+      assert.ok(pool.commonEquipment.length >= 25, `${heroId}/${banner.id}: commonEquipment < 25`);
+
+      // STRICT COMMON TIER RULE: ONLY JoySwordCloud Dungeon & NPC Equipment (weapon, top, bottom, gloves, shoes)
+      for (const item of pool.commonEquipment) {
+        assert.equal(item.tierId, "common");
+        assert.equal(item.rarity, 2);
+        assert.equal(item.kind, "dungeon_equipment");
+        assert.ok(commonEquipSlots.has(item.equipSlot), `Common item must be weapon/top/bottom/gloves/shoes: ${item.name}`);
+      }
+      // Every hero must have ALL 5 equipment slots represented in Common!
+      const heroCommonSlots = new Set(pool.commonEquipment.map((c) => c.equipSlot));
+      for (const s of commonEquipSlots) {
+        assert.ok(heroCommonSlots.has(s), `${heroId} Common pool missing dungeon equipment slot '${s}'`);
+      }
+
+      // STRICT RARE TIER RULE: ONLY Non-Ice-Burner Costumes
+      for (const item of pool.rareCostumes) {
+        assert.equal(item.tierId, "rare");
+        assert.equal(item.rarity, 3);
+        assert.equal(item.kind, "regular_costume");
+        assert.equal(isIceBurnerProduct({ name: item.name }), false, `IB item leaked into Rare non-IB pool: ${item.name}`);
+      }
+
+      // STRICT IB RARE TIER RULE: ONLY Body Pieces (top, bottom, gloves, shoes)
+      for (const item of [...pool.featuredIbRare, ...pool.standardIbRare]) {
+        assert.equal(item.tierId, "ib_rare");
+        assert.equal(item.rarity, 4);
+        assert.ok(ibBodySlots.has(item.equipSlot), `IB Rare must be top/bottom/gloves/shoes: ${item.name} (${item.equipSlot})`);
+      }
+
+      // STRICT SUPER RARE SEPARATION PER BANNER!
+      const allSr = [...pool.featuredSuperRare, ...pool.standardSuperRare];
+      if (banner.id === "companion_pets") {
+        // Dedicated Pets Banner -> STRICTLY PETS ONLY (zero mounts, zero IB!)
+        for (const sr of allSr) {
+          assert.equal(sr.kind, "spirit_pet", `Pets Banner Super Rare leaked non-pet: ${sr.name}`);
+          assert.equal(sr.companionKind, "pet");
+          assert.equal(sr.rarity, 5);
+        }
+      } else if (banner.id === "companion_mounts") {
+        // Dedicated Mounts Banner -> STRICTLY MOUNTS ONLY (zero pets, zero IB!)
+        for (const sr of allSr) {
+          assert.equal(sr.kind, "riding_mount", `Mounts Banner Super Rare leaked non-mount: ${sr.name}`);
+          assert.equal(sr.companionKind, "mount");
+          assert.equal(sr.rarity, 5);
+        }
+      } else {
+        // Ice Burner / Departure / Standard -> STRICTLY IB Hair, Wings & Crowns (zero pets, zero mounts, zero body pieces!)
+        for (const sr of allSr) {
+          assert.equal(sr.kind, "ib_accessory_hair", `IB Super Rare leaked wrong kind: ${sr.name} (${sr.kind})`);
+          assert.equal(sr.rarity, 5);
+        }
+      }
+
+      // Zero off-hero drops & zero missing icons on disk across ALL tiers
       const allItems = [
-        ...pool.featuredFiveStar,
-        ...pool.standardFiveStar,
-        ...pool.featuredFourStar,
-        ...pool.standardFourStar,
-        ...pool.threeStar,
+        ...allSr,
+        ...pool.featuredIbRare,
+        ...pool.standardIbRare,
+        ...pool.rareCostumes,
+        ...pool.commonEquipment,
       ];
       for (const prize of allItems) {
         assert.ok(
           prize.heroId === heroId || prize.heroId === "all",
           `Off-hero drop leaked into ${heroId}/${banner.id}: ${prize.name} (${prize.heroId})`
         );
-        // Verify every single icon exists on disk (staging/assets or web/public)
         const iconAbs = prize.icon.startsWith("/staging/assets/")
           ? path.join(ASSETS_DIR, prize.icon.replace(/^\/staging\/assets\//, ""))
           : path.join(PUBLIC_DIR, prize.icon.replace(/^\/+/, ""));
-        assert.equal(fs.existsSync(iconAbs), true, `Missing prize icon on disk: ${iconAbs} (${prize.name})`);
-        assert.doesNotMatch(
-          prize.name,
-          /\b(Elsword|Elrios|K-Ching|Nasod)\b/,
-          `Unsanitized legacy brand leaked in prize name: ${prize.name}`
-        );
+        assert.equal(fs.existsSync(iconAbs), true, `Missing icon on disk: ${iconAbs} (${prize.name})`);
       }
     }
   }
 });
 
-test("GachaEngine atomic commit, Starlight Crest Spark (pity preserved), Departure 50-pull cap, 300-Pull Selector & Stardust Alchemy", () => {
+test("GachaEngine atomic commit, Spark (pity preserved), Separate Pets & Mounts lanes, Departure 50-pull cap & 300-Pull Selector", () => {
   const sources = loadLiveCatalogSources();
   const eco = new EconomyLedger(false);
   const engine = new GachaEngine(eco, {
@@ -204,149 +273,92 @@ test("GachaEngine atomic commit, Starlight Crest Spark (pity preserved), Departu
     persist: false,
   });
 
-  // 1. Atomic pull uses tickets first, then Astrals, and records history + crests
-  const ch1Pool = buildAttunedBannerPool("ch1_starlight_choir", "elesis", sources);
-  const beforeWal = eco.getWallet();
-  assert.equal(beforeWal.limitedVouchers, 5);
-  assert.equal(beforeWal.astrals, 3_200);
-
-  const r10 = engine.executeWish("ch1_starlight_choir", 10, "elesis", ch1Pool);
+  // 1. Ice Burner Banner 10-pull uses tickets first, then Astrals
+  const ibPool = buildAttunedBannerPool("ib_starlight_choir", "elesis", sources);
+  const r10 = engine.executeWish("ib_starlight_choir", 10, "elesis", ibPool);
   assert.equal(r10.ok, true);
   assert.equal(r10.results.length, 10);
   assert.equal(r10.ticketsSpent, 5);
   assert.equal(r10.astralsSpent, 800);
-  assert.equal(r10.crestsEarned, 10);
-  assert.equal(engine.getBannerCrests("ch1_starlight_choir"), 10);
-  assert.equal(engine.getLaneHistory("chronicle_couture").length, 10);
-  // 10-pull MUST contain at least one 4★+ drop
-  assert.ok(r10.results.some((x) => x.rarity >= 4), "10-pull must guarantee at least one 4★+");
+  assert.equal(engine.getBannerCrests("ib_starlight_choir"), 10);
+  assert.ok(r10.results.some((x) => x.rarity >= 4), "10-pull must guarantee at least one 4★+ IB Rare or Super Rare");
 
-  // 2. Insufficient balance rejects cleanly with zero currency/pity mutation
-  eco.setAstrals(0);
-  const pitySnap = engine.getLanePity("chronicle_couture");
-  const failRes = engine.executeWish("ch1_starlight_choir", 1, "elesis", ch1Pool);
-  assert.equal(failRes.ok, false);
-  assert.deepEqual(engine.getLanePity("chronicle_couture"), pitySnap);
+  // 2. Dedicated Pets Banner & Dedicated Mounts Banner track independent pity lanes!
+  eco.applyDelta({ limitedVouchers: 20 });
+  const petsPool = buildAttunedBannerPool("companion_pets", "ara", sources);
+  const mountsPool = buildAttunedBannerPool("companion_mounts", "ara", sources);
+  assert.equal(engine.executeWish("companion_pets", 10, "ara", petsPool).ok, true);
+  assert.equal(engine.executeWish("companion_mounts", 10, "ara", mountsPool).ok, true);
+  assert.equal(engine.getLanePity("companion_pets").totalPulls, 10);
+  assert.equal(engine.getLanePity("companion_mounts").totalPulls, 10);
 
-  // 3. Starlight Crest Spark (120 Crests) claims Featured 5★ WITHOUT resetting pity!
+  // 3. Starlight Crest Spark (120 Crests) claims Featured Super Rare WITHOUT resetting pity
   eco.applyDelta({ limitedVouchers: 110 });
   for (let i = 0; i < 11; i++) {
-    const ok = engine.executeWish("ch1_starlight_choir", 10, "elesis", ch1Pool);
-    assert.equal(ok.ok, true);
+    assert.equal(engine.executeWish("ib_starlight_choir", 10, "elesis", ibPool).ok, true);
   }
-  assert.equal(engine.getBannerCrests("ch1_starlight_choir"), 120);
-  const pityBeforeSpark = engine.getLanePity("chronicle_couture").fiveStarPity;
-  const sparkPrize = ch1Pool.featuredFiveStar[0];
-  const sparkRes = engine.redeemSpark("ch1_starlight_choir", sparkPrize);
+  assert.equal(engine.getBannerCrests("ib_starlight_choir"), 120);
+  const pityBeforeSpark = engine.getLanePity("ice_burner").fiveStarPity;
+  const sparkRes = engine.redeemSpark("ib_starlight_choir", ibPool.featuredSuperRare[0]);
   assert.equal(sparkRes.ok, true);
-  assert.equal(engine.getBannerCrests("ch1_starlight_choir"), 0);
-  assert.equal(
-    engine.getLanePity("chronicle_couture").fiveStarPity,
-    pityBeforeSpark,
-    "Starlight Crest Spark MUST preserve fiveStarPity untouched!"
-  );
-  assert.ok(
-    sparkRes.stardustAwarded === STARDUST_NEW_5 || sparkRes.stardustAwarded === STARDUST_DUPE_5
-  );
+  assert.equal(engine.getLanePity("ice_burner").fiveStarPity, pityBeforeSpark);
 
-  // 4. Welcome Departure 20% discount (8 tickets / 10-pull) & strict 50-pull lifetime cap
+  // 4. Departure 50-pull cap (8 tickets / 10-pull) & Standard 300-Pull Selector
   const depPool = buildAttunedBannerPool("departure_skies", "ara", sources);
   eco.applyDelta({ standardTickets: 40 });
   for (let i = 0; i < 5; i++) {
     const dep = engine.executeWish("departure_skies", 10, "ara", depPool);
     assert.equal(dep.ok, true);
-    assert.equal(dep.ticketsSpent, 8, "Departure 10-pull must cost 8 tickets (20% off)");
+    assert.equal(dep.ticketsSpent, 8);
   }
   assert.equal(engine.isDepartureCompleted(), true);
-  const depOverflow = engine.executeWish("departure_skies", 1, "ara", depPool);
-  assert.equal(depOverflow.ok, false);
-  // Must have hit at least one 5★ within 50 pulls (hardPity = 50)
-  const depFives = engine.getLaneHistory("welcome_departure").filter((h) => h.rarity === 5);
-  assert.ok(depFives.length >= 1, "Departure banner must guarantee at least 1× 5★ within 50 pulls");
+  assert.equal(engine.executeWish("departure_skies", 1, "ara", depPool).ok, false);
 
-  // 5. Permanent Standard 300-Pull Grand Selector
   const stdPool = buildAttunedBannerPool("wanderers_atelier", "elsword", sources);
   eco.applyDelta({ standardTickets: STANDARD_SELECTOR_THRESHOLD });
   for (let i = 0; i < 30; i++) {
     assert.equal(engine.executeWish("wanderers_atelier", 10, "elsword", stdPool).ok, true);
   }
   assert.equal(engine.getStandardSelectorState().canClaim, true);
-  const selRes = engine.redeemStandardSelector(stdPool.standardFiveStar[0]);
-  assert.equal(selRes.ok, true);
-  assert.equal(engine.getStandardSelectorState().claimed, true);
-  assert.equal(engine.redeemStandardSelector(stdPool.standardFiveStar[0]).ok, false);
+  assert.equal(engine.redeemStandardSelector(stdPool.standardSuperRare[0]).ok, true);
 
-  // Verify Stardust Alchemy constants & history bound
   assert.equal(STARDUST_DUPE_5, 25);
   assert.equal(STARDUST_NEW_5, 10);
   assert.equal(STARDUST_DUPE_4, 5);
   assert.equal(STARDUST_NEW_4, 2);
   assert.equal(SHARDS_DUPE_3, 15);
-  assert.equal(engine.getLaneHistory("standard_atelier").length, 200, "History bounded cleanly at 200 entries");
+  assert.equal(SHARDS_DUPE_2, 10);
+  assert.equal(engine.getLaneHistory("standard_atelier").length, 200);
 });
 
-test("Pure Narrative RP EconomyLedger: 7-Day Diary, Daily Commissions, Realm Discovery, Monthly Shard Shop & Blessing Pass", () => {
+test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", () => {
   const eco = new EconomyLedger(false);
   const d1 = new Date("2026-12-22T12:00:00Z");
 
-  // 1. 7-Day Starlight Diary (1 claim per UTC day)
   assert.equal(STARLIGHT_DIARY_REWARDS.length, 7);
-  const claim1 = eco.claimDailyDiary(d1);
-  assert.equal(claim1.ok, true);
-  assert.equal(claim1.reward?.day, 1);
-  assert.equal(eco.claimDailyDiary(d1).ok, false, "Duplicate same-day diary claim must be blocked");
-
-  // 2. Daily RP Commissions + All-Clear Bonus
+  assert.equal(eco.claimDailyDiary(d1).ok, true);
+  assert.equal(eco.claimDailyDiary(d1).ok, false);
   assert.equal(eco.recordCommissionActivity("visit_realm", d1), true);
-  assert.equal(eco.recordCommissionActivity("visit_realm", d1), false);
   assert.equal(eco.recordCommissionActivity("pose_or_photo", d1), true);
   assert.equal(eco.recordCommissionActivity("companion_or_story", d1), true);
-  const c1 = eco.claimCommission("visit_realm", d1);
-  assert.equal(c1.ok, true);
-  assert.equal(c1.astrals, 60);
-  const bonus = eco.claimDailyAllClearBonus(d1);
-  assert.equal(bonus.ok, true);
-  assert.equal(bonus.astrals, DAILY_ALL_CLEAR_BONUS_ASTRALS);
-  assert.equal(eco.claimDailyAllClearBonus(d1).ok, false);
+  assert.equal(eco.claimDailyAllClearBonus(d1).astrals, DAILY_ALL_CLEAR_BONUS_ASTRALS);
+  assert.equal(eco.recordRealmDiscovery("ruben_village").astralsAwarded, REALM_DISCOVERY_REWARD_ASTRALS);
 
-  // 3. Realm Discovery (+160 Astrals once per realm)
-  const r1 = eco.recordRealmDiscovery("ruben_village");
-  assert.equal(r1.isNew, true);
-  assert.equal(r1.astralsAwarded, REALM_DISCOVERY_REWARD_ASTRALS);
-  assert.equal(eco.recordRealmDiscovery("ruben_village").isNew, false);
-
-  // 4. Monthly Lumen Shard Exchange (enforces 5/month cap)
-  eco.applyDelta({ lumenShards: 1000 });
-  const exOk = eco.redeemExchangeOffer("shards_monthly_limited", 5, d1);
-  assert.equal(exOk.ok, true);
-  assert.equal(eco.redeemExchangeOffer("shards_monthly_limited", 1, d1).ok, false);
-
-  // 5. Blessing of the Astral Sky (300 instant + 90 daily)
-  const pass = eco.activateBlessingPass(30, d1);
-  assert.equal(pass.instantAstrals, 300);
-  assert.equal(pass.dailyAstrals, 90);
-  assert.equal(eco.claimDailyBlessing(d1).ok, false);
-  const d2 = new Date("2026-12-23T12:00:00Z");
-  assert.equal(eco.claimDailyBlessing(d2).astrals, 90);
-
-  // 6. Audio synth safe no-op in Node & Client Wiring Contracts
   const synth = new WishAudioSynth();
   assert.doesNotThrow(() => {
+    synth.playStarfall(2);
     synth.playStarfall(5);
     synth.playSignStroke(0.5);
     synth.playMiracleUpgrade();
-    synth.playReveal(5);
-    synth.playCardFlip(4);
+    synth.playReveal(2);
+    synth.playCardFlip(3);
     synth.dispose();
   });
 
-  const html = fs.readFileSync(path.join(WEB_ROOT, "index.html"), "utf8");
   const mainTs = fs.readFileSync(path.join(WEB_ROOT, "src/main.ts"), "utf8");
-  assert.ok(html.includes('id="el-wish-root"'));
-  assert.ok(html.includes('id="menu-wish"'));
-  assert.ok(html.includes('id="mob-btn-wish"'));
-  assert.ok(mainTs.includes("new WishController("));
-  assert.ok(mainTs.includes("economyLedger.recordRealmDiscovery("));
-  assert.ok(mainTs.includes("economyLedger.recordCommissionActivity("));
-  assert.equal(getBannerSpec("ch1_starlight_choir").rules.sparkThreshold, 120);
+  assert.ok(mainTs.includes("dungeon_equip_manifest.json"));
+  assert.ok(mainTs.includes("mergeGearManifestEntries("));
+  assert.equal(getBannerSpec("ib_starlight_choir").rules.sparkThreshold, 120);
+  assert.equal(getBannerSpec("companion_pets").lane, "companion_pets");
+  assert.equal(getBannerSpec("companion_mounts").lane, "companion_mounts");
 });

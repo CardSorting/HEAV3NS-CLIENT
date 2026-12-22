@@ -50,6 +50,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `tools/asset-pipeline/pet_mount_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `tools/asset-pipeline/epic_npc_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `tools/asset-pipeline/gear_mesh_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) · [`PM-001`](post-mortems/PM-001-kom-idle-stubs-and-mesh-winding-alpha-defects.md) |
+| `tools/asset-pipeline/dungeon_equip_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `tools/asset-pipeline/cashshop_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `tools/asset-pipeline/cashshop_icon_batches.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `tools/asset-pipeline/fashion_style_indexer.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
@@ -222,6 +223,8 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/gacha/gachaMath.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/gacha/economyLedger.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/gacha/bannerCatalog.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
+| `web/src/gacha/factories/tierClassifierFactory.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
+| `web/src/gacha/factories/bannerPoolFactory.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/gacha/gachaEngine.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/gacha/wishRitualCanvas.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/gacha/wishAtmosphereCanvas.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |

@@ -46,12 +46,15 @@ function escapeHtml(s: string): string {
 
 function rarityTheme(rarity: GachaRarity): { primary: string; glow: string; label: string; stars: string } {
   if (rarity === 5) {
-    return { primary: "#fbbf24", glow: "#f472b6", label: "CELESTIAL 5★", stars: "★★★★★" };
+    return { primary: "#fbbf24", glow: "#f472b6", label: "SUPER RARE 5★", stars: "★★★★★" };
   }
   if (rarity === 4) {
-    return { primary: "#c084fc", glow: "#818cf8", label: "ASTRAL 4★", stars: "★★★★" };
+    return { primary: "#c084fc", glow: "#818cf8", label: "IB RARE 4★", stars: "★★★★" };
   }
-  return { primary: "#38bdf8", glow: "#7dd3fc", label: "LUMINOUS 3★", stars: "★★★" };
+  if (rarity === 3) {
+    return { primary: "#38bdf8", glow: "#7dd3fc", label: "RARE COSTUME 3★", stars: "★★★" };
+  }
+  return { primary: "#94a3b8", glow: "#60a5fa", label: "COMMON EQUIP 2★", stars: "★★" };
 }
 
 export class WishRitualStage {
@@ -309,8 +312,8 @@ export class WishRitualStage {
         ? "🐎 Mount Now"
         : item.prize.companionKind === "pet"
           ? "🐾 Summon Pet"
-          : item.prize.kind === "couture_package"
-            ? "✦ Wear Full Set"
+          : item.prize.kind === "dungeon_equipment"
+            ? "⚔ Equip Gear"
             : "✦ Wear Now";
 
     this.overlayEl.innerHTML = `
@@ -396,7 +399,19 @@ export class WishRitualStage {
             </div>
             <div class="h3-sp-name">${escapeHtml(r.prize.name)}</div>
             <div class="h3-sp-foot">
-              <span class="h3-sp-kind">${r.prize.packagePieceCount ? `${r.prize.packagePieceCount}-pc Set` : r.prize.companionKind === "mount" ? "Mount" : r.prize.companionKind === "pet" ? "Pet" : "3D Gear"}</span>
+              <span class="h3-sp-kind">${
+                r.prize.companionKind === "mount"
+                  ? "Mount"
+                  : r.prize.companionKind === "pet"
+                    ? "Pet"
+                    : r.prize.kind === "ib_accessory_hair"
+                      ? "IB Crown/Wing"
+                      : r.prize.kind === "ib_body_piece"
+                        ? "IB Piece"
+                        : r.prize.kind === "regular_costume"
+                          ? "Costume"
+                          : "Equipment"
+              }</span>
               ${refundTag}
             </div>
           </button>

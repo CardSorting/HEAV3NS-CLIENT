@@ -68,7 +68,7 @@ export class WishAudioSynth {
   }
 
   /** Act I: Comet launch & ascending cosmic harp sweep. */
-  public playStarfall(rarity: 3 | 4 | 5): void {
+  public playStarfall(rarity: 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const scale =
@@ -111,8 +111,8 @@ export class WishAudioSynth {
     });
   }
 
-  /** Act III: Rarity reveal chord (5★ Major-9th Golden Fanfare / 4★ Amethyst / 3★ Sapphire). */
-  public playReveal(rarity: 3 | 4 | 5): void {
+  /** Act III: Rarity reveal chord (5★ Super Rare / 4★ IB Rare / 3★ Rare Costume / 2★ Common Equip). */
+  public playReveal(rarity: 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     if (rarity === 5) {
@@ -132,7 +132,7 @@ export class WishAudioSynth {
   }
 
   /** Act IV: Crisp card snap on 10-pull spread reveal. */
-  public playCardFlip(rarity: 3 | 4 | 5): void {
+  public playCardFlip(rarity: 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const freq = rarity === 5 ? 1174.66 : rarity === 4 ? 880 : 659.25;

@@ -1,27 +1,37 @@
 /**
- * Exact Markov Probability, Soft-Pity & CSPRNG Roll Engine (`gacha/gachaMath.ts`).
+ * Exact 4-Tier Markov Probability, Soft-Pity & CSPRNG Roll Engine (`gacha/gachaMath.ts`).
  *
- * Implements HEAV3NS's verified hybrid probability model:
- *   - Lane I   (Chronicle Couture):  1.20% base, soft 60 (+6.5%), hard 75 -> 2.240% consolidated
- *   - Lane II  (Astral Menagerie):   1.60% base, soft 50 (+8.0%), hard 65 -> 2.782% consolidated
- *   - Lane III (Aether Props/Wings): 1.40% base, soft 55 (+7.0%), hard 70 -> 2.496% consolidated
- *   - 4★ Guarantee (All Lanes):      8.00% base, soft 9 (+46.0%), hard 10 -> 14.633% consolidated
- *
- * Uses `crypto.getRandomValues` (CSPRNG) for local sandbox rolls behind `IGachaRollProvider`
- * so production WebSocket servers can drop in an authoritative server roll provider cleanly.
+ * Implements HEAV3NS's verified 4-tier hybrid probability model:
+ *   - Super Rare (5★ — IB Hair/Wings/Crown, or Pets on Pets Banner, or Mounts on Mounts Banner):
+ *       * Ice Burner Lane:     1.20% base, soft 60 (+6.5%), hard 75 -> 2.240% consolidated
+ *       * Dedicated Pets Lane: 1.60% base, soft 50 (+8.0%), hard 65 -> 2.782% consolidated
+ *       * Dedicated Mounts:    1.40% base, soft 55 (+7.0%), hard 70 -> 2.496% consolidated
+ *   - IB Rare    (4★ — Ice Burner Body Pieces: Top/Bottom/Gloves/Shoes):
+ *       * 8.00% base, soft 9 (+46.0%), hard 10 -> 14.633% consolidated
+ *   - Rare       (3★ — Non-Ice-Burner Costumes): 26.0% base
+ *   - Common     (2★ — Dungeon & NPC Equipment: Weapon/Top/Bottom/Gloves/Shoes): remainder (~64.8% base)
  */
 import type {
+  BannerLaneId,
   BannerMarkovStats,
   BannerPityRules,
   GachaRarity,
+  GachaTierId,
   IGachaRollProvider,
   LanePityState,
 } from "./types.ts";
 
 export const MIRACLE_FAKEOUT_PROBABILITY = 0.12;
 
-export const LANE_PITY_RULES: Readonly<Record<string, BannerPityRules>> = Object.freeze({
-  chronicle_couture: {
+export function rarityToTierId(rarity: GachaRarity): GachaTierId {
+  if (rarity === 5) return "super_rare";
+  if (rarity === 4) return "ib_rare";
+  if (rarity === 3) return "rare";
+  return "common";
+}
+
+export const LANE_PITY_RULES: Readonly<Record<BannerLaneId, BannerPityRules>> = Object.freeze({
+  ice_burner: {
     baseFiveStarRate: 0.012,
     softPityStart: 60,
     softPitySlope: 0.065,
@@ -30,6 +40,7 @@ export const LANE_PITY_RULES: Readonly<Record<string, BannerPityRules>> = Object
     fourStarSoftStart: 9,
     fourStarSoftSlope: 0.46,
     fourStarHardPity: 10,
+    baseThreeStarRate: 0.26,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: true,
     sparkThreshold: 120,
@@ -38,7 +49,7 @@ export const LANE_PITY_RULES: Readonly<Record<string, BannerPityRules>> = Object
     tenCostAstrals: 1600,
     tenCostTickets: 10,
   },
-  astral_menagerie: {
+  companion_pets: {
     baseFiveStarRate: 0.016,
     softPityStart: 50,
     softPitySlope: 0.08,
@@ -47,6 +58,7 @@ export const LANE_PITY_RULES: Readonly<Record<string, BannerPityRules>> = Object
     fourStarSoftStart: 9,
     fourStarSoftSlope: 0.46,
     fourStarHardPity: 10,
+    baseThreeStarRate: 0.26,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: true,
     sparkThreshold: 100,
@@ -55,7 +67,7 @@ export const LANE_PITY_RULES: Readonly<Record<string, BannerPityRules>> = Object
     tenCostAstrals: 1600,
     tenCostTickets: 10,
   },
-  aether_props: {
+  companion_mounts: {
     baseFiveStarRate: 0.014,
     softPityStart: 55,
     softPitySlope: 0.07,
@@ -64,6 +76,7 @@ export const LANE_PITY_RULES: Readonly<Record<string, BannerPityRules>> = Object
     fourStarSoftStart: 9,
     fourStarSoftSlope: 0.46,
     fourStarHardPity: 10,
+    baseThreeStarRate: 0.26,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: true,
     sparkThreshold: 100,
@@ -81,6 +94,7 @@ export const LANE_PITY_RULES: Readonly<Record<string, BannerPityRules>> = Object
     fourStarSoftStart: 9,
     fourStarSoftSlope: 0.46,
     fourStarHardPity: 10,
+    baseThreeStarRate: 0.26,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: false,
     sparkThreshold: 0,
@@ -98,6 +112,7 @@ export const LANE_PITY_RULES: Readonly<Record<string, BannerPityRules>> = Object
     fourStarSoftStart: 9,
     fourStarSoftSlope: 0.46,
     fourStarHardPity: 10,
+    baseThreeStarRate: 0.26,
     featuredRateUpRatio: 0.0,
     hasCarryOverGuarantee: false,
     sparkThreshold: 0,
@@ -108,7 +123,6 @@ export const LANE_PITY_RULES: Readonly<Record<string, BannerPityRules>> = Object
   },
 });
 
-/** Exact 5★ drop probability on 1-indexed pull number `pullNumber` since last 5★. */
 export function computeFiveStarProbability(pullNumber: number, rules: BannerPityRules): number {
   const n = Math.max(1, Math.floor(pullNumber));
   if (n >= rules.hardPity) return 1.0;
@@ -116,7 +130,6 @@ export function computeFiveStarProbability(pullNumber: number, rules: BannerPity
   return Math.min(1.0, rules.baseFiveStarRate + (n - rules.softPityStart + 1) * rules.softPitySlope);
 }
 
-/** Exact 4★ drop probability on 1-indexed pull number `pullNumber` since last 4★+. */
 export function computeFourStarProbability(pullNumber: number, rules: BannerPityRules): number {
   const n = Math.max(1, Math.floor(pullNumber));
   if (n >= rules.fourStarHardPity) return 1.0;
@@ -127,7 +140,6 @@ export function computeFourStarProbability(pullNumber: number, rules: BannerPity
   );
 }
 
-/** Analytically computes exact Markov consolidated rates, mean, median, and P90 for a banner's rules. */
 export function analyzeBannerMarkovRates(rules: BannerPityRules): BannerMarkovStats {
   let surv = 1.0;
   let exp5 = 0;
@@ -171,6 +183,11 @@ export function analyzeBannerMarkovRates(rules: BannerPityRules): BannerMarkovSt
         ? 1 / rules.featuredRateUpRatio
         : 1;
 
+  const baseThreePct = +(rules.baseThreeStarRate * 100).toFixed(2);
+  const baseCommonPct = +(
+    Math.max(0, 1 - rules.baseFiveStarRate - rules.baseFourStarRate - rules.baseThreeStarRate) * 100
+  ).toFixed(2);
+
   return {
     baseFiveStarPct: +(rules.baseFiveStarRate * 100).toFixed(2),
     consolidatedFiveStarPct: +((1 / exp5) * 100).toFixed(3),
@@ -180,10 +197,13 @@ export function analyzeBannerMarkovRates(rules: BannerPityRules): BannerMarkovSt
     earlyHitBeforeSoftPct: +(beforeSoft * 100).toFixed(2),
     meanPullsToFeaturedFiveStar: +(exp5 * featuredMult).toFixed(2),
     consolidatedFourStarPct: +((1 / exp4) * 100).toFixed(3),
+    baseThreeStarPct: baseThreePct,
+    baseCommonPct,
   };
 }
 
 export interface EvaluatedRollStep {
+  readonly tierId: GachaTierId;
   readonly rarity: GachaRarity;
   readonly isFeatured: boolean;
   readonly pityAtPull: number;
@@ -191,8 +211,11 @@ export interface EvaluatedRollStep {
 }
 
 /**
- * Pure single-roll Markov state transition.
- * Mutates nothing — returns the rolled rarity, featured resolution, and exact next pity state.
+ * Pure single-roll 4-tier Markov state transition:
+ *   5★ = Super Rare (IB Hair/Wings/Crown, or Pets, or Mounts)
+ *   4★ = IB Rare (Ice Burner Top/Bottom/Gloves/Shoes)
+ *   3★ = Rare (Non-IB Costumes)
+ *   2★ = Common (Dungeon & NPC Equipment: Weapon/Top/Bottom/Gloves/Shoes)
  */
 export function evaluateSingleRoll(
   pity: LanePityState,
@@ -204,17 +227,19 @@ export function evaluateSingleRoll(
   const nextFourNum = pity.fourStarPity + 1;
   const p5 = computeFiveStarProbability(nextFiveNum, rules);
   const p4 = computeFourStarProbability(nextFourNum, rules);
+  const p3 = rules.baseThreeStarRate;
 
-  let rarity: GachaRarity = 3;
+  let rarity: GachaRarity = 2;
   if (uRarity < p5) {
     rarity = 5;
   } else if (uRarity < Math.min(1.0, p5 + p4)) {
     rarity = 4;
+  } else if (uRarity < Math.min(1.0, p5 + p4 + p3)) {
+    rarity = 3;
   }
 
   const next: LanePityState = {
     fiveStarPity: rarity === 5 ? 0 : nextFiveNum,
-    // 5★ resets 5★ pity while preserving 4★ pity progress (fairer than resetting 4★ on 5★!)
     fourStarPity: rarity === 4 ? 0 : Math.min(nextFourNum, rules.fourStarHardPity - 1),
     guaranteedFeaturedFiveStar: pity.guaranteedFeaturedFiveStar,
     guaranteedFeaturedFourStar: pity.guaranteedFeaturedFourStar,
@@ -245,6 +270,7 @@ export function evaluateSingleRoll(
   }
 
   return {
+    tierId: rarityToTierId(rarity),
     rarity,
     isFeatured,
     pityAtPull: nextFiveNum,
@@ -252,7 +278,6 @@ export function evaluateSingleRoll(
   };
 }
 
-/** Cryptographically secure local roll provider (`crypto.getRandomValues`). */
 export class LocalCsprngRollProvider implements IGachaRollProvider {
   public readonly mode = "local_csprng" as const;
 
@@ -270,7 +295,6 @@ export class LocalCsprngRollProvider implements IGachaRollProvider {
   }
 }
 
-/** Deterministic xorshift32 provider strictly for reproducible Monte Carlo & unit tests. */
 export class SeededTestRollProvider implements IGachaRollProvider {
   public readonly mode = "local_csprng" as const;
   private state: number;

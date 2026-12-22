@@ -1,62 +1,99 @@
 /**
- * Domain Types for HEAV3NS Narrative Social Roleplay Celestial Wish System (`gacha/types.ts`).
+ * Domain Types for HEAV3NS Factory-Driven 4-Tier Celestial Wish System (`gacha/types.ts`).
  *
- * Pure, DOM-free contracts covering:
- *   - 4 Narrative RP Banner Lanes (`chronicle_couture`, `astral_menagerie`, `aether_props`, `standard_atelier`)
- *     plus the one-time 50-pull Welcome Departure banner (`welcome_departure`).
- *   - Exact Markov soft-pity / hard-pity / 50-50 carry-over guarantee / Blue Archive Spark (`Starlight Crests`).
- *   - Unified Sovereign Economy Ledger (`Astrals`, `Starlight Vouchers`, `Wanderer's Tickets`,
- *     `Radiant Stardust`, `Lumen Shards`) + Pure-RP Daily Commissions & 7-Day Starlight Diary.
- *   - Decoupled `IGachaRollProvider` boundary (local CSPRNG offline, server-authoritative WebSocket online).
+ * Clear 4-Tier Rarity Hierarchy (enforced by `GachaTierClassifierFactory`):
+ *   - `common`     (2★): Original JoySwordCloud Dungeon & NPC Equipment (`weapon`, `top`, `bottom`, `gloves`, `shoes`)
+ *   - `rare`       (3★): Non-Ice-Burner Regular Costumes
+ *   - `ib_rare`    (4★): Ice Burner Body Pieces (`top`, `bottom`, `gloves`, `shoes`)
+ *   - `super_rare` (5★):
+ *       * Ice Burner Banners -> Ice Burner Accessories & Hair (`hair`, `wings`, `crown` / face / back)
+ *       * Pets Banner        -> Animated 3D Pets (dedicated banner, strictly Pets)
+ *       * Mounts Banner      -> Animated 3D Riding Mounts (dedicated banner, strictly Mounts)
  */
+import type { EquipSlotId } from "../inventory/types.ts";
 
-export type GachaRarity = 3 | 4 | 5;
+export type GachaTierId = "common" | "rare" | "ib_rare" | "super_rare";
+
+/** Numeric rarity rank matching the 4-tier hierarchy: 2=Common, 3=Rare, 4=IB Rare, 5=Super Rare. */
+export type GachaRarity = 2 | 3 | 4 | 5;
 
 export type BannerLaneId =
-  | "chronicle_couture"
-  | "astral_menagerie"
-  | "aether_props"
+  | "ice_burner"
+  | "companion_pets"
+  | "companion_mounts"
   | "welcome_departure"
   | "standard_atelier";
 
 export type GachaBannerId =
-  | "ch1_starlight_choir"
-  | "menagerie_skybound"
-  | "aether_props_wings"
+  | "ib_starlight_choir"
+  | "companion_pets"
+  | "companion_mounts"
   | "departure_skies"
   | "wanderers_atelier";
 
 export type BannerCurrencyKind = "limited" | "standard";
 
+export type BannerAtmosphereTheme = "feathers" | "blossoms" | "plasma" | "sunbeams";
+
 export type GachaPrizeKind =
-  | "couture_package"
-  | "fashion_piece"
-  | "animated_wing"
-  | "fx_prop"
-  | "roleplay_suit"
+  | "dungeon_equipment"
+  | "regular_costume"
+  | "ib_body_piece"
+  | "ib_accessory_hair"
   | "riding_mount"
   | "spirit_pet";
 
+export interface DungeonEquipEntry {
+  readonly itemId: number;
+  readonly heroId: string;
+  readonly equipPos: string;
+  readonly equipSlot: EquipSlotId;
+  readonly name: string;
+  readonly description: string;
+  readonly grade: string;
+  readonly useLevel: number;
+  readonly icon: string;
+  readonly sourceIcon: string;
+  readonly glbPath: string | null;
+  readonly mode: "skinned" | "attached" | null;
+  readonly attachBone: string;
+  readonly sourceMesh: string | null;
+  readonly bytes: number;
+  readonly sha256: string | null;
+}
+
+export interface DungeonEquipManifest {
+  readonly schema_version: number;
+  readonly source: string;
+  readonly item_count: number;
+  readonly with_3d_glb_count: number;
+  readonly by_hero_counts: Record<string, number>;
+  readonly by_slot_counts: Record<string, number>;
+  readonly items: readonly DungeonEquipEntry[];
+}
+
 export interface GachaPrizeSpec {
   readonly id: string;
+  readonly tierId: GachaTierId;
   readonly rarity: GachaRarity;
   readonly kind: GachaPrizeKind;
   readonly name: string;
   readonly subtitle: string;
   readonly icon: string;
   readonly heroId: string;
-  /** Cash Shop `productNo` for gear/packages/accessories (if applicable). */
+  /** Equipment or Costume slot (`weapon`/`top`/`bottom`/`gloves`/`shoes`/`costume_*`/`acc_*`). */
+  readonly equipSlot?: EquipSlotId;
+  /** Cash Shop `productNo` for costumes/IB items. */
   readonly productNo?: number;
-  /** Gear manifest key (`productId` / itemId) for live 3D try-on & Inventory grant. */
+  /** Dungeon/NPC Equipment itemId (for `dungeon_equipment` Common drops). */
+  readonly dungeonEquipItemId?: number;
+  /** Gear manifest key (`productId` / itemId) for live 3D rendering. */
   readonly gearKey?: string;
   /** Companion manifest ID for Riding Mounts & Spirit Pets. */
   readonly companionId?: string;
   readonly companionKind?: "pet" | "mount";
-  /** Piece count for Complete Couture Packages (e.g. 6 pieces unpacked atomically). */
-  readonly packagePieceCount?: number;
-  /** True when the 3D prop supports `Hyper_Mesh_*` Resonance Transformation or glowing FX. */
+  /** True when the 3D asset supports glowing FX or animated wings. */
   readonly hasResonanceFx?: boolean;
-  /** Optional Story Room vignette unlocked on first pull of a featured 5★ prize. */
   readonly storyVignetteTitle?: string;
   readonly loreEpigraph?: string;
 }
@@ -70,17 +107,16 @@ export interface BannerPityRules {
   readonly fourStarSoftStart: number;
   readonly fourStarSoftSlope: number;
   readonly fourStarHardPity: number;
+  /** Base probability of rolling Rare (3★ Non-IB Costume); remainder is Common (2★ Dungeon Equipment). */
+  readonly baseThreeStarRate: number;
   readonly featuredRateUpRatio: number;
   readonly hasCarryOverGuarantee: boolean;
-  /** Spark threshold in Starlight Crests (`0` = no spark, e.g. Standard/Welcome). */
+  /** Spark threshold in Starlight Crests (`0` = no spark). */
   readonly sparkThreshold: number;
   /** Max lifetime pulls (`50` for Departure Welcome banner, `0` = unlimited). */
   readonly maxLifetimePulls: number;
-  /** Astral cost per single pull (`160` standard, `128` for 20%-off Departure). */
   readonly singleCostAstrals: number;
-  /** Ten-pull cost in Astrals (`1600` standard, `1280` for 20%-off Departure). */
   readonly tenCostAstrals: number;
-  /** Ten-pull cost in Tickets/Vouchers (`10` standard, `8` for 20%-off Departure). */
   readonly tenCostTickets: number;
 }
 
@@ -93,17 +129,18 @@ export interface BannerMarkovStats {
   readonly earlyHitBeforeSoftPct: number;
   readonly meanPullsToFeaturedFiveStar: number;
   readonly consolidatedFourStarPct: number;
+  readonly baseThreeStarPct: number;
+  readonly baseCommonPct: number;
 }
 
 export interface GachaBannerPool {
-  readonly featuredFiveStar: readonly GachaPrizeSpec[];
-  readonly standardFiveStar: readonly GachaPrizeSpec[];
-  readonly featuredFourStar: readonly GachaPrizeSpec[];
-  readonly standardFourStar: readonly GachaPrizeSpec[];
-  readonly threeStar: readonly GachaPrizeSpec[];
+  readonly featuredSuperRare: readonly GachaPrizeSpec[];
+  readonly standardSuperRare: readonly GachaPrizeSpec[];
+  readonly featuredIbRare: readonly GachaPrizeSpec[];
+  readonly standardIbRare: readonly GachaPrizeSpec[];
+  readonly rareCostumes: readonly GachaPrizeSpec[];
+  readonly commonEquipment: readonly GachaPrizeSpec[];
 }
-
-export type BannerAtmosphereTheme = "feathers" | "blossoms" | "plasma" | "sunbeams";
 
 export interface GachaBannerSpec {
   readonly id: GachaBannerId;
@@ -116,10 +153,9 @@ export interface GachaBannerSpec {
   readonly accentHex: string;
   readonly secondaryHex: string;
   readonly bannerArtUrl: string;
-  /** Seamless Google Flow Veo 3.1 looping 720p background video. */
   readonly bannerVideoUrl: string;
-  /** Bespoke Canvas2D atmospheric particle theme layered over the living banner. */
   readonly atmosphereTheme: BannerAtmosphereTheme;
+  readonly superRareLabel: string;
   readonly tribes: readonly string[];
   readonly storyScenarioTitle?: string;
   readonly rotationEndsAtIso: string | null;
@@ -136,6 +172,7 @@ export interface LanePityState {
 
 export interface GachaPullItemResult {
   readonly index: number;
+  readonly tierId: GachaTierId;
   readonly rarity: GachaRarity;
   readonly isFeatured: boolean;
   readonly isNew: boolean;
@@ -143,7 +180,7 @@ export interface GachaPullItemResult {
   readonly pityAtPull: number;
   readonly stardustAwarded: number;
   readonly lumenShardsAwarded: number;
-  /** True on 12% of 5★ pulls -> triggers Blue Archive-style envelope fakeout upgrade! */
+  /** True on 12% of Super Rare pulls -> triggers Blue Archive-style envelope fakeout upgrade! */
   readonly miracleFakeout: boolean;
 }
 
@@ -172,6 +209,7 @@ export interface GachaHistoryEntry {
   readonly bannerId: GachaBannerId;
   readonly lane: BannerLaneId;
   readonly heroId: string;
+  readonly tierId: GachaTierId;
   readonly rarity: GachaRarity;
   readonly prizeId: string;
   readonly prizeName: string;
@@ -221,7 +259,6 @@ export interface MonthlyExchangeOffer {
   readonly costAmount: number;
   readonly grantCurrency: "limitedVouchers" | "standardTickets";
   readonly grantAmount: number;
-  /** `0` = unlimited (e.g. Radiant Stardust -> Starlight Vouchers). */
   readonly monthlyLimit: number;
 }
 

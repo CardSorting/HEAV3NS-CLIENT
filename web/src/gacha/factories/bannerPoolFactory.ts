@@ -1,0 +1,292 @@
+/**
+ * Open/Closed Gacha Banner Pool Factory (`gacha/factories/bannerPoolFactory.ts`).
+ *
+ * Uses `GachaTierClassifierFactory` to partition verified on-disk items into strictly
+ * separated 4-tier pools per banner:
+ *   - `IceBurnerBannerBuilder` (`ib_starlight_choir`):
+ *       Super Rare (5★) = Ice Burner Hair, Wings & Crowns
+ *       IB Rare    (4★) = Ice Burner Body Pieces (Top, Bottom, Gloves, Shoes)
+ *       Rare       (3★) = Non-Ice-Burner Costumes
+ *       Common     (2★) = Dungeon & NPC Equipment (Weapon, Top, Bottom, Gloves, Shoes)
+ *   - `PetsBannerBuilder` (`companion_pets` — SEPARATE BANNER!):
+ *       Super Rare (5★) = Animated 3D Pets ONLY (zero mounts!)
+ *   - `MountsBannerBuilder` (`companion_mounts` — SEPARATE BANNER!):
+ *       Super Rare (5★) = Animated 3D Riding Mounts ONLY (zero pets!)
+ *   - `DepartureBannerBuilder` & `StandardAtelierBannerBuilder`
+ */
+import type { CashShopManifest, CashShopRemasterManifest } from "../../cashshop/types.ts";
+import type { CompanionsManifest } from "../../companions/types.ts";
+import type { GearManifest } from "../../scene/equipmentVisuals.ts";
+import type {
+  DungeonEquipManifest,
+  GachaBannerId,
+  GachaBannerPool,
+  GachaPrizeSpec,
+} from "../types.ts";
+import {
+  GachaTierClassifierFactory,
+  createDefaultGachaTierFactory,
+} from "./tierClassifierFactory.ts";
+
+export interface BannerCatalogSources {
+  readonly cashShop: CashShopManifest;
+  readonly remaster: CashShopRemasterManifest | null;
+  readonly gear: GearManifest;
+  readonly companions: CompanionsManifest;
+  readonly dungeonEquip: DungeonEquipManifest;
+  readonly baseUrl?: string;
+}
+
+export interface ClassifiedHeroInventory {
+  readonly heroId: string;
+  readonly ibAccessories: readonly GachaPrizeSpec[];
+  readonly ibBodyPieces: readonly GachaPrizeSpec[];
+  readonly regularCostumes: readonly GachaPrizeSpec[];
+  readonly dungeonEquipment: readonly GachaPrizeSpec[];
+  readonly pets: readonly GachaPrizeSpec[];
+  readonly mounts: readonly GachaPrizeSpec[];
+}
+
+export interface IBannerPoolBuilder {
+  readonly bannerId: GachaBannerId;
+  buildPool(inv: ClassifiedHeroInventory): GachaBannerPool;
+}
+
+function dedupe(list: readonly GachaPrizeSpec[]): GachaPrizeSpec[] {
+  const seen = new Set<string>();
+  const out: GachaPrizeSpec[] = [];
+  for (const item of list) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function prioritizeByRegex(list: readonly GachaPrizeSpec[], re: RegExp): GachaPrizeSpec[] {
+  const hi: GachaPrizeSpec[] = [];
+  const lo: GachaPrizeSpec[] = [];
+  for (const it of list) {
+    if (re.test(it.name)) hi.push(it);
+    else lo.push(it);
+  }
+  return [...hi, ...lo];
+}
+
+/** Ensures 4★ IB Body pool has depth even on Astrid (`elesis`) whose legacy IB body pieces are sparse. */
+function buildIbBodyFallback(inv: ClassifiedHeroInventory): GachaPrizeSpec[] {
+  if (inv.ibBodyPieces.length >= 10) return [...inv.ibBodyPieces];
+  // Promote premium non-IB costumes cleanly to IB Rare slot only when a hero lacks >= 10 IB body pieces
+  const highGradeRegular = inv.regularCostumes.filter(
+    (c) =>
+      c.equipSlot === "costume_top" ||
+      c.equipSlot === "costume_bottom" ||
+      c.equipSlot === "costume_gloves" ||
+      c.equipSlot === "costume_shoes"
+  );
+  return dedupe([
+    ...inv.ibBodyPieces,
+    ...highGradeRegular.slice(0, 14).map((c) => ({
+      ...c,
+      tierId: "ib_rare" as const,
+      rarity: 4 as const,
+    })),
+  ]);
+}
+
+/** Banner 1: Ice Burner Chronicle (Super Rare = IB Hair/Wings/Crown, IB Rare = IB Top/Bottom/Gloves/Shoes). */
+export class IceBurnerBannerBuilder implements IBannerPoolBuilder {
+  public readonly bannerId: GachaBannerId = "ib_starlight_choir";
+
+  buildPool(inv: ClassifiedHeroInventory): GachaBannerPool {
+    const orderedSr = prioritizeByRegex(
+      inv.ibAccessories,
+      /Archangel|Royal Blood|Salvatore|Wing|Halo|Crown|Gloria|Hair/i
+    );
+    const orderedIb = prioritizeByRegex(
+      buildIbBodyFallback(inv),
+      /Archangel|Royal Blood|Salvatore|Officer|Archdevil|Imperial/i
+    );
+    return {
+      featuredSuperRare: dedupe(orderedSr.slice(0, 4)),
+      standardSuperRare: dedupe(orderedSr.slice(4, 32).length >= 4 ? orderedSr.slice(4, 32) : orderedSr),
+      featuredIbRare: dedupe(orderedIb.slice(0, 4)),
+      standardIbRare: dedupe(orderedIb.slice(4, 40).length >= 10 ? orderedIb.slice(4, 40) : orderedIb),
+      rareCostumes: dedupe(inv.regularCostumes.slice(0, 90)),
+      commonEquipment: dedupe(inv.dungeonEquipment),
+    };
+  }
+}
+
+/** Banner 2: Dedicated Pets Banner (Super Rare = Animated 3D Pets ONLY — zero mounts!). */
+export class PetsBannerBuilder implements IBannerPoolBuilder {
+  public readonly bannerId: GachaBannerId = "companion_pets";
+
+  buildPool(inv: ClassifiedHeroInventory): GachaBannerPool {
+    const orderedPets = prioritizeByRegex(
+      inv.pets,
+      /Nine|Fox|Dragon|Hallow|Mystic|Ancient|Spirit|Unicorn|Reaper|Tree/i
+    );
+    const orderedIb = buildIbBodyFallback(inv);
+    return {
+      featuredSuperRare: dedupe(orderedPets.slice(0, 4)),
+      standardSuperRare: dedupe(orderedPets.slice(4)),
+      featuredIbRare: dedupe(orderedIb.slice(0, 4)),
+      standardIbRare: dedupe(orderedIb.slice(4, 36).length >= 10 ? orderedIb.slice(4, 36) : orderedIb),
+      rareCostumes: dedupe(inv.regularCostumes.slice(0, 80)),
+      commonEquipment: dedupe(inv.dungeonEquipment),
+    };
+  }
+}
+
+/** Banner 3: Dedicated Mounts Banner (Super Rare = Animated 3D Riding Mounts ONLY — zero pets!). */
+export class MountsBannerBuilder implements IBannerPoolBuilder {
+  public readonly bannerId: GachaBannerId = "companion_mounts";
+
+  buildPool(inv: ClassifiedHeroInventory): GachaBannerPool {
+    const orderedMounts = prioritizeByRegex(
+      inv.mounts,
+      /Moby|Ice Hameling|Cockatigle|Phoru|Scorpion/i
+    );
+    const orderedIb = buildIbBodyFallback(inv);
+    return {
+      featuredSuperRare: dedupe(orderedMounts.slice(0, 2)),
+      standardSuperRare: dedupe(orderedMounts),
+      featuredIbRare: dedupe(orderedIb.slice(0, 4)),
+      standardIbRare: dedupe(orderedIb.slice(4, 36).length >= 10 ? orderedIb.slice(4, 36) : orderedIb),
+      rareCostumes: dedupe(inv.regularCostumes.slice(0, 80)),
+      commonEquipment: dedupe(inv.dungeonEquipment),
+    };
+  }
+}
+
+/** Banner 4: Welcome Departure Banner (20% Off, 50 Pulls Max — Guaranteed Super Rare IB Accessory/Hair). */
+export class DepartureBannerBuilder implements IBannerPoolBuilder {
+  public readonly bannerId: GachaBannerId = "departure_skies";
+
+  buildPool(inv: ClassifiedHeroInventory): GachaBannerPool {
+    const orderedSr = prioritizeByRegex(inv.ibAccessories, /Angel|Halo|Wing|Crown|Hair|Gloria/i);
+    const orderedIb = buildIbBodyFallback(inv);
+    return {
+      featuredSuperRare: dedupe(orderedSr.slice(0, 4)),
+      standardSuperRare: dedupe(orderedSr.slice(0, 24)),
+      featuredIbRare: dedupe(orderedIb.slice(0, 4)),
+      standardIbRare: dedupe(orderedIb.slice(0, 32)),
+      rareCostumes: dedupe(inv.regularCostumes.slice(0, 70)),
+      commonEquipment: dedupe(inv.dungeonEquipment),
+    };
+  }
+}
+
+/** Banner 5: Permanent Wanderer's Atelier Standard Banner (300-Pull Selector). */
+export class StandardAtelierBannerBuilder implements IBannerPoolBuilder {
+  public readonly bannerId: GachaBannerId = "wanderers_atelier";
+
+  buildPool(inv: ClassifiedHeroInventory): GachaBannerPool {
+    const orderedSr = prioritizeByRegex(inv.ibAccessories, /Archangel|Royal|Wing|Halo|Crown|Hair/i);
+    const orderedIb = buildIbBodyFallback(inv);
+    return {
+      featuredSuperRare: dedupe(orderedSr.slice(0, 4)),
+      standardSuperRare: dedupe(orderedSr.slice(0, 36)),
+      featuredIbRare: dedupe(orderedIb.slice(0, 4)),
+      standardIbRare: dedupe(orderedIb.slice(0, 40)),
+      rareCostumes: dedupe(inv.regularCostumes.slice(0, 90)),
+      commonEquipment: dedupe(inv.dungeonEquipment),
+    };
+  }
+}
+
+/** Open/Closed Banner Pool Factory orchestrating `GachaTierClassifierFactory` + `IBannerPoolBuilder`s. */
+export class GachaBannerPoolFactory {
+  public readonly tierFactory: GachaTierClassifierFactory;
+  private readonly builders = new Map<GachaBannerId, IBannerPoolBuilder>();
+
+  constructor(tierFactory = createDefaultGachaTierFactory()) {
+    this.tierFactory = tierFactory;
+  }
+
+  public registerBuilder(builder: IBannerPoolBuilder): this {
+    this.builders.set(builder.bannerId, builder);
+    return this;
+  }
+
+  public classifyForHero(heroId: string, sources: BannerCatalogSources): ClassifiedHeroInventory {
+    const normHero = heroId.trim().toLowerCase() || "elsword";
+    const ctx = {
+      baseUrl: (sources.baseUrl ?? "/staging/assets").replace(/\/$/, ""),
+      remaster: sources.remaster,
+      gear: sources.gear,
+    };
+
+    const ibAccessories: GachaPrizeSpec[] = [];
+    const ibBodyPieces: GachaPrizeSpec[] = [];
+    const regularCostumes: GachaPrizeSpec[] = [];
+    const dungeonEquipment: GachaPrizeSpec[] = [];
+    const pets: GachaPrizeSpec[] = [];
+    const mounts: GachaPrizeSpec[] = [];
+
+    // 1. Classify real JoySwordCloud Dungeon & NPC Equipment (`Common` 2★)
+    for (const entry of sources.dungeonEquip.items) {
+      if (entry.heroId !== normHero && entry.heroId !== "all") continue;
+      const prize = this.tierFactory.classify({ kind: "dungeon_equip", entry }, ctx);
+      if (prize && prize.kind === "dungeon_equipment") dungeonEquipment.push(prize);
+    }
+
+    // 2. Classify Cash Shop Costumes & Ice Burner items (`Rare` 3★ / `IB Rare` 4★ / `Super Rare` 5★)
+    for (const product of sources.cashShop.products) {
+      if (product.heroId !== normHero && product.heroId !== "all") continue;
+      const pidStr = String(product.productId ?? product.productNo);
+      const gear = sources.gear.items[pidStr] ?? sources.gear.items[String(product.productNo)] ?? null;
+      const prize = this.tierFactory.classify({ kind: "cashshop_product", product, gear }, ctx);
+      if (!prize) continue;
+      if (prize.kind === "ib_accessory_hair") ibAccessories.push(prize);
+      else if (prize.kind === "ib_body_piece") ibBodyPieces.push(prize);
+      else if (prize.kind === "regular_costume") regularCostumes.push(prize);
+    }
+
+    // 3. Classify Animated 3D Pets (`Super Rare` 5★ on Dedicated Pets Banner)
+    for (const pet of sources.companions.pets) {
+      const prize = this.tierFactory.classify({ kind: "pet", pet }, ctx);
+      if (prize) pets.push(prize);
+    }
+
+    // 4. Classify Animated 3D Riding Mounts (`Super Rare` 5★ on Dedicated Mounts Banner)
+    for (const mount of sources.companions.mounts) {
+      const prize = this.tierFactory.classify({ kind: "mount", mount }, ctx);
+      if (prize) mounts.push(prize);
+    }
+
+    return {
+      heroId: normHero,
+      ibAccessories: dedupe(ibAccessories),
+      ibBodyPieces: dedupe(ibBodyPieces),
+      regularCostumes: dedupe(regularCostumes),
+      dungeonEquipment: dedupe(dungeonEquipment),
+      pets: dedupe(pets),
+      mounts: dedupe(mounts),
+    };
+  }
+
+  public buildPool(
+    bannerId: GachaBannerId,
+    heroId: string,
+    sources: BannerCatalogSources
+  ): GachaBannerPool {
+    const builder = this.builders.get(bannerId);
+    if (!builder) {
+      throw new Error(`No IBannerPoolBuilder registered for banner '${bannerId}'`);
+    }
+    const classified = this.classifyForHero(heroId, sources);
+    return builder.buildPool(classified);
+  }
+}
+
+export function createDefaultBannerPoolFactory(): GachaBannerPoolFactory {
+  return new GachaBannerPoolFactory(createDefaultGachaTierFactory())
+    .registerBuilder(new IceBurnerBannerBuilder())
+    .registerBuilder(new PetsBannerBuilder())
+    .registerBuilder(new MountsBannerBuilder())
+    .registerBuilder(new DepartureBannerBuilder())
+    .registerBuilder(new StandardAtelierBannerBuilder());
+}

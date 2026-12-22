@@ -31,7 +31,7 @@ import type {
   LanePityState,
 } from "./types.ts";
 
-const STORAGE_KEY = "heav3ns_gacha_engine_v1";
+const STORAGE_KEY = "heav3ns_gacha_engine_v2";
 const MAX_HISTORY_PER_LANE = 200;
 export const STANDARD_SELECTOR_THRESHOLD = 300;
 
@@ -40,6 +40,7 @@ export const STARDUST_NEW_5 = 10;
 export const STARDUST_DUPE_4 = 5;
 export const STARDUST_NEW_4 = 2;
 export const SHARDS_DUPE_3 = 15;
+export const SHARDS_DUPE_2 = 10;
 
 function createEmptyPity(): LanePityState {
   return {
@@ -68,9 +69,9 @@ export class GachaEngine {
   private readonly listeners = new Set<() => void>();
 
   private pityByLane: Record<BannerLaneId, LanePityState> = {
-    chronicle_couture: createEmptyPity(),
-    astral_menagerie: createEmptyPity(),
-    aether_props: createEmptyPity(),
+    ice_burner: createEmptyPity(),
+    companion_pets: createEmptyPity(),
+    companion_mounts: createEmptyPity(),
     welcome_departure: createEmptyPity(),
     standard_atelier: createEmptyPity(),
   };
@@ -78,9 +79,9 @@ export class GachaEngine {
   private readonly ownedPrizeIds = new Set<string>();
   private readonly unlockedVignettes = new Set<string>();
   private historyByLane: Record<BannerLaneId, GachaHistoryEntry[]> = {
-    chronicle_couture: [],
-    astral_menagerie: [],
-    aether_props: [],
+    ice_burner: [],
+    companion_pets: [],
+    companion_mounts: [],
     welcome_departure: [],
     standard_atelier: [],
   };
@@ -211,7 +212,7 @@ export class GachaEngine {
           count,
           receiptId: "",
           results: [],
-          highestRarity: 3,
+          highestRarity: 2,
           hasMiracleFakeout: false,
           ticketsSpent: 0,
           astralsSpent: 0,
@@ -253,7 +254,7 @@ export class GachaEngine {
 
     let curPity = pityBefore;
     const results: GachaPullItemResult[] = [];
-    let highestRarity: GachaRarity = 3;
+    let highestRarity: GachaRarity = 2;
     let hasMiracleFakeout = false;
     let totalStardust = 0;
     let totalShards = 0;
@@ -270,22 +271,24 @@ export class GachaEngine {
       let prize: GachaPrizeSpec;
       if (step.rarity === 5) {
         const src =
-          step.isFeatured && pool.featuredFiveStar.length > 0
-            ? pool.featuredFiveStar
-            : pool.standardFiveStar.length > 0
-              ? pool.standardFiveStar
-              : pool.featuredFiveStar;
+          step.isFeatured && pool.featuredSuperRare.length > 0
+            ? pool.featuredSuperRare
+            : pool.standardSuperRare.length > 0
+              ? pool.standardSuperRare
+              : pool.featuredSuperRare;
         prize = this.pickFromPool(src, uPick);
       } else if (step.rarity === 4) {
         const src =
-          step.isFeatured && pool.featuredFourStar.length > 0
-            ? pool.featuredFourStar
-            : pool.standardFourStar.length > 0
-              ? pool.standardFourStar
-              : pool.featuredFourStar;
+          step.isFeatured && pool.featuredIbRare.length > 0
+            ? pool.featuredIbRare
+            : pool.standardIbRare.length > 0
+              ? pool.standardIbRare
+              : pool.featuredIbRare;
         prize = this.pickFromPool(src, uPick);
+      } else if (step.rarity === 3) {
+        prize = this.pickFromPool(pool.rareCostumes, uPick);
       } else {
-        prize = this.pickFromPool(pool.threeStar, uPick);
+        prize = this.pickFromPool(pool.commonEquipment, uPick);
       }
 
       const isNew = !this.ownedPrizeIds.has(prize.id);
@@ -302,8 +305,10 @@ export class GachaEngine {
         stardustAwarded = isNew ? STARDUST_NEW_5 : STARDUST_DUPE_5;
       } else if (step.rarity === 4) {
         stardustAwarded = isNew ? STARDUST_NEW_4 : STARDUST_DUPE_4;
-      } else if (!isNew) {
+      } else if (step.rarity === 3 && !isNew) {
         lumenShardsAwarded = SHARDS_DUPE_3;
+      } else if (step.rarity === 2 && !isNew) {
+        lumenShardsAwarded = SHARDS_DUPE_2;
       }
       totalStardust += stardustAwarded;
       totalShards += lumenShardsAwarded;
@@ -314,6 +319,7 @@ export class GachaEngine {
 
       results.push({
         index: i,
+        tierId: step.tierId,
         rarity: step.rarity,
         isFeatured: step.isFeatured,
         isNew,
@@ -330,6 +336,7 @@ export class GachaEngine {
         bannerId,
         lane,
         heroId,
+        tierId: step.tierId,
         rarity: step.rarity,
         prizeId: prize.id,
         prizeName: prize.name,

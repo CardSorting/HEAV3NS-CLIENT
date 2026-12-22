@@ -48,7 +48,7 @@ export class WishController {
   private readonly poolCache = new Map<string, GachaBannerPool>();
 
   private openState = false;
-  private activeBannerId: GachaBannerId = "ch1_starlight_choir";
+  private activeBannerId: GachaBannerId = "ib_starlight_choir";
   private mountedMediaBannerId: GachaBannerId | null = null;
   private resonanceHeroId = "elsword";
   private drawer: WishDrawerMode = "none";

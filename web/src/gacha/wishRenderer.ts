@@ -116,14 +116,14 @@ export function renderWishHallDom(
     `;
   }).join("");
 
-  const featuredStripHtml = pool.featuredFiveStar
+  const featuredStripHtml = pool.featuredSuperRare
     .slice(0, 4)
     .map(
       (p, idx) => `
       <button type="button" class="h3-feat-chip" data-tryon-feat="${idx}" title="Click to preview ${escapeHtml(p.name)} live in 3D">
         <img src="${escapeHtml(p.icon)}" alt="${escapeHtml(p.name)}" />
         <div class="h3-fc-meta">
-          <span class="h3-fc-stars">★★★★★</span>
+          <span class="h3-fc-stars">★★★★★ SUPER RARE</span>
           <b>${escapeHtml(p.name)}</b>
           <small>${escapeHtml(p.subtitle)}</small>
         </div>
@@ -147,22 +147,29 @@ export function renderWishHallDom(
         </div>
         <div class="h3-wd-body">
           <div class="h3-rate-grid">
-            <div class="h3-rate-box gold"><b>${markov.baseFiveStarPct}%</b><span>Base 5★ Rate</span></div>
-            <div class="h3-rate-box gold"><b>${markov.consolidatedFiveStarPct}%</b><span>Exact Consolidated 5★</span></div>
-            <div class="h3-rate-box"><b>Pull ${activeBanner.rules.softPityStart} → ${activeBanner.rules.hardPity}</b><span>Soft → Hard Pity</span></div>
-            <div class="h3-rate-box violet"><b>${markov.consolidatedFourStarPct}%</b><span>Consolidated 4★ (10-Guar.)</span></div>
+            <div class="h3-rate-box gold"><b>${markov.consolidatedFiveStarPct}%</b><span>Super Rare 5★ (${escapeHtml(activeBanner.superRareLabel)})</span></div>
+            <div class="h3-rate-box violet"><b>${markov.consolidatedFourStarPct}%</b><span>IB Rare 4★ (IB Top/Bot/Glove/Shoe)</span></div>
+            <div class="h3-rate-box"><b>${markov.baseThreeStarPct}%</b><span>Rare 3★ (Non-IB Costumes)</span></div>
+            <div class="h3-rate-box"><b>${markov.baseCommonPct}%</b><span>Common 2★ (Dungeon/NPC Equip)</span></div>
           </div>
           <p class="h3-wd-note">
-            <b>Hero Resonance (${escapeHtml(getHeroDisplayName(activeHeroId, activeHeroId))}):</b> All hero-specific drops are 100% attuned to your chosen hero and paired with Universal Animated Wings, Halos, Mounts, and Pets — zero off-hero dead pulls.
-            ${activeBanner.rules.hasCarryOverGuarantee ? " Losing a 50/50 guarantees your next 5★ across this lane is Featured and carries over permanently." : ""}
-            ${sparkThreshold > 0 ? ` Every pull awards +1 Starlight Crest; redeem ${sparkThreshold} Crests to Spark any Featured 5★ without resetting pity.` : ""}
+            <b>4-Tier Factory Separation (${escapeHtml(getHeroDisplayName(activeHeroId, activeHeroId))}):</b>
+            Common = original Dungeon &amp; NPC Equipment (Weapon, Top, Bottom, Gloves, Shoes);
+            Rare = Non-Ice-Burner Costumes;
+            IB Rare = Ice Burner Body Pieces (Top, Bottom, Gloves, Shoes);
+            Super Rare = ${escapeHtml(activeBanner.superRareLabel)}.
+            Soft pity starts at Pull ${activeBanner.rules.softPityStart}, hard pity at Pull ${activeBanner.rules.hardPity}.
+            ${activeBanner.rules.hasCarryOverGuarantee ? " Losing a 50/50 carries over permanently across this lane." : ""}
+            ${sparkThreshold > 0 ? ` Redeem ${sparkThreshold} Starlight Crests to Spark without resetting pity.` : ""}
           </p>
-          <h5>★★★★★ Featured 5★ Pool (${pool.featuredFiveStar.length})</h5>
-          <div class="h3-pool-pills">${pool.featuredFiveStar.map((p) => `<span class="h3-pp-chip t5">${escapeHtml(p.name)}</span>`).join("")}</div>
-          <h5>★★★★ Featured 4★ Pool (${pool.featuredFourStar.length})</h5>
-          <div class="h3-pool-pills">${pool.featuredFourStar.map((p) => `<span class="h3-pp-chip t4">${escapeHtml(p.name)}</span>`).join("")}</div>
-          <h5>★★★ Verified 3D Pool (${pool.threeStar.length} items)</h5>
-          <div class="h3-pool-pills">${pool.threeStar.slice(0, 18).map((p) => `<span class="h3-pp-chip t3">${escapeHtml(p.name)}</span>`).join("")}${pool.threeStar.length > 18 ? `<span class="h3-pp-chip t3">+${pool.threeStar.length - 18} more verified 3D pieces</span>` : ""}</div>
+          <h5>★★★★★ Super Rare — ${escapeHtml(activeBanner.superRareLabel)} (${pool.featuredSuperRare.length} Featured · ${pool.standardSuperRare.length} Pool)</h5>
+          <div class="h3-pool-pills">${pool.featuredSuperRare.map((p) => `<span class="h3-pp-chip t5">${escapeHtml(p.name)}</span>`).join("")}</div>
+          <h5>★★★★ IB Rare — Ice Burner Body Pieces (${pool.featuredIbRare.length} Featured · ${pool.standardIbRare.length} Pool)</h5>
+          <div class="h3-pool-pills">${pool.featuredIbRare.map((p) => `<span class="h3-pp-chip t4">${escapeHtml(p.name)}</span>`).join("")}</div>
+          <h5>★★★ Rare — Non-IB Costumes (${pool.rareCostumes.length})</h5>
+          <div class="h3-pool-pills">${pool.rareCostumes.slice(0, 12).map((p) => `<span class="h3-pp-chip t3">${escapeHtml(p.name)}</span>`).join("")}${pool.rareCostumes.length > 12 ? `<span class="h3-pp-chip t3">+${pool.rareCostumes.length - 12} more costumes</span>` : ""}</div>
+          <h5>★★ Common — Dungeon &amp; NPC Equipment (${pool.commonEquipment.length})</h5>
+          <div class="h3-pool-pills">${pool.commonEquipment.slice(0, 12).map((p) => `<span class="h3-pp-chip t2">${escapeHtml(p.name)}</span>`).join("")}${pool.commonEquipment.length > 12 ? `<span class="h3-pp-chip t2">+${pool.commonEquipment.length - 12} more equipment</span>` : ""}</div>
         </div>
       </div>
     `;
@@ -318,7 +325,7 @@ export function renderWishHallDom(
     `;
   } else if (drawer === "spark") {
     const isStandardSel = activeBanner.id === "wanderers_atelier";
-    const picks = isStandardSel ? pool.standardFiveStar.slice(0, 8) : pool.featuredFiveStar;
+    const picks = isStandardSel ? pool.standardSuperRare.slice(0, 8) : pool.featuredSuperRare;
     const canClaim = isStandardSel ? selector.canClaim : crests >= sparkThreshold;
     drawerHtml = `
       <div class="h3-wish-drawer">
@@ -481,7 +488,7 @@ export function renderWishHallDom(
   });
   container.querySelectorAll<HTMLButtonElement>("[data-tryon-feat]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const p = pool.featuredFiveStar[Number(btn.dataset.tryonFeat ?? 0)];
+      const p = pool.featuredSuperRare[Number(btn.dataset.tryonFeat ?? 0)];
       if (p) actions.onTryOnPrize(p);
     });
   });
@@ -512,7 +519,7 @@ export function renderWishHallDom(
     btn.addEventListener("click", () => {
       const idx = Number(btn.dataset.sparkPick ?? 0);
       const isStandardSel = activeBanner.id === "wanderers_atelier";
-      const picks = isStandardSel ? pool.standardFiveStar.slice(0, 8) : pool.featuredFiveStar;
+      const picks = isStandardSel ? pool.standardSuperRare.slice(0, 8) : pool.featuredSuperRare;
       const prize = picks[idx];
       if (!prize) return;
       if (isStandardSel) actions.onRedeemStandardSelector(prize);

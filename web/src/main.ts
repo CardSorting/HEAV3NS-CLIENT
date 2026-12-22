@@ -30,6 +30,7 @@ import {
 import { PhotoModeController } from "./ui/photoModeUi";
 import { NowPlayingToast } from "./ui/nowPlayingToast";
 import { EconomyLedger } from "./gacha/economyLedger";
+import type { DungeonEquipManifest } from "./gacha/types";
 import { WishController } from "./ui/wishUi";
 import { createDefaultCharacterFactory } from "./characters/characterFactory";
 import { createDefaultClassFactory } from "./characters/classes/classFactory";
@@ -1393,19 +1394,44 @@ async function bootstrap(): Promise<void> {
   });
 
   // --- Celestial Astral Wishes Banner Hall & Two-Act Summon Ritual (W) ---
+  let cachedDungeonEquipManifest: DungeonEquipManifest | null = null;
   const wishCtrl = new WishController($<HTMLDivElement>("el-wish-root"), economyLedger, {
     async ensureCatalogSources() {
-      const [csManifest, gearManifest, compManifest] = await Promise.all([
+      const dungeonPromise = cachedDungeonEquipManifest
+        ? Promise.resolve(cachedDungeonEquipManifest)
+        : fetch("/staging/assets/dungeon_equip_manifest.json")
+            .then((r) => (r.ok ? (r.json() as Promise<DungeonEquipManifest>) : null))
+            .catch(() => null);
+      const [csManifest, gearManifest, compManifest, dungeonManifest] = await Promise.all([
         lazyAssets.ensure("cash_shop").then(() => cashShop.getManifest()),
         lazyAssets.ensure<GearManifest | null>("gear_manifest"),
         renderer.companions.ensureManifest().then(() => companionState.getManifest()),
+        dungeonPromise,
       ]);
-      if (!csManifest || !gearManifest || !compManifest) return null;
+      if (!csManifest || !gearManifest || !compManifest || !dungeonManifest) return null;
+      cachedDungeonEquipManifest = dungeonManifest;
+      // Register all 216 extracted JoySwordCloud Dungeon/NPC Equipment 3D GLBs into live EquipmentVisualManager!
+      const extraGear: Record<string, import("./scene/equipmentVisuals").GearManifestEntry> = {};
+      for (const item of dungeonManifest.items) {
+        if (!item.glbPath || !item.mode) continue;
+        extraGear[String(item.itemId)] = {
+          path: item.glbPath,
+          mode: item.mode,
+          attachBone: item.attachBone,
+          sourceMesh: item.sourceMesh ?? item.glbPath,
+          heroId: item.heroId,
+          equipPos: item.equipPos,
+          bytes: item.bytes,
+          sha256: item.sha256 ?? "",
+        };
+      }
+      renderer.mergeGearManifestEntries(extraGear);
       return {
         cashShop: csManifest,
         remaster: cashShop.getRemasterManifest(),
         gear: gearManifest,
         companions: compManifest,
+        dungeonEquip: dungeonManifest,
         baseUrl: "/staging/assets",
       };
     },
@@ -1416,6 +1442,29 @@ async function bootstrap(): Promise<void> {
         economyLedger.recordCommissionActivity("companion_or_story");
         if (equipImmediately) {
           hud.appendChat(`[WISH] Summoned ${prize.name}!`, "system");
+        }
+        return;
+      }
+      if (prize.kind === "dungeon_equipment" && prize.dungeonEquipItemId && prize.equipSlot) {
+        const delivered = [
+          {
+            id: `wish_deq_${prize.dungeonEquipItemId}`,
+            productId: prize.dungeonEquipItemId,
+            tab: "equip" as const,
+            name: prize.name,
+            icon: prize.icon,
+            qty: 1,
+            desc: prize.loreEpigraph ?? "Classic dungeon & town armorer equipment.",
+            equipSlot: prize.equipSlot,
+            isCashAvatar: false,
+            heroId: prize.heroId,
+          },
+        ];
+        if (equipImmediately) {
+          inventory.addAndEquipDeliveredItems(delivered);
+          hud.appendChat(`[WISH] Equipped ${prize.name}!`, "system");
+        } else {
+          inventory.addDeliveredItems(delivered);
         }
         return;
       }

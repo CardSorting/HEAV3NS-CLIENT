@@ -324,6 +324,10 @@ export class ElswordRenderer {
     return this.equipmentVisuals.loadManifest(baseUrl);
   }
 
+  mergeGearManifestEntries(entries: Record<string, import("./equipmentVisuals").GearManifestEntry>): void {
+    this.equipmentVisuals.mergeManifestEntries(entries);
+  }
+
   async syncEquippedVisuals(equipped: Partial<Record<EquipSlotId, InventoryItem>>): Promise<void> {
     await this.equipmentVisuals.syncEquipped(equipped);
   }
