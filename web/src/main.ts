@@ -78,6 +78,7 @@ import { PvpArenaController } from "./ui/pvpUi";
 import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
 import { PageTransitionController } from "./ui/pageTransitions";
 import { SplashScreenController } from "./ui/splashScreen";
+import { TitleMenuController } from "./ui/titleMenu";
 import { WorldMapController } from "./ui/worldMapUi";
 import { GuildController } from "./ui/guildUi";
 import { CompanionState } from "./companions/companionState";
@@ -796,10 +797,27 @@ async function bootstrap(): Promise<void> {
   );
   activeCharacterProfile = initialProfile;
 
+  // Blue Archive–inspired Initial Title Menu shown right after Splash and before Character Select Lobby
+  const titleMenu = new TitleMenuController(document.getElementById("el-title-menu"), {
+    onStart: () => {
+      uiSfx.play("open");
+      void lobby.waitForInitialStageReady();
+    },
+    onStartSfx: () => uiSfx.play("unlock"),
+    onClickSfx: () => uiSfx.play("click"),
+    isMuted: () => worldBgm.isMuted(),
+    onToggleMute: () => worldBgm.toggleMute(),
+    onOpenServer: () => hud.toggleWindow("win-server"),
+    onOpenHelp: () => hud.toggleWindow("win-help"),
+  });
+  titleMenu.setRosterCount(lobby.state?.roster.length ?? 0);
+  worldBgm.subscribe(() => titleMenu.syncMuteButton());
+
   // Wait for the initial hero sanctuary to finish its first render before smoothly dissolving Splash Screen!
   splash.setStageActive("stage", "Opening the Sanctuary gates...");
   await lobby.waitForInitialStageReady();
   splash.setStageDone("stage", "Welcome to HEAV3NS");
+  titleMenu.open();
   await splash.dismissBuffered({
     minVisibleMs: 1250,
     readyHoldMs: 360,
@@ -1590,10 +1608,7 @@ async function bootstrap(): Promise<void> {
 
   bootBadge.textContent = "READY";
   bootBadge.className = "el-status-pill ok";
-  hud.appendChat(
-    `[BOOT] HEAV3NS-CLIENT Lobby ready in ${bootMs} ms (Ruben Village, per-hero 3D FX, Gear, PvP & Cash Shop lazy-loaded on demand)`,
-    "system"
-  );
+  hud.appendChat(`[BOOT] HEAV3NS ready in ${bootMs} ms`, "system");
 
   const net = new ProductionWsTransport(core, {
     onStatus(state, detail) {
@@ -1606,6 +1621,7 @@ async function bootstrap(): Promise<void> {
             : "el-status-pill";
       touchControls.syncNetworkState(state);
       lobby.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "disconnected");
+      titleMenu.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "local");
       hud.appendChat(`[STATUS] ${detail}`, "system");
     },
     onLog: (msg) => hud.appendChat(msg, "system"),

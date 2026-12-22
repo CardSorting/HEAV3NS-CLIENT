@@ -13,6 +13,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <link rel="preload" as="image" type="image/webp" href="/title/title_daylight_campus.webp" fetchpriority="high" />
     <link rel="preload" as="image" type="image/webp" href="/splash/splash-keyart-sky.webp" fetchpriority="high" />
     <link rel="preload" as="image" type="image/webp" href="/splash/splash-crest.webp" fetchpriority="high" />
     <title>HEAV3NS</title>
@@ -164,6 +165,75 @@
         <div id="el-splash-error" class="el-splash-error" hidden>
           <div id="el-splash-error-text" class="el-splash-error-text"></div>
           <button id="el-splash-retry" class="el-splash-retry" type="button">↻ Retry</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- BLUE ARCHIVE–INSPIRED INITIAL TITLE MENU (Between Splash & Character Select Lobby) -->
+    <div id="el-title-menu" class="h3-title-menu" data-scene="campus" hidden role="region" aria-label="HEAV3NS Title Menu" aria-hidden="true">
+      <div class="h3-tm-stage" aria-hidden="true">
+        <div class="h3-tm-bg h3-tm-bg-campus"></div>
+        <div class="h3-tm-bg h3-tm-bg-horizon"></div>
+        <div class="h3-tm-bg h3-tm-bg-sanctum"></div>
+        <div class="h3-tm-sunrays"></div>
+        <div class="h3-tm-sky-wash"></div>
+        <div class="h3-tm-petals">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+      </div>
+
+      <div class="h3-tm-flash" aria-hidden="true"></div>
+
+      <!-- Top-Right Minimal Corner Controls -->
+      <div class="h3-tm-topbar">
+        <button type="button" class="h3-tm-pill h3-tm-status" data-tm-server data-status="local" title="Server Connection">○ LOCAL</button>
+        <button type="button" class="h3-tm-pill h3-tm-ico" data-tm-mute title="Mute Music" aria-label="Toggle Music">🔊</button>
+        <button type="button" class="h3-tm-pill h3-tm-ico" data-tm-help title="Controls &amp; Options" aria-label="Controls and Options">?</button>
+      </div>
+
+      <!-- Upper-Left Signature Halo Emblem & Slanted Title Lockup -->
+      <div class="h3-tm-brand">
+        <svg class="h3-tm-halo" viewBox="0 0 120 120" aria-hidden="true">
+          <ellipse cx="60" cy="60" rx="48" ry="18" fill="none" stroke="rgba(255,255,255,0.92)" stroke-width="3.2" transform="rotate(-14 60 60)" />
+          <ellipse cx="60" cy="60" rx="34" ry="12" fill="none" stroke="rgba(56,189,248,0.95)" stroke-width="2" stroke-dasharray="10 6" transform="rotate(-14 60 60)" />
+          <circle cx="60" cy="60" r="6" fill="#ffffff" />
+          <path d="M60 12 L64 38 L60 44 L56 38 Z" fill="rgba(255,255,255,0.9)" />
+          <path d="M60 108 L64 82 L60 76 L56 82 Z" fill="rgba(56,189,248,0.9)" />
+        </svg>
+        <div class="h3-tm-wordmark">
+          <div class="h3-tm-kicker"><span>ASTRALYN</span><i></i><span>CHRONICLES OF LIGHT</span></div>
+          <h1 class="h3-tm-logo">HEAV3NS</h1>
+          <div class="h3-tm-accent-bar" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <!-- Lower-Center Iconic Wide Frosted "TOUCH TO START" Strip -->
+      <div class="h3-tm-cta-wrap">
+        <button type="button" class="h3-tm-start-strip" data-tm-start>
+          <span class="h3-tm-start-sheen" aria-hidden="true"></span>
+          <span class="h3-tm-diamond" aria-hidden="true"></span>
+          <span class="h3-tm-start-text">
+            <b>TOUCH TO START</b>
+            <small>CLICK ANYWHERE · PRESS ENTER</small>
+          </span>
+          <span class="h3-tm-diamond" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <!-- Clean Bottom Corners: Version + Vista Switcher -->
+      <div class="h3-tm-foot">
+        <div class="h3-tm-meta">
+          <span class="h3-tm-ver">Ver. 1.0 · ASTRALYN</span>
+          <span class="h3-tm-dot-sep" aria-hidden="true">•</span>
+          <span data-tm-roster>0 Heroes Ready</span>
+        </div>
+        <div class="h3-tm-scenes">
+          <span class="h3-tm-scene-lbl" data-tm-scene-label>AZURE SANCTUM</span>
+          <div class="h3-tm-scene-dots">
+            <button type="button" class="is-active" data-tm-scene="campus" aria-label="Azure Sanctum scene" aria-pressed="true"></button>
+            <button type="button" data-tm-scene="horizon" aria-label="Cloudline Bridge scene" aria-pressed="false"></button>
+            <button type="button" data-tm-scene="sanctum" aria-label="Celestial Vista scene" aria-pressed="false"></button>
+          </div>
         </div>
       </div>
     </div>
