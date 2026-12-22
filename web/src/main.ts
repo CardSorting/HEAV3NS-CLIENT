@@ -806,7 +806,7 @@ async function bootstrap(): Promise<void> {
     onStart: () => {
       onTitleScreen = false;
       uiSfx.play("open");
-      worldBgm.playForZone("lobby_sanctuary");
+      worldBgm.playForZone("lobby_sanctuary", 2800);
       worldBgm.unlockPlayback();
       void lobby.waitForInitialStageReady();
     },

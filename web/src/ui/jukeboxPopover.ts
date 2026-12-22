@@ -82,7 +82,7 @@ export class JukeboxPopoverController {
     const cur = this.bgm.getSnapshot().trackId;
     const idx = Math.max(0, JUKEBOX_TRACKS.findIndex((t) => t.id === cur));
     const next = JUKEBOX_TRACKS[(idx + delta + JUKEBOX_TRACKS.length) % JUKEBOX_TRACKS.length];
-    this.bgm.playTrack(next.id);
+    this.bgm.playTrack(next.id, 1800);
     return next.id;
   }
 
@@ -140,7 +140,7 @@ export class JukeboxPopoverController {
     });
     this.root.querySelector("[data-jb-auto]")?.addEventListener("click", () => {
       this.onClickSfx?.();
-      this.bgm.clearTrackLock();
+      this.bgm.clearTrackLock(2000);
       this.render();
     });
     this.root.querySelectorAll<HTMLButtonElement>("[data-jb-track]").forEach((btn) => {
@@ -148,7 +148,7 @@ export class JukeboxPopoverController {
         const id = btn.dataset.jbTrack as BgmTrackId | undefined;
         if (!id) return;
         this.onClickSfx?.();
-        this.bgm.playTrack(id);
+        this.bgm.playTrack(id, 1800);
         this.render();
       });
     });

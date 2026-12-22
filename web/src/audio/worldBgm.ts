@@ -56,7 +56,22 @@ export interface BgmAudioDeck {
 
 const PREFS_STORAGE_KEY = "heav3ns_bgm_prefs_v1";
 const DEFAULT_VOLUME = 0.42;
-const DEFAULT_CROSSFADE_MS = 1400;
+const DEFAULT_CROSSFADE_MS = 2400;
+const RESUME_FADE_MS = 420;
+const READY_GATE_MAX_WAIT_MS = 600;
+
+/**
+ * Equal-power quarter-wave trigonometric crossfade gains (`outGain² + inGain² === 1`).
+ * Eliminates the -3 dB loudness dip common to linear/smoothstep amplitude fades.
+ */
+export function computeEqualPowerGains(progress01: number): { outGain: number; inGain: number } {
+  const t = Math.max(0, Math.min(1, Number.isFinite(progress01) ? progress01 : 0));
+  const angle = t * Math.PI * 0.5;
+  return {
+    outGain: Math.cos(angle),
+    inGain: Math.sin(angle),
+  };
+}
 
 export const WORLD_BGM_TRACKS: Readonly<Record<BgmTrackId, BgmTrackSpec>> = Object.freeze({
   ruben_village: {
@@ -215,7 +230,9 @@ export class WorldBgmPlayer {
   private lastError: string | null = null;
   private disposed = false;
 
-  private fadeTimer: ReturnType<typeof setInterval> | null = null;
+  private fadeTimer: ReturnType<typeof setTimeout> | null = null;
+  private fadeRafId: number | null = null;
+  private readyGateTimer: ReturnType<typeof setTimeout> | null = null;
   private fadeSeq = 0;
 
   private readonly onGestureBound: () => void;
@@ -305,17 +322,17 @@ export class WorldBgmPlayer {
   }
 
   /** Manually selects and locks a track in the Astral Jukebox so zone warps don't override it. */
-  public playTrack(trackId: BgmTrackId): BgmTrackSpec {
+  public playTrack(trackId: BgmTrackId, fadeMs?: number): BgmTrackSpec {
     const nextTrack = WORLD_BGM_TRACKS[trackId] ?? WORLD_BGM_TRACKS.lobby_sanctuary;
     this.lockedTrackId = nextTrack.id;
-    return this.transitionToTrack(nextTrack);
+    return this.transitionToTrack(nextTrack, fadeMs);
   }
 
   /** Releases any manual Jukebox lock and resumes following the current zone's soundtrack. */
-  public clearTrackLock(): BgmTrackSpec {
+  public clearTrackLock(fadeMs?: number): BgmTrackSpec {
     this.lockedTrackId = null;
     const zoneTrack = resolveBgmTrackForZone(this.activeZoneKey || "lobby_sanctuary");
-    return this.transitionToTrack(zoneTrack);
+    return this.transitionToTrack(zoneTrack, fadeMs);
   }
 
   public isMuted(): boolean {
@@ -338,7 +355,13 @@ export class WorldBgmPlayer {
         this.activeDeck.pause();
         this.awaitingGesture = false;
       } else if (!this.hiddenPaused) {
-        this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(this.activeTrack));
+        const targetVol = this.getTargetDeckVolume(this.activeTrack);
+        if (this.crossfadeMs > 0) {
+          this.startDeckPlayback(this.activeDeck, 0);
+          this.rampDeckVolume(this.activeDeck, 0, targetVol, Math.min(RESUME_FADE_MS, this.crossfadeMs));
+        } else {
+          this.startDeckPlayback(this.activeDeck, targetVol);
+        }
       }
     }
     this.emit();
@@ -369,7 +392,7 @@ export class WorldBgmPlayer {
    * If the resolved track is already active (e.g., Town <-> paired Rest Area),
    * playback continues uninterrupted with zero restart or fade dip.
    */
-  public playForZone(zoneKey: string): BgmTrackSpec {
+  public playForZone(zoneKey: string, fadeMs?: number): BgmTrackSpec {
     this.activeZoneKey = zoneKey;
     if (this.lockedTrackId && WORLD_BGM_TRACKS[this.lockedTrackId]) {
       const locked = WORLD_BGM_TRACKS[this.lockedTrackId];
@@ -377,10 +400,10 @@ export class WorldBgmPlayer {
       return locked;
     }
     const nextTrack = resolveBgmTrackForZone(zoneKey);
-    return this.transitionToTrack(nextTrack);
+    return this.transitionToTrack(nextTrack, fadeMs);
   }
 
-  private transitionToTrack(nextTrack: BgmTrackSpec): BgmTrackSpec {
+  private transitionToTrack(nextTrack: BgmTrackSpec, fadeMsOverride?: number): BgmTrackSpec {
     if (this.activeTrack?.id === nextTrack.id && this.activeDeck) {
       if (!this.muted && !this.hiddenPaused && this.activeDeck.paused) {
         this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(nextTrack));
@@ -389,10 +412,19 @@ export class WorldBgmPlayer {
       return nextTrack;
     }
 
-    const prevDeck = this.activeDeck;
+    // Re-entrant mid-fade safety: preserve whichever deck is currently loudest as outgoing
+    // and release the quieter ghost deck immediately so there are zero jumps or 3-deck pileups.
+    const prevActive = this.activeDeck;
+    const prevFading = this.fadingOutDeck;
     this.stopFadeTimer();
-    this.releaseDeck(this.fadingOutDeck);
-    this.fadingOutDeck = prevDeck;
+    let outgoingDeck: BgmAudioDeck | null = prevActive;
+    if (prevFading && (!prevActive || prevFading.volume > prevActive.volume)) {
+      this.releaseDeck(prevActive);
+      outgoingDeck = prevFading;
+    } else {
+      this.releaseDeck(prevFading);
+    }
+    this.fadingOutDeck = outgoingDeck;
 
     this.activeTrack = nextTrack;
     const nextDeck = this.createDeck(nextTrack.url);
@@ -416,10 +448,11 @@ export class WorldBgmPlayer {
       return nextTrack;
     }
 
+    const fadeMs = Math.max(0, fadeMsOverride ?? this.crossfadeMs);
     const targetVol = this.getTargetDeckVolume(nextTrack);
     // If previous deck wasn't actually playing (e.g. blocked before first gesture), skip crossfade
     // so the new track starts cleanly at full target volume as soon as playback is unlocked.
-    if (this.crossfadeMs <= 0 || !prevDeck || prevDeck.paused || this.awaitingGesture) {
+    if (fadeMs <= 0 || !outgoingDeck || outgoingDeck.paused || this.awaitingGesture) {
       this.releaseDeck(this.fadingOutDeck);
       this.fadingOutDeck = null;
       this.startDeckPlayback(nextDeck, targetVol);
@@ -427,43 +460,88 @@ export class WorldBgmPlayer {
       return nextTrack;
     }
 
-    // Begin crossfade: start incoming deck at 0 and smoothly crossfade both decks
-    const startPrevVol = clamp01(prevDeck.volume);
+    const startPrevVol = clamp01(outgoingDeck.volume);
     const seq = ++this.fadeSeq;
-    const stepMs = 40;
-    const totalSteps = Math.max(1, Math.round(this.crossfadeMs / stepMs));
-    let step = 0;
+    let fadeStarted = false;
 
-    this.startDeckPlayback(nextDeck, 0);
-
-    this.fadeTimer = setInterval(() => {
-      if (this.disposed || seq !== this.fadeSeq) {
-        this.stopFadeTimer();
-        return;
+    const beginEqualPowerFade = () => {
+      if (fadeStarted || this.disposed || seq !== this.fadeSeq) return;
+      fadeStarted = true;
+      if (this.readyGateTimer !== null) {
+        clearTimeout(this.readyGateTimer);
+        this.readyGateTimer = null;
       }
-      step += 1;
-      const t = Math.min(1, step / totalSteps);
-      // Smoothstep S-curve for warm, organic fade
-      const ease = t * t * (3 - 2 * t);
-      if (this.fadingOutDeck) {
-        this.fadingOutDeck.volume = Math.max(0, startPrevVol * (1 - ease));
-      }
-      if (this.activeDeck === nextDeck && !this.muted) {
-        nextDeck.volume = Math.min(1, targetVol * ease);
-      }
-      if (t >= 1) {
-        this.stopFadeTimer();
-        this.releaseDeck(this.fadingOutDeck);
-        this.fadingOutDeck = null;
-        if (this.activeDeck === nextDeck && !this.muted) {
-          nextDeck.volume = targetVol;
+      const startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const tick = () => {
+        if (this.disposed || seq !== this.fadeSeq) return;
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        const t = Math.min(1, Math.max(0, (now - startTime) / Math.max(1, fadeMs)));
+        const { outGain, inGain } = computeEqualPowerGains(t);
+        if (this.fadingOutDeck) {
+          this.fadingOutDeck.volume = Math.max(0, startPrevVol * outGain);
         }
-        this.emit();
-      }
-    }, stepMs);
+        if (this.activeDeck === nextDeck && !this.muted) {
+          nextDeck.volume = Math.min(1, targetVol * inGain);
+        }
+        if (t >= 1) {
+          this.stopFadeTimer();
+          this.releaseDeck(this.fadingOutDeck);
+          this.fadingOutDeck = null;
+          if (this.activeDeck === nextDeck && !this.muted) {
+            nextDeck.volume = targetVol;
+          }
+          this.emit();
+          return;
+        }
+        this.scheduleFadeTick(tick);
+      };
+      this.scheduleFadeTick(tick);
+    };
+
+    // Start incoming deck at 0 and hold outgoing deck steady until incoming playback resolves
+    // (capped at READY_GATE_MAX_WAIT_MS so slow networks never freeze the transition).
+    this.startDeckPlayback(nextDeck, 0, () => {
+      beginEqualPowerFade();
+    });
+    this.readyGateTimer = setTimeout(() => {
+      beginEqualPowerFade();
+    }, Math.min(fadeMs, READY_GATE_MAX_WAIT_MS));
 
     this.emit();
     return nextTrack;
+  }
+
+  private scheduleFadeTick(fn: () => void): void {
+    if (typeof requestAnimationFrame === "function") {
+      this.fadeRafId = requestAnimationFrame(fn);
+    } else {
+      this.fadeTimer = setTimeout(fn, 16);
+    }
+  }
+
+  private rampDeckVolume(
+    deck: BgmAudioDeck,
+    fromVol: number,
+    toVol: number,
+    durationMs: number
+  ): void {
+    this.stopFadeTimer();
+    const seq = ++this.fadeSeq;
+    const startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const tick = () => {
+      if (this.disposed || seq !== this.fadeSeq || this.activeDeck !== deck || this.muted) return;
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const t = Math.min(1, Math.max(0, (now - startTime) / Math.max(1, durationMs)));
+      const { inGain } = computeEqualPowerGains(t);
+      deck.volume = clamp01(fromVol + (toVol - fromVol) * inGain);
+      if (t >= 1) {
+        this.stopFadeTimer();
+        deck.volume = clamp01(toVol);
+        return;
+      }
+      this.scheduleFadeTick(tick);
+    };
+    this.scheduleFadeTick(tick);
   }
 
   public dispose(): void {
@@ -490,7 +568,11 @@ export class WorldBgmPlayer {
     return clamp01(this.volume * trim);
   }
 
-  private startDeckPlayback(deck: BgmAudioDeck, initialVol: number): void {
+  private startDeckPlayback(
+    deck: BgmAudioDeck,
+    initialVol: number,
+    onStarted?: () => void
+  ): void {
     deck.volume = clamp01(initialVol);
     try {
       const p = deck.play();
@@ -502,6 +584,7 @@ export class WorldBgmPlayer {
             this.awaitingGesture = false;
             this.emit();
           }
+          onStarted?.();
         }).catch((err: unknown) => {
           if (this.disposed || this.activeDeck !== deck) return;
           const name = (err as { name?: string } | null)?.name ?? "";
@@ -561,8 +644,16 @@ export class WorldBgmPlayer {
 
   private stopFadeTimer(): void {
     if (this.fadeTimer !== null) {
-      clearInterval(this.fadeTimer);
+      clearTimeout(this.fadeTimer);
       this.fadeTimer = null;
+    }
+    if (this.fadeRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.fadeRafId);
+      this.fadeRafId = null;
+    }
+    if (this.readyGateTimer !== null) {
+      clearTimeout(this.readyGateTimer);
+      this.readyGateTimer = null;
     }
   }
 

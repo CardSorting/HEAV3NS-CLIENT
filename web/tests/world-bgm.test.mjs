@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   WORLD_BGM_TRACKS,
   WorldBgmPlayer,
+  computeEqualPowerGains,
   resolveBgmTrackForZone,
 } from "../src/audio/worldBgm.ts";
 
@@ -166,4 +167,50 @@ test("WorldBgmPlayer preserves seamless playback across paired zones, crossfades
   bgm.dispose();
   assert.equal(decks[1].paused, true);
   assert.equal(decks[1].src, "");
+});
+
+test("computeEqualPowerGains preserves constant acoustic energy (cos^2 + sin^2 === 1) across the entire crossfade", () => {
+  for (const t of [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1]) {
+    const { outGain, inGain } = computeEqualPowerGains(t);
+    const power = outGain * outGain + inGain * inGain;
+    assert.ok(Math.abs(power - 1) < 1e-9, `Expected unit power at t=${t}, got ${power}`);
+  }
+  const mid = computeEqualPowerGains(0.5);
+  assert.ok(mid.outGain > 0.7 && mid.inGain > 0.7, "Midpoint must be ~0.707 (-3 dB each, 0 dB summed)");
+});
+
+test("WorldBgmPlayer handles rapid re-entrant mid-fade switches cleanly with zero ghost deck leaks", async () => {
+  const decks = [];
+  const createDeck = (url) => {
+    const d = {
+      src: url,
+      loop: false,
+      preload: "auto",
+      volume: 0,
+      paused: true,
+      async play() {
+        this.paused = false;
+      },
+      pause() {
+        this.paused = true;
+      },
+    };
+    decks.push(d);
+    return d;
+  };
+  const bgm = new WorldBgmPlayer({ createDeck, crossfadeMs: 120, persistPrefs: false });
+  bgm.playForZone("ruben_village");
+  bgm.playForZone("elder_village");
+  bgm.playForZone("hamel_village");
+  bgm.playForZone("sander_village");
+
+  for (let i = 0; i < 40 && decks.some((d, idx) => idx < 3 && !d.paused); i++) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.equal(decks[0].paused, true);
+  assert.equal(decks[1].paused, true);
+  assert.equal(decks[2].paused, true);
+  assert.equal(decks[3].paused, false);
+  assert.ok(decks[3].volume > 0.35);
+  bgm.dispose();
 });
