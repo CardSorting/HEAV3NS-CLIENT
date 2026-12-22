@@ -26,7 +26,7 @@ export interface WishRitualCallbacks {
   onClose: () => void;
 }
 
-type RitualPhase = "idle" | "starfall" | "seal" | "miracle" | "debut" | "spread";
+type RitualPhase = "idle" | "starfall" | "seal" | "unsealing" | "miracle" | "debut" | "spread";
 
 interface SparkParticle {
   x: number;
@@ -114,7 +114,7 @@ export class WishRitualStage {
   private bolts: LightningBolt[] = [];
   private flashAlpha = 0;
   private shakeAmp = 0;
-  private starTimers: Array<ReturnType<typeof setTimeout>> = [];
+  private phaseTimers: Array<ReturnType<typeof setTimeout>> = [];
 
   // Act II interactive signature stroke
   private signing = false;
@@ -156,7 +156,7 @@ export class WishRitualStage {
 
   public start(outcome: GachaRollOutcome): void {
     this.stopLoop();
-    this.clearStarTimers();
+    this.clearPhaseTimers();
     this.outcome = outcome;
     // On 12% Miracle Fakeout, Act I & Act II begin disguised as 4★ Amethyst before shattering to 5★ Gold!
     this.displayedRarity = outcome.hasMiracleFakeout ? 4 : outcome.highestRarity;
@@ -201,7 +201,7 @@ export class WishRitualStage {
 
   public close(): void {
     this.stopLoop();
-    this.clearStarTimers();
+    this.clearPhaseTimers();
     this.starfallVideo?.pause();
     this.starfallVideo = null;
     this.phase = "idle";
@@ -212,9 +212,14 @@ export class WishRitualStage {
     this.cb.onClose();
   }
 
-  private clearStarTimers(): void {
-    for (const t of this.starTimers) clearTimeout(t);
-    this.starTimers = [];
+  private clearPhaseTimers(): void {
+    for (const t of this.phaseTimers) clearTimeout(t);
+    this.phaseTimers = [];
+  }
+
+  private schedulePhaseTimer(fn: () => void, ms: number): void {
+    const t = setTimeout(fn, ms);
+    this.phaseTimers.push(t);
   }
 
   private stopLoop(): void {
@@ -251,24 +256,64 @@ export class WishRitualStage {
     this.startLoop();
   }
 
-  // ── Act II: Interactive 3D-Tilting Blue Archive–Inspired Wax-Seal Envelope ──
+  // ── Act II: Giant Physical 3D Unsealing Celestial Invitation Envelope ────
 
   private completeSealInteraction(): void {
     if (this.signCompleted || this.phase !== "seal") return;
     this.signCompleted = true;
     this.signing = false;
+    this.phase = "unsealing";
+    this.phaseStartMs = performance.now();
+
+    const envEl = this.overlayEl?.querySelector<HTMLElement>(".h3-seal-envelope");
+    const waxEl = this.overlayEl?.querySelector<HTMLElement>(".h3-env-wax");
     const meterFill = this.overlayEl?.querySelector<HTMLElement>(".h3-seal-meter-fill");
     if (meterFill) meterFill.style.width = "100%";
-    const cx = (this.hostEl.clientWidth || window.innerWidth) * 0.5;
-    const cy = (this.hostEl.clientHeight || window.innerHeight) * 0.5;
+    if (envEl) envEl.style.setProperty("--seal-charge", "1");
+
+    const w = this.hostEl.clientWidth || window.innerWidth;
+    const h = this.hostEl.clientHeight || window.innerHeight;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const initialTheme = rarityTheme(this.displayedRarity);
+
+    // Beat 1 (0ms): Wax seal snaps & splits into two halves with molten shards + crisp wax-break SFX!
+    waxEl?.classList.add("is-broken");
+    this.audio.playWaxBreak(this.displayedRarity);
+    this.shakeAmp = this.displayedRarity === 5 ? 9 : 5;
+    this.spawnRing(cx, cy, Math.min(w, h) * 0.55, initialTheme.primary);
+    this.spawnBurst(cx, cy, initialTheme.primary, 52, true);
+    this.spawnBurst(cx, cy, "#fffbeb", 24, false);
+
+    // Beat 2 (130ms): 3D hinged envelope flap swings wide open, unleashing volumetric light beam!
+    this.schedulePhaseTimer(() => {
+      if (this.phase !== "unsealing") return;
+      envEl?.classList.add("is-unsealing");
+      this.spawnRing(cx, cy - 30, Math.min(w, h) * 0.7, initialTheme.glow);
+      this.spawnBurst(cx, cy - 20, initialTheme.primary, 36, false);
+    }, 130);
+
+    // Beat 3 (300ms): Luminous invitation letter rises dramatically out of the opened envelope!
+    this.schedulePhaseTimer(() => {
+      if (this.phase !== "unsealing") return;
+      envEl?.classList.add("is-rising");
+      this.spawnBurst(cx, cy - 70, "#fffbeb", 28, false);
+    }, 300);
+
+    // Beat 4 (520ms or 880ms): Trigger Celestial Miracle surge OR luminous bloom into Act III Debut!
     if (this.outcome?.hasMiracleFakeout) {
-      this.enterMiracleUpgrade();
+      this.schedulePhaseTimer(() => {
+        if (this.phase === "unsealing") {
+          this.enterMiracleUpgrade();
+        }
+      }, 540);
     } else {
-      const th = rarityTheme(this.outcome?.highestRarity ?? 3);
-      this.flashAlpha = 0.62;
-      this.spawnRing(cx, cy, Math.max(cx, cy) * 0.72, th.primary);
-      this.spawnBurst(cx, cy, th.primary, 54);
-      this.enterNextDebutOrSpread();
+      this.schedulePhaseTimer(() => {
+        if (this.phase !== "unsealing") return;
+        this.flashAlpha = 0.85;
+        this.spawnRing(cx, cy, Math.max(w, h) * 0.68, initialTheme.primary);
+        this.enterNextDebutOrSpread();
+      }, 880);
     }
   }
 
@@ -282,18 +327,38 @@ export class WishRitualStage {
 
     const th = rarityTheme(this.displayedRarity);
     const tierCls = this.displayedRarity === 5 ? "tier-5" : this.displayedRarity === 4 ? "tier-4" : "tier-3";
+    const bannerTitle = this.outcome ? getBannerSpec(this.outcome.bannerId).title : "Astral Resonance";
     this.overlayEl.innerHTML = `
       <div class="h3-seal-stage ${tierCls}" style="--r-col:${th.primary};--r-glow:${th.glow};">
-        <div class="h3-seal-envelope h3-holo-card" data-seal-pad="1">
-          <span class="h3-holo-glare" aria-hidden="true"></span>
-          <div class="h3-seal-flap" aria-hidden="true"></div>
-          <div class="h3-seal-crest">✦ HEAV3NS ASTRAL INVITATION ✦</div>
-          <div class="h3-seal-wax-wrap" aria-hidden="true">
-            <div class="h3-seal-orbit"></div>
-            <div class="h3-seal-wax"><span>✦</span></div>
+        <div class="h3-seal-envelope h3-holo-card" data-seal-pad="1" style="--seal-charge:0;">
+          <div class="h3-env-beam" aria-hidden="true"></div>
+          <div class="h3-env-letter" aria-hidden="true">
+            <span class="h3-env-letter-kicker">✦ CELESTIAL RESONANCE ✦</span>
+            <strong class="h3-env-letter-title">${escapeHtml(bannerTitle)}</strong>
+            <span class="h3-env-letter-stars">${th.stars}</span>
+            <div class="h3-env-letter-sigil">✦</div>
           </div>
-          <div class="h3-seal-prompt">Swipe across the seal to sign — or tap / press Space</div>
-          <div class="h3-seal-meter"><i class="h3-seal-meter-fill" style="width:0%"></i></div>
+          <div class="h3-env-back" aria-hidden="true">
+            <span class="h3-holo-glare"></span>
+          </div>
+          <div class="h3-env-pocket" aria-hidden="true"></div>
+          <div class="h3-env-flap" aria-hidden="true">
+            <div class="h3-env-flap-inner"></div>
+          </div>
+          <div class="h3-env-content">
+            <div class="h3-seal-crest">✦ HEAV3NS ASTRAL INVITATION ✦</div>
+            <div class="h3-seal-wax-wrap" aria-hidden="true">
+              <div class="h3-seal-orbit outer"></div>
+              <div class="h3-seal-orbit inner"></div>
+              <div class="h3-env-wax">
+                <div class="h3-wax-half left"><span>✦</span></div>
+                <div class="h3-wax-half right"><span>✦</span></div>
+                <div class="h3-wax-crack"></div>
+              </div>
+            </div>
+            <div class="h3-seal-prompt">Swipe across the wax seal to unseal — or tap</div>
+            <div class="h3-seal-meter"><i class="h3-seal-meter-fill" style="width:0%"></i></div>
+          </div>
         </div>
       </div>
     `;
@@ -301,7 +366,7 @@ export class WishRitualStage {
     const pad = this.overlayEl.querySelector<HTMLElement>("[data-seal-pad]");
     const meterFill = this.overlayEl.querySelector<HTMLElement>(".h3-seal-meter-fill");
     if (!pad) return;
-    attachHoloTilt(pad, 7);
+    attachHoloTilt(pad, 6);
 
     const recordPt = (clientX: number, clientY: number) => {
       const rect = this.hostEl.getBoundingClientRect();
@@ -313,17 +378,18 @@ export class WishRitualStage {
         stepDist = Math.hypot(x - prev.x, y - prev.y);
         this.signDistance += stepDist;
       }
-      const strokeWidth = Math.max(2.6, Math.min(7.5, 6.8 - stepDist * 0.08));
+      const strokeWidth = Math.max(3, Math.min(8.5, 7.6 - stepDist * 0.08));
       this.signPoints.push({ x, y, w: strokeWidth });
-      const pct = Math.min(1, this.signDistance / 155);
+      const pct = Math.min(1, this.signDistance / 145);
       if (meterFill) meterFill.style.width = `${Math.round(pct * 100)}%`;
       pad.style.setProperty("--seal-charge", pct.toFixed(2));
       this.audio.playSignStroke(pct);
-      this.spawnBurst(x, y, rarityTheme(this.displayedRarity).primary, 2);
+      this.spawnBurst(x, y, rarityTheme(this.displayedRarity).primary, 3);
       if (pct >= 1) this.completeSealInteraction();
     };
 
     pad.addEventListener("pointerdown", (e) => {
+      if (this.signCompleted) return;
       this.signing = true;
       this.signPoints = [];
       recordPt(e.clientX, e.clientY);
@@ -401,7 +467,7 @@ export class WishRitualStage {
       `;
     }
 
-    setTimeout(() => {
+    this.schedulePhaseTimer(() => {
       if (this.phase === "miracle") {
         this.enterNextDebutOrSpread();
       }
@@ -412,7 +478,7 @@ export class WishRitualStage {
 
   private enterNextDebutOrSpread(): void {
     if (!this.outcome) return;
-    this.clearStarTimers();
+    this.clearPhaseTimers();
     if (this.debutIndex >= this.debutQueue.length) {
       this.enterSpread();
       return;
@@ -454,11 +520,9 @@ export class WishRitualStage {
     // Schedule synchronized harmonic chimes for each sequential star stamp
     for (let i = 0; i < item.rarity; i++) {
       const idx = i;
-      this.starTimers.push(
-        setTimeout(() => {
-          if (this.phase === "debut") this.audio.playStarStamp(idx, item.rarity);
-        }, 95 + idx * 72)
-      );
+      this.schedulePhaseTimer(() => {
+        if (this.phase === "debut") this.audio.playStarStamp(idx, item.rarity);
+      }, 95 + idx * 72);
     }
 
     const slotBadge = spreadKindLabel(item.prize);
@@ -520,7 +584,7 @@ export class WishRitualStage {
 
   private skipToSpread(): void {
     if (!this.outcome) return;
-    this.clearStarTimers();
+    this.clearPhaseTimers();
     this.enterSpread();
   }
 

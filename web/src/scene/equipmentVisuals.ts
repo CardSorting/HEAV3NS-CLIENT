@@ -432,6 +432,36 @@ export class EquipmentVisualManager {
     if (idHit && this.isEntryCompatibleWithActiveHero(idHit)) {
       return { key: item.id, entry: idHit };
     }
+    // Self-healing fallback for stale/legacy persisted `wish_deq_*` items (or combat `backup_sword`)
+    // whose old itemId was superseded by 100% 3D-mesh-verified dungeon equipment:
+    // deterministically resolve to a real hero-compatible 3D GLB for the exact same equipment slot!
+    if (
+      item.equipSlot &&
+      (item.id.startsWith("wish_deq_") || item.id === "backup_sword") &&
+      !item.id.startsWith("starter_")
+    ) {
+      const slotToEquipPos: Partial<Record<EquipSlotId, string>> = {
+        weapon: "EP_WEAPON_HAND",
+        top: "EP_DEFENCE_BODY",
+        bottom: "EP_DEFENCE_LEG",
+        gloves: "EP_DEFENCE_HAND",
+        shoes: "EP_DEFENCE_FOOT",
+      };
+      const wantPos = slotToEquipPos[item.equipSlot];
+      if (wantPos) {
+        const candidates: Array<{ key: string; entry: GearManifestEntry }> = [];
+        for (const [k, entry] of Object.entries(this.manifest.items)) {
+          if (entry.equipPos !== wantPos) continue;
+          if (!entry.path.startsWith("dungeon_equip/")) continue;
+          if (!this.isEntryCompatibleWithActiveHero(entry)) continue;
+          candidates.push({ key: k, entry });
+        }
+        if (candidates.length > 0) {
+          const seed = Math.abs(item.productId ?? item.name.length);
+          return candidates[seed % candidates.length];
+        }
+      }
+    }
     return null;
   }
 

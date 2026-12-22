@@ -117,6 +117,25 @@ export class WishAudioSynth {
     this.tone(ctx, freq * 1.5, 0.01, 0.16, 0.04, "triangle");
   }
 
+  /** Act II Unseal: Crisp wax-seal snap + rising crystalline shimmer as the invitation flap opens! */
+  public playWaxBreak(rarity: 2 | 3 | 4 | 5): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    // Tactile snap transient + resonant low warmth
+    this.tone(ctx, 1480, 0, 0.075, 0.18, "sawtooth");
+    this.tone(ctx, 196.0, 0.02, 0.42, 0.16, "sine");
+    const bloom =
+      rarity === 5
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98]
+        : rarity === 4
+          ? [440, 554.37, 659.25, 880, 1108.73]
+          : [392, 493.88, 587.33, 783.99];
+    bloom.forEach((f, i) => {
+      this.tone(ctx, f, 0.08 + i * 0.048, 0.85, 0.13, "triangle", i * 2);
+      this.tone(ctx, f * 2, 0.095 + i * 0.048, 0.5, 0.04, "sine");
+    });
+  }
+
   /** Act II Miracle Fakeout: Electric starlight fracture -> sub-bass boom -> golden supernova shatter! */
   public playMiracleUpgrade(): void {
     const ctx = this.ensureCtx();

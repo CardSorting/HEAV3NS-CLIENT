@@ -20052,7 +20052,7 @@ body.photo-mode-active .h3-atmo-grade {
   font-family: ui-monospace, monospace;
 }
 .h3-wish-tab.is-active .h3-wt-num { color: var(--b-accent, #fde68a); }
-.h3-wt-thumb { width: 60px; height: 42px; border-radius: 9px; object-fit: cover; flex: 0 0 auto; border: 1px solid rgba(255, 255, 255, 0.18); transition: transform 0.25s ease; }
+.h3-wt-thumb { width: 74px; height: 52px; border-radius: 10px; object-fit: cover; flex: 0 0 auto; border: 1px solid rgba(255, 255, 255, 0.2); transition: transform 0.25s ease; }
 .h3-wish-tab:hover .h3-wt-thumb,
 .h3-wish-tab.is-active .h3-wt-thumb { transform: scale(1.06); }
 .h3-wt-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -20188,20 +20188,20 @@ body.photo-mode-active .h3-atmo-grade {
 .h3-res-hero {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px 3px 3px;
+  gap: 6px;
+  padding: 4px 11px 4px 4px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(8, 14, 30, 0.7);
+  background: rgba(8, 14, 30, 0.72);
   backdrop-filter: blur(8px);
   color: #e2e8f0;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 800;
   cursor: pointer;
   transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
 }
 .h3-res-hero:hover { transform: translateY(-1px); border-color: #fde68a; }
-.h3-res-hero img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; object-position: top; }
+.h3-res-hero img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; object-position: top; border: 1px solid rgba(255, 255, 255, 0.24); }
 .h3-res-hero.is-active {
   border-color: #fbbf24;
   background: linear-gradient(135deg, rgba(251, 191, 36, 0.34), rgba(15, 23, 42, 0.85));
@@ -20290,15 +20290,15 @@ body.photo-mode-active .h3-atmo-grade {
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.56), 0 0 24px color-mix(in srgb, var(--b-accent, #fbbf24) 44%, transparent);
 }
 .h3-fc-art-frame {
-  width: 46px;
-  height: 46px;
-  border-radius: 11px;
-  padding: 2px;
+  width: 68px;
+  height: 68px;
+  border-radius: 14px;
+  padding: 2.5px;
   flex: 0 0 auto;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--b-accent, #fbbf24) 78%, white), rgba(56, 189, 248, 0.35));
-  box-shadow: 0 0 14px color-mix(in srgb, var(--b-accent, #fbbf24) 32%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--b-accent, #fbbf24) 84%, white), rgba(56, 189, 248, 0.42));
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45), 0 0 18px color-mix(in srgb, var(--b-accent, #fbbf24) 38%, transparent);
 }
-.h3-feat-chip img { width: 100%; height: 100%; border-radius: 9px; object-fit: cover; display: block; background: rgba(10, 16, 32, 0.9); }
+.h3-feat-chip img { width: 100%; height: 100%; border-radius: 11px; object-fit: cover; display: block; background: rgba(10, 16, 32, 0.9); }
 .h3-fc-meta { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; }
 .h3-fc-top-row { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
 .h3-fc-stars { font-size: 9px; color: #fbbf24; letter-spacing: 0.04em; flex: 0 0 auto; }
@@ -20523,15 +20523,15 @@ body.photo-mode-active .h3-atmo-grade {
 .h3-pp-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 9px 3px 4px;
-  border-radius: 999px;
-  font-size: 11px;
+  gap: 8px;
+  padding: 5px 11px 5px 5px;
+  border-radius: 14px;
+  font-size: 11.5px;
   font-weight: 700;
   cursor: default;
   transition: transform 0.12s ease, box-shadow 0.14s ease;
 }
-.h3-pp-chip img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; background: rgba(0, 0, 0, 0.35); }
+.h3-pp-chip img { width: 36px; height: 36px; border-radius: 9px; object-fit: cover; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.16); }
 .h3-pp-chip em { font-style: normal; font-size: 9px; opacity: 0.78; padding: 1px 5px; border-radius: 999px; background: rgba(0, 0, 0, 0.28); }
 .h3-pp-chip.is-clickable { cursor: pointer; }
 .h3-pp-chip.is-clickable:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
@@ -20608,7 +20608,7 @@ body.photo-mode-active .h3-atmo-grade {
   text-align: center;
   gap: 5px;
 }
-.h3-spark-card img { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; }
+.h3-spark-card img { width: 92px; height: 92px; border-radius: 16px; object-fit: cover; border: 1.5px solid rgba(251, 191, 36, 0.5); }
 .h3-spark-card b { font-size: 12px; }
 .h3-spark-card small { font-size: 10px; color: #94a3b8; }
 
@@ -20695,44 +20695,173 @@ body.photo-mode-active .h3-atmo-grade {
   text-shadow: 0 0 24px var(--r-col, #fbbf24);
 }
 
-/* Act II: Blue Archive–Inspired 3D-Tilting Frosted Astral Envelope & Wax Seal */
-.h3-seal-stage { width: 100%; max-width: 500px; }
+/* Act II: Giant 3D Unsealing Celestial Invitation Envelope (Blue Archive × Star Rail Scale) */
+.h3-seal-stage {
+  width: 100%;
+  max-width: 760px;
+  perspective: 1500px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .h3-seal-envelope {
   position: relative;
-  overflow: hidden;
-  padding: 32px 26px 26px;
-  border-radius: 26px;
-  background: linear-gradient(155deg, rgba(255, 253, 246, 0.96), rgba(224, 242, 254, 0.92));
-  border: 2px solid var(--r-col, #38bdf8);
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.68), 0 0 calc(34px + var(--seal-charge, 0) * 44px) color-mix(in srgb, var(--r-col, #38bdf8) 60%, transparent);
+  width: min(94vw, 720px);
+  min-height: min(64dvh, 420px);
+  border-radius: 28px;
   color: #0f172a;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 15px;
+  justify-content: center;
   user-select: none;
   touch-action: none;
   cursor: crosshair;
-  animation: h3MiraclePop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-style: preserve-3d;
+  animation: h3EnvArrive 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.h3-seal-flap {
+@keyframes h3EnvArrive {
+  0% { opacity: 0; transform: perspective(1400px) translateY(60px) scale(0.84) rotateX(18deg); }
+  100% { opacity: 1; transform: perspective(1400px) translateY(0) scale(1) rotateX(0deg); }
+}
+.h3-env-back {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 28px;
+  overflow: hidden;
+  background: linear-gradient(155deg, #fffef8 0%, #f0f9ff 52%, #e0f2fe 100%);
+  border: 2.5px solid var(--r-col, #38bdf8);
+  box-shadow:
+    inset 0 0 0 8px rgba(251, 191, 36, 0.16),
+    inset 0 0 0 9.5px rgba(251, 191, 36, 0.38),
+    0 34px 90px rgba(0, 0, 0, 0.78),
+    0 0 calc(40px + var(--seal-charge, 0) * 65px) color-mix(in srgb, var(--r-col, #38bdf8) 68%, transparent);
+}
+.h3-env-pocket {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: 28px;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 253, 245, 0.94), rgba(224, 242, 254, 0.98));
+  clip-path: polygon(0 38%, 50% 62%, 100% 38%, 100% 100%, 0 100%);
+  box-shadow: inset 0 2px 18px rgba(15, 23, 42, 0.08);
+}
+/* 3D Hinged Top Triangular Envelope Flap — Swings Wide Open on Unseal! */
+.h3-env-flap {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: 112px;
-  background: linear-gradient(180deg, rgba(14, 165, 233, 0.1), transparent);
+  height: 58%;
+  z-index: 4;
+  transform-origin: top center;
+  transform: rotateX(0deg);
+  transition: transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), filter 0.3s ease;
+  pointer-events: none;
+  transform-style: preserve-3d;
+}
+.h3-env-flap-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 26px 26px 0 0;
+  background: linear-gradient(180deg, #fffbeb 0%, #f8fafc 42%, #dbeafe 100%);
   clip-path: polygon(0 0, 100% 0, 50% 100%);
-  border-bottom: 1px solid rgba(14, 165, 233, 0.2);
+  filter: drop-shadow(0 12px 22px rgba(15, 23, 42, 0.22));
+  border-top: 2px solid rgba(251, 191, 36, 0.65);
+}
+.h3-seal-envelope.is-unsealing .h3-env-flap {
+  transform: rotateX(-172deg);
+  z-index: 1;
+}
+/* Volumetric Light Shaft Erupting Out of the Unsealed Envelope */
+.h3-env-beam {
+  position: absolute;
+  left: 50%;
+  bottom: 42%;
+  width: 78%;
+  height: 145vh;
+  transform: translateX(-50%) scaleY(0.1);
+  transform-origin: bottom center;
+  opacity: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--r-col, #fbbf24) 36%, transparent) 26%,
+    rgba(255, 255, 255, 0.92) 50%,
+    color-mix(in srgb, var(--r-col, #fbbf24) 36%, transparent) 74%,
+    transparent 100%
+  );
+  filter: blur(18px);
+  transition: transform 0.58s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.36s ease;
+}
+.h3-seal-envelope.is-unsealing .h3-env-beam {
+  opacity: 0.95;
+  transform: translateX(-50%) scaleY(1);
+}
+/* Hidden Luminous Celestial Invitation Letter Rising Out of the Envelope */
+.h3-env-letter {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 12%;
+  bottom: 16%;
+  z-index: 2;
+  border-radius: 20px;
+  padding: 24px 20px;
+  background: linear-gradient(160deg, #0b132b 0%, #172554 55%, #0f172a 100%);
+  border: 2px solid var(--r-col, #fbbf24);
+  box-shadow: 0 0 46px color-mix(in srgb, var(--r-col, #fbbf24) 68%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  opacity: 0.2;
+  transform: translateY(24px) scale(0.92);
+  transition: transform 0.58s cubic-bezier(0.18, 1.12, 0.3, 1), opacity 0.34s ease, box-shadow 0.4s ease;
   pointer-events: none;
 }
-.h3-seal-crest { position: relative; z-index: 2; font-size: 11px; font-weight: 900; letter-spacing: 0.22em; color: #0369a1; }
+.h3-seal-envelope.is-unsealing .h3-env-letter {
+  opacity: 0.92;
+  transform: translateY(-48px) scale(1);
+}
+.h3-seal-envelope.is-rising .h3-env-letter {
+  opacity: 1;
+  z-index: 6;
+  transform: translateY(-128px) scale(1.12);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72), 0 0 78px var(--r-col, #fbbf24);
+}
+.h3-env-letter-kicker { font-size: 11px; font-weight: 900; letter-spacing: 0.24em; color: #fde68a; }
+.h3-env-letter-title { font-family: var(--h3-font-display); font-size: clamp(20px, 3.2vw, 30px); color: #ffffff; text-shadow: 0 0 20px var(--r-col, #fbbf24); }
+.h3-env-letter-stars { font-size: 22px; letter-spacing: 0.18em; color: var(--r-col, #fbbf24); text-shadow: 0 0 18px var(--r-col, #fbbf24); }
+.h3-env-letter-sigil { font-size: 38px; color: #fffbeb; filter: drop-shadow(0 0 20px var(--r-col, #fbbf24)); }
+
+.h3-env-content {
+  position: relative;
+  z-index: 5;
+  width: 100%;
+  padding: 28px 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  transition: opacity 0.24s ease;
+}
+.h3-seal-envelope.is-unsealing .h3-seal-crest,
+.h3-seal-envelope.is-unsealing .h3-seal-prompt,
+.h3-seal-envelope.is-unsealing .h3-seal-meter {
+  opacity: 0;
+}
+.h3-seal-crest { font-size: 12.5px; font-weight: 900; letter-spacing: 0.26em; color: #0369a1; transition: opacity 0.22s ease; }
 .h3-seal-wax-wrap {
   position: relative;
-  z-index: 2;
-  width: 96px;
-  height: 96px;
+  width: 146px;
+  height: 146px;
   display: grid;
   place-items: center;
 }
@@ -20740,25 +20869,61 @@ body.photo-mode-active .h3-atmo-grade {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 1.5px dashed color-mix(in srgb, var(--r-col, #38bdf8) 70%, transparent);
-  animation: h3SunburstSpin 10s linear infinite;
+  border: 2px dashed color-mix(in srgb, var(--r-col, #38bdf8) 76%, transparent);
+  animation: h3SunburstSpin 11s linear infinite;
 }
-.h3-seal-wax {
-  width: 72px;
-  height: 72px;
+.h3-seal-orbit.inner {
+  inset: 14px;
+  border-style: solid;
+  border-width: 1.5px;
+  border-color: color-mix(in srgb, var(--r-col, #fbbf24) 55%, transparent);
+  animation: h3SunburstSpin 16s linear infinite reverse;
+}
+.h3-seal-envelope.is-unsealing .h3-seal-orbit { opacity: 0; transform: scale(1.55); transition: opacity 0.3s ease, transform 0.4s ease; }
+/* Sculpted Split-Ready Wax Seal Medallion */
+.h3-env-wax {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  transform: scale(calc(1 + var(--seal-charge, 0) * 0.16));
+  transition: transform 0.08s ease;
+  filter: drop-shadow(0 0 calc(20px + var(--seal-charge, 0) * 32px) var(--r-col, #38bdf8));
+}
+.h3-wax-half {
+  position: absolute;
+  inset: 0;
   border-radius: 50%;
-  background: radial-gradient(circle at 30% 30%, #ffffff, var(--r-col, #38bdf8) 58%, var(--r-glow, #7dd3fc));
+  background: radial-gradient(circle at 32% 30%, #ffffff 0%, var(--r-col, #38bdf8) 54%, var(--r-glow, #7dd3fc) 100%);
+  border: 3px solid rgba(255, 255, 255, 0.72);
   display: grid;
   place-items: center;
-  font-size: 30px;
+  font-size: 46px;
   color: #fff;
-  box-shadow: 0 0 28px var(--r-col, #38bdf8);
-  transform: scale(calc(1 + var(--seal-charge, 0) * 0.12));
-  transition: transform 0.08s ease;
+  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.46s ease;
 }
-.h3-seal-prompt { position: relative; z-index: 2; font-size: 13px; font-weight: 800; color: #1e293b; }
-.h3-seal-meter { position: relative; z-index: 2; width: 82%; height: 7px; border-radius: 999px; background: rgba(15, 23, 42, 0.15); overflow: hidden; }
-.h3-seal-meter-fill { display: block; height: 100%; background: linear-gradient(90deg, var(--r-col, #38bdf8), #f59e0b); transition: width 0.06s linear; }
+.h3-wax-half.left { clip-path: polygon(0 0, 52% 0, 44% 38%, 56% 64%, 46% 100%, 0 100%); }
+.h3-wax-half.right { clip-path: polygon(52% 0, 100% 0, 100% 100%, 46% 100%, 56% 64%, 44% 38%); }
+.h3-wax-crack {
+  position: absolute;
+  inset: 4px 44%;
+  background: linear-gradient(180deg, transparent, #ffffff, #fef08a, #ffffff, transparent);
+  filter: blur(2px);
+  opacity: calc(var(--seal-charge, 0) * 1.15);
+  transform: scaleX(calc(0.4 + var(--seal-charge, 0) * 1.4));
+  pointer-events: none;
+}
+.h3-env-wax.is-broken .h3-wax-half.left {
+  transform: translate(-86px, -26px) rotate(-36deg) scale(0.84);
+  opacity: 0;
+}
+.h3-env-wax.is-broken .h3-wax-half.right {
+  transform: translate(86px, 26px) rotate(36deg) scale(0.84);
+  opacity: 0;
+}
+.h3-env-wax.is-broken .h3-wax-crack { opacity: 0; }
+.h3-seal-prompt { font-size: 15px; font-weight: 900; color: #0f172a; transition: opacity 0.22s ease; }
+.h3-seal-meter { width: 78%; height: 9px; border-radius: 999px; background: rgba(15, 23, 42, 0.16); overflow: hidden; transition: opacity 0.22s ease; }
+.h3-seal-meter-fill { display: block; height: 100%; background: linear-gradient(90deg, var(--r-col, #38bdf8), #f59e0b, #fef08a); transition: width 0.06s linear; }
 
 /* Act II-B: Celestial Miracle Fakeout Flash */
 .h3-miracle-flash {
@@ -20837,30 +21002,35 @@ body.photo-mode-active .h3-atmo-grade {
 }
 .h3-star-stamp {
   font-style: normal;
-  font-size: 22px;
+  font-size: 30px;
   color: var(--r-col, #fbbf24);
-  text-shadow: 0 0 16px var(--r-col, #fbbf24), 0 0 30px var(--r-glow, #f472b6);
-  animation: h3StarStamp 0.38s cubic-bezier(0.18, 1.35, 0.32, 1) both;
+  text-shadow: 0 0 18px var(--r-col, #fbbf24), 0 0 36px var(--r-glow, #f472b6);
+  animation: h3StarStamp 0.42s cubic-bezier(0.18, 1.38, 0.32, 1) both;
 }
 @keyframes h3StarStamp {
-  0% { opacity: 0; transform: scale(2.4) translateY(-10px) rotate(-18deg); }
+  0% { opacity: 0; transform: scale(2.8) translateY(-14px) rotate(-22deg); }
   100% { opacity: 1; transform: scale(1) translateY(0) rotate(0deg); }
 }
 .h3-debut-badges { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
-.h3-debut-tier { padding: 3px 12px; border-radius: 999px; background: var(--r-col, #fbbf24); color: #0f172a; font-weight: 900; font-size: 11px; }
-.h3-debut-new { padding: 3px 10px; border-radius: 999px; background: #10b981; color: #fff; font-weight: 900; font-size: 11px; }
-.h3-debut-dup { padding: 3px 10px; border-radius: 999px; background: rgba(251, 191, 36, 0.22); color: #fef08a; font-weight: 800; font-size: 11px; }
-.h3-debut-miracle { padding: 3px 10px; border-radius: 999px; background: linear-gradient(135deg, #f472b6, #fbbf24); color: #0f172a; font-weight: 900; font-size: 11px; }
+.h3-debut-tier { padding: 4px 14px; border-radius: 999px; background: var(--r-col, #fbbf24); color: #0f172a; font-weight: 900; font-size: 12px; }
+.h3-debut-new { padding: 4px 11px; border-radius: 999px; background: #10b981; color: #fff; font-weight: 900; font-size: 11.5px; }
+.h3-debut-dup { padding: 4px 11px; border-radius: 999px; background: rgba(251, 191, 36, 0.22); color: #fef08a; font-weight: 800; font-size: 11.5px; }
+.h3-debut-miracle { padding: 4px 11px; border-radius: 999px; background: linear-gradient(135deg, #f472b6, #fbbf24); color: #0f172a; font-weight: 900; font-size: 11.5px; }
 .h3-debut-art-wrap {
-  width: 148px;
-  height: 148px;
-  border-radius: 22px;
-  padding: 6px;
-  background: radial-gradient(circle, color-mix(in srgb, var(--r-col, #fbbf24) 36%, transparent), rgba(15, 23, 42, 0.8));
-  border: 2px solid var(--r-col, #fbbf24);
-  box-shadow: 0 0 36px color-mix(in srgb, var(--r-col, #fbbf24) 45%, transparent);
+  width: 218px;
+  height: 218px;
+  border-radius: 28px;
+  padding: 8px;
+  background: radial-gradient(circle, color-mix(in srgb, var(--r-col, #fbbf24) 44%, transparent), rgba(15, 23, 42, 0.85));
+  border: 2.5px solid var(--r-col, #fbbf24);
+  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.6), 0 0 54px color-mix(in srgb, var(--r-col, #fbbf24) 55%, transparent);
+  animation: h3DebutArtPop 0.56s cubic-bezier(0.18, 1.15, 0.3, 1) both;
 }
-.h3-debut-art { width: 100%; height: 100%; border-radius: 16px; object-fit: cover; }
+@keyframes h3DebutArtPop {
+  0% { opacity: 0; transform: scale(0.55) translateY(28px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.h3-debut-art { width: 100%; height: 100%; border-radius: 20px; object-fit: cover; }
 .h3-debut-name { margin: 0; font-family: var(--h3-font-display); font-size: 22px; color: #ffffff; }
 .h3-debut-sub { font-size: 12.5px; color: #bae6fd; font-weight: 700; }
 .h3-debut-lore { margin: 0; font-size: 12px; font-style: italic; color: #cbd5e1; max-width: 420px; }
@@ -20955,23 +21125,73 @@ body.photo-mode-active .h3-atmo-grade {
 .h3-sp-top { width: 100%; display: flex; justify-content: space-between; align-items: center; }
 .h3-sp-stars { font-size: 9.5px; color: var(--r-col, #38bdf8); }
 .h3-sp-new { padding: 1px 6px; border-radius: 999px; background: #10b981; color: #fff; font-size: 8.5px; font-weight: 900; }
-.h3-sp-img-wrap { width: 72px; height: 72px; border-radius: 12px; overflow: hidden; background: rgba(255, 255, 255, 0.05); }
+.h3-sp-img-wrap { width: 96px; height: 96px; border-radius: 15px; overflow: hidden; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); }
 .h3-sp-img-wrap img { width: 100%; height: 100%; object-fit: cover; }
-.h3-sp-name { font-size: 11px; font-weight: 800; text-align: center; line-height: 1.25; height: 28px; overflow: hidden; }
-.h3-sp-foot { width: 100%; display: flex; justify-content: space-between; font-size: 9.5px; color: #94a3b8; }
+.h3-sp-name { font-size: 11.5px; font-weight: 800; text-align: center; line-height: 1.25; height: 30px; overflow: hidden; }
+.h3-sp-foot { width: 100%; display: flex; justify-content: space-between; font-size: 10px; color: #94a3b8; }
 .h3-sp-refund { color: #fde68a; font-weight: 800; }
 .h3-spread-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; padding-top: 4px; }
 
-@media (max-width: 900px) {
-  .h3-wish-layout { grid-template-columns: 180px 1fr; padding: 8px 12px; gap: 10px; }
-  .h3-spread-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
-  .h3-sp-img-wrap { width: 54px; height: 54px; }
+/* Mobile Landscape & Tablet: Larger, Clearer Wish Icons & Effortless Touch Targets */
+@media (max-width: 960px) {
+  .h3-wish-layout { grid-template-columns: 168px 1fr; padding: 8px 12px; gap: 10px; }
+  .h3-rail-kbd-hint { display: none; }
+  .h3-wt-thumb { width: 64px; height: 46px; }
+  .h3-fc-art-frame { width: 64px; height: 64px; }
+  .h3-res-hero img { width: 30px; height: 30px; }
+  .h3-spread-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .h3-sp-img-wrap { width: 78px; height: 78px; border-radius: 13px; }
+  .h3-debut-art-wrap { width: 176px; height: 176px; }
   .h3-rate-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* Mobile Portrait: Top Visual Banner Ribbon + Full-Width Stage + Giant 2-Column Spread Icons */
+@media (max-width: 680px) {
+  .h3-wish-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .h3-wish-rail {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-right: 0;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+  .h3-wish-rail::-webkit-scrollbar { display: none; }
+  .h3-wish-tab {
+    flex: 0 0 auto;
+    min-width: 176px;
+    padding: 7px 10px;
+  }
+  .h3-wt-thumb { width: 74px; height: 52px; }
+  .h3-wish-editorial {
+    max-width: none;
+    margin-left: 0;
+    padding: 6px 4px;
+  }
+  .h3-feat-strip { grid-template-columns: 1fr; gap: 8px; }
+  .h3-fc-art-frame { width: 72px; height: 72px; border-radius: 15px; }
+  .h3-fc-meta b { font-size: 13px; }
+  .h3-spread-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .h3-sp-img-wrap { width: 92px; height: 92px; border-radius: 16px; }
+  .h3-sp-name { font-size: 12.5px; height: auto; }
+  .h3-pull-btn { flex: 1 1 0; min-width: 0; min-height: 52px; }
+  .h3-wish-ctas { width: 100%; }
+  .h3-seal-envelope { min-height: 360px; }
+  .h3-env-wax { width: 96px; height: 96px; }
+  .h3-wax-half { font-size: 40px; }
+}
+/* Compact Short Landscape Phones (e.g. iPhone/Android Landscape <= 500px tall) */
 @media (max-height: 500px) {
   .h3-wish-topbar { padding: 6px 12px; }
-  .h3-wish-editorial { padding: 6px 8px 6px 14px; gap: 4px; }
-  .h3-wh-lore { display: none; }
+  .h3-wish-editorial { padding: 4px 6px 4px 12px; gap: 5px; }
+  .h3-wh-lore, .h3-spot-bar { display: none; }
+  .h3-fc-art-frame { width: 62px; height: 62px; }
   .h3-wish-dock { padding: 7px 10px; }
-  .h3-pull-btn { min-width: 120px; padding: 6px 12px; }
+  .h3-pull-btn { min-width: 134px; padding: 7px 14px; }
+  .h3-seal-envelope { min-height: min(74dvh, 320px); }
+  .h3-debut-art-wrap { width: 156px; height: 156px; }
 }

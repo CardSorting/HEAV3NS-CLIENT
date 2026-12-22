@@ -438,6 +438,8 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
     synth.playStarfall(2);
     synth.playStarfall(5);
     synth.playSignStroke(0.5);
+    synth.playWaxBreak(3);
+    synth.playWaxBreak(5);
     synth.playMiracleUpgrade();
     synth.playStarStamp(0, 5);
     synth.playStarStamp(4, 5);
@@ -445,6 +447,15 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
     synth.playCardFlip(3);
     synth.dispose();
   });
+
+  // Verify giant 3D unsealing Celestial Invitation Envelope & large mobile Wish icon rules in CSS
+  const hudCss = fs.readFileSync(path.join(WEB_ROOT, "src/ui/elswordHud.css"), "utf8");
+  assert.ok(hudCss.includes(".h3-env-flap"), "Missing 3D hinged envelope flap CSS");
+  assert.ok(hudCss.includes(".h3-env-letter"), "Missing rising invitation letter CSS");
+  assert.ok(hudCss.includes(".h3-wax-half.left"), "Missing two-half splitting wax seal CSS");
+  assert.ok(hudCss.includes("rotateX(-172deg)"), "Missing 3D flap open transform");
+  assert.ok(hudCss.includes("width: 218px;"), "Spotlight debut art frame must be large (>=218px desktop)");
+  assert.ok(hudCss.includes("width: 92px;\n    height: 92px;"), "Mobile portrait spread icons must be large (92px)");
 
   const mainTs = fs.readFileSync(path.join(WEB_ROOT, "src/main.ts"), "utf8");
   assert.ok(mainTs.includes("dungeon_equip_manifest.json"));
