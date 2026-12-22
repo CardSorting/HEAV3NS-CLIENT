@@ -27,7 +27,7 @@ import type {
 } from "./types.ts";
 
 export type WishDrawerMode = "none" | "rates" | "history" | "exchange" | "diary" | "spark";
-export type WishRatesFilter = "all" | "5" | "4" | "3" | "2";
+export type WishRatesFilter = "all" | "5" | "4" | "3" | "2" | "1";
 
 export interface WishRenderOptions {
   readonly animateStage?: boolean;
@@ -48,6 +48,8 @@ export interface WishDomActions {
   onClaimCommission: (id: DailyCommissionId) => void;
   onClaimDailyBonus: () => void;
   onRedeemExchange: (offerId: string) => void;
+  onShatterCrystal?: (itemId: number, qty: number) => void;
+  onShatterAllCrystals?: () => void;
   onActivateBlessing: () => void;
   onClaimDailyBlessing: () => void;
   onRedeemSpark: (prize: GachaPrizeSpec) => void;
@@ -74,6 +76,7 @@ function formatCountdown(iso: string | null): string {
 }
 
 function slotIconForPrize(p: GachaPrizeSpec): string {
+  if (p.kind === "crystal_filler") return "💎";
   if (p.kind === "ib_weapon") return "⚔";
   if (p.kind === "riding_mount") return "🐎";
   if (p.kind === "spirit_pet") return "🐾";
@@ -128,6 +131,7 @@ export function renderWishHallDom(
   const markov = analyzeBannerMarkovRates(activeBanner.rules);
   const selector = engine.getStandardSelectorState();
   const abundance = engine.getAbundanceMilestoneState();
+  const crystalPouch = engine.getCrystalPouchSummary();
   const canClaimFreeDaily = engine.economy.canClaimDailyFreeVoucher();
   const ownedTotal = engine.getOwnedCount();
   const unclaimedCount = engine.economy.getUnclaimedRewardBadgeCount() + abundance.claimableCount;
@@ -210,7 +214,7 @@ export function renderWishHallDom(
   // Lookup table so clicking ANY item in the Rates & Pool drawer can launch Live 3D Try-On!
   const ratesTryOnLookup: GachaPrizeSpec[] = [];
   const renderPoolSection = (
-    tierKey: "5" | "4" | "3" | "2",
+    tierKey: "5" | "4" | "3" | "2" | "1",
     heading: string,
     items: readonly GachaPrizeSpec[],
     chipCls: string,
@@ -253,18 +257,20 @@ export function renderWishHallDom(
           <button type="button" class="h3-wd-close" data-wish-drawer="none" aria-label="Close drawer">✕</button>
         </div>
         <div class="h3-wd-body">
-          <div class="h3-rate-grid">
-            <div class="h3-rate-box gold"><b>${markov.baseFiveStarPct}%</b><span>SSR · Super Rare 5★ (${markov.consolidatedFiveStarPct}% incl. pity · ${escapeHtml(activeBanner.superRareLabel)})</span></div>
+          <div class="h3-rate-grid five-tier">
+            <div class="h3-rate-box gold"><b>${markov.baseFiveStarPct}%</b><span>SSR · Super Rare 5★ (${markov.consolidatedFiveStarPct}% incl. pity)</span></div>
             <div class="h3-rate-box violet"><b>${(activeBanner.rules.baseFourStarRate * 100).toFixed(1)}%</b><span>SR · IB Rare 4★ (${markov.consolidatedFourStarPct}% incl. 10-pull pity)</span></div>
-            <div class="h3-rate-box blue"><b>${markov.baseThreeStarPct}%</b><span>R · Rare 3★ (Scarce Non-IB Costumes)</span></div>
-            <div class="h3-rate-box"><b>${markov.baseCommonPct}%</b><span>N · Common 2★ (Dungeon/NPC Equip)</span></div>
+            <div class="h3-rate-box blue"><b>${markov.baseThreeStarPct}%</b><span>R · Rare 3★ (Scarce Costumes)</span></div>
+            <div class="h3-rate-box emerald"><b>${markov.baseCommonPct}%</b><span>U · Equip 2★ (Scarce 3D Gear)</span></div>
+            <div class="h3-rate-box"><b>${markov.baseCrystalFillerPct}%</b><span>C · Relics 1★ (Break for Rolls)</span></div>
           </div>
           <p class="h3-wd-note">
-            <b>4-Tier Factory Separation (${escapeHtml(getHeroDisplayName(activeHeroId, activeHeroId))}):</b>
-            Common = Dungeon &amp; NPC Equipment (Weapon, Top, Bottom, Gloves, Shoes);
-            Rare = Non-IB Costumes;
-            IB Rare = Ice Burner Body Pieces (Top, Bottom, Gloves, Shoes);
-            Super Rare = ${escapeHtml(activeBanner.superRareLabel)}.
+            <b>5-Tier Scarce Factory Separation (${escapeHtml(getHeroDisplayName(activeHeroId, activeHeroId))}):</b>
+            C (1★) = Quest &amp; Dungeon Stars, Crystals &amp; Stones (break apart in Exchange for Astrals &amp; Shards to forge new Wishes!);
+            U (2★) = Scarce Dungeon/NPC 3D Equipment;
+            R (3★) = Scarce Non-IB Costumes;
+            SR (4★) = Ice Burner Body Pieces;
+            SSR (5★) = ${escapeHtml(activeBanner.superRareLabel)}.
             Soft pity begins at Pull ${activeBanner.rules.softPityStart}, hard pity at Pull ${activeBanner.rules.hardPity}.
             Tap any costume, weapon, wing, pet, or mount chip below to preview live in 3D!
           </p>
@@ -272,10 +278,11 @@ export function renderWishHallDom(
             ${(
               [
                 ["all", "All Tiers"],
-                ["5", `★★★★★ Super Rare (${allSuperRare.length})`],
-                ["4", `★★★★ IB Rare (${allIbRare.length})`],
-                ["3", `★★★ Rare (${pool.rareCostumes.length})`],
-                ["2", `★★ Common (${pool.commonEquipment.length})`],
+                ["5", `★★★★★ SSR (${allSuperRare.length})`],
+                ["4", `★★★★ SR (${allIbRare.length})`],
+                ["3", `★★★ R (${pool.rareCostumes.length})`],
+                ["2", `★★ U Equip (${pool.commonEquipment.length})`],
+                ["1", `★ C Relics (${pool.crystalFillers.length})`],
               ] as const
             )
               .map(
@@ -284,10 +291,11 @@ export function renderWishHallDom(
               )
               .join("")}
           </div>
-          ${renderPoolSection("5", `★★★★★ Super Rare — ${escapeHtml(activeBanner.superRareLabel)} (${pool.featuredSuperRare.length} Featured · ${pool.standardSuperRare.length} Vault)`, allSuperRare, "t5", ratesFilter === "5" ? 60 : 14)}
-          ${renderPoolSection("4", `★★★★ IB Rare — Ice Burner Body Pieces (${pool.featuredIbRare.length} Featured · ${pool.standardIbRare.length} Vault)`, allIbRare, "t4", ratesFilter === "4" ? 48 : 12)}
-          ${renderPoolSection("3", `★★★ Rare — Non-IB Boutique Costumes (${pool.rareCostumes.length})`, pool.rareCostumes, "t3", ratesFilter === "3" ? 48 : 10)}
-          ${renderPoolSection("2", `★★ Common — JoySwordCloud Dungeon & NPC Equipment (${pool.commonEquipment.length})`, pool.commonEquipment, "t2", ratesFilter === "2" ? 48 : 10)}
+          ${renderPoolSection("5", `★★★★★ SSR Super Rare — ${escapeHtml(activeBanner.superRareLabel)} (${pool.featuredSuperRare.length} Featured · ${pool.standardSuperRare.length} Vault)`, allSuperRare, "t5", ratesFilter === "5" ? 60 : 14)}
+          ${renderPoolSection("4", `★★★★ SR IB Rare — Ice Burner Body Pieces (${pool.featuredIbRare.length} Featured · ${pool.standardIbRare.length} Vault)`, allIbRare, "t4", ratesFilter === "4" ? 48 : 12)}
+          ${renderPoolSection("3", `★★★ R Rare — Scarce Non-IB Costumes (${pool.rareCostumes.length})`, pool.rareCostumes, "t3", ratesFilter === "3" ? 48 : 10)}
+          ${renderPoolSection("2", `★★ U Equipment — Scarce Dungeon & NPC 3D Gear (${pool.commonEquipment.length})`, pool.commonEquipment, "t2", ratesFilter === "2" ? 48 : 10)}
+          ${renderPoolSection("1", `★ C Crystal Relics — Stars, Crystals & Stones to Break Apart for Rolls (${pool.crystalFillers.length})`, pool.crystalFillers, "t1", ratesFilter === "1" ? 81 : 12)}
         </div>
       </div>
     `;
@@ -339,9 +347,41 @@ export function renderWishHallDom(
         </div>
         <div class="h3-wd-body">
           <div class="h3-ex-balances">
+            <span>💎 Relics Held: <b>${crystalPouch.totalCount.toLocaleString()}</b></span>
             <span>✨ Radiant Stardust: <b>${wallet.radiantStardust.toLocaleString()}</b></span>
             <span>✧ Lumen Shards: <b>${wallet.lumenShards.toLocaleString()}</b></span>
             <span>✦ Astrals: <b>${wallet.astrals.toLocaleString()}</b></span>
+          </div>
+          <div class="h3-shatter-panel">
+            <div class="h3-shatter-head">
+              <div>
+                <span class="h3-bl-kicker">RELIC SHATTER PITY FORGE · BREAK CRYSTALS FOR NEW ROLLS</span>
+                <h5>⚒ Break Stars, Crystals &amp; Stones (${crystalPouch.totalCount} Held)</h5>
+              </div>
+              <button type="button" class="h3-wish-btn gold" data-shatter-all="1" ${crystalPouch.totalCount > 0 ? "" : "disabled"}>
+                ${crystalPouch.totalCount > 0 ? `⚒ Break All (+${crystalPouch.totalShatterAstrals} ✦ · +${crystalPouch.totalShatterShards} ✧)` : "No Relics Held"}
+              </button>
+            </div>
+            ${
+              crystalPouch.items.length === 0
+                ? `<p class="h3-wd-note">Dungeon &amp; Quest Stars, Crystals, and Stones pulled from Wishes collect here. Break them apart to forge Astrals (✦) and Lumen Shards (✧) for fresh Wishes!</p>`
+                : `<div class="h3-shatter-grid">
+                    ${crystalPouch.items
+                      .slice(0, 24)
+                      .map(
+                        (c) => `
+                        <div class="h3-shatter-card grade-${c.grade}">
+                          <img src="${escapeHtml(c.icon)}" alt="${escapeHtml(c.name)}" />
+                          <div class="h3-sh-info">
+                            <b>${escapeHtml(c.name)} <em>×${c.count}</em></b>
+                            <small>${escapeHtml(c.gradeLabel)} · +${c.shatterAstrals} ✦ · +${c.shatterShards} ✧</small>
+                          </div>
+                          <button type="button" class="h3-wish-btn primary" data-shatter-one="${c.itemId}" data-shatter-qty="${c.count}">⚒ Break</button>
+                        </div>`
+                      )
+                      .join("")}
+                  </div>`
+            }
           </div>
           <div class="h3-ex-grid">
             ${offers
@@ -514,6 +554,7 @@ export function renderWishHallDom(
       </div>
       <div class="h3-wish-wallets">
         ${canClaimFreeDaily ? `<button type="button" class="h3-wal-free-gift" data-claim-free-daily="1" title="Daily Rule of Abundance Gift: +1 Free Starlight Voucher!">🎁 Free Daily +1 🎫</button>` : ""}
+        ${crystalPouch.totalCount > 0 ? `<button type="button" class="h3-wal-pill relic is-action" data-wish-drawer="exchange" title="Collected Stars, Crystals & Stones — Tap to Break Apart for New Rolls!">💎 <b>${crystalPouch.totalCount}</b><i class="h3-wal-plus">⚒</i></button>` : ""}
         ${totalPullsReady >= 10 ? `<span class="h3-wal-ready" title="Combined Tickets + Astrals ready to wish">🌠 <b>${totalPullsReady}</b> Wishes Ready</span>` : ""}
         ${ownedTotal > 0 ? `<span class="h3-wal-pill vault" title="Unique Relics & Costumes collected in your Vault">🏛️ <b>${ownedTotal}</b></span>` : ""}
         <button type="button" class="h3-wal-pill astrals is-action" data-wish-drawer="exchange" title="Astrals (160 = 1 Wish) — Click to open Exchange & Blessings">✦ <b>${wallet.astrals.toLocaleString()}</b><i class="h3-wal-plus">+</i></button>
@@ -720,6 +761,16 @@ export function renderWishHallDom(
   });
   container.querySelectorAll<HTMLButtonElement>("[data-redeem-offer]").forEach((btn) => {
     btn.addEventListener("click", () => actions.onRedeemExchange(btn.dataset.redeemOffer ?? ""));
+  });
+  container.querySelector<HTMLButtonElement>("[data-shatter-all]")?.addEventListener("click", () => {
+    actions.onShatterAllCrystals?.();
+  });
+  container.querySelectorAll<HTMLButtonElement>("[data-shatter-one]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.shatterOne ?? 0);
+      const qty = Number(btn.dataset.shatterQty ?? 1);
+      if (id > 0) actions.onShatterCrystal?.(id, qty);
+    });
   });
   container.querySelector<HTMLButtonElement>("[data-activate-blessing]")?.addEventListener("click", () => actions.onActivateBlessing());
   container.querySelector<HTMLButtonElement>("[data-claim-blessing]")?.addEventListener("click", () => actions.onClaimDailyBlessing());

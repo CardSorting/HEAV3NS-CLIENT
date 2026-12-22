@@ -31,7 +31,7 @@ import {
 import { PhotoModeController } from "./ui/photoModeUi";
 import { NowPlayingToast } from "./ui/nowPlayingToast";
 import { EconomyLedger } from "./gacha/economyLedger";
-import type { DungeonEquipManifest } from "./gacha/types";
+import type { CrystalFillerManifest, DungeonEquipManifest } from "./gacha/types";
 import { buildGearEntriesFromDungeonManifest } from "./scene/equipmentVisuals";
 import { WishController } from "./ui/wishUi";
 import { createDefaultCharacterFactory } from "./characters/characterFactory";
@@ -1397,6 +1397,7 @@ async function bootstrap(): Promise<void> {
 
   // --- Celestial Astral Wishes Banner Hall & Two-Act Summon Ritual (W) ---
   let cachedDungeonEquipManifest: DungeonEquipManifest | null = null;
+  let cachedCrystalFillerManifest: CrystalFillerManifest | null = null;
   const wishCtrl = new WishController($<HTMLDivElement>("el-wish-root"), economyLedger, {
     async ensureCatalogSources() {
       const dungeonPromise = cachedDungeonEquipManifest
@@ -1404,14 +1405,21 @@ async function bootstrap(): Promise<void> {
         : fetch("/staging/assets/dungeon_equip_manifest.json")
             .then((r) => (r.ok ? (r.json() as Promise<DungeonEquipManifest>) : null))
             .catch(() => null);
-      const [csManifest, gearManifest, compManifest, dungeonManifest] = await Promise.all([
+      const crystalPromise = cachedCrystalFillerManifest
+        ? Promise.resolve(cachedCrystalFillerManifest)
+        : fetch("/staging/assets/crystal_fillers_manifest.json")
+            .then((r) => (r.ok ? (r.json() as Promise<CrystalFillerManifest>) : null))
+            .catch(() => null);
+      const [csManifest, gearManifest, compManifest, dungeonManifest, crystalManifest] = await Promise.all([
         lazyAssets.ensure("cash_shop").then(() => cashShop.getManifest()),
         lazyAssets.ensure<GearManifest | null>("gear_manifest"),
         renderer.companions.ensureManifest().then(() => companionState.getManifest()),
         dungeonPromise,
+        crystalPromise,
       ]);
       if (!csManifest || !gearManifest || !compManifest || !dungeonManifest) return null;
       cachedDungeonEquipManifest = dungeonManifest;
+      cachedCrystalFillerManifest = crystalManifest;
       // Ensure all 240 extracted JoySwordCloud Dungeon/NPC Equipment 3D GLBs (incl. heroPaths & dual weapons) are registered!
       renderer.mergeGearManifestEntries(buildGearEntriesFromDungeonManifest(dungeonManifest));
       return {
@@ -1420,11 +1428,15 @@ async function bootstrap(): Promise<void> {
         gear: gearManifest,
         companions: compManifest,
         dungeonEquip: dungeonManifest,
+        crystalFillers: crystalManifest,
         baseUrl: "/staging/assets",
       };
     },
     getActiveHeroId: () => activeCharacterProfile?.id ?? "elsword",
     onGrantPrize(prize, equipImmediately) {
+      if (prize.kind === "crystal_filler") {
+        return;
+      }
       if (prize.companionKind && prize.companionId) {
         companionState.unlockByCompanionSpec(prize.companionKind, prize.companionId, equipImmediately);
         economyLedger.recordCommissionActivity("companion_or_story");

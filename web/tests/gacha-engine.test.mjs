@@ -71,25 +71,28 @@ function loadLiveCatalogSources() {
     gear: JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "gear_manifest.json"), "utf8")),
     companions: JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "companions_manifest.json"), "utf8")),
     dungeonEquip: JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "dungeon_equip_manifest.json"), "utf8")),
+    crystalFillers: JSON.parse(fs.readFileSync(path.join(ASSETS_DIR, "crystal_fillers_manifest.json"), "utf8")),
     baseUrl: "/staging/assets",
   };
 }
 
-test("Exact 4-tier Markov soft-pity math & 100,000-pull Monte Carlo statistical convergence proof", () => {
+test("Exact 5-tier scarce Markov soft-pity math & 100,000-pull Monte Carlo statistical convergence proof", () => {
   const ibStats = analyzeBannerMarkovRates(LANE_PITY_RULES.ice_burner);
   const petsStats = analyzeBannerMarkovRates(LANE_PITY_RULES.companion_pets);
   const mountsStats = analyzeBannerMarkovRates(LANE_PITY_RULES.companion_mounts);
 
-  assert.equal(ibStats.baseFiveStarPct, 0.6);
-  assert.equal(ibStats.consolidatedFiveStarPct, 1.605);
-  assert.equal(petsStats.consolidatedFiveStarPct, 1.843);
-  assert.equal(mountsStats.consolidatedFiveStarPct, 1.734);
-  assert.equal(ibStats.consolidatedFourStarPct, 12.553);
-  assert.equal(ibStats.baseThreeStarPct, 7.2);
-  assert.equal(ibStats.baseCommonPct, 88);
-  assert.ok(ibStats.baseCommonPct >= 85, "Common tier must form the clear majority so R/SR/SSR stay genuinely scarce");
-  assert.ok(ibStats.baseThreeStarPct <= 10, "Rare (3★) costumes must be scarce (<= 10% base)");
-  assert.ok(ibStats.baseFiveStarPct <= 0.8, "Super Rare (5★) must carry true flagship scarcity (<= 0.8% base)");
+  assert.equal(ibStats.baseFiveStarPct, 0.5);
+  assert.equal(ibStats.consolidatedFiveStarPct, 1.549);
+  assert.equal(petsStats.consolidatedFiveStarPct, 1.786);
+  assert.equal(mountsStats.consolidatedFiveStarPct, 1.677);
+  assert.equal(ibStats.consolidatedFourStarPct, 12.192);
+  assert.equal(ibStats.baseThreeStarPct, 5);
+  assert.equal(ibStats.baseCommonPct, 14);
+  assert.equal(ibStats.baseCrystalFillerPct, 77);
+  assert.ok(ibStats.baseCrystalFillerPct >= 75, "Crystal/Star/Stone filler relics must form >=75% base so equipment & costumes stay genuinely scarce");
+  assert.ok(ibStats.baseCommonPct <= 15, "Dungeon equipment (2★) must be scarce (<= 15% base)");
+  assert.ok(ibStats.baseThreeStarPct <= 6, "Rare (3★) costumes must be scarce (<= 6% base)");
+  assert.ok(ibStats.baseFiveStarPct <= 0.6, "Super Rare (5★) must carry true flagship scarcity (<= 0.6% base)");
   assert.equal(computeFiveStarProbability(90, LANE_PITY_RULES.ice_burner), 1.0);
   assert.equal(computeFiveStarProbability(80, LANE_PITY_RULES.companion_pets), 1.0);
   assert.equal(computeFiveStarProbability(85, LANE_PITY_RULES.companion_mounts), 1.0);
@@ -107,6 +110,7 @@ test("Exact 4-tier Markov soft-pity math & 100,000-pull Monte Carlo statistical 
   let c4 = 0;
   let c3 = 0;
   let c2 = 0;
+  let c1 = 0;
   let featuredFives = 0;
   let consecutiveOffBannerFives = 0;
   let maxObservedPity = 0;
@@ -129,8 +133,10 @@ test("Exact 4-tier Markov soft-pity math & 100,000-pull Monte Carlo statistical 
       c4 += 1;
     } else if (step.rarity === 3) {
       c3 += 1;
-    } else {
+    } else if (step.rarity === 2) {
       c2 += 1;
+    } else {
+      c1 += 1;
     }
     pity = step.nextPity;
   }
@@ -140,14 +146,14 @@ test("Exact 4-tier Markov soft-pity math & 100,000-pull Monte Carlo statistical 
     Math.abs(emp5 - ibStats.consolidatedFiveStarPct) < 0.15,
     `Empirical 5★ rate ${emp5.toFixed(3)}% drifted from analytical ${ibStats.consolidatedFiveStarPct}%`
   );
-  assert.ok(c4 > 10_000 && c3 > 5_000 && c3 < 9_000 && c2 > 75_000, "All 4 scarce rarity tiers must populate cleanly with Commons > 75% and Rares < 9%");
+  assert.ok(c4 > 10_000 && c3 > 3_500 && c3 < 6_000 && c2 > 10_000 && c2 < 16_000 && c1 > 65_000, "All 5 scarce rarity tiers must populate cleanly with Crystal Fillers > 65%, Equipment < 16%, and Rares < 6%");
   const featuredRatio = featuredFives / c5;
   assert.ok(Math.abs(featuredRatio - 2 / 3) < 0.04);
   assert.ok(maxObservedPity <= 90);
 });
 
-test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Common=Dungeon/NPC Equip, Rare=Non-IB Costumes, IB Rare=IB Body, Super Rare=IB Weapons+Accessories/Hair | Separate Pets & Mounts Banners", () => {
-  // 1. Verify Open/Closed Factory registers all 7 canonical tier handlers
+test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Crystal Relics (1★), Dungeon/NPC Equip (2★), Non-IB Costumes (3★), IB Body (4★), Super Rare IB Weapons+Accessories/Hair (5★) | Separate Pets & Mounts Banners", () => {
+  // 1. Verify Open/Closed Factory registers all 8 canonical tier handlers
   const tierFactory = createDefaultGachaTierFactory();
   assert.deepEqual(
     tierFactory.getHandlers().map((h) => h.id),
@@ -159,6 +165,7 @@ test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Common=Dungeon/NPC Equip, Rar
       "ib_body_rare",
       "regular_costume_rare",
       "dungeon_equipment_common",
+      "crystal_filler_relic",
     ]
   );
 
@@ -265,6 +272,15 @@ test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Common=Dungeon/NPC Equip, Rar
       assert.ok(pool.standardIbRare.length >= 8, `${heroId}/${banner.id}: standardIbRare < 8`);
       assert.ok(pool.rareCostumes.length >= 15, `${heroId}/${banner.id}: rareCostumes < 15`);
       assert.ok(pool.commonEquipment.length >= 25, `${heroId}/${banner.id}: commonEquipment < 25`);
+      assert.ok(pool.crystalFillers.length >= 60, `${heroId}/${banner.id}: crystalFillers < 60`);
+
+      // STRICT CRYSTAL FILLER TIER RULE: Authentic JoySwordCloud Stars, Crystals, Stones & Shards (Break for Rolls!)
+      for (const cf of pool.crystalFillers) {
+        assert.equal(cf.tierId, "crystal_filler");
+        assert.equal(cf.rarity, 1);
+        assert.equal(cf.kind, "crystal_filler");
+        assert.ok((cf.shatterAstrals ?? 0) >= 4 && (cf.shatterShards ?? 0) >= 4);
+      }
 
       // STRICT COMMON TIER RULE: ONLY JoySwordCloud Dungeon & NPC Equipment (weapon, top, bottom, gloves, shoes)
       for (const item of pool.commonEquipment) {
@@ -345,6 +361,7 @@ test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Common=Dungeon/NPC Equip, Rar
         ...pool.standardIbRare,
         ...pool.rareCostumes,
         ...pool.commonEquipment,
+        ...pool.crystalFillers,
       ];
       for (const prize of allItems) {
         assert.ok(
@@ -377,6 +394,25 @@ test("GachaEngine atomic commit, Spark (pity preserved), Separate Pets & Mounts 
   assert.equal(r10.astralsSpent, 800);
   assert.equal(engine.getBannerCrests("ib_starlight_choir"), 10);
   assert.ok(r10.results.some((x) => x.rarity >= 4), "10-pull must guarantee at least one 4★+ IB Rare or Super Rare");
+  // Crystal Filler Pity Loop: pulling 1★ Stars/Crystals/Stones populates pouch & shattering converts to Astrals + Shards!
+  const pouchBefore = engine.getCrystalPouchSummary();
+  assert.ok(pouchBefore.totalCount >= 3, `Expected >=3 collected crystal filler drops in 10-pull, got ${pouchBefore.totalCount}`);
+  const astralsPreShatter = eco.getWallet().astrals;
+  const shardsPreShatter = eco.getWallet().lumenShards;
+  const firstCrystal = pouchBefore.items[0];
+  const shOne = engine.shatterCrystal(firstCrystal.itemId, 1);
+  assert.equal(shOne.ok, true);
+  assert.equal(eco.getWallet().astrals, astralsPreShatter + firstCrystal.shatterAstrals);
+  assert.equal(eco.getWallet().lumenShards, shardsPreShatter + firstCrystal.shatterShards);
+  const shAll = engine.shatterAllCrystals();
+  assert.equal(shAll.ok, true);
+  assert.equal(engine.getCrystalPouchSummary().totalCount, 0);
+  assert.equal(engine.shatterAllCrystals().ok, false);
+  // Restore pre-shatter Astrals/Shards so downstream ticket/voucher math remains deterministic
+  eco.applyDelta({
+    astrals: -(shOne.astralsGained + shAll.astralsGained),
+    lumenShards: -(shOne.shardsGained + shAll.shardsGained),
+  });
   // Rule of Abundance: zero dead pulls (every 10-pull yields Cascade Shards + unlocks 10-wish Abundance Milestone!)
   assert.ok(r10.totalLumenShardsAwarded >= TEN_PULL_ABUNDANCE_SHARDS, "10-pull must grant Abundance Cascade shards");
   assert.equal(ABUNDANCE_MILESTONES.length, 8);
@@ -507,6 +543,13 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   assert.ok(hudCss.includes(".h3-card-flipper"), "Missing persistent 3D double-sided card flipper CSS (zero-flicker flip)");
   assert.ok(hudCss.includes(".h3-card-slot.is-flipped .h3-card-flipper"), "Missing GPU rotateY(180deg) in-place flip transition");
   assert.ok(hudCss.includes(".h3-spotlight-overlay"), "Missing non-destructive 5★ Debut overlay layer CSS");
+  assert.ok(hudCss.includes(".h3-shatter-panel"), "Missing Relic Shatter Forge UI panel CSS");
+  assert.ok(hudCss.includes("align-items: flex-start;"), ".h3-rev-stage MUST use align-items: flex-start + margin: auto 0 to prevent top-row clipping");
+  assert.equal(
+    ritualTs.includes(`<footer class="h3-reveal-dock" data-rev-dock="1"></footer>\n        <div class="h3-spotlight-overlay"`),
+    false,
+    ".h3-spotlight-overlay MUST be mounted outside .h3-open-reveal flex column so it never stacks under Reveal All"
+  );
   assert.ok(hudCss.includes(".h3-sealed-card"), "Missing identical face-down Sealed Celestial card CSS");
   assert.ok(hudCss.includes(".h3-spread-card.is-single"), "Missing giant collector x1 showcase pedestal CSS");
   assert.ok(hudCss.includes(".h3-cf-banner"), "Missing full-bleed color-coded SSR/SR/R/N rarity header ribbon CSS");

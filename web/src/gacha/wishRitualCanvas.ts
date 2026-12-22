@@ -48,6 +48,9 @@ export interface WishRevealGravityContext {
   readonly canWish1: boolean;
   readonly canWish10: boolean;
   readonly isDepartureDone: boolean;
+  readonly crystalCount: number;
+  readonly crystalAstrals: number;
+  readonly crystalShards: number;
 }
 
 export interface WishRitualCallbacks {
@@ -55,6 +58,7 @@ export interface WishRitualCallbacks {
   onOpenPhotoMode: () => void;
   onWishAgain: (count: 1 | 10) => void;
   onOpenExchange?: () => void;
+  onShatterAllCrystals?: () => boolean;
   onClaimAbundanceMilestone?: (threshold: number) => boolean;
   getRevealContext?: () => WishRevealGravityContext | null;
   onCompleteReveal?: (outcome: GachaRollOutcome) => void;
@@ -119,7 +123,7 @@ const MYSTERY_THEME = {
 } as const;
 
 function rarityTheme(rarity: GachaRarity): {
-  code: "SSR" | "SR" | "R" | "N";
+  code: "SSR" | "SR" | "R" | "U" | "C";
   shortLabel: string;
   primary: string;
   glow: string;
@@ -156,17 +160,28 @@ function rarityTheme(rarity: GachaRarity): {
       stars: "★★★",
     };
   }
+  if (rarity === 2) {
+    return {
+      code: "U",
+      shortLabel: "EQUIP",
+      primary: "#34d399",
+      glow: "#6ee7b7",
+      label: "U · EQUIP 2★",
+      stars: "★★",
+    };
+  }
   return {
-    code: "N",
-    shortLabel: "COMMON",
+    code: "C",
+    shortLabel: "RELIC",
     primary: "#94a3b8",
     glow: "#cbd5e1",
-    label: "N · COMMON 2★",
-    stars: "★★",
+    label: "C · RELIC ★",
+    stars: "★",
   };
 }
 
 function spreadKindLabel(prize: GachaPullItemResult["prize"]): string {
+  if (prize.kind === "crystal_filler") return prize.slotTag ?? "Astral Relic";
   if (prize.slotTag) return prize.slotTag;
   if (prize.companionKind === "mount") return "3D Mount";
   if (prize.companionKind === "pet") return "3D Pet";
@@ -296,6 +311,7 @@ export class WishRitualStage {
       <div class="h3-ritual-grade tier-mystery" aria-hidden="true"></div>
       <canvas class="h3-ritual-canvas"></canvas>
       <div class="h3-ritual-layer"></div>
+      <div class="h3-spotlight-overlay" data-spotlight-overlay="1" hidden></div>
       <button type="button" class="h3-ritual-skip" data-ritual-skip="1">Skip &raquo;</button>
     `;
 
@@ -304,6 +320,7 @@ export class WishRitualStage {
     this.starfallVideo = this.hostEl.querySelector<HTMLVideoElement>(".h3-ritual-video");
     void this.starfallVideo?.play().catch(() => undefined);
     this.overlayEl = this.hostEl.querySelector<HTMLElement>(".h3-ritual-layer");
+    this.spotlightOverlayEl = this.hostEl.querySelector<HTMLElement>("[data-spotlight-overlay]");
     this.hostEl.querySelector<HTMLButtonElement>("[data-ritual-skip]")?.addEventListener("click", () => {
       this.skipToAllRevealed();
     });
@@ -511,7 +528,7 @@ export class WishRitualStage {
       this.hostEl.querySelector<HTMLElement>(".h3-ritual-grade"),
     ]) {
       if (!el) continue;
-      el.classList.remove("tier-mystery", "tier-2", "tier-3", "tier-4", "tier-5", "is-miracle");
+      el.classList.remove("tier-mystery", "tier-1", "tier-2", "tier-3", "tier-4", "tier-5", "is-miracle");
       el.classList.add(cls);
       if (miracle) el.classList.add("is-miracle");
     }
@@ -699,11 +716,8 @@ export class WishRitualStage {
         </section>
 
         <footer class="h3-reveal-dock" data-rev-dock="1"></footer>
-        <div class="h3-spotlight-overlay" data-spotlight-overlay="1" hidden></div>
       </div>
     `;
-
-    this.spotlightOverlayEl = this.overlayEl.querySelector<HTMLElement>("[data-spotlight-overlay]");
 
     // Wire persistent back button once
     this.overlayEl.querySelector<HTMLButtonElement>("[data-spread-close]")?.addEventListener("click", () => {
@@ -755,19 +769,23 @@ export class WishRitualStage {
   private buildRevealedFrontFaceHtml(r: GachaPullItemResult, idx: number, isSingle: boolean): string {
     const th = rarityTheme(r.rarity);
     const refundTag =
-      r.stardustAwarded > 0
-        ? `<span class="h3-sp-refund dust">+${r.stardustAwarded} ✨</span>`
-        : r.lumenShardsAwarded > 0
-          ? `<span class="h3-sp-refund shard">+${r.lumenShardsAwarded} ✧</span>`
-          : "";
+      r.prize.kind === "crystal_filler"
+        ? `<span class="h3-sp-refund crystal">⚒ +${r.prize.shatterAstrals ?? 4} ✦</span>`
+        : r.stardustAwarded > 0
+          ? `<span class="h3-sp-refund dust">+${r.stardustAwarded} ✨</span>`
+          : r.lumenShardsAwarded > 0
+            ? `<span class="h3-sp-refund shard">+${r.lumenShardsAwarded} ✧</span>`
+            : "";
     const equipWord =
-      r.prize.companionKind === "mount"
-        ? "🐎 Ride"
-        : r.prize.companionKind === "pet"
-          ? "🐾 Summon"
-          : r.prize.kind === "ib_weapon"
-            ? "⚔ Wield"
-            : "✦ Wear";
+      r.prize.kind === "crystal_filler"
+        ? "⚒ Break Relic for New Rolls"
+        : r.prize.companionKind === "mount"
+          ? "🐎 Ride Live in 3D"
+          : r.prize.companionKind === "pet"
+            ? "🐾 Summon Live in 3D"
+            : r.prize.kind === "ib_weapon"
+              ? "⚔ Wield Live in 3D"
+              : "✦ Wear Live in 3D";
 
     return `
       <button type="button" class="h3-spread-card h3-holo-card tier-${r.rarity}${isSingle ? " is-single" : ""} is-revealed" data-spread-idx="${idx}" data-rarity="${r.rarity}" style="--r-col:${th.primary};--r-glow:${th.glow};">
@@ -777,7 +795,7 @@ export class WishRitualStage {
         <div class="h3-cf-banner">
           <span class="h3-cf-code">${th.code}</span>
           <span class="h3-cf-tiername">${th.shortLabel}</span>
-          ${r.isNew ? `<span class="h3-sp-new">NEW</span>` : `<span class="h3-cf-dup-pip">DUP</span>`}
+          ${r.prize.kind === "crystal_filler" ? `<span class="h3-cf-dup-pip">SHATTER</span>` : r.isNew ? `<span class="h3-sp-new">NEW</span>` : `<span class="h3-cf-dup-pip">DUP</span>`}
         </div>
         <div class="h3-cf-stage">
           <div class="h3-sp-img-wrap">
@@ -799,7 +817,7 @@ export class WishRitualStage {
             ${refundTag}
           </div>
         </div>
-        ${isSingle ? `<span class="h3-sp-single-cta">${equipWord} Live in 3D</span>` : ""}
+        ${isSingle ? `<span class="h3-sp-single-cta">${equipWord}</span>` : ""}
       </button>
     `;
   }
@@ -821,6 +839,13 @@ export class WishRitualStage {
       if (frontBtn) {
         attachHoloTilt(frontBtn, 10);
         frontBtn.addEventListener("click", () => {
+          if (item.prize.kind === "crystal_filler") {
+            if (this.cb.onOpenExchange) {
+              this.close();
+              this.cb.onOpenExchange();
+            }
+            return;
+          }
           this.cb.onEquipPrize(item.prize);
           this.close();
         });
@@ -865,6 +890,7 @@ export class WishRitualStage {
     const rev4 = revealedList.filter((r) => r.rarity === 4).length;
     const rev3 = revealedList.filter((r) => r.rarity === 3).length;
     const rev2 = revealedList.filter((r) => r.rarity === 2).length;
+    const rev1 = revealedList.filter((r) => r.rarity === 1).length;
     const remainingCount = this.outcome.results.length - this.revealedIndices.size;
 
     const banner = getBannerSpec(this.outcome.bannerId);
@@ -885,7 +911,7 @@ export class WishRitualStage {
     const auraEl = this.overlayEl.querySelector<HTMLElement>("[data-single-aura]");
     if (auraEl && this.outcome.count === 1 && revealedList.length > 0) {
       const r = revealedList[0].rarity;
-      auraEl.classList.remove("tier-2", "tier-3", "tier-4", "tier-5");
+      auraEl.classList.remove("tier-1", "tier-2", "tier-3", "tier-4", "tier-5");
       auraEl.classList.add(`tier-${r}`, "is-lit");
     }
 
@@ -895,7 +921,8 @@ export class WishRitualStage {
         rev5 > 0 ? `<span class="h3-pill tier-5">SSR ×${rev5}</span>` : "",
         rev4 > 0 ? `<span class="h3-pill tier-4">SR ×${rev4}</span>` : "",
         rev3 > 0 ? `<span class="h3-pill tier-3">R ×${rev3}</span>` : "",
-        rev2 > 0 ? `<span class="h3-pill tier-2">N ×${rev2}</span>` : "",
+        rev2 > 0 ? `<span class="h3-pill tier-2">U ×${rev2}</span>` : "",
+        rev1 > 0 ? `<span class="h3-pill tier-1">C ×${rev1}</span>` : "",
         revNew > 0 ? `<span class="h3-pill new">✦ +${revNew} NEW</span>` : "",
         allDone && this.outcome.celebrationAstralsAwarded > 0
           ? `<span class="h3-pill celebration">🎉 +${this.outcome.celebrationAstralsAwarded} ✦ Rebate</span>`
@@ -951,7 +978,9 @@ export class WishRitualStage {
     this.dockCompleteRendered = true;
     const revealedList = this.outcome.results.filter((_, idx) => this.revealedIndices.has(idx));
     const rev5 = revealedList.filter((r) => r.rarity === 5).length;
-    const bestRevealed = [...revealedList].sort((a, b) => b.rarity - a.rarity)[0];
+    const bestEquipable = [...revealedList]
+      .filter((r) => r.prize.kind !== "crystal_filler")
+      .sort((a, b) => b.rarity - a.rarity)[0];
     const gravity = this.cb.getRevealContext?.() ?? null;
     const claimableMilestone = gravity?.claimableMilestone ?? null;
     const nextMilestone = gravity?.nextMilestone ?? null;
@@ -1012,12 +1041,20 @@ export class WishRitualStage {
     const tenSub = gravity ? gravity.cost10Label : "Wish ×10";
     const oneSub = gravity ? gravity.cost1Label : "Wish ×1";
 
+    const hasCrystals = Boolean(gravity && gravity.crystalCount > 0);
+    const secActionHtml = bestEquipable
+      ? `<button type="button" class="h3-grav-btn glass" data-spread-equip-best="1">✦ Equip ${escapeHtml(bestEquipable.prize.name.slice(0, 16))}</button>`
+      : hasCrystals && gravity
+        ? `<button type="button" class="h3-grav-btn glass-crystal" data-spread-shatter="1"><b>⚒ Break ${gravity.crystalCount} Relics</b><small>+${gravity.crystalAstrals} ✦ · +${gravity.crystalShards} ✧</small></button>`
+        : "";
+
     dockEl.classList.add("is-dock-entering");
     dockEl.innerHTML = `
       ${proximityHtml}
       <div class="h3-gravity-ctas">
         <div class="h3-grav-sec-row">
-          ${bestRevealed ? `<button type="button" class="h3-grav-btn glass" data-spread-equip-best="1">✦ Equip ${escapeHtml(bestRevealed.prize.name.slice(0, 18))}</button>` : ""}
+          ${secActionHtml}
+          ${bestEquipable && hasCrystals && gravity ? `<button type="button" class="h3-grav-btn glass-crystal compact" data-spread-shatter="1" title="Break all collected crystals apart for new rolls"><b>⚒ ${gravity.crystalCount}</b><small>+${gravity.crystalAstrals} ✦</small></button>` : ""}
           <button type="button" class="h3-grav-btn glass-wish" data-spread-again-1="1" ${gravity?.isDepartureDone ? "disabled" : ""}>
             <b>Wish ×1</b>
             <small>${escapeHtml(oneSub)}${!canOne ? " · Get ✦" : ""}</small>
@@ -1040,8 +1077,14 @@ export class WishRitualStage {
         this.renderDockContent(true);
       }
     });
+    dockEl.querySelector<HTMLButtonElement>("[data-spread-shatter]")?.addEventListener("click", () => {
+      if (this.cb.onShatterAllCrystals?.()) {
+        this.audio.playCrystalShatter();
+        this.renderDockContent(true);
+      }
+    });
     dockEl.querySelector<HTMLButtonElement>("[data-spread-equip-best]")?.addEventListener("click", () => {
-      if (bestRevealed) this.cb.onEquipPrize(bestRevealed.prize);
+      if (bestEquipable) this.cb.onEquipPrize(bestEquipable.prize);
       this.close();
     });
     dockEl.querySelector<HTMLButtonElement>("[data-spread-again-1]")?.addEventListener("click", () => {
@@ -1093,7 +1136,7 @@ export class WishRitualStage {
       // Dynamically elevate open-cosmos color grading to match highest ALREADY-REVEALED tier (ZERO future spoiler!)
       const highestRev = this.outcome.results
         .filter((_, i) => this.revealedIndices.has(i))
-        .reduce<GachaRarity>((m, r) => (r.rarity > m ? r.rarity : m), 2);
+        .reduce<GachaRarity>((m, r) => (r.rarity > m ? r.rarity : m), 1);
       this.setBackdropTier(highestRev, Boolean(item.miracleFakeout && item.rarity === 5));
 
       // Commit the smooth 180° GPU 3D flip in place BEFORE any spotlight overlay so the grid stays seamlessly synced!

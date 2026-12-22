@@ -28,20 +28,22 @@ export function rarityToTierId(rarity: GachaRarity): GachaTierId {
   if (rarity === 5) return "super_rare";
   if (rarity === 4) return "ib_rare";
   if (rarity === 3) return "rare";
-  return "common";
+  if (rarity === 2) return "common";
+  return "crystal_filler";
 }
 
 export const LANE_PITY_RULES: Readonly<Record<BannerLaneId, BannerPityRules>> = Object.freeze({
   ice_burner: {
-    baseFiveStarRate: 0.006,
+    baseFiveStarRate: 0.005,
     softPityStart: 74,
     softPitySlope: 0.06,
     hardPity: 90,
-    baseFourStarRate: 0.042,
+    baseFourStarRate: 0.035,
     fourStarSoftStart: 9,
     fourStarSoftSlope: 0.48,
     fourStarHardPity: 10,
-    baseThreeStarRate: 0.072,
+    baseThreeStarRate: 0.05,
+    baseEquipmentRate: 0.14,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: true,
     sparkThreshold: 160,
@@ -51,15 +53,16 @@ export const LANE_PITY_RULES: Readonly<Record<BannerLaneId, BannerPityRules>> = 
     tenCostTickets: 10,
   },
   companion_pets: {
-    baseFiveStarRate: 0.0075,
+    baseFiveStarRate: 0.0065,
     softPityStart: 66,
     softPitySlope: 0.07,
     hardPity: 80,
-    baseFourStarRate: 0.042,
+    baseFourStarRate: 0.035,
     fourStarSoftStart: 9,
     fourStarSoftSlope: 0.48,
     fourStarHardPity: 10,
-    baseThreeStarRate: 0.072,
+    baseThreeStarRate: 0.05,
+    baseEquipmentRate: 0.14,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: true,
     sparkThreshold: 140,
@@ -69,15 +72,16 @@ export const LANE_PITY_RULES: Readonly<Record<BannerLaneId, BannerPityRules>> = 
     tenCostTickets: 10,
   },
   companion_mounts: {
-    baseFiveStarRate: 0.007,
+    baseFiveStarRate: 0.006,
     softPityStart: 70,
     softPitySlope: 0.065,
     hardPity: 85,
-    baseFourStarRate: 0.042,
+    baseFourStarRate: 0.035,
     fourStarSoftStart: 9,
     fourStarSoftSlope: 0.48,
     fourStarHardPity: 10,
-    baseThreeStarRate: 0.072,
+    baseThreeStarRate: 0.05,
+    baseEquipmentRate: 0.14,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: true,
     sparkThreshold: 140,
@@ -87,15 +91,16 @@ export const LANE_PITY_RULES: Readonly<Record<BannerLaneId, BannerPityRules>> = 
     tenCostTickets: 10,
   },
   welcome_departure: {
-    baseFiveStarRate: 0.008,
+    baseFiveStarRate: 0.0075,
     softPityStart: 40,
     softPitySlope: 0.095,
     hardPity: 50,
-    baseFourStarRate: 0.042,
+    baseFourStarRate: 0.035,
     fourStarSoftStart: 9,
     fourStarSoftSlope: 0.48,
     fourStarHardPity: 10,
-    baseThreeStarRate: 0.072,
+    baseThreeStarRate: 0.05,
+    baseEquipmentRate: 0.14,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: false,
     sparkThreshold: 0,
@@ -105,15 +110,16 @@ export const LANE_PITY_RULES: Readonly<Record<BannerLaneId, BannerPityRules>> = 
     tenCostTickets: 8,
   },
   standard_atelier: {
-    baseFiveStarRate: 0.006,
+    baseFiveStarRate: 0.005,
     softPityStart: 74,
     softPitySlope: 0.06,
     hardPity: 90,
-    baseFourStarRate: 0.042,
+    baseFourStarRate: 0.035,
     fourStarSoftStart: 9,
     fourStarSoftSlope: 0.48,
     fourStarHardPity: 10,
-    baseThreeStarRate: 0.072,
+    baseThreeStarRate: 0.05,
+    baseEquipmentRate: 0.14,
     featuredRateUpRatio: 0.0,
     hasCarryOverGuarantee: false,
     sparkThreshold: 0,
@@ -185,8 +191,16 @@ export function analyzeBannerMarkovRates(rules: BannerPityRules): BannerMarkovSt
         : 1;
 
   const baseThreePct = +(rules.baseThreeStarRate * 100).toFixed(2);
-  const baseCommonPct = +(
-    Math.max(0, 1 - rules.baseFiveStarRate - rules.baseFourStarRate - rules.baseThreeStarRate) * 100
+  const baseCommonPct = +(rules.baseEquipmentRate * 100).toFixed(2);
+  const baseCrystalFillerPct = +(
+    Math.max(
+      0,
+      1 -
+        rules.baseFiveStarRate -
+        rules.baseFourStarRate -
+        rules.baseThreeStarRate -
+        rules.baseEquipmentRate
+    ) * 100
   ).toFixed(2);
 
   return {
@@ -200,6 +214,7 @@ export function analyzeBannerMarkovRates(rules: BannerPityRules): BannerMarkovSt
     consolidatedFourStarPct: +((1 / exp4) * 100).toFixed(3),
     baseThreeStarPct: baseThreePct,
     baseCommonPct,
+    baseCrystalFillerPct,
   };
 }
 
@@ -229,14 +244,17 @@ export function evaluateSingleRoll(
   const p5 = computeFiveStarProbability(nextFiveNum, rules);
   const p4 = computeFourStarProbability(nextFourNum, rules);
   const p3 = rules.baseThreeStarRate;
+  const p2 = rules.baseEquipmentRate;
 
-  let rarity: GachaRarity = 2;
+  let rarity: GachaRarity = 1;
   if (uRarity < p5) {
     rarity = 5;
   } else if (uRarity < Math.min(1.0, p5 + p4)) {
     rarity = 4;
   } else if (uRarity < Math.min(1.0, p5 + p4 + p3)) {
     rarity = 3;
+  } else if (uRarity < Math.min(1.0, p5 + p4 + p3 + p2)) {
+    rarity = 2;
   }
 
   const next: LanePityState = {

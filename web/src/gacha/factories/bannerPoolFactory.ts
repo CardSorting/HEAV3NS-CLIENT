@@ -18,6 +18,7 @@ import type { CashShopManifest, CashShopRemasterManifest } from "../../cashshop/
 import type { CompanionsManifest } from "../../companions/types.ts";
 import type { GearManifest } from "../../scene/equipmentVisuals.ts";
 import type {
+  CrystalFillerManifest,
   DungeonEquipManifest,
   GachaBannerId,
   GachaBannerPool,
@@ -34,6 +35,7 @@ export interface BannerCatalogSources {
   readonly gear: GearManifest;
   readonly companions: CompanionsManifest;
   readonly dungeonEquip: DungeonEquipManifest;
+  readonly crystalFillers?: CrystalFillerManifest | null;
   readonly baseUrl?: string;
 }
 
@@ -44,6 +46,7 @@ export interface ClassifiedHeroInventory {
   readonly ibBodyPieces: readonly GachaPrizeSpec[];
   readonly regularCostumes: readonly GachaPrizeSpec[];
   readonly dungeonEquipment: readonly GachaPrizeSpec[];
+  readonly crystalFillers: readonly GachaPrizeSpec[];
   readonly pets: readonly GachaPrizeSpec[];
   readonly mounts: readonly GachaPrizeSpec[];
 }
@@ -192,6 +195,7 @@ export class IceBurnerBannerBuilder implements IBannerPoolBuilder {
       standardIbRare: dedupe(orderedIb.slice(4, 44).length >= 10 ? orderedIb.slice(4, 44) : orderedIb),
       rareCostumes: dedupe(inv.regularCostumes.slice(0, 90)),
       commonEquipment: dedupe(inv.dungeonEquipment),
+      crystalFillers: dedupe(inv.crystalFillers),
     };
   }
 }
@@ -213,6 +217,7 @@ export class PetsBannerBuilder implements IBannerPoolBuilder {
       standardIbRare: dedupe(orderedIb.slice(4, 36).length >= 10 ? orderedIb.slice(4, 36) : orderedIb),
       rareCostumes: dedupe(inv.regularCostumes.slice(0, 80)),
       commonEquipment: dedupe(inv.dungeonEquipment),
+      crystalFillers: dedupe(inv.crystalFillers),
     };
   }
 }
@@ -234,6 +239,7 @@ export class MountsBannerBuilder implements IBannerPoolBuilder {
       standardIbRare: dedupe(orderedIb.slice(4, 36).length >= 10 ? orderedIb.slice(4, 36) : orderedIb),
       rareCostumes: dedupe(inv.regularCostumes.slice(0, 80)),
       commonEquipment: dedupe(inv.dungeonEquipment),
+      crystalFillers: dedupe(inv.crystalFillers),
     };
   }
 }
@@ -257,6 +263,7 @@ export class DepartureBannerBuilder implements IBannerPoolBuilder {
       standardIbRare: dedupe(orderedIb.slice(4, 32).length >= 10 ? orderedIb.slice(4, 32) : orderedIb),
       rareCostumes: dedupe(inv.regularCostumes.slice(0, 70)),
       commonEquipment: dedupe(inv.dungeonEquipment),
+      crystalFillers: dedupe(inv.crystalFillers),
     };
   }
 }
@@ -280,6 +287,7 @@ export class StandardAtelierBannerBuilder implements IBannerPoolBuilder {
       standardIbRare: dedupe(orderedIb.slice(4, 40).length >= 10 ? orderedIb.slice(4, 40) : orderedIb),
       rareCostumes: dedupe(inv.regularCostumes.slice(0, 90)),
       commonEquipment: dedupe(inv.dungeonEquipment),
+      crystalFillers: dedupe(inv.crystalFillers),
     };
   }
 }
@@ -311,10 +319,17 @@ export class GachaBannerPoolFactory {
     const ibBodyPieces: GachaPrizeSpec[] = [];
     const regularCostumes: GachaPrizeSpec[] = [];
     const dungeonEquipment: GachaPrizeSpec[] = [];
+    const crystalFillers: GachaPrizeSpec[] = [];
     const pets: GachaPrizeSpec[] = [];
     const mounts: GachaPrizeSpec[] = [];
 
-    // 1. Classify real JoySwordCloud Dungeon & NPC Equipment (`Common` 2★)
+    // 0. Classify authentic JoySwordCloud Quest & Dungeon Stars, Crystals, Stones & Shards (`Crystal Relic` 1★)
+    for (const entry of sources.crystalFillers?.items ?? []) {
+      const prize = this.tierFactory.classify({ kind: "crystal_filler", entry }, ctx);
+      if (prize && prize.kind === "crystal_filler") crystalFillers.push(prize);
+    }
+
+    // 1. Classify real JoySwordCloud Dungeon & NPC Equipment (`Equipment` 2★)
     for (const entry of sources.dungeonEquip.items) {
       if (entry.heroId !== normHero && entry.heroId !== "all") continue;
       const prize = this.tierFactory.classify({ kind: "dungeon_equip", entry }, ctx);
@@ -353,6 +368,7 @@ export class GachaBannerPoolFactory {
       ibBodyPieces: dedupe(ibBodyPieces),
       regularCostumes: dedupe(regularCostumes),
       dungeonEquipment: dedupe(dungeonEquipment),
+      crystalFillers: dedupe(crystalFillers),
       pets: dedupe(pets),
       mounts: dedupe(mounts),
     };

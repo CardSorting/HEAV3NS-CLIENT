@@ -99,7 +99,7 @@ export class WishAudioSynth {
   }
 
   /** Delayed Rarity Ignition Chord as the levitating mystery card reveals its destiny tier! */
-  public playTierIgnition(tier: 2 | 3 | 4 | 5): void {
+  public playTierIgnition(tier: 1 | 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     if (tier === 5) {
@@ -120,7 +120,7 @@ export class WishAudioSynth {
   }
 
   /** Act I: Comet launch & ascending cosmic harp sweep. */
-  public playStarfall(rarity: 2 | 3 | 4 | 5): void {
+  public playStarfall(rarity: 1 | 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const scale =
@@ -150,7 +150,7 @@ export class WishAudioSynth {
   }
 
   /** Act II Suspense Hold: Rising crystalline tension shimmer leading into a breathless hush before shatter! */
-  public playSuspenseRiser(rarity: 2 | 3 | 4 | 5): void {
+  public playSuspenseRiser(rarity: 1 | 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const t0 = ctx.currentTime;
@@ -181,7 +181,7 @@ export class WishAudioSynth {
   }
 
   /** Act II Unseal: Crisp wax-seal snap + rising crystalline shimmer as the invitation flap opens! */
-  public playWaxBreak(rarity: 2 | 3 | 4 | 5): void {
+  public playWaxBreak(rarity: 1 | 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     // Tactile snap transient + resonant low warmth
@@ -215,7 +215,7 @@ export class WishAudioSynth {
   }
 
   /** Act III: Escalating crystalline ping for each sequential star stamp (★ ★ ★ ★ ★). */
-  public playStarStamp(index: number, rarity: 2 | 3 | 4 | 5): void {
+  public playStarStamp(index: number, rarity: 1 | 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const base = rarity === 5 ? 783.99 : rarity === 4 ? 659.25 : 523.25;
@@ -224,8 +224,8 @@ export class WishAudioSynth {
     this.tone(ctx, base * ratio * 2, 0.01, 0.15, 0.035, "triangle");
   }
 
-  /** Act III: Rarity reveal chord (5★ Super Rare / 4★ IB Rare / 3★ Rare Costume / 2★ Common Equip). */
-  public playReveal(rarity: 2 | 3 | 4 | 5): void {
+  /** Act III: Rarity reveal chord (5★ Super Rare / 4★ IB Rare / 3★ Rare Costume / 2★ Equip / 1★ Relic). */
+  public playReveal(rarity: 1 | 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     if (rarity === 5) {
@@ -246,11 +246,21 @@ export class WishAudioSynth {
   }
 
   /** Act IV: Crisp holographic card snap on 10-pull spread reveal. */
-  public playCardFlip(rarity: 2 | 3 | 4 | 5): void {
+  public playCardFlip(rarity: 1 | 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
-    const freq = rarity === 5 ? 1174.66 : rarity === 4 ? 880 : 659.25;
+    const freq = rarity === 5 ? 1174.66 : rarity === 4 ? 880 : rarity === 3 ? 659.25 : 523.25;
     this.tone(ctx, freq, 0, 0.14, 0.09, "sine");
+  }
+
+  /** Shattering collected Stars/Crystals/Stones into Astrals & Lumen Shards to forge new Wishes! */
+  public playCrystalShatter(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    this.tone(ctx, 1396.91, 0, 0.09, 0.14, "sawtooth");
+    [880, 1174.66, 1567.98, 2093.0].forEach((f, i) => {
+      this.tone(ctx, f, 0.03 + i * 0.04, 0.36, 0.11, "triangle", i * 3);
+    });
   }
 
   public dispose(): void {

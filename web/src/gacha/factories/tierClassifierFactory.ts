@@ -18,6 +18,7 @@ import type { MountSpec, PetSpec } from "../../companions/types.ts";
 import type { EquipSlotId } from "../../inventory/types.ts";
 import type { GearManifest, GearManifestEntry } from "../../scene/equipmentVisuals.ts";
 import type {
+  CrystalFillerEntry,
   DungeonEquipEntry,
   GachaPrizeSpec,
   GachaRarity,
@@ -80,6 +81,7 @@ const EQUIP_POS_TO_COSTUME_SLOT: Readonly<Record<string, EquipSlotId>> = {
 };
 
 export type GachaClassifiableCandidate =
+  | { kind: "crystal_filler"; entry: CrystalFillerEntry }
   | { kind: "dungeon_equip"; entry: DungeonEquipEntry }
   | { kind: "cashshop_product"; product: CashShopProductSpec; gear: GearManifestEntry | null }
   | { kind: "mount"; mount: MountSpec }
@@ -438,6 +440,39 @@ export class DungeonEquipmentCommonHandler implements IGachaTierHandler {
   }
 }
 
+/** 8. Crystal Filler Relic (1★) — Authentic JoySwordCloud Quest & Dungeon Stars, Crystals, Stones & Shards (Break Apart for New Rolls!). */
+export class CrystalFillerHandler implements IGachaTierHandler {
+  public readonly id = "crystal_filler_relic";
+  public readonly tierId: GachaTierId = "crystal_filler";
+  public readonly rarity: GachaRarity = 1;
+  public readonly priority = 70;
+
+  matches(c: GachaClassifiableCandidate): boolean {
+    return c.kind === "crystal_filler";
+  }
+
+  buildPrize(c: GachaClassifiableCandidate, ctx: GachaClassifierContext): GachaPrizeSpec | null {
+    if (c.kind !== "crystal_filler") return null;
+    const e = c.entry;
+    return {
+      id: `cf_${e.itemId}`,
+      tierId: this.tierId,
+      rarity: this.rarity,
+      kind: "crystal_filler",
+      name: sanitizeBrandText(e.name),
+      subtitle: `${e.gradeLabel} · Break → +${e.shatterAstrals} ✦ · +${e.shatterShards} ✧`,
+      slotTag: e.gradeLabel,
+      icon: `${ctx.baseUrl}/${e.icon.replace(/^\/+/, "")}`,
+      heroId: "all",
+      crystalItemId: e.itemId,
+      crystalGrade: e.grade,
+      shatterAstrals: e.shatterAstrals,
+      shatterShards: e.shatterShards,
+      loreEpigraph: sanitizeBrandText(e.description),
+    };
+  }
+}
+
 /** Open/Closed Registry classifying any item candidate into its canonical HEAV3NS Gacha Tier. */
 export class GachaTierClassifierFactory {
   private handlers: IGachaTierHandler[] = [];
@@ -474,5 +509,6 @@ export function createDefaultGachaTierFactory(): GachaTierClassifierFactory {
     .register(new IceBurnerAccessorySuperRareHandler())
     .register(new IceBurnerBodyRareHandler())
     .register(new RegularCostumeRareHandler())
-    .register(new DungeonEquipmentCommonHandler());
+    .register(new DungeonEquipmentCommonHandler())
+    .register(new CrystalFillerHandler());
 }

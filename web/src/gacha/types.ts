@@ -1,21 +1,56 @@
 /**
- * Domain Types for HEAV3NS Factory-Driven 4-Tier Celestial Wish System (`gacha/types.ts`).
+ * Domain Types for HEAV3NS Factory-Driven 5-Tier Celestial Wish System (`gacha/types.ts`).
  *
- * Clear 4-Tier Rarity Hierarchy (enforced by `GachaTierClassifierFactory`):
- *   - `common`     (2★): Original JoySwordCloud Dungeon & NPC Equipment (`weapon`, `top`, `bottom`, `gloves`, `shoes`)
- *   - `rare`       (3★): Non-Ice-Burner Regular Costumes
- *   - `ib_rare`    (4★): Ice Burner Body Pieces (`top`, `bottom`, `gloves`, `shoes`)
- *   - `super_rare` (5★):
- *       * Ice Burner Banners -> Ice Burner Weapons, Accessories & Hair (`weapon`, `hair`, `wings`, `crown`, face/arm/leg/weapon acc)
+ * Clear 5-Tier Scarce Rarity Hierarchy (enforced by `GachaTierClassifierFactory`):
+ *   - `crystal_filler` (1★ C):  Quest & Dungeon Stars, Crystals, Stones, Shards, Gems & Orbs (break apart for new rolls!)
+ *   - `common`         (2★ U):  Original JoySwordCloud Dungeon & NPC 3D Equipment (`weapon`, `top`, `bottom`, `gloves`, `shoes`)
+ *   - `rare`           (3★ R):  Scarce Non-Ice-Burner Regular Costumes
+ *   - `ib_rare`        (4★ SR): Ice Burner Body Pieces (`top`, `bottom`, `gloves`, `shoes`)
+ *   - `super_rare`     (5★ SSR):
+ *       * Ice Burner Banners -> Ice Burner Weapons, Accessories & Hair (`weapon`, `hair`, `wings`, `crown`, etc.)
  *       * Pets Banner        -> Animated 3D Pets (dedicated banner, strictly Pets)
  *       * Mounts Banner      -> Animated 3D Riding Mounts (dedicated banner, strictly Mounts)
  */
 import type { EquipSlotId } from "../inventory/types.ts";
 
-export type GachaTierId = "common" | "rare" | "ib_rare" | "super_rare";
+export type GachaTierId = "crystal_filler" | "common" | "rare" | "ib_rare" | "super_rare";
 
-/** Numeric rarity rank matching the 4-tier hierarchy: 2=Common, 3=Rare, 4=IB Rare, 5=Super Rare. */
-export type GachaRarity = 2 | 3 | 4 | 5;
+/** Numeric rarity rank matching the 5-tier hierarchy: 1=Crystal Relic, 2=Equipment, 3=Rare, 4=IB Rare, 5=Super Rare. */
+export type GachaRarity = 1 | 2 | 3 | 4 | 5;
+
+export type CrystalFillerGrade = "fragment" | "crystal" | "star_core";
+
+export interface CrystalFillerEntry {
+  readonly itemId: number;
+  readonly name: string;
+  readonly sourceType: string;
+  readonly grade: CrystalFillerGrade;
+  readonly gradeLabel: string;
+  readonly shatterAstrals: number;
+  readonly shatterShards: number;
+  readonly icon: string;
+  readonly iconSha256: string;
+  readonly description: string;
+}
+
+export interface CrystalFillerManifest {
+  readonly version: number;
+  readonly source: string;
+  readonly item_count: number;
+  readonly grade_counts: Record<CrystalFillerGrade, number>;
+  readonly items: readonly CrystalFillerEntry[];
+}
+
+export interface CrystalPouchEntry {
+  readonly itemId: number;
+  readonly name: string;
+  readonly icon: string;
+  readonly grade: CrystalFillerGrade;
+  readonly gradeLabel: string;
+  readonly shatterAstrals: number;
+  readonly shatterShards: number;
+  count: number;
+}
 
 export type BannerLaneId =
   | "ice_burner"
@@ -36,6 +71,7 @@ export type BannerCurrencyKind = "limited" | "standard";
 export type BannerAtmosphereTheme = "feathers" | "blossoms" | "plasma" | "sunbeams";
 
 export type GachaPrizeKind =
+  | "crystal_filler"
   | "dungeon_equipment"
   | "regular_costume"
   | "ib_body_piece"
@@ -92,8 +128,13 @@ export interface GachaPrizeSpec {
   readonly equipSlot?: EquipSlotId;
   /** Cash Shop `productNo` for costumes/IB items. */
   readonly productNo?: number;
-  /** Dungeon/NPC Equipment itemId (for `dungeon_equipment` Common drops). */
+  /** Dungeon/NPC Equipment itemId (for `dungeon_equipment` drops). */
   readonly dungeonEquipItemId?: number;
+  /** Quest/Dungeon Crystal/Star/Stone filler itemId & scarce shatter pity yields. */
+  readonly crystalItemId?: number;
+  readonly crystalGrade?: CrystalFillerGrade;
+  readonly shatterAstrals?: number;
+  readonly shatterShards?: number;
   /** Gear manifest key (`productId` / itemId) for live 3D rendering. */
   readonly gearKey?: string;
   /** Companion manifest ID for Riding Mounts & Spirit Pets. */
@@ -114,8 +155,10 @@ export interface BannerPityRules {
   readonly fourStarSoftStart: number;
   readonly fourStarSoftSlope: number;
   readonly fourStarHardPity: number;
-  /** Base probability of rolling Rare (3★ Non-IB Costume); remainder is Common (2★ Dungeon Equipment). */
+  /** Base probability of rolling Rare (3★ Non-IB Costume). */
   readonly baseThreeStarRate: number;
+  /** Base probability of rolling Dungeon/NPC 3D Equipment (2★); remainder is 1★ Crystal/Star/Stone Filler Relics. */
+  readonly baseEquipmentRate: number;
   readonly featuredRateUpRatio: number;
   readonly hasCarryOverGuarantee: boolean;
   /** Spark threshold in Starlight Crests (`0` = no spark). */
@@ -138,6 +181,7 @@ export interface BannerMarkovStats {
   readonly consolidatedFourStarPct: number;
   readonly baseThreeStarPct: number;
   readonly baseCommonPct: number;
+  readonly baseCrystalFillerPct: number;
 }
 
 export interface GachaBannerPool {
@@ -147,6 +191,7 @@ export interface GachaBannerPool {
   readonly standardIbRare: readonly GachaPrizeSpec[];
   readonly rareCostumes: readonly GachaPrizeSpec[];
   readonly commonEquipment: readonly GachaPrizeSpec[];
+  readonly crystalFillers: readonly GachaPrizeSpec[];
 }
 
 export interface GachaBannerSpec {

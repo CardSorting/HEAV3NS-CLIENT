@@ -22,6 +22,7 @@ import type {
   AbundanceMilestoneSpec,
   AbundanceMilestoneStatus,
   BannerLaneId,
+  CrystalPouchEntry,
   GachaBannerId,
   GachaBannerPool,
   GachaHistoryEntry,
@@ -45,6 +46,7 @@ export const SHARDS_DUPE_3 = 15;
 export const SHARDS_NEW_3 = 10;
 export const SHARDS_DUPE_2 = 10;
 export const SHARDS_NEW_2 = 5;
+export const SHARDS_CRYSTAL_RESONANCE = 2;
 export const TEN_PULL_ABUNDANCE_SHARDS = 15;
 export const FIRST_FIVE_STAR_ASTRAL_REBATE = 160;
 
@@ -78,6 +80,7 @@ interface PersistedGachaState {
   unlockedVignettes: string[];
   claimedAbundanceMilestones?: number[];
   firstFiveStarRebateLanes?: BannerLaneId[];
+  crystalPouch?: Record<string, CrystalPouchEntry>;
   rollSeq: number;
 }
 
@@ -107,6 +110,7 @@ export class GachaEngine {
   private standardSelectorClaimed = false;
   private readonly claimedAbundanceMilestones = new Set<number>();
   private readonly firstFiveStarRebateLanes = new Set<BannerLaneId>();
+  private crystalPouch: Record<number, CrystalPouchEntry> = {};
   private rollSeq = 0;
 
   constructor(
@@ -160,6 +164,103 @@ export class GachaEngine {
 
   public getUnlockedVignettes(): string[] {
     return Array.from(this.unlockedVignettes);
+  }
+
+  /** Returns all collected Crystal/Star/Stone filler relics ready to shatter into Astrals & Lumen Shards. */
+  public getCrystalPouchSummary(): {
+    items: readonly CrystalPouchEntry[];
+    totalCount: number;
+    totalShatterAstrals: number;
+    totalShatterShards: number;
+  } {
+    const gradeOrder = { star_core: 0, crystal: 1, fragment: 2 } as const;
+    const items = Object.values(this.crystalPouch)
+      .filter((e) => e.count > 0)
+      .map((e) => ({ ...e }))
+      .sort((a, b) => gradeOrder[a.grade] - gradeOrder[b.grade] || b.count - a.count || a.itemId - b.itemId);
+    let totalCount = 0;
+    let totalShatterAstrals = 0;
+    let totalShatterShards = 0;
+    for (const it of items) {
+      totalCount += it.count;
+      totalShatterAstrals += it.count * it.shatterAstrals;
+      totalShatterShards += it.count * it.shatterShards;
+    }
+    return { items, totalCount, totalShatterAstrals, totalShatterShards };
+  }
+
+  /** Breaks apart `qty` of a specific collected Star/Crystal/Stone into Astrals (`✦`) & Lumen Shards (`✧`). */
+  public shatterCrystal(
+    itemId: number,
+    qty = 1
+  ): { ok: boolean; error?: string; countBroken: number; astralsGained: number; shardsGained: number; name?: string } {
+    const entry = this.crystalPouch[itemId];
+    const want = Math.max(1, Math.floor(qty));
+    if (!entry || entry.count < want) {
+      return { ok: false, error: "Not enough crystals to break apart.", countBroken: 0, astralsGained: 0, shardsGained: 0 };
+    }
+    entry.count -= want;
+    const astralsGained = want * entry.shatterAstrals;
+    const shardsGained = want * entry.shatterShards;
+    if (entry.count <= 0) delete this.crystalPouch[itemId];
+    this.economy.applyDelta({ astrals: astralsGained, lumenShards: shardsGained });
+    this.emit();
+    return { ok: true, countBroken: want, astralsGained, shardsGained, name: entry.name };
+  }
+
+  /** Breaks apart ALL collected Stars, Crystals & Stones in one tap to forge new Wishes! */
+  public shatterAllCrystals(): {
+    ok: boolean;
+    error?: string;
+    countBroken: number;
+    astralsGained: number;
+    shardsGained: number;
+  } {
+    const sum = this.getCrystalPouchSummary();
+    if (sum.totalCount <= 0) {
+      return { ok: false, error: "No crystal relics in your pouch to break apart.", countBroken: 0, astralsGained: 0, shardsGained: 0 };
+    }
+    this.crystalPouch = {};
+    this.economy.applyDelta({ astrals: sum.totalShatterAstrals, lumenShards: sum.totalShatterShards });
+    this.emit();
+    return {
+      ok: true,
+      countBroken: sum.totalCount,
+      astralsGained: sum.totalShatterAstrals,
+      shardsGained: sum.totalShatterShards,
+    };
+  }
+
+  private addCrystalToPouch(prize: GachaPrizeSpec): void {
+    const itemId = prize.crystalItemId;
+    if (!itemId) return;
+    const existing = this.crystalPouch[itemId];
+    if (existing) {
+      existing.count += 1;
+      return;
+    }
+    this.crystalPouch[itemId] = {
+      itemId,
+      name: prize.name,
+      icon: prize.icon,
+      grade: prize.crystalGrade ?? "fragment",
+      gradeLabel: prize.slotTag ?? "Relic Stone",
+      shatterAstrals: prize.shatterAstrals ?? 4,
+      shatterShards: prize.shatterShards ?? 4,
+      count: 1,
+    };
+  }
+
+  private pickWeightedCrystalFiller(fillers: readonly GachaPrizeSpec[], uPick: number): GachaPrizeSpec {
+    const fragments = fillers.filter((f) => f.crystalGrade === "fragment");
+    const crystals = fillers.filter((f) => f.crystalGrade === "crystal");
+    const starCores = fillers.filter((f) => f.crystalGrade === "star_core");
+    let bucket: readonly GachaPrizeSpec[] = fillers;
+    if (uPick < 0.62 && fragments.length > 0) bucket = fragments;
+    else if (uPick < 0.9 && crystals.length > 0) bucket = crystals;
+    else if (starCores.length > 0) bucket = starCores;
+    const subU = (uPick * 97.31) % 1;
+    return this.pickFromPool(bucket, subU);
   }
 
   public isDepartureCompleted(): boolean {
@@ -329,7 +430,7 @@ export class GachaEngine {
 
     let curPity = pityBefore;
     const results: GachaPullItemResult[] = [];
-    let highestRarity: GachaRarity = 2;
+    let highestRarity: GachaRarity = 1;
     let hasMiracleFakeout = false;
     let totalStardust = 0;
     let totalShards = 0;
@@ -362,12 +463,20 @@ export class GachaEngine {
         prize = this.pickFromPool(src, uPick);
       } else if (step.rarity === 3) {
         prize = this.pickFromPool(pool.rareCostumes, uPick);
-      } else {
+      } else if (step.rarity === 2) {
         prize = this.pickFromPool(pool.commonEquipment, uPick);
+      } else {
+        prize =
+          pool.crystalFillers.length > 0
+            ? this.pickWeightedCrystalFiller(pool.crystalFillers, uPick)
+            : this.pickFromPool(pool.commonEquipment, uPick);
       }
 
       const isNew = !this.ownedPrizeIds.has(prize.id);
       this.ownedPrizeIds.add(prize.id);
+      if (prize.kind === "crystal_filler") {
+        this.addCrystalToPouch(prize);
+      }
       if (prize.storyVignetteTitle) {
         this.unlockedVignettes.add(prize.storyVignetteTitle);
       } else if (step.rarity === 5 && spec.storyScenarioTitle) {
@@ -384,6 +493,8 @@ export class GachaEngine {
         lumenShardsAwarded = isNew ? SHARDS_NEW_3 : SHARDS_DUPE_3;
       } else if (step.rarity === 2) {
         lumenShardsAwarded = isNew ? SHARDS_NEW_2 : SHARDS_DUPE_2;
+      } else {
+        lumenShardsAwarded = SHARDS_CRYSTAL_RESONANCE;
       }
       totalStardust += stardustAwarded;
       totalShards += lumenShardsAwarded;
@@ -538,6 +649,9 @@ export class GachaEngine {
         unlockedVignettes: Array.from(this.unlockedVignettes),
         claimedAbundanceMilestones: Array.from(this.claimedAbundanceMilestones),
         firstFiveStarRebateLanes: Array.from(this.firstFiveStarRebateLanes),
+        crystalPouch: Object.fromEntries(
+          Object.entries(this.crystalPouch).map(([k, v]) => [k, { ...v }])
+        ),
         rollSeq: this.rollSeq,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -566,6 +680,14 @@ export class GachaEngine {
       for (const v of parsed.unlockedVignettes ?? []) this.unlockedVignettes.add(v);
       for (const m of parsed.claimedAbundanceMilestones ?? []) this.claimedAbundanceMilestones.add(m);
       for (const l of parsed.firstFiveStarRebateLanes ?? []) this.firstFiveStarRebateLanes.add(l);
+      if (parsed.crystalPouch && typeof parsed.crystalPouch === "object") {
+        this.crystalPouch = {};
+        for (const [k, v] of Object.entries(parsed.crystalPouch)) {
+          if (v && typeof v.itemId === "number" && v.count > 0) {
+            this.crystalPouch[Number(k)] = { ...v };
+          }
+        }
+      }
       if (parsed.historyByLane) {
         for (const lane of Object.keys(this.historyByLane) as BannerLaneId[]) {
           if (Array.isArray(parsed.historyByLane[lane])) {

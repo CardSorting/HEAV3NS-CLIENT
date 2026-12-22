@@ -20545,10 +20545,12 @@ body.photo-mode-active .h3-atmo-grade {
 .h3-wd-note { margin: 0; font-size: 12px; line-height: 1.5; color: #cbd5e1; }
 .h3-wd-empty { color: #94a3b8; font-style: italic; font-size: 13px; }
 .h3-rate-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.h3-rate-grid.five-tier { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .h3-rate-box { padding: 10px; border-radius: 12px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.28); text-align: center; }
 .h3-rate-box.gold { border-color: rgba(251, 191, 36, 0.55); }
 .h3-rate-box.violet { border-color: rgba(192, 132, 252, 0.55); }
 .h3-rate-box.blue { border-color: rgba(56, 189, 248, 0.5); }
+.h3-rate-box.emerald { border-color: rgba(52, 211, 153, 0.52); }
 .h3-rate-box b { display: block; font-size: 15px; color: #fff; }
 .h3-rate-box span { font-size: 10px; color: #94a3b8; }
 .h3-tier-filters { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -20586,7 +20588,8 @@ body.photo-mode-active .h3-atmo-grade {
 .h3-pp-chip.t5 { background: rgba(251, 191, 36, 0.18); border: 1px solid rgba(251, 191, 36, 0.55); color: #fef08a; }
 .h3-pp-chip.t4 { background: rgba(192, 132, 252, 0.18); border: 1px solid rgba(192, 132, 252, 0.5); color: #e9d5ff; }
 .h3-pp-chip.t3 { background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: #bae6fd; }
-.h3-pp-chip.t2 { background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.35); color: #cbd5e1; }
+.h3-pp-chip.t2 { background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); color: #a7f3d0; }
+.h3-pp-chip.t1 { background: rgba(100, 116, 139, 0.18); border: 1px solid rgba(148, 163, 184, 0.35); color: #cbd5e1; }
 .h3-pp-more { align-self: center; font-size: 11px; color: #94a3b8; font-style: italic; padding: 2px 6px; }
 
 .h3-hist-table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -20596,6 +20599,48 @@ body.photo-mode-active .h3-atmo-grade {
 .h3-hist-table em { padding: 1px 5px; border-radius: 4px; background: #fbbf24; color: #0f172a; font-style: normal; font-size: 9px; font-weight: 900; margin-left: 4px; }
 
 .h3-ex-balances { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: #cbd5e1; }
+.h3-shatter-panel {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(15, 23, 42, 0.92), rgba(14, 42, 58, 0.55));
+  border: 1px solid rgba(103, 232, 249, 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.h3-shatter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.h3-shatter-head h5 { margin: 2px 0 0; font-size: 14px; color: #e0f2fe; }
+.h3-shatter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.h3-shatter-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.h3-shatter-card.grade-crystal { border-color: rgba(56, 189, 248, 0.45); }
+.h3-shatter-card.grade-star_core { border-color: rgba(251, 191, 36, 0.58); background: rgba(66, 32, 6, 0.36); }
+.h3-shatter-card img { width: 38px; height: 38px; border-radius: 9px; object-fit: contain; background: rgba(0, 0, 0, 0.35); flex-shrink: 0; }
+.h3-sh-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.h3-sh-info b { font-size: 11.5px; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.h3-sh-info b em { font-style: normal; color: #7dd3fc; margin-left: 3px; }
+.h3-sh-info small { font-size: 10px; color: #fde68a; }
+.h3-wal-pill.relic { border-color: rgba(103, 232, 249, 0.56); color: #cffafe; }
 .h3-ex-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .h3-ex-card { display: flex; align-items: center; gap: 9px; padding: 10px; border-radius: 14px; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148, 163, 184, 0.26); }
 .h3-ex-ico { font-size: 22px; }
@@ -20728,7 +20773,8 @@ body.photo-mode-active .h3-atmo-grade {
 }
 /* Studio color-grading: cool midnight sapphire without green hue-rotate artifacts */
 .h3-ritual-video.tier-mystery { filter: saturate(0.16) brightness(0.62) contrast(1.14); }
-.h3-ritual-video.tier-2 { filter: saturate(0.14) brightness(0.56) contrast(1.12); }
+.h3-ritual-video.tier-1 { filter: saturate(0.12) brightness(0.52) contrast(1.1); }
+.h3-ritual-video.tier-2 { filter: saturate(0.18) brightness(0.58) contrast(1.12); }
 .h3-ritual-video.tier-3 { filter: saturate(0.22) brightness(0.66) contrast(1.14); }
 .h3-ritual-video.tier-4 { filter: saturate(0.42) brightness(0.74) contrast(1.16); }
 .h3-ritual-video.tier-5 { filter: saturate(1.18) contrast(1.1) brightness(0.98); }
@@ -21431,7 +21477,8 @@ body.photo-mode-active .h3-atmo-grade {
 .h3-pill.tier-5 { background: linear-gradient(135deg, #f59e0b, #fde047); border-color: #fffbeb; color: #0f172a; font-weight: 900; box-shadow: 0 0 16px rgba(251, 191, 36, 0.52); }
 .h3-pill.tier-4 { background: linear-gradient(135deg, #7e22ce, #c084fc); border-color: #f3e8ff; color: #ffffff; font-weight: 900; box-shadow: 0 0 14px rgba(192, 132, 252, 0.45); }
 .h3-pill.tier-3 { background: linear-gradient(135deg, #0369a1, #38bdf8); border-color: #bae6fd; color: #ffffff; font-weight: 900; }
-.h3-pill.tier-2 { background: rgba(51, 65, 85, 0.88); border-color: rgba(148, 163, 184, 0.55); color: #cbd5e1; font-weight: 800; }
+.h3-pill.tier-2 { background: linear-gradient(135deg, #047857, #10b981); border-color: #a7f3d0; color: #ffffff; font-weight: 900; }
+.h3-pill.tier-1 { background: rgba(51, 65, 85, 0.88); border-color: rgba(148, 163, 184, 0.52); color: #cbd5e1; font-weight: 800; }
 .h3-pill.celebration {
   background: linear-gradient(135deg, rgba(251, 191, 36, 0.36), rgba(244, 114, 182, 0.36));
   border-color: #fde047;
@@ -21465,11 +21512,14 @@ body.photo-mode-active .h3-atmo-grade {
     linear-gradient(90deg, transparent 28%, rgba(56, 189, 248, 0.16) 50%, transparent 72%);
 }
 .h3-single-aura.tier-2 {
-  background: radial-gradient(ellipse at 50% 46%, rgba(148, 163, 184, 0.2) 0%, transparent 62%);
+  background: radial-gradient(ellipse at 50% 46%, rgba(52, 211, 153, 0.28) 0%, transparent 64%);
+}
+.h3-single-aura.tier-1 {
+  background: radial-gradient(ellipse at 50% 46%, rgba(148, 163, 184, 0.2) 0%, transparent 60%);
 }
 .h3-open-reveal > :not(.h3-single-aura) { position: relative; z-index: 1; }
 
-/* Open-Cosmos Floating Card Stage */
+/* Open-Cosmos Floating Card Stage (align-items: flex-start + margin: auto 0 on grid prevents top-row clipping!) */
 .h3-rev-stage {
   flex: 1 1 auto;
   min-height: 0;
@@ -21477,21 +21527,21 @@ body.photo-mode-active .h3-atmo-grade {
   max-width: 1060px;
   margin: 0 auto;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   overflow-y: auto;
-  padding: 12px 4px;
+  padding: 8px 4px;
 }
 
 /* Persistent Zero-Destroy 3D Double-Sided Card Slot (Buttery-Smooth 60 FPS GPU Flip, ZERO Flicker!) */
 .h3-card-slot {
   position: relative;
   perspective: 1150px;
-  min-height: 224px;
+  min-height: 204px;
   animation: h3SlotDealIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) var(--deal-delay, 0ms) both;
 }
 .h3-card-slot.is-single {
-  min-height: 404px;
+  min-height: clamp(454px, 60dvh, 496px);
 }
 @keyframes h3SlotDealIn {
   0% { opacity: 0; transform: translate3d(0, 20px, 0) scale(0.92); }
@@ -21625,33 +21675,38 @@ body.photo-mode-active .h3-atmo-grade {
 }
 .h3-sealed-card.is-single .h3-sealed-cta { font-size: 12px; }
 
-.h3-spread-grid { width: 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 11px; }
+.h3-spread-grid { width: 100%; margin: auto 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .h3-spread-grid.count-1 { grid-template-columns: minmax(0, min(90vw, 356px)); justify-content: center; }
 
-/* Sculpted 4-Tier Pull Center Frame Cards (50ms Instant Visual Rarity Recognition: SSR / SR / R / N) */
+/* Sculpted 5-Tier Pull Center Frame Cards (50ms Instant Visual Rarity Recognition: SSR / SR / R / U / C) */
 .h3-spread-card {
   position: relative;
   overflow: hidden;
   width: 100%;
   height: 100%;
-  padding: 0 0 10px;
+  padding: 0 0 8px;
   border-radius: 18px;
-  background: linear-gradient(168deg, #1e293b 0%, #172033 52%, #0f172a 100%);
-  border: 1.5px solid rgba(148, 163, 184, 0.48);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.62);
+  background: linear-gradient(168deg, #1b2434 0%, #131b2b 52%, #0c1220 100%);
+  border: 1.25px solid rgba(148, 163, 184, 0.36);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.54);
   backdrop-filter: blur(10px);
   color: #f8fafc;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
 }
+.h3-spread-card.tier-1 {
+  background: linear-gradient(168deg, #1a2333 0%, #121928 52%, #0b101d 100%);
+  border: 1.25px solid rgba(148, 163, 184, 0.34);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.52);
+}
 .h3-spread-card.tier-2 {
-  background: linear-gradient(168deg, #1b2434 0%, #131b2b 52%, #0c1220 100%);
-  border: 1.25px solid rgba(148, 163, 184, 0.36);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.54);
+  background: linear-gradient(168deg, #0b3b34 0%, #0d3a3a 36%, #0c1f2e 78%, #07121e 100%);
+  border: 1.5px solid #34d399;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58), 0 0 20px rgba(52, 211, 153, 0.24);
 }
 .h3-spread-card.tier-3 {
   background: linear-gradient(168deg, #0b3a6e 0%, #0c4a6e 36%, #0b1e3f 78%, #071127 100%);
@@ -21689,9 +21744,13 @@ body.photo-mode-active .h3-atmo-grade {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 6px 9px;
+  padding: 5px 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(51, 65, 85, 0.56);
+}
+.h3-spread-card.tier-2 .h3-cf-banner {
+  background: linear-gradient(90deg, rgba(5, 150, 105, 0.9) 0%, rgba(16, 185, 129, 0.58) 68%, rgba(6, 78, 59, 0.45) 100%);
+  border-bottom-color: rgba(110, 231, 183, 0.52);
 }
 .h3-spread-card.tier-3 .h3-cf-banner {
   background: linear-gradient(90deg, rgba(2, 132, 199, 0.92) 0%, rgba(14, 165, 233, 0.62) 68%, rgba(7, 89, 133, 0.45) 100%);
@@ -21716,6 +21775,7 @@ body.photo-mode-active .h3-atmo-grade {
   border: 1px solid rgba(255, 255, 255, 0.24);
   flex-shrink: 0;
 }
+.h3-spread-card.tier-2 .h3-cf-code { background: #064e3b; color: #d1fae5; border-color: #6ee7b7; }
 .h3-spread-card.tier-3 .h3-cf-code { background: #0c4a6e; color: #e0f2fe; border-color: #bae6fd; }
 .h3-spread-card.tier-4 .h3-cf-code { background: #3b0764; color: #f5d0fe; border-color: #e9d5ff; }
 .h3-spread-card.tier-5 .h3-cf-code { background: #0f172a; color: #fef08a; border-color: #fffbeb; box-shadow: 0 0 10px rgba(255, 251, 235, 0.6); }
@@ -21731,6 +21791,7 @@ body.photo-mode-active .h3-atmo-grade {
   flex: 1 1 auto;
   text-align: left;
 }
+.h3-spread-card.tier-2 .h3-cf-tiername { color: #d1fae5; }
 .h3-spread-card.tier-3 .h3-cf-tiername { color: #e0f2fe; }
 .h3-spread-card.tier-4 .h3-cf-tiername { color: #faf5ff; }
 .h3-spread-card.tier-5 .h3-cf-tiername { color: #1e1b4b; }
@@ -21764,17 +21825,21 @@ body.photo-mode-active .h3-atmo-grade {
 }
 .h3-sp-img-wrap {
   position: relative;
-  width: 102px;
-  height: 102px;
-  padding: 7px;
-  border-radius: 18px;
+  width: 88px;
+  height: 88px;
+  padding: 6px;
+  border-radius: 16px;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   background: #0f172a;
-  border: 2px solid rgba(148, 163, 184, 0.45);
+  border: 2px solid rgba(148, 163, 184, 0.42);
   box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.65), 0 8px 20px rgba(0, 0, 0, 0.48);
+}
+.h3-spread-card.tier-2 .h3-sp-img-wrap {
+  border: 2px solid #34d399;
+  box-shadow: inset 0 0 18px rgba(52, 211, 153, 0.3), 0 0 16px rgba(52, 211, 153, 0.3);
 }
 .h3-spread-card.tier-3 .h3-sp-img-wrap {
   border: 2.5px solid #38bdf8;
@@ -21795,7 +21860,10 @@ body.photo-mode-active .h3-atmo-grade {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background: radial-gradient(circle, rgba(226, 232, 240, 0.24) 0%, rgba(71, 85, 105, 0.46) 58%, rgba(15, 23, 42, 0.92) 100%);
+  background: radial-gradient(circle, rgba(226, 232, 240, 0.22) 0%, rgba(71, 85, 105, 0.44) 58%, rgba(15, 23, 42, 0.92) 100%);
+}
+.h3-spread-card.tier-2 .h3-cf-halo {
+  background: radial-gradient(circle, #d1fae5 0%, rgba(52, 211, 153, 0.64) 44%, rgba(6, 78, 59, 0.92) 92%);
 }
 .h3-spread-card.tier-3 .h3-cf-halo {
   background: radial-gradient(circle, #e0f2fe 0%, rgba(56, 189, 248, 0.72) 44%, rgba(12, 74, 110, 0.92) 92%);
@@ -21884,6 +21952,11 @@ body.photo-mode-active .h3-atmo-grade {
   color: #cbd5e1;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
 }
+.h3-spread-card.tier-2 .h3-cf-stars {
+  border-color: #34d399;
+  color: #6ee7b7;
+  text-shadow: 0 0 8px rgba(52, 211, 153, 0.65);
+}
 .h3-spread-card.tier-3 .h3-cf-stars {
   border-color: #38bdf8;
   color: #7dd3fc;
@@ -21910,38 +21983,39 @@ body.photo-mode-active .h3-atmo-grade {
   gap: 4px;
 }
 
-/* Giant Collector x1 Centerpiece Showcase Pedestal */
+/* Giant Collector x1 Centerpiece Showcase Pedestal (Guaranteed Zero Bottom CTA Clipping!) */
 .h3-spread-card.is-single {
-  padding: 0 0 18px;
+  padding: 0 0 14px;
   border-radius: 26px;
   border-width: 2.5px;
-  gap: 12px;
+  gap: 8px;
   box-shadow: 0 30px 76px rgba(0, 0, 0, 0.82), 0 0 56px color-mix(in srgb, var(--r-col, #38bdf8) 54%, transparent);
 }
-.h3-spread-card.is-single .h3-cf-banner { padding: 10px 16px; gap: 8px; }
-.h3-spread-card.is-single .h3-cf-code { font-size: 14px; padding: 2px 10px; border-radius: 8px; }
+.h3-spread-card.is-single .h3-cf-banner { padding: 9px 16px; gap: 8px; }
+.h3-spread-card.is-single .h3-cf-code { font-size: 13.5px; padding: 2px 10px; border-radius: 8px; }
 .h3-spread-card.is-single .h3-cf-tiername { font-size: 12px; letter-spacing: 0.14em; }
 .h3-spread-card.is-single .h3-sp-new { font-size: 11px; padding: 3px 10px; }
 .h3-spread-card.is-single .h3-sp-img-wrap {
-  width: 204px;
-  height: 204px;
-  padding: 12px;
-  border-radius: 26px;
+  width: clamp(146px, 22dvh, 184px);
+  height: clamp(146px, 22dvh, 184px);
+  padding: 10px;
+  border-radius: 24px;
 }
 .h3-spread-card.is-single .h3-cf-stars {
-  margin-top: -16px;
-  padding: 4px 16px;
-  font-size: 22px;
+  margin-top: -14px;
+  padding: 3px 15px;
+  font-size: 20px;
   letter-spacing: 0.14em;
 }
-.h3-spread-card.is-single .h3-cf-meta { padding: 0 18px; gap: 6px; }
-.h3-spread-card.is-single .h3-sp-name { font-size: 18px; height: auto; line-height: 1.25; }
-.h3-spread-card.is-single .h3-sp-foot { font-size: 13px; }
+.h3-spread-card.is-single .h3-cf-meta { padding: 0 16px; gap: 5px; }
+.h3-spread-card.is-single .h3-sp-name { font-size: 16.5px; height: auto; line-height: 1.22; }
+.h3-spread-card.is-single .h3-sp-foot { font-size: 12.5px; }
 .h3-sp-single-cta {
-  width: calc(100% - 36px);
+  width: calc(100% - 28px);
   margin-top: 2px;
-  padding: 11px 16px;
+  padding: 10px 14px;
   border-radius: 14px;
+  flex-shrink: 0;
   background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(125, 211, 252, 0.16));
   border: 1.5px solid color-mix(in srgb, var(--r-col, #38bdf8) 65%, white);
   color: #f8fafc;
@@ -22010,13 +22084,14 @@ body.photo-mode-active .h3-atmo-grade {
 .h3-spotlight-overlay {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: 25;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
-  background: rgba(3, 7, 18, 0.74);
-  backdrop-filter: blur(10px);
+  padding: 18px;
+  overflow-y: auto;
+  background: rgba(3, 7, 18, 0.8);
+  backdrop-filter: blur(12px);
   animation: h3FadeIn 0.24s ease both;
   transition: opacity 0.2s ease;
 }
@@ -22151,6 +22226,15 @@ body.photo-mode-active .h3-atmo-grade {
   font-size: 12.5px;
 }
 .h3-grav-btn.glass:hover { border-color: #7dd3fc; color: #ffffff; }
+.h3-grav-btn.glass-crystal {
+  flex: 1 1 0;
+  background: linear-gradient(145deg, rgba(14, 116, 144, 0.36), rgba(15, 23, 42, 0.92));
+  border: 1.5px solid rgba(103, 232, 249, 0.58);
+  color: #cffafe;
+}
+.h3-grav-btn.glass-crystal.compact { flex: 0.58 1 0; padding: 8px 10px; }
+.h3-grav-btn.glass-crystal b { font-size: 13px; font-weight: 900; }
+.h3-grav-btn.glass-crystal small { font-size: 10px; color: #fde68a; font-weight: 800; }
 .h3-grav-btn.glass-wish {
   flex: 0.9 1 0;
   background: linear-gradient(145deg, rgba(30, 41, 59, 0.94), rgba(15, 23, 42, 0.94));
@@ -22223,9 +22307,10 @@ body.photo-mode-active .h3-atmo-grade {
   .h3-spread-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .h3-spread-grid.count-1 { grid-template-columns: minmax(0, min(90vw, 336px)); }
   .h3-card-slot { min-height: 218px; }
-  .h3-card-slot.is-single { min-height: 378px; }
+  .h3-card-slot.is-single { min-height: clamp(424px, 56dvh, 476px); }
   .h3-sp-img-wrap { width: 92px; height: 92px; border-radius: 16px; }
-  .h3-spread-card.is-single .h3-sp-img-wrap { width: 184px; height: 184px; }
+  .h3-spread-card.is-single .h3-sp-img-wrap { width: 168px; height: 168px; }
+  .h3-shatter-grid { grid-template-columns: 1fr; }
   .h3-sp-name { font-size: 12.5px; height: auto; }
   .h3-pull-btn { min-width: 0; min-height: 54px; }
   .h3-pull-btn.single { flex: 0.72 1 0; padding: 8px 10px; }

@@ -141,6 +141,14 @@ export class WishController {
         this.drawer = "exchange";
         this.render();
       },
+      onShatterAllCrystals: () => {
+        const res = this.engine.shatterAllCrystals();
+        if (res.ok) {
+          this.showToast(`⚒ Shattered ${res.countBroken} Relics → +${res.astralsGained} ✦ & +${res.shardsGained} ✧!`);
+          return true;
+        }
+        return false;
+      },
       onClaimAbundanceMilestone: (threshold) => {
         const res = this.engine.claimAbundanceMilestone(threshold);
         if (res.ok && res.milestone) {
@@ -168,6 +176,7 @@ export class WishController {
               ? `${icon}${aff10.ticketsToUse} + ✦${aff10.astralsNeeded.toLocaleString()}`
               : `✦ ${banner.rules.tenCostAstrals.toLocaleString()}`;
         const pool = this.getPool(this.activeBannerId, this.resonanceHeroId);
+        const pouch = this.engine.getCrystalPouchSummary();
         return {
           pityCurrent: pity.fiveStarPity,
           softPityStart: banner.rules.softPityStart,
@@ -184,6 +193,9 @@ export class WishController {
           canWish1: aff1.ok,
           canWish10: aff10.ok,
           isDepartureDone: banner.id === "departure_skies" && this.engine.isDepartureCompleted(),
+          crystalCount: pouch.totalCount,
+          crystalAstrals: pouch.totalShatterAstrals,
+          crystalShards: pouch.totalShatterShards,
         };
       },
       onCompleteReveal: (outcome) => {
@@ -471,6 +483,24 @@ export class WishController {
         onRedeemExchange: (offerId) => {
           const res = this.economy.redeemExchangeOffer(offerId, 1);
           this.showToast(res.ok ? "✦ Exchanged cleanly!" : res.error ?? "Exchange unavailable.");
+        },
+        onShatterCrystal: (itemId, qty) => {
+          const res = this.engine.shatterCrystal(itemId, qty);
+          if (res.ok) {
+            this.audio.playCrystalShatter();
+            this.showToast(`⚒ Broke ${res.countBroken}× ${res.name} → +${res.astralsGained} ✦ & +${res.shardsGained} ✧!`);
+          } else {
+            this.showToast(res.error ?? "Cannot break crystal.");
+          }
+        },
+        onShatterAllCrystals: () => {
+          const res = this.engine.shatterAllCrystals();
+          if (res.ok) {
+            this.audio.playCrystalShatter();
+            this.showToast(`⚒ Shattered ${res.countBroken} Relics → +${res.astralsGained} ✦ & +${res.shardsGained} ✧!`);
+          } else {
+            this.showToast(res.error ?? "No relics held.");
+          }
         },
         onActivateBlessing: () => {
           const res = this.economy.activateBlessingPass(30);
