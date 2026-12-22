@@ -7,7 +7,7 @@
  */
 import "./ui/elswordHud.css";
 import { SkillAudioPlayer } from "./audio/skillAudio";
-import { WorldBgmPlayer } from "./audio/worldBgm";
+import { WorldBgmPlayer, WORLD_BGM_TRACKS, type BgmTrackId } from "./audio/worldBgm";
 import { UiSfxPlayer, getFootstepSurfaceForZone } from "./audio/uiSfx";
 import { BIOME_AMBIENCE_SPECS, BiomeAmbiencePlayer } from "./audio/biomeAmbience";
 import {
@@ -20,7 +20,6 @@ import {
 import { getLoreForZone } from "./branding/astralLore";
 import { getTimeOfDayGreeting } from "./branding/ambientPresence";
 import { ExplorerPassport } from "./worlds/explorerPassport";
-import { JukeboxPopoverController, JUKEBOX_TRACKS, getJukeboxTrackTitle } from "./ui/jukeboxPopover";
 import { CommandPaletteController, type CommandPaletteItem } from "./ui/commandPalette";
 import {
   ATMOSPHERE_CHOICES,
@@ -334,19 +333,12 @@ async function bootstrap(): Promise<void> {
   biomeAmbience.attachVisibilityHandler();
   const passport = new ExplorerPassport(true);
   const nowPlaying = new NowPlayingToast();
-  const jukebox = new JukeboxPopoverController(
-    document.getElementById("el-jukebox-popover"),
-    worldBgm,
-    () => uiSfx.play("click")
-  );
-  document.getElementById("el-now-playing")?.addEventListener("click", () => {
-    uiSfx.play("open");
-    jukebox.toggle();
-  });
-  document.getElementById("btn-jukebox-toggle")?.addEventListener("click", () => {
-    uiSfx.play("open");
-    jukebox.toggle();
-  });
+  const resolveDisplayTrackTitle = (trackId: BgmTrackId | null, fallback: string): string => {
+    if (!trackId) return fallback || "Celestial Sanctuary";
+    if (trackId === "lobby_sanctuary") return "Celestial Sanctuary";
+    if (trackId === "title_theme") return "Daylight Over Astralyn";
+    return getWorldDisplayName(trackId, WORLD_BGM_TRACKS[trackId]?.title ?? fallback);
+  };
   let lastBgmTitle = "";
 
   // Bind UI Foley (SFX) & Per-Biome Ambience controls in Options (`#win-help`)
@@ -414,7 +406,7 @@ async function bootstrap(): Promise<void> {
     if (bgmOptVolEl) {
       bgmOptVolEl.value = String(Math.round(snap.volume * 100));
     }
-    const displayTrack = getJukeboxTrackTitle(snap.trackId);
+    const displayTrack = resolveDisplayTrackTitle(snap.trackId, snap.trackTitle);
     if (bgmNowEl) {
       bgmNowEl.textContent = displayTrack;
     }
@@ -612,10 +604,11 @@ async function bootstrap(): Promise<void> {
     },
     async onBufferedEnterWorld(char, performSwap) {
       const targetZone = renderer.getActiveWorldKey() || "ruben_village";
+      const displayNick = sanitizeBrandText(char.nickname);
       await pageTransitions.runBuffered(
         {
-          kicker: `ENTERING ${BRAND.realm.toUpperCase()}`,
-          title: char.nickname,
+          kicker: "WELCOME BACK!",
+          title: displayNick,
           postcardUrl: getPostcardForZone(targetZone),
           lore: getLoreForZone(targetZone),
         },
@@ -987,10 +980,6 @@ async function bootstrap(): Promise<void> {
       const atmoPop = document.getElementById("el-atmo-popover");
       if (atmoPop && !atmoPop.hidden) {
         atmoPop.hidden = true;
-        return;
-      }
-      if (jukebox.isOpen()) {
-        jukebox.close();
         return;
       }
     }
@@ -1415,7 +1404,6 @@ async function bootstrap(): Promise<void> {
     const items: CommandPaletteItem[] = [
       { id: "act-photo", group: "Actions", icon: "📸", label: "Celestial Camera Photo Mode", hint: "F9 / Shift+C", keywords: "screenshot snapshot png", run: () => photoMode.open() },
       { id: "act-card", group: "Actions", icon: "🪪", label: "Astral Card, Muse & Passport", hint: "J", keywords: "profile lookbook daily", run: () => profileCard.toggle() },
-      { id: "act-jukebox", group: "Actions", icon: "🎵", label: "Open Astral Jukebox", hint: "12 Original Tracks", keywords: "music bgm radio", run: () => jukebox.toggle() },
       { id: "act-atelier", group: "Actions", icon: "🛍️", label: "Celestial Atelier", hint: "M", keywords: "boutique outfits shop fashion", run: () => hud.toggleWindow("win-shop") },
       { id: "act-bag", group: "Actions", icon: "🎒", label: "Wardrobe & Item Bag", hint: "I", keywords: "gear costume equip", run: () => hud.toggleWindow("win-bag") },
       { id: "act-rooms", group: "Actions", icon: "🎭", label: "Story & Roleplay Rooms", hint: "T", keywords: "social chat dice", run: () => hud.toggleWindow("win-sparring") },
@@ -1436,32 +1424,6 @@ async function bootstrap(): Promise<void> {
             const w = worldMapRef?.state.getWorldBySlug(slug);
             if (w) void travelToWorldEntry(w);
           });
-        },
-      });
-    }
-    items.push({
-      id: "jb-auto",
-      group: "Jukebox",
-      icon: "↺",
-      label: "Jukebox: Auto (Follow Zone)",
-      hint: "Release track lock",
-      keywords: "music reset",
-      run: () => {
-        worldBgm.clearTrackLock();
-        hud.appendChat("[JUKEBOX] Returned to Auto (Follow Zone).", "system");
-      },
-    });
-    for (const tr of JUKEBOX_TRACKS) {
-      items.push({
-        id: `jb-${tr.id}`,
-        group: "Jukebox",
-        icon: "♪",
-        label: `Play: ${tr.title}`,
-        hint: tr.region,
-        keywords: "bgm music song track",
-        run: () => {
-          worldBgm.playTrack(tr.id);
-          hud.appendChat(`[JUKEBOX] Playing "${tr.title}".`, "system");
         },
       });
     }

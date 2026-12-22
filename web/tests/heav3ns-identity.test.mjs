@@ -61,8 +61,7 @@ import {
 import { NowPlayingToast } from "../src/ui/nowPlayingToast.ts";
 import { GENERAL_ASTRAL_LORE, ZONE_MICRO_LORE, getLoreForZone } from "../src/branding/astralLore.ts";
 import { STYLE_MUSE_POOL, getDailyStyleMuse } from "../src/cashshop/dailyStyleMuse.ts";
-import { JUKEBOX_TRACKS, getJukeboxTrackTitle } from "../src/ui/jukeboxPopover.ts";
-import { WorldBgmPlayer } from "../src/audio/worldBgm.ts";
+import { WORLD_BGM_TRACKS, WorldBgmPlayer } from "../src/audio/worldBgm.ts";
 import {
   PROFILE_BANNERS,
   PROFILE_MOOD_TAGS,
@@ -355,7 +354,7 @@ test("Wave 2: PWA icons, manifest, hero lobby backdrops, zero legacy UI sprites,
   assert.doesNotThrow(() => toast.dispose());
 });
 
-test("Wave 3: Astralyn micro-lore, Daily Style Muse, and Astral Jukebox lock/auto mode invariants", () => {
+test("Wave 3: Astralyn micro-lore, Daily Style Muse, and automatic BGM follow without obtrusive Jukebox UI", () => {
   assert.equal(Object.keys(ZONE_MICRO_LORE).length, 17);
   assert.ok(GENERAL_ASTRAL_LORE.length >= 4);
   for (const slug of Object.keys(WORLD_DISPLAY_IDENTITY)) {
@@ -373,15 +372,14 @@ test("Wave 3: Astralyn micro-lore, Daily Style Muse, and Astral Jukebox lock/aut
   assert.equal(d1.palette.length, 3);
   assert.ok(d2.title.length > 0);
 
-  assert.equal(JUKEBOX_TRACKS.length, 12);
-  assert.equal(getJukeboxTrackTitle("ruben_village"), "Sylphwood Haven");
+  assert.equal(Object.keys(WORLD_BGM_TRACKS).length, 12);
   const bgm = new WorldBgmPlayer({ createDeck: () => null, persistPrefs: false });
   bgm.playForZone("ruben_village");
   assert.equal(bgm.isTrackLocked(), false);
   bgm.playTrack("sander_village");
   assert.equal(bgm.isTrackLocked(), true);
   assert.equal(bgm.getLockedTrackId(), "sander_village");
-  // Zone warp must NOT override manual Jukebox lock
+  // Zone warp must NOT override manual lock
   bgm.playForZone("hamel_village");
   assert.equal(bgm.getSnapshot().trackId, "sander_village");
   // Clearing lock snaps cleanly back to current zone (hamel_village)
@@ -389,6 +387,18 @@ test("Wave 3: Astralyn micro-lore, Daily Style Muse, and Astral Jukebox lock/aut
   assert.equal(bgm.isTrackLocked(), false);
   assert.equal(bgm.getSnapshot().trackId, "hamel_village");
   bgm.dispose();
+
+  // Regression guard: Astral Jukebox popover & buttons stay removed
+  const webRoot = path.resolve(__dirname, "..");
+  assert.equal(fs.existsSync(path.join(webRoot, "src/ui/jukeboxPopover.ts")), false);
+  const html = fs.readFileSync(path.join(webRoot, "index.html"), "utf8");
+  assert.ok(!html.includes("el-jukebox-popover"));
+  assert.ok(!html.includes("btn-jukebox-toggle"));
+  assert.ok(!html.includes("Open Astral Jukebox"));
+  const mainTs = fs.readFileSync(path.join(webRoot, "src/main.ts"), "utf8");
+  assert.ok(!mainTs.includes("jukeboxPopover"));
+  assert.ok(mainTs.includes('kicker: "WELCOME BACK!"'), "Initial Lobby -> Town transition must greet with Welcome Back!");
+  assert.ok(mainTs.includes("title: displayNick"), "Initial Lobby -> Town transition must show sanitized character name");
 });
 
 test("Wave 4: NPC role emblems, surface footsteps, portal hum, and Story Room invite cards", () => {
@@ -485,7 +495,7 @@ test("Wave 6: sanitizeBrandText scrubs ALL live town_npcs_manifest titles/greeti
   const sample = [
     { id: "1", group: "Realms", icon: "✦", label: "Sylphwood Haven", hint: "VERDANT REACH", run: () => {} },
     { id: "2", group: "Realms", icon: "✦", label: "Aetheria Citadel", hint: "SKY SPIRES", run: () => {} },
-    { id: "3", group: "Jukebox", icon: "♪", label: "Play: Mirage Oasis", hint: "Amber Dunes", run: () => {} },
+    { id: "3", group: "Atmosphere", icon: "✦", label: "Sky: Aurora", hint: "Amber Dunes", run: () => {} },
   ];
   assert.equal(filterCommandItems(sample, "aetheria")[0].id, "2");
   assert.equal(filterCommandItems(sample, "amber")[0].id, "3");

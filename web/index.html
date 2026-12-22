@@ -258,15 +258,14 @@
       <div id="el-zb-title" class="zone-arrival-title">Sylphwood Haven</div>
       <div id="el-zb-tagline" class="zone-arrival-tagline">Sunlit canopies and ancient wind chimes</div>
     </div>
-    <button id="el-now-playing" class="h3-now-playing" type="button" hidden aria-label="Open Astral Jukebox" title="Open Astral Jukebox">
+    <div id="el-now-playing" class="h3-now-playing" hidden aria-live="polite" aria-hidden="true">
       <div class="h3-np-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div class="h3-np-copy">
-        <span class="h3-np-kicker">NOW PLAYING · JUKEBOX</span>
+        <span class="h3-np-kicker">NOW PLAYING</span>
         <span id="el-np-track" class="h3-np-track">Celestial Sanctuary</span>
         <span id="el-np-amb" class="h3-np-amb">Forest Breeze &amp; Chimes</span>
       </div>
-    </button>
-    <div id="el-jukebox-popover" class="h3-atmo-popover h3-jukebox-popover" hidden role="dialog" aria-label="Astral Jukebox"></div>
+    </div>
     <div id="el-cmd-palette" class="h3-cmd-overlay" hidden role="dialog" aria-modal="true" aria-label="Celestial Command Palette"></div>
     <button id="el-portal-prompt" class="zone-portal-prompt" type="button" hidden>
       <span id="el-pp-dir" class="zone-pp-dir">▶</span>
@@ -326,7 +325,6 @@
         </div>
         <div class="el-mm-head-actions">
           <button id="btn-cmd-toggle" class="el-bgm-pill" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Command Palette">⌘</button>
-          <button id="btn-jukebox-toggle" class="el-bgm-pill" type="button" title="Astral Jukebox (12 Original Soundtracks)" aria-label="Astral Jukebox">🎵</button>
           <button id="btn-atmo-toggle" class="el-bgm-pill" type="button" title="Sky, Time of Day &amp; Weather" aria-label="Sky and Weather">🌌</button>
           <button id="btn-bgm-toggle" class="el-bgm-pill" type="button" title="Toggle Town &amp; Zone Music" aria-label="Toggle Background Music">🔊</button>
           <button id="net-badge" class="el-status-pill" title="Open Server Connection (O)">OFFLINE</button>

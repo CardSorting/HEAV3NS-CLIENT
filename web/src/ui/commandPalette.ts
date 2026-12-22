@@ -2,14 +2,14 @@
  * Celestial Quick Command Palette (`commandPalette.ts`).
  *
  * Modern spotlight launcher (`Ctrl+K` / `Cmd+K`) giving players instant
- * keyboard- or tap-driven access to every Astralyn realm warp, Lyria 4
- * Jukebox track, sky/weather preset, Photo Mode, Astral Card & Passport,
- * Story Rooms, Celestial Atelier, Companions, and Wardrobe.
+ * keyboard- or tap-driven access to every Astralyn realm warp, sky/weather preset,
+ * Photo Mode, Astral Card & Passport, Story Rooms, Celestial Atelier, Companions,
+ * and Wardrobe.
  */
 
 export interface CommandPaletteItem {
   id: string;
-  group: "Actions" | "Realms" | "Jukebox" | "Atmosphere";
+  group: "Actions" | "Realms" | "Atmosphere";
   icon: string;
   label: string;
   hint?: string;
@@ -98,7 +98,7 @@ export class CommandPaletteController {
       <div class="h3-cmd-card">
         <div class="h3-cmd-head">
           <span class="h3-cmd-ico" aria-hidden="true">✦</span>
-          <input class="h3-cmd-inp" data-cmd-inp placeholder="Jump to realm, soundtrack, sky mood, or menu..." autocomplete="off" aria-label="Search commands" />
+          <input class="h3-cmd-inp" data-cmd-inp placeholder="Jump to realm, sky mood, or menu..." autocomplete="off" aria-label="Search commands" />
           <kbd class="h3-cmd-kbd">ESC</kbd>
         </div>
         <div class="h3-cmd-list" data-cmd-list role="listbox"></div>

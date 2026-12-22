@@ -19317,7 +19317,7 @@ body.photo-mode-active #el-status-plate { opacity: 0 !important; pointer-events:
   letter-spacing: -0.02em;
 }
 
-/* ── Wave 3: Typography Tokens, Biome Color-Grade, Lore, Jukebox & Muse ───── */
+/* ── Wave 3: Typography Tokens, Biome Color-Grade, Lore & Daily Muse ───────── */
 :root {
   --h3-font-display: "Cinzel", "Palatino Linotype", "Book Antiqua", Georgia, serif;
   --h3-font-ui: "Outfit", "Bahnschrift", "Segoe UI", system-ui, sans-serif;
@@ -19403,74 +19403,6 @@ body.photo-mode-active .h3-atmo-grade {
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
   letter-spacing: 0.02em;
 }
-
-/* Upgrade Now Playing Pill to Interactive Jukebox Trigger */
-button.h3-now-playing {
-  pointer-events: auto;
-  cursor: pointer;
-  border: 1px solid rgba(125, 211, 252, 0.42);
-  text-align: left;
-  font-family: inherit;
-}
-button.h3-now-playing:hover {
-  border-color: rgba(250, 204, 21, 0.72);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6), 0 0 18px rgba(56, 189, 248, 0.25);
-  transform: translateY(-2px) scale(1.01);
-}
-
-/* Astral Jukebox Popover */
-.h3-jukebox-popover {
-  width: min(92vw, 300px);
-  right: 16px;
-  top: 126px;
-}
-.h3-jb-now {
-  padding: 8px 10px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, rgba(30, 41, 82, 0.72), rgba(49, 26, 78, 0.65));
-  border: 1px solid rgba(250, 204, 21, 0.34);
-  margin-bottom: 8px;
-}
-.h3-jb-now-title { font-size: 13.5px; font-weight: 700; color: #fef9c3; }
-.h3-jb-now-mode { font-size: 10.5px; color: #bae6fd; margin-top: 2px; }
-.h3-jb-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 7px; }
-.h3-jb-auto {
-  width: 100%;
-  margin-bottom: 8px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(125, 211, 252, 0.35);
-  background: rgba(15, 23, 42, 0.68);
-  color: #e2e8f0;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.h3-jb-auto.is-active {
-  border-color: rgba(56, 189, 248, 0.75);
-  background: rgba(14, 116, 144, 0.32);
-  color: #e0f2fe;
-}
-.h3-jb-list { display: flex; flex-direction: column; gap: 4px; max-height: 215px; overflow-y: auto; padding-right: 2px; }
-.h3-jb-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  background: rgba(15, 23, 42, 0.45);
-  color: #e2e8f0;
-  cursor: pointer;
-  text-align: left;
-}
-.h3-jb-item:hover { background: rgba(56, 189, 248, 0.16); border-color: rgba(125, 211, 252, 0.35); }
-.h3-jb-item.is-playing { background: rgba(250, 204, 21, 0.16); border-color: rgba(250, 204, 21, 0.6); }
-.h3-jb-item-dot { width: 14px; text-align: center; color: #fde68a; font-size: 12px; }
-.h3-jb-item-copy { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
-.h3-jb-item-copy b { font-size: 11.5px; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.h3-jb-item-copy small { font-size: 9.5px; color: #94a3b8; }
 
 /* Daily Celestial Style Muse Card (Astral Profile Card) */
 .h3-muse-card {
