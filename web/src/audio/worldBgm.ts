@@ -21,7 +21,8 @@ export type BgmTrackId =
   | "hamel_village"
   | "sander_village"
   | "guild_hall"
-  | "lobby_sanctuary";
+  | "lobby_sanctuary"
+  | "title_theme";
 
 export interface BgmTrackSpec {
   id: BgmTrackId;
@@ -123,6 +124,12 @@ export const WORLD_BGM_TRACKS: Readonly<Record<BgmTrackId, BgmTrackSpec>> = Obje
     url: "/audio/bgm/lobby_sanctuary.mp3",
     gainTrim: 0.96,
   },
+  title_theme: {
+    id: "title_theme",
+    title: "Daylight Over Astralyn",
+    url: "/audio/bgm/title_theme.mp3",
+    gainTrim: 0.94,
+  },
 });
 
 const DIRECT_ZONE_MAP: Readonly<Record<string, BgmTrackId>> = Object.freeze({
@@ -145,6 +152,9 @@ const DIRECT_ZONE_MAP: Readonly<Record<string, BgmTrackId>> = Object.freeze({
   guild_hall: "guild_hall",
   lobby: "lobby_sanctuary",
   lobby_sanctuary: "lobby_sanctuary",
+  splash: "title_theme",
+  title: "title_theme",
+  title_menu: "title_theme",
 });
 
 /**
@@ -177,6 +187,7 @@ export function resolveBgmTrackForZone(zoneKey: string): BgmTrackSpec {
   if (norm.includes("ruben") || norm.includes("druid") || norm.includes("forest")) {
     return WORLD_BGM_TRACKS.ruben_village;
   }
+  if (norm.includes("title") || norm.includes("splash")) return WORLD_BGM_TRACKS.title_theme;
   if (norm.includes("lobby") || norm.includes("sanctuary")) return WORLD_BGM_TRACKS.lobby_sanctuary;
   return WORLD_BGM_TRACKS.guild_hall;
 }

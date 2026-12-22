@@ -368,7 +368,7 @@ test("Wave 3: Astralyn micro-lore, Daily Style Muse, and Astral Jukebox lock/aut
   assert.equal(d1.palette.length, 3);
   assert.ok(d2.title.length > 0);
 
-  assert.equal(JUKEBOX_TRACKS.length, 11);
+  assert.equal(JUKEBOX_TRACKS.length, 12);
   assert.equal(getJukeboxTrackTitle("ruben_village"), "Sylphwood Haven");
   const bgm = new WorldBgmPlayer({ createDeck: () => null, persistPrefs: false });
   bgm.playForZone("ruben_village");

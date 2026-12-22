@@ -18,7 +18,8 @@ export interface JukeboxTrackDisplay {
 }
 
 export const JUKEBOX_TRACKS: readonly JukeboxTrackDisplay[] = Object.freeze([
-  { id: "lobby_sanctuary", title: "Celestial Sanctuary", region: "Title & Sanctum" },
+  { id: "title_theme", title: "Daylight Over Astralyn", region: "Title & Loading" },
+  { id: "lobby_sanctuary", title: "Celestial Sanctuary", region: "Character Lobby" },
   { id: "ruben_village", title: "Sylphwood Haven", region: "Verdant Reach" },
   { id: "elder_village", title: "Oakhaven Crossing", region: "Westmarch" },
   { id: "besma_village", title: "Cinder Gorge", region: "Sunstone Canyon" },

@@ -14,9 +14,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(__dirname, "..");
 const MANIFEST_PATH = path.resolve(__dirname, "../../staging/assets/worlds_manifest.json");
 
-test("All 11 Lyria 4 Town, Zone & Sanctuary BGM MP3 files exist on disk with valid MP3/ID3 headers", () => {
+test("All 12 Lyria 4 Title, Town, Zone & Sanctuary BGM MP3 files exist on disk with valid MP3/ID3 headers", () => {
   const entries = Object.values(WORLD_BGM_TRACKS);
-  assert.equal(entries.length, 11);
+  assert.equal(entries.length, 12);
 
   for (const track of entries) {
     assert.ok(track.url.startsWith("/audio/bgm/"), `unexpected BGM URL: ${track.url}`);
@@ -51,6 +51,8 @@ test("resolveBgmTrackForZone maps all 17 worlds, paired rest areas, Lobby, and S
   assert.equal(resolveBgmTrackForZone("velder_ship_to_hamel").id, "velder_ship_to_hamel");
   assert.equal(resolveBgmTrackForZone("guild_hall").id, "guild_hall");
   assert.equal(resolveBgmTrackForZone("lobby_sanctuary").id, "lobby_sanctuary");
+  assert.equal(resolveBgmTrackForZone("title_menu").id, "title_theme");
+  assert.equal(resolveBgmTrackForZone("splash").id, "title_theme");
 
   // Story Room stages resolve intelligently to matching biome BGM
   assert.equal(resolveBgmTrackForZone("sparring_sander_oasis").id, "sander_village");

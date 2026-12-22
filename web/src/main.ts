@@ -431,8 +431,8 @@ async function bootstrap(): Promise<void> {
     worldBgm.setVolume(Number(bgmOptVolEl.value) / 100);
   });
 
-  // Start Celestial Sanctuary music & ambient bed cleanly for the Lobby
-  worldBgm.playForZone("lobby_sanctuary");
+  // Start bright Daylight Over Astralyn theme cleanly across Splash & Blue Archive Title Menu
+  worldBgm.playForZone("title_menu");
   setAmbienceZone("lobby_sanctuary");
   const combatMetaCache = new Map<string, CombatMetaData | null>();
 
@@ -801,6 +801,7 @@ async function bootstrap(): Promise<void> {
   const titleMenu = new TitleMenuController(document.getElementById("el-title-menu"), {
     onStart: () => {
       uiSfx.play("open");
+      worldBgm.playForZone("lobby_sanctuary");
       void lobby.waitForInitialStageReady();
     },
     onStartSfx: () => uiSfx.play("unlock"),
@@ -1399,7 +1400,7 @@ async function bootstrap(): Promise<void> {
     const items: CommandPaletteItem[] = [
       { id: "act-photo", group: "Actions", icon: "📸", label: "Celestial Camera Photo Mode", hint: "F9 / Shift+C", keywords: "screenshot snapshot png", run: () => photoMode.open() },
       { id: "act-card", group: "Actions", icon: "🪪", label: "Astral Card, Muse & Passport", hint: "J", keywords: "profile lookbook daily", run: () => profileCard.toggle() },
-      { id: "act-jukebox", group: "Actions", icon: "🎵", label: "Open Astral Jukebox", hint: "11 Original Tracks", keywords: "music bgm radio", run: () => jukebox.toggle() },
+      { id: "act-jukebox", group: "Actions", icon: "🎵", label: "Open Astral Jukebox", hint: "12 Original Tracks", keywords: "music bgm radio", run: () => jukebox.toggle() },
       { id: "act-atelier", group: "Actions", icon: "🛍️", label: "Celestial Atelier", hint: "M", keywords: "boutique outfits shop fashion", run: () => hud.toggleWindow("win-shop") },
       { id: "act-bag", group: "Actions", icon: "🎒", label: "Wardrobe & Item Bag", hint: "I", keywords: "gear costume equip", run: () => hud.toggleWindow("win-bag") },
       { id: "act-rooms", group: "Actions", icon: "🎭", label: "Story & Roleplay Rooms", hint: "T", keywords: "social chat dice", run: () => hud.toggleWindow("win-sparring") },
