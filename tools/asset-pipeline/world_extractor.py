@@ -352,6 +352,35 @@ def parse_world_lua(lua_path: pathlib.Path, spec: WorldStageSpec) -> dict:
             fog_hex = _rgb_floats_to_hex(r_f, g_f, b_f)
 
     instances: list[dict] = []
+    uv_scrolls: list[dict] = []
+    sky_rotations: list[dict] = []
+    fx_anchors: list[dict] = []
+
+    # 0. Spatial fountain / waterfall / ember / alchemy-bubble anchors from Add3DEffectBGM_LUA
+    for ogg, x, y, z in re.findall(
+        r'Add3DEffectBGM_LUA\s*\(\s*"([^"]+)"\s*,\s*([-+0-9.]+)\s*,\s*([-+0-9.]+)\s*,\s*([-+0-9.]+)',
+        txt,
+    ):
+        low = ogg.lower()
+        kind = None
+        if "fountain" in low:
+            kind = "fountain"
+        elif "waterfall" in low:
+            kind = "waterfall"
+        elif "fire" in low:
+            kind = "embers"
+        elif "alchemy_bubble" in low:
+            kind = "bubbles"
+        elif "water" in low or "stream" in low:
+            kind = "mist"
+        if kind:
+            fx_anchors.append(
+                {
+                    "kind": kind,
+                    "pos": [round(float(x), 2), round(float(y), 2), round(float(z), 2)],
+                    "source": ogg,
+                }
+            )
 
     # 1. SkyDomes (placed backdrop meshes)
     sky_blocks = txt.split("CreateSkyDome()")
@@ -367,9 +396,13 @@ def parse_world_lua(lua_path: pathlib.Path, spec: WorldStageSpec) -> dict:
         rot = _parse_vec3_args(blk, "SetAngleDegree") or (0.0, 0.0, 0.0)
         scl = _parse_vec3_args(blk, "SetScale") or (1.0, 1.0, 1.0)
         alpha = ("SetAlphaObject( true )" in blk) or ("SetAlphaObject(true)" in blk) or ("bAlphaBlend = true" in blk)
+        node_name = f"SkyDome_{s_idx}_{mesh_name}"
+        m_rot = re.search(r"SetRotationSpeed\s*\(\s*([-+0-9.eE]+)\s*\)", blk)
+        if m_rot and abs(float(m_rot.group(1))) > 1e-6:
+            sky_rotations.append({"node": node_name, "degPerSec": round(float(m_rot.group(1)), 4)})
         instances.append(
             {
-                "name": f"SkyDome_{s_idx}_{mesh_name}",
+                "name": node_name,
                 "mesh_key": mesh_name,
                 "alpha_blend": alpha,
                 "pos": pos,
@@ -390,9 +423,15 @@ def parse_world_lua(lua_path: pathlib.Path, spec: WorldStageSpec) -> dict:
         rot = _parse_vec3_args(blk, "SetAngleDegree") or (0.0, 0.0, 0.0)
         scl = _parse_vec3_args(blk, "SetScale") or (1.0, 1.0, 1.0)
         alpha = ("SetAlphaObject( true )" in blk) or ("SetAlphaObject(true)" in blk) or ("bAlphaBlend = true" in blk)
+        node_name = f"Obj_{o_idx}_{mesh_name}"
+        m_uv = re.search(r"SetTex0UVSpeed\s*\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*\)", blk)
+        if m_uv:
+            su, sv = float(m_uv.group(1)), float(m_uv.group(2))
+            if abs(su) > 1e-6 or abs(sv) > 1e-6:
+                uv_scrolls.append({"node": node_name, "u": round(su, 4), "v": round(sv, 4)})
         instances.append(
             {
-                "name": f"Obj_{o_idx}_{mesh_name}",
+                "name": node_name,
                 "mesh_key": mesh_name,
                 "alpha_blend": alpha,
                 "pos": pos,
@@ -406,6 +445,9 @@ def parse_world_lua(lua_path: pathlib.Path, spec: WorldStageSpec) -> dict:
         "linemap_lua": spec.override_linemap_lua or (lm_m.group(1) if lm_m else None),
         "bgm": bgm_m.group(1) if bgm_m else None,
         "instances": instances,
+        "uv_scrolls": uv_scrolls,
+        "sky_rotations": sky_rotations,
+        "fx_anchors": fx_anchors,
         "atmosphere": {
             "sky_color": spec.atmosphere_sky_hex,
             "fog_color": fog_hex,
