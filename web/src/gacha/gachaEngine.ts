@@ -1,0 +1,483 @@
+/**
+ * Pure, Atomic Narrative Social Roleplay Gacha Engine (`gacha/gachaEngine.ts`).
+ *
+ * Guarantees:
+ *   - Atomic Commit-Before-Animation: currency deduction, pity/guarantee/crest updates,
+ *     owned prize tracking, duplicate Stardust Alchemy, and 200-entry Pull History commit
+ *     synchronously in a single transaction before any animation begins.
+ *   - Independent per-lane carry-over pity & 50/50 guarantee (`chronicle_couture`,
+ *     `astral_menagerie`, `aether_props`, `welcome_departure`, `standard_atelier`).
+ *   - Blue Archive-inspired Starlight Crest Spark (`120` / `100`) that NEVER resets pity!
+ *   - Permanent 300-Pull Standard Grand Selector + 50-Pull 20%-Off Welcome Departure cap.
+ *   - 12% Celestial Miracle fakeout trigger on 5★ pulls.
+ */
+import { EconomyLedger } from "./economyLedger.ts";
+import {
+  MIRACLE_FAKEOUT_PROBABILITY,
+  LocalCsprngRollProvider,
+  evaluateSingleRoll,
+} from "./gachaMath.ts";
+import { GACHA_BANNERS, getBannerSpec } from "./bannerCatalog.ts";
+import type {
+  BannerLaneId,
+  GachaBannerId,
+  GachaBannerPool,
+  GachaHistoryEntry,
+  GachaPrizeSpec,
+  GachaPullItemResult,
+  GachaRarity,
+  GachaRollOutcome,
+  IGachaRollProvider,
+  LanePityState,
+} from "./types.ts";
+
+const STORAGE_KEY = "heav3ns_gacha_engine_v1";
+const MAX_HISTORY_PER_LANE = 200;
+export const STANDARD_SELECTOR_THRESHOLD = 300;
+
+export const STARDUST_DUPE_5 = 25;
+export const STARDUST_NEW_5 = 10;
+export const STARDUST_DUPE_4 = 5;
+export const STARDUST_NEW_4 = 2;
+export const SHARDS_DUPE_3 = 15;
+
+function createEmptyPity(): LanePityState {
+  return {
+    fiveStarPity: 0,
+    fourStarPity: 0,
+    guaranteedFeaturedFiveStar: false,
+    guaranteedFeaturedFourStar: false,
+    totalPulls: 0,
+  };
+}
+
+interface PersistedGachaState {
+  pityByLane: Record<BannerLaneId, LanePityState>;
+  crestsByBanner: Record<string, number>;
+  ownedPrizeIds: string[];
+  historyByLane: Record<BannerLaneId, GachaHistoryEntry[]>;
+  standardSelectorClaimed: boolean;
+  unlockedVignettes: string[];
+  rollSeq: number;
+}
+
+export class GachaEngine {
+  public readonly economy: EconomyLedger;
+  private readonly provider: IGachaRollProvider;
+  private readonly persistEnabled: boolean;
+  private readonly listeners = new Set<() => void>();
+
+  private pityByLane: Record<BannerLaneId, LanePityState> = {
+    chronicle_couture: createEmptyPity(),
+    astral_menagerie: createEmptyPity(),
+    aether_props: createEmptyPity(),
+    welcome_departure: createEmptyPity(),
+    standard_atelier: createEmptyPity(),
+  };
+  private crestsByBanner: Record<string, number> = {};
+  private readonly ownedPrizeIds = new Set<string>();
+  private readonly unlockedVignettes = new Set<string>();
+  private historyByLane: Record<BannerLaneId, GachaHistoryEntry[]> = {
+    chronicle_couture: [],
+    astral_menagerie: [],
+    aether_props: [],
+    welcome_departure: [],
+    standard_atelier: [],
+  };
+  private standardSelectorClaimed = false;
+  private rollSeq = 0;
+
+  constructor(
+    economy: EconomyLedger,
+    options?: { provider?: IGachaRollProvider; persist?: boolean }
+  ) {
+    this.economy = economy;
+    this.provider = options?.provider ?? new LocalCsprngRollProvider();
+    this.persistEnabled = options?.persist ?? typeof window !== "undefined";
+    this.restore();
+  }
+
+  public onChange(cb: () => void): () => void {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  private emit(): void {
+    this.save();
+    for (const cb of this.listeners) cb();
+  }
+
+  public getRollProviderMode(): IGachaRollProvider["mode"] {
+    return this.provider.mode;
+  }
+
+  public getLanePity(lane: BannerLaneId): LanePityState {
+    return { ...(this.pityByLane[lane] ?? createEmptyPity()) };
+  }
+
+  public getBannerCrests(bannerId: GachaBannerId): number {
+    return this.crestsByBanner[bannerId] ?? 0;
+  }
+
+  public getLaneHistory(lane: BannerLaneId): readonly GachaHistoryEntry[] {
+    return this.historyByLane[lane] ?? [];
+  }
+
+  public isPrizeOwned(prizeId: string): boolean {
+    return this.ownedPrizeIds.has(prizeId);
+  }
+
+  public markPrizeOwned(prizeId: string): void {
+    if (!prizeId) return;
+    this.ownedPrizeIds.add(prizeId);
+  }
+
+  public getOwnedCount(): number {
+    return this.ownedPrizeIds.size;
+  }
+
+  public getUnlockedVignettes(): string[] {
+    return Array.from(this.unlockedVignettes);
+  }
+
+  public isDepartureCompleted(): boolean {
+    const spec = getBannerSpec("departure_skies");
+    return (
+      spec.rules.maxLifetimePulls > 0 &&
+      this.getLanePity("welcome_departure").totalPulls >= spec.rules.maxLifetimePulls
+    );
+  }
+
+  public getStandardSelectorState(): {
+    progress: number;
+    threshold: number;
+    canClaim: boolean;
+    claimed: boolean;
+  } {
+    const progress = this.getLanePity("standard_atelier").totalPulls;
+    return {
+      progress,
+      threshold: STANDARD_SELECTOR_THRESHOLD,
+      canClaim: !this.standardSelectorClaimed && progress >= STANDARD_SELECTOR_THRESHOLD,
+      claimed: this.standardSelectorClaimed,
+    };
+  }
+
+  public getPullCost(bannerId: GachaBannerId, count: 1 | 10): {
+    ticketCost: number;
+    singleCostAstrals: number;
+    currencyKind: "limited" | "standard";
+  } {
+    const spec = getBannerSpec(bannerId);
+    const ticketCost = count === 10 ? spec.rules.tenCostTickets : 1;
+    return {
+      ticketCost,
+      singleCostAstrals: spec.rules.singleCostAstrals,
+      currencyKind: spec.currencyKind,
+    };
+  }
+
+  private pickFromPool(items: readonly GachaPrizeSpec[], u: number): GachaPrizeSpec {
+    const idx = Math.min(items.length - 1, Math.floor(u * items.length));
+    return items[idx];
+  }
+
+  /**
+   * Executes an atomic 1× or 10× wish commit (deduct -> roll -> grant -> history -> persist).
+   * Returns complete structured results for Act I-IV ritual playback.
+   */
+  public executeWish(
+    bannerId: GachaBannerId,
+    count: 1 | 10,
+    heroId: string,
+    pool: GachaBannerPool
+  ): GachaRollOutcome {
+    const spec = getBannerSpec(bannerId);
+    const lane = spec.lane;
+    const pityBefore = this.getLanePity(lane);
+
+    // Enforce Welcome Departure 50-pull lifetime cap
+    if (spec.rules.maxLifetimePulls > 0) {
+      const remaining = spec.rules.maxLifetimePulls - pityBefore.totalPulls;
+      if (remaining < count) {
+        return {
+          ok: false,
+          error:
+            remaining <= 0
+              ? "Departure of the Skies has already concluded!"
+              : `Only ${remaining} Welcome Wishes remain on Departure of the Skies.`,
+          bannerId,
+          heroId,
+          count,
+          receiptId: "",
+          results: [],
+          highestRarity: 3,
+          hasMiracleFakeout: false,
+          ticketsSpent: 0,
+          astralsSpent: 0,
+          crestsEarned: 0,
+          totalStardustAwarded: 0,
+          totalLumenShardsAwarded: 0,
+          pityAfter: pityBefore,
+          crestsAfter: this.getBannerCrests(bannerId),
+        };
+      }
+    }
+
+    const { ticketCost, singleCostAstrals, currencyKind } = this.getPullCost(bannerId, count);
+    const deduction = this.economy.deductForPull(currencyKind, ticketCost, singleCostAstrals);
+    if (!deduction.ok) {
+      return {
+        ok: false,
+        error: deduction.error,
+        bannerId,
+        heroId,
+        count,
+        receiptId: "",
+        results: [],
+        highestRarity: 3,
+        hasMiracleFakeout: false,
+        ticketsSpent: 0,
+        astralsSpent: 0,
+        crestsEarned: 0,
+        totalStardustAwarded: 0,
+        totalLumenShardsAwarded: 0,
+        pityAfter: pityBefore,
+        crestsAfter: this.getBannerCrests(bannerId),
+      };
+    }
+
+    this.rollSeq += 1;
+    const receiptId = this.provider.createReceiptId(bannerId, count, this.rollSeq);
+    const now = Date.now();
+
+    let curPity = pityBefore;
+    const results: GachaPullItemResult[] = [];
+    let highestRarity: GachaRarity = 3;
+    let hasMiracleFakeout = false;
+    let totalStardust = 0;
+    let totalShards = 0;
+
+    for (let i = 0; i < count; i++) {
+      const uRarity = this.provider.nextUniform();
+      const uFeatured = this.provider.nextUniform();
+      const uPick = this.provider.nextUniform();
+      const uMiracle = this.provider.nextUniform();
+
+      const step = evaluateSingleRoll(curPity, spec.rules, uRarity, uFeatured);
+      curPity = step.nextPity;
+
+      let prize: GachaPrizeSpec;
+      if (step.rarity === 5) {
+        const src =
+          step.isFeatured && pool.featuredFiveStar.length > 0
+            ? pool.featuredFiveStar
+            : pool.standardFiveStar.length > 0
+              ? pool.standardFiveStar
+              : pool.featuredFiveStar;
+        prize = this.pickFromPool(src, uPick);
+      } else if (step.rarity === 4) {
+        const src =
+          step.isFeatured && pool.featuredFourStar.length > 0
+            ? pool.featuredFourStar
+            : pool.standardFourStar.length > 0
+              ? pool.standardFourStar
+              : pool.featuredFourStar;
+        prize = this.pickFromPool(src, uPick);
+      } else {
+        prize = this.pickFromPool(pool.threeStar, uPick);
+      }
+
+      const isNew = !this.ownedPrizeIds.has(prize.id);
+      this.ownedPrizeIds.add(prize.id);
+      if (prize.storyVignetteTitle) {
+        this.unlockedVignettes.add(prize.storyVignetteTitle);
+      } else if (step.rarity === 5 && spec.storyScenarioTitle) {
+        this.unlockedVignettes.add(spec.storyScenarioTitle);
+      }
+
+      let stardustAwarded = 0;
+      let lumenShardsAwarded = 0;
+      if (step.rarity === 5) {
+        stardustAwarded = isNew ? STARDUST_NEW_5 : STARDUST_DUPE_5;
+      } else if (step.rarity === 4) {
+        stardustAwarded = isNew ? STARDUST_NEW_4 : STARDUST_DUPE_4;
+      } else if (!isNew) {
+        lumenShardsAwarded = SHARDS_DUPE_3;
+      }
+      totalStardust += stardustAwarded;
+      totalShards += lumenShardsAwarded;
+
+      const miracleFakeout = step.rarity === 5 && uMiracle < MIRACLE_FAKEOUT_PROBABILITY;
+      if (miracleFakeout) hasMiracleFakeout = true;
+      if (step.rarity > highestRarity) highestRarity = step.rarity;
+
+      results.push({
+        index: i,
+        rarity: step.rarity,
+        isFeatured: step.isFeatured,
+        isNew,
+        prize,
+        pityAtPull: step.pityAtPull,
+        stardustAwarded,
+        lumenShardsAwarded,
+        miracleFakeout,
+      });
+
+      this.historyByLane[lane].unshift({
+        id: `${receiptId}-${i}`,
+        timestamp: now + i,
+        bannerId,
+        lane,
+        heroId,
+        rarity: step.rarity,
+        prizeId: prize.id,
+        prizeName: prize.name,
+        prizeKind: prize.kind,
+        isFeatured: step.isFeatured,
+        isDuplicate: !isNew,
+        pityAtPull: step.pityAtPull,
+      });
+    }
+
+    // Enforce bounded 200-entry history per lane
+    if (this.historyByLane[lane].length > MAX_HISTORY_PER_LANE) {
+      this.historyByLane[lane].length = MAX_HISTORY_PER_LANE;
+    }
+
+    this.pityByLane[lane] = curPity;
+
+    const crestsEarned = spec.rules.sparkThreshold > 0 ? count : 0;
+    if (crestsEarned > 0) {
+      this.crestsByBanner[bannerId] = (this.crestsByBanner[bannerId] ?? 0) + crestsEarned;
+    }
+
+    if (totalStardust > 0 || totalShards > 0) {
+      this.economy.applyDelta({
+        radiantStardust: totalStardust,
+        lumenShards: totalShards,
+      });
+    }
+
+    this.emit();
+
+    return {
+      ok: true,
+      bannerId,
+      heroId,
+      count,
+      receiptId,
+      results,
+      highestRarity,
+      hasMiracleFakeout,
+      ticketsSpent: deduction.ticketsSpent,
+      astralsSpent: deduction.astralsSpent,
+      crestsEarned,
+      totalStardustAwarded: totalStardust,
+      totalLumenShardsAwarded: totalShards,
+      pityAfter: { ...curPity },
+      crestsAfter: this.getBannerCrests(bannerId),
+    };
+  }
+
+  /**
+   * Redeems Starlight Crests (Blue Archive Spark) for a chosen Featured 5★ prize
+   * WITHOUT resetting the player's pity counter!
+   */
+  public redeemSpark(
+    bannerId: GachaBannerId,
+    prize: GachaPrizeSpec
+  ): { ok: boolean; error?: string; isNew?: boolean; stardustAwarded?: number } {
+    const spec = getBannerSpec(bannerId);
+    const cost = spec.rules.sparkThreshold;
+    if (cost <= 0) {
+      return { ok: false, error: "This banner does not use Starlight Crest Spark." };
+    }
+    const have = this.getBannerCrests(bannerId);
+    if (have < cost) {
+      return { ok: false, error: `Need ${cost - have} more Starlight Crests to Spark.` };
+    }
+    this.crestsByBanner[bannerId] = have - cost;
+    const isNew = !this.ownedPrizeIds.has(prize.id);
+    this.ownedPrizeIds.add(prize.id);
+    if (prize.storyVignetteTitle) this.unlockedVignettes.add(prize.storyVignetteTitle);
+    const stardustAwarded = isNew ? STARDUST_NEW_5 : STARDUST_DUPE_5;
+    this.economy.applyDelta({ radiantStardust: stardustAwarded });
+    this.emit();
+    return { ok: true, isNew, stardustAwarded };
+  }
+
+  /** Redeems the one-time 300-Pull Wanderer's Atelier Grand Selector! */
+  public redeemStandardSelector(
+    prize: GachaPrizeSpec
+  ): { ok: boolean; error?: string; isNew?: boolean } {
+    const st = this.getStandardSelectorState();
+    if (!st.canClaim) {
+      return {
+        ok: false,
+        error: st.claimed
+          ? "300-Pull Grand Selector already claimed."
+          : `Need ${st.threshold - st.progress} more Standard Wishes.`,
+      };
+    }
+    this.standardSelectorClaimed = true;
+    const isNew = !this.ownedPrizeIds.has(prize.id);
+    this.ownedPrizeIds.add(prize.id);
+    this.emit();
+    return { ok: true, isNew };
+  }
+
+  public getAllBanners() {
+    return GACHA_BANNERS;
+  }
+
+  private save(): void {
+    if (!this.persistEnabled || typeof localStorage === "undefined") return;
+    try {
+      const payload: PersistedGachaState = {
+        pityByLane: this.pityByLane,
+        crestsByBanner: this.crestsByBanner,
+        ownedPrizeIds: Array.from(this.ownedPrizeIds),
+        historyByLane: this.historyByLane,
+        standardSelectorClaimed: this.standardSelectorClaimed,
+        unlockedVignettes: Array.from(this.unlockedVignettes),
+        rollSeq: this.rollSeq,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      /* ignore quota errors */
+    }
+  }
+
+  private restore(): void {
+    if (!this.persistEnabled || typeof localStorage === "undefined") return;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<PersistedGachaState>;
+      if (parsed.pityByLane) {
+        for (const lane of Object.keys(this.pityByLane) as BannerLaneId[]) {
+          if (parsed.pityByLane[lane]) {
+            this.pityByLane[lane] = { ...createEmptyPity(), ...parsed.pityByLane[lane] };
+          }
+        }
+      }
+      if (parsed.crestsByBanner && typeof parsed.crestsByBanner === "object") {
+        this.crestsByBanner = { ...parsed.crestsByBanner };
+      }
+      for (const id of parsed.ownedPrizeIds ?? []) this.ownedPrizeIds.add(id);
+      for (const v of parsed.unlockedVignettes ?? []) this.unlockedVignettes.add(v);
+      if (parsed.historyByLane) {
+        for (const lane of Object.keys(this.historyByLane) as BannerLaneId[]) {
+          if (Array.isArray(parsed.historyByLane[lane])) {
+            this.historyByLane[lane] = parsed.historyByLane[lane].slice(0, MAX_HISTORY_PER_LANE);
+          }
+        }
+      }
+      this.standardSelectorClaimed = Boolean(parsed.standardSelectorClaimed);
+      if (typeof parsed.rollSeq === "number") this.rollSeq = parsed.rollSeq;
+    } catch {
+      /* ignore corrupt storage */
+    }
+  }
+}

@@ -57,6 +57,7 @@ const SPLASH_TIPS: ReadonlyArray<string> = [
   "Press F9 anytime to capture framed snapshots with Celestial Camera",
   "Every Astrolabe Gate turns in harmony with the horizon chimes of Astralyn",
   "Press I anytime to swap outfits, accessories, and gear in your Item Bag",
+  "Press W to open Astral Wishes for Celestial Couture, Animated Wings, Mounts, and Spirit Pets",
   "Press Ctrl+K anytime to open the Celestial Quick Command Palette",
 ];
 

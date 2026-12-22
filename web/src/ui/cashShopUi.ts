@@ -53,6 +53,7 @@ export class CashShopController {
   private state: CashShopState | null = null;
   private loadPromise: Promise<CashShopManifest> | null = null;
   private loadedManifest: CashShopManifest | null = null;
+  private loadedRemasterManifest: CashShopRemasterManifest | null = null;
   private pendingHeroId = "elsword";
   private ui: CashShopUiState = {
     detailSheetOpen: false,
@@ -83,6 +84,10 @@ export class CashShopController {
 
   public getManifest(): CashShopManifest | null {
     return this.loadedManifest;
+  }
+
+  public getRemasterManifest(): CashShopRemasterManifest | null {
+    return this.loadedRemasterManifest;
   }
 
   async ensureLoaded(baseUrl = "/staging/assets"): Promise<CashShopManifest> {
@@ -134,6 +139,7 @@ export class CashShopController {
         }
         this.state.setActiveHero(this.pendingHeroId);
         this.loadedManifest = manifest;
+        this.loadedRemasterManifest = remasterManifest;
         this.render();
         return manifest;
       } catch (err) {
@@ -799,5 +805,35 @@ export class CashShopController {
       applied,
       message: `Applied "${recipe.title}" (${applied} piece${applied === 1 ? "" : "s"}) to Fitting Room!`,
     };
+  }
+
+  /** Unpacks any verified Cash Shop product or complete Couture Package into Bag/Equip delivery specs (used by Astral Wishes). */
+  public buildDeliveredItemsForProduct(productNo: number): CashShopDeliveredBagItem[] {
+    if (!this.state) return [];
+    const item = this.state.getItem(productNo);
+    if (!item) return [];
+    const delivered = item.handler.buildClaimDeliveries(item.spec, 1, this.state.baseUrl);
+    for (const d of delivered) {
+      if (d.icon) {
+        const clean = d.icon.replace(/^\/+/, "").replace(/^staging\/assets\//, "");
+        d.icon = this.state.resolveIconUrl(clean);
+      }
+    }
+    return delivered;
+  }
+
+  /** Mounts a featured banner product directly onto the live 3D Boutique runway for instant try-on before wishing! */
+  public previewProductInBoutique(productNo: number): boolean {
+    if (!this.state) return false;
+    const res = this.state.toggleFittingRoomProduct(productNo);
+    if (!res.ok) return false;
+    if (res.action === "removed") {
+      // Ensure the previewed product stays worn when clicked from Wish Hall
+      this.state.toggleFittingRoomProduct(productNo);
+    }
+    const overlay = this.state.getFittingRoomSummary().overlay;
+    this.cb.onPreview3d?.(overlay);
+    this.render();
+    return true;
   }
 }

@@ -402,6 +402,10 @@
         <span class="el-touch-ico">📸</span>
         <span class="k">F9 Photo</span>
       </button>
+      <button class="el-menu-btn" id="menu-wish" title="Astral Wishes — Celestial Banner Hall (W)">
+        <span class="el-touch-ico">🌠</span>
+        <span class="k">W Wish</span>
+      </button>
       <button class="el-menu-btn" id="menu-bag" data-win="win-bag" title="Item Bag / Wardrobe (I)">
         <span class="el-touch-ico">🎒</span>
         <span class="k">I Bag</span>
@@ -503,6 +507,11 @@
           <span class="mdc-name">Photo Mode</span>
           <span class="mdc-key">C</span>
         </button>
+        <button class="mob-drawer-card" type="button" id="mob-btn-wish">
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🌠</span>
+          <span class="mdc-name">Astral Wishes</span>
+          <span class="mdc-key">W</span>
+        </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-bag">
           <span class="mdc-emoji" style="font-size:24px;line-height:1;">🎒</span>
           <span class="mdc-name">Item Bag</span>
@@ -564,6 +573,9 @@
         </div>
       </div>
     </div>
+
+    <!-- CELESTIAL ASTRAL WISHES BANNER HALL & TWO-ACT SUMMON RITUAL (W) -->
+    <div id="el-wish-root" class="h3-wish-root" hidden aria-label="HEAV3NS Astral Wishes"></div>
 
     <!-- STRICT MOBILE LANDSCAPE-ONLY LOCK GATE (Zero Portrait Bypass) -->
     <div id="el-rotate-hint" role="alertdialog" aria-modal="true" aria-label="Landscape Orientation Required">
@@ -659,7 +671,7 @@
       <div class="el-win-body">
         <div class="el-combo-row"><span>Walk / Double-Tap Dash / Jump</span><b>← · → · ←←/→→ (or Shift) · ↑</b></div>
         <div class="el-combo-row"><span>Camera Field-of-View Zoom</span><b>Mouse Wheel · + / - · 0 Reset</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>Ctrl+K Palette · N Map · T Rooms · G Guild · U Pets · V Ride · F9 Photo · F Talk · I Bag · M Atelier · B Pose · H Keys</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>Ctrl+K Palette · W Wish · N Map · T Rooms · G Guild · U Pets · V Ride · F9 Photo · F Talk · I Bag · M Atelier · B Pose · H Keys</b></div>
         <div class="el-bgm-opt-row">
           <span class="el-bgm-opt-label">♫ Music · <b id="el-bgm-now-playing">Celestial Sanctuary</b></span>
           <div class="el-bgm-opt-controls">

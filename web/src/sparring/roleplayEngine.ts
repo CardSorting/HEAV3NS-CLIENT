@@ -142,7 +142,7 @@ export const STORY_TEMPLATES: readonly StoryTemplateSpec[] = [
       "Lanterns shimmer over Mirage Oasis while desert scouts swap legends and wait out the approaching sandstorm.",
     choices: [
       "🏮 Light the silver signal lantern",
-      "🗺 Unroll the ancient El map",
+      "🗺 Unroll the ancient Astral map",
       "💧 Share water & trade travel stories",
     ],
   },
@@ -153,7 +153,7 @@ export const STORY_TEMPLATES: readonly StoryTemplateSpec[] = [
     mood: "arcane",
     stageSlug: "elder_druid_pvp",
     scenario:
-      "Floating runes awaken beneath the canopy of Druid Forest Glade, humming in sync with your El energy.",
+      "Floating runes awaken beneath the canopy of Druid Forest Glade, humming in sync with your Astral resonance.",
     choices: [
       "✨ Touch the glowing monolith",
       "🌿 Listen to the forest spirits",

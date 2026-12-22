@@ -29,6 +29,8 @@ import {
 } from "./scene/atmosphereEngine";
 import { PhotoModeController } from "./ui/photoModeUi";
 import { NowPlayingToast } from "./ui/nowPlayingToast";
+import { EconomyLedger } from "./gacha/economyLedger";
+import { WishController } from "./ui/wishUi";
 import { createDefaultCharacterFactory } from "./characters/characterFactory";
 import { createDefaultClassFactory } from "./characters/classes/classFactory";
 import {
@@ -132,6 +134,7 @@ async function bootstrap(): Promise<void> {
   let cashShopRef: CashShopController | null = null;
   let uiSfxRef: UiSfxPlayer | null = null;
   let photoModeRef: PhotoModeController | null = null;
+  let wishCtrlRef: WishController | null = null;
   let cmdPaletteRef: CommandPaletteController | null = null;
   let coreRef: WasmCoreBridge | null = null;
   let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
@@ -328,6 +331,7 @@ async function bootstrap(): Promise<void> {
   uiSfx.attachAutoUnlock();
   const biomeAmbience = new BiomeAmbiencePlayer();
   biomeAmbience.attachVisibilityHandler();
+  const economyLedger = new EconomyLedger(true);
   const nowPlaying = new NowPlayingToast();
   const resolveDisplayTrackTitle = (trackId: BgmTrackId | null, fallback: string): string => {
     if (!trackId) return fallback || "Celestial Sanctuary";
@@ -647,6 +651,7 @@ async function bootstrap(): Promise<void> {
       // Switch per-hero wardrobe, Cash Shop hero filter, and Hero/Class Idle Pose catalog before mounting the 3D rig
       const heroEquipped = inventory.setActiveHero(profile.id);
       cashShopRef?.setActiveHero(profile.id);
+      wishCtrlRef?.setActiveHero(profile.id);
       poseController.setActiveHeroAndClass(profile.id, char.secondClassId);
       posePickerRef?.close();
 
@@ -983,6 +988,10 @@ async function bootstrap(): Promise<void> {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.key === "Escape") {
+      if (wishCtrlRef?.isOpen()) {
+        wishCtrlRef.close();
+        return;
+      }
       if (photoModeRef?.isOpen()) {
         photoModeRef.close();
         return;
@@ -998,10 +1007,22 @@ async function bootstrap(): Promise<void> {
       photoModeRef?.toggle();
       return;
     }
+    if ((e.key === "w" || e.key === "W") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const combatActive = resolveEffectiveCombatEnabled(
+        activeCharacterProfile?.capabilities.combatEnabled ?? false
+      );
+      if (!combatActive || e.shiftKey) {
+        e.preventDefault();
+        uiSfx.play(wishCtrlRef?.isOpen() ? "close" : "open");
+        void wishCtrlRef?.toggle();
+        return;
+      }
+    }
     if ((e.key === "b" || e.key === "B") && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
       const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
       posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
+      economyLedger.recordCommissionActivity("pose_or_photo");
       return;
     }
     if (!e.ctrlKey && !e.metaKey && !e.altKey && isFieldZoomContextAllowed()) {
@@ -1349,14 +1370,18 @@ async function bootstrap(): Promise<void> {
       if (next) void poseController.selectPose(next.id, "village");
     },
     onBeforeCapture: () => renderer.renderNow(),
-    onShutterSfx: () => uiSfx.play("shutter"),
+    onShutterSfx: () => {
+      uiSfx.play("shutter");
+      economyLedger.recordCommissionActivity("pose_or_photo");
+    },
     onClickSfx: () => uiSfx.play("click"),
     onOpenChange: (open) => {
       if (open) {
         if (atmoPopover) atmoPopover.hidden = true;
+        wishCtrlRef?.close();
         touchControls.setMenuDrawerOpen(false);
       }
-      modalBlocked = open;
+      modalBlocked = open || (wishCtrlRef?.isOpen() ?? false);
       syncCombatBlock();
     },
   });
@@ -1367,9 +1392,89 @@ async function bootstrap(): Promise<void> {
     photoMode.toggle();
   });
 
+  // --- Celestial Astral Wishes Banner Hall & Two-Act Summon Ritual (W) ---
+  const wishCtrl = new WishController($<HTMLDivElement>("el-wish-root"), economyLedger, {
+    async ensureCatalogSources() {
+      const [csManifest, gearManifest, compManifest] = await Promise.all([
+        lazyAssets.ensure("cash_shop").then(() => cashShop.getManifest()),
+        lazyAssets.ensure<GearManifest | null>("gear_manifest"),
+        renderer.companions.ensureManifest().then(() => companionState.getManifest()),
+      ]);
+      if (!csManifest || !gearManifest || !compManifest) return null;
+      return {
+        cashShop: csManifest,
+        remaster: cashShop.getRemasterManifest(),
+        gear: gearManifest,
+        companions: compManifest,
+        baseUrl: "/staging/assets",
+      };
+    },
+    getActiveHeroId: () => activeCharacterProfile?.id ?? "elsword",
+    onGrantPrize(prize, equipImmediately) {
+      if (prize.companionKind && prize.companionId) {
+        companionState.unlockByCompanionSpec(prize.companionKind, prize.companionId, equipImmediately);
+        economyLedger.recordCommissionActivity("companion_or_story");
+        if (equipImmediately) {
+          hud.appendChat(`[WISH] Summoned ${prize.name}!`, "system");
+        }
+        return;
+      }
+      if (prize.productNo) {
+        const delivered = cashShop.buildDeliveredItemsForProduct(prize.productNo);
+        if (delivered.length > 0) {
+          if (equipImmediately) {
+            inventory.addAndEquipDeliveredItems(delivered);
+            hud.appendChat(`[WISH] Equipped ${prize.name}!`, "system");
+          } else {
+            inventory.addDeliveredItems(delivered);
+          }
+        }
+      }
+    },
+    onTryOnPrize3d(prize) {
+      if (prize.companionKind) {
+        companionRef?.setTab(prize.companionKind === "mount" ? "mounts" : "pets");
+        hud.toggleWindow("win-companions");
+        return;
+      }
+      if (prize.productNo) {
+        hud.toggleWindow("win-shop");
+        void lazyAssets.ensure("cash_shop").then(() => {
+          void lazyAssets.ensure("gear_manifest").then(() => {
+            cashShop.previewProductInBoutique(prize.productNo!);
+          });
+        });
+      }
+    },
+    onOpenPhotoMode: () => photoMode.open(),
+    onOpenChange: (open) => {
+      if (open) {
+        if (atmoPopover) atmoPopover.hidden = true;
+        hud.closeWindows();
+        touchControls.setMenuDrawerOpen(false);
+        posePickerRef?.close();
+      }
+      modalBlocked = open || (photoModeRef?.isOpen() ?? false);
+      syncCombatBlock();
+    },
+    onClickSfx: () => uiSfx.play("click"),
+    onLog: (msg) => hud.appendChat(msg, "system"),
+  });
+  wishCtrlRef = wishCtrl;
+  document.getElementById("menu-wish")?.addEventListener("click", () => {
+    uiSfx.play(wishCtrl.isOpen() ? "close" : "open");
+    void wishCtrl.toggle();
+  });
+  document.getElementById("mob-btn-wish")?.addEventListener("click", () => {
+    touchControls.setMenuDrawerOpen(false);
+    uiSfx.play(wishCtrl.isOpen() ? "close" : "open");
+    void wishCtrl.toggle();
+  });
+
   // --- Wave 6: Celestial Quick Command Palette (Ctrl+K / Cmd+K) ---
   const buildCommandPaletteItems = (): CommandPaletteItem[] => {
     const items: CommandPaletteItem[] = [
+      { id: "act-wish", group: "Actions", icon: "🌠", label: "Astral Wishes — Banner Hall", hint: "W", keywords: "gacha banner summon couture wings mounts pets diary", run: () => void wishCtrl.open() },
       { id: "act-photo", group: "Actions", icon: "📸", label: "Celestial Camera Photo Mode", hint: "F9 / Shift+C", keywords: "screenshot snapshot png", run: () => photoMode.open() },
       { id: "act-atelier", group: "Actions", icon: "🛍️", label: "Celestial Atelier", hint: "M", keywords: "boutique outfits shop fashion", run: () => hud.toggleWindow("win-shop") },
       { id: "act-bag", group: "Actions", icon: "🎒", label: "Wardrobe & Item Bag", hint: "I", keywords: "gear costume equip", run: () => hud.toggleWindow("win-bag") },
@@ -1470,6 +1575,16 @@ async function bootstrap(): Promise<void> {
     if (info && zbKicker) zbKicker.textContent = info.regionKicker;
     if (zbTitle) zbTitle.textContent = displayFull;
     if (info && zbTagline) zbTagline.textContent = info.tagline;
+    if (zoneSlug) {
+      const disc = economyLedger.recordRealmDiscovery(zoneSlug);
+      economyLedger.recordCommissionActivity("visit_realm");
+      if (disc.isNew) {
+        hud.appendChat(
+          `[ASTRALS] First visit to ${displayFull} — earned +${disc.astralsAwarded} ✦ Astrals!`,
+          "system"
+        );
+      }
+    }
   }
 
   // Register heavy world/FX/UI assets on LazyAssetManager (zero boot blocking!)
