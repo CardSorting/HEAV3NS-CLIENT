@@ -616,6 +616,7 @@ html, body {
   animation: elWindowExit 0.38s cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 .el-window.wm-window.open,
+.el-window.dg-window.open,
 .el-window.spar-fullscreen-win.open,
 .el-window.comp-window.open,
 .el-window.inv-window.open,
@@ -623,6 +624,7 @@ html, body {
   animation: elFullPageEnter 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .el-window.wm-window.is-closing,
+.el-window.dg-window.is-closing,
 .el-window.spar-fullscreen-win.is-closing,
 .el-window.comp-window.is-closing,
 .el-window.inv-window.is-closing,
@@ -1113,8 +1115,11 @@ html, body {
 body.mobile-ui #mob-top-actions {
   display: flex;
 }
-/* In live 3D RP/Sparring scenes, hide redundant map pill so top-right utilities stay compact (<=143px) with zero collision */
+/* In live 3D RP/Sparring & Dungeon scenes, hide redundant map pill so top-right utilities stay compact (<=143px) with zero collision */
 body.sparring-stage-active #mob-top-actions #mob-btn-map {
+  display: none !important;
+}
+body.dungeon-active #mob-top-actions #mob-btn-map {
   display: none !important;
 }
 .mob-top-pill,
@@ -1218,6 +1223,7 @@ body.mobile-ui #mob-action-dock {
 body.skill-tree-open #mob-action-dock,
 body.sparring-open #mob-action-dock,
 body.sparring-stage-active #mob-action-dock,
+body.dungeon-active #mob-action-dock,
 body.pvp-active #mob-action-dock,
 body.wish-open #mob-action-dock {
   display: none !important;
@@ -2129,6 +2135,7 @@ body.skill-tree-open #el-mobile-controls {
   -webkit-backdrop-filter: blur(14px);
 }
 body.sparring-stage-active #el-status,
+body.dungeon-active #el-status,
 body.pvp-active #el-status {
   display: flex;
 }
@@ -2282,6 +2289,7 @@ body.wish-open #el-status {
   z-index: 38;
 }
 body.sparring-stage-active .mob-right-cluster,
+body.dungeon-active .mob-right-cluster,
 body.pvp-active .mob-right-cluster {
   display: block;
 }
@@ -2493,11 +2501,13 @@ body.wish-open .mob-right-cluster {
   box-shadow: 0 0 8px rgba(253, 224, 71, 0.9);
 }
 
-/* Keep bottom-center chat cleanly spaced between Left Joystick and enlarged Right Combat Arc in 3D Sparring Scenes */
-body.mobile-ui.sparring-stage-active #el-chat.imvu-chat {
+/* Keep bottom-center chat cleanly spaced between Left Joystick and enlarged Right Combat Arc in 3D Sparring & Dungeon Scenes */
+body.mobile-ui.sparring-stage-active #el-chat.imvu-chat,
+body.mobile-ui.dungeon-active #el-chat.imvu-chat {
   width: min(clamp(220px, 28vw, 340px), calc(100vw - var(--mob-joy-size, 168px) - 410px)) !important;
 }
-body.sparring-stage-active #el-combo {
+body.sparring-stage-active #el-combo,
+body.dungeon-active #el-combo {
   top: calc(82px + env(safe-area-inset-top, 0px));
 }
 
@@ -2549,7 +2559,8 @@ body.sparring-stage-active #el-combo {
   .mob-right-cluster .mob-awake-btn { right: 6px; bottom: 198px; width: 50px; height: 50px; }
   .mob-right-cluster .mob-awake-btn .mu-bar { font-size: 15px; }
   .mob-right-cluster .mob-awake-btn .mu-key { font-size: 8px; }
-  body.mobile-ui.sparring-stage-active #el-chat.imvu-chat {
+  body.mobile-ui.sparring-stage-active #el-chat.imvu-chat,
+  body.mobile-ui.dungeon-active #el-chat.imvu-chat {
     width: min(260px, calc(100vw - var(--mob-joy-size, 152px) - 320px)) !important;
   }
 }
@@ -19117,30 +19128,6 @@ body.bag-costume-preview #win-bag.is-sparring-overlay {
 }
 .rp-textarea { resize: vertical; min-height: 54px; line-height: 1.4; }
 .rp-two-col {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.rp-col-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.rp-size-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.rp-size-pills { display: flex; gap: 6px; }
-.rp-modal-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 6px;
-}
-
 /* Mobile Landscape Tightening for Story Browser & Interactive RP Room (<= 540px height) */
 .rp-fav-star {
   position: absolute;
@@ -24528,13 +24515,39 @@ body.photo-mode-active .h3-atmo-grade {
 }
 
 /* ============================================================================
- * SINGULAR-DIFFICULTY ELRIOS DUNGEONS, QUEUE, BOSS HP & SCORECARD UI
+ * SINGULAR-DIFFICULTY ELRIOS DUNGEON WORLD MAP, CONTEXTUAL QUEUE, BOSS HP & SCORECARD UI
+ * CRITICAL INVARIANT: `.dg-window` MUST NEVER override `.el-window { display: none; }`!
+ * Visibility is strictly gated to `.dg-window.open` / `.dg-window.is-closing` and
+ * unconditionally suppressed in Lobby, Splash, and Title Menu modes.
  * ============================================================================ */
-.dg-window {
-  width: min(980px, 94vw);
-  height: min(640px, 88vh);
+.el-window.dg-window {
+  top: clamp(10px, 1.8vh, 22px);
+  left: clamp(12px, 1.8vw, 24px);
+  right: clamp(12px, 1.8vw, 24px);
+  bottom: clamp(10px, 1.8vh, 22px);
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  transform: none;
+  padding: 0;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1.5px solid rgba(148, 197, 255, 0.32);
+  box-shadow: 0 28px 80px rgba(2, 6, 23, 0.85);
+}
+.el-window.dg-window.open,
+.el-window.dg-window.is-closing {
   display: flex;
   flex-direction: column;
+}
+body.lobby-mode #win-dungeons,
+body.splash-active #win-dungeons,
+body.title-menu-active #win-dungeons,
+body.lobby-mode #dungeon-overlays,
+body.splash-active #dungeon-overlays,
+body.title-menu-active #dungeon-overlays {
+  display: none !important;
 }
 .dg-mount {
   flex: 1;
@@ -24547,32 +24560,56 @@ body.photo-mode-active .h3-atmo-grade {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: linear-gradient(165deg, rgba(10, 15, 28, 0.96), rgba(16, 23, 42, 0.96));
+  background: radial-gradient(circle at 30% 20%, rgba(24, 38, 68, 0.96), rgba(8, 13, 25, 0.98));
   color: #f1f5f9;
 }
 .dg-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
   padding: 10px 14px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(9, 14, 28, 0.72);
   flex-wrap: wrap;
+}
+.dg-wm-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+.dg-wm-crumb {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #fde68a;
+}
+.dg-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .dg-region-tabs {
   display: flex;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
-  flex: 1;
 }
 .dg-reg-tab {
   border: 1px solid rgba(148, 163, 184, 0.28);
   background: rgba(30, 41, 59, 0.72);
   color: #cbd5e1;
   border-radius: 999px;
-  padding: 5px 11px;
-  font-size: 12px;
-  font-weight: 600;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 700;
   cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.dg-reg-tab:hover {
+  border-color: rgba(253, 224, 71, 0.65);
+  color: #fff;
 }
 .dg-reg-tab.active {
   background: linear-gradient(135deg, #f97316, #dc2626);
@@ -24586,7 +24623,238 @@ body.photo-mode-active .h3-atmo-grade {
   border-radius: 8px;
   padding: 6px 10px;
   font-size: 12px;
-  width: 200px;
+  width: 196px;
+}
+.dg-worldmap-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+.dg-atlas-stage {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px 16px;
+  background:
+    radial-gradient(ellipse at 20% 75%, rgba(74, 222, 128, 0.14), transparent 46%),
+    radial-gradient(ellipse at 52% 24%, rgba(56, 189, 248, 0.16), transparent 45%),
+    radial-gradient(ellipse at 85% 60%, rgba(251, 146, 60, 0.16), transparent 48%),
+    linear-gradient(160deg, #0b1428 0%, #101d36 52%, #091020 100%);
+}
+.dg-atlas-stage.dg-atlas-region {
+  background:
+    radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--region-accent, #38bdf8) 18%, transparent), transparent 62%),
+    linear-gradient(160deg, #0b1428 0%, #13213c 55%, #091020 100%);
+}
+.dg-atlas-hint {
+  font-size: 12px;
+  color: #cbd5e1;
+  background: rgba(9, 14, 28, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+  padding: 5px 14px;
+  align-self: center;
+  margin-bottom: 10px;
+  z-index: 2;
+}
+.dg-atlas-canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 197, 255, 0.22);
+  background:
+    radial-gradient(circle at 50% 50%, rgba(30, 58, 138, 0.18), rgba(6, 10, 22, 0.78)),
+    repeating-linear-gradient(0deg, rgba(148, 163, 184, 0.04) 0 1px, transparent 1px 42px),
+    repeating-linear-gradient(90deg, rgba(148, 163, 184, 0.04) 0 1px, transparent 1px 42px);
+  overflow: hidden;
+  box-shadow: inset 0 0 48px rgba(0, 0, 0, 0.55);
+}
+.dg-route-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.dg-route-path {
+  stroke: rgba(148, 197, 255, 0.52);
+  stroke-width: 4;
+  stroke-dasharray: 10 8;
+  stroke-linecap: round;
+}
+.dg-route-path.dg-route-secret {
+  stroke: rgba(192, 132, 252, 0.78);
+  stroke-dasharray: 6 6;
+}
+.dg-route-path.dg-route-rift {
+  stroke: rgba(250, 204, 21, 0.72);
+  stroke-dasharray: 4 7;
+}
+.dg-region-pin,
+.dg-node-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1.5px solid color-mix(in srgb, var(--pin-accent, #38bdf8) 72%, #fff);
+  background: linear-gradient(155deg, rgba(12, 20, 38, 0.94), rgba(7, 12, 26, 0.96));
+  color: #f8fafc;
+  cursor: pointer;
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.52),
+    0 0 18px color-mix(in srgb, var(--pin-accent, #38bdf8) 32%, transparent);
+  transition: transform 0.14s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+  z-index: 3;
+}
+.dg-region-pin:hover,
+.dg-node-pin:hover {
+  transform: translate(-50%, -54%) scale(1.06);
+  border-color: #fde047;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65), 0 0 24px rgba(253, 224, 71, 0.45);
+  z-index: 5;
+}
+.dg-node-pin.is-selected {
+  border-color: #fde047;
+  background: linear-gradient(155deg, rgba(180, 83, 9, 0.52), rgba(15, 23, 42, 0.96));
+  box-shadow: 0 0 28px rgba(251, 146, 60, 0.65);
+  z-index: 6;
+}
+.dg-rpin-orb {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 900;
+  background: var(--pin-accent, #38bdf8);
+  color: #091020;
+  box-shadow: 0 0 12px var(--pin-accent, #38bdf8);
+}
+.dg-rpin-name { font-size: 13px; font-weight: 800; white-space: nowrap; }
+.dg-rpin-meta { font-size: 10px; color: #cbd5e1; white-space: nowrap; }
+.dg-node-pin {
+  min-width: 136px;
+  max-width: 176px;
+  text-align: center;
+}
+.dg-npin-badge {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--pin-accent, #f97316);
+  color: #091020;
+}
+.dg-npin-name {
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.dg-npin-boss {
+  font-size: 10px;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 158px;
+}
+.dg-search-results {
+  flex: 1;
+  padding: 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dg-sr-head { font-size: 12px; font-weight: 700; color: #fde68a; }
+.dg-sr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+}
+.dg-queue-drawer {
+  width: min(370px, 42%);
+  min-width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  background: linear-gradient(165deg, rgba(16, 25, 46, 0.97), rgba(8, 13, 25, 0.99));
+  border-left: 1.5px solid rgba(251, 146, 60, 0.45);
+  padding: 14px;
+  overflow-y: auto;
+  box-shadow: -14px 0 36px rgba(0, 0, 0, 0.5);
+  z-index: 8;
+}
+.dg-qd-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dg-qd-kicker {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #fdba74;
+}
+.dg-factory-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dg-fpill {
+  font-size: 10.5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #e2e8f0;
+}
+.dg-empty-title { font-size: 16px; font-weight: 800; color: #f8fafc; margin-bottom: 6px; }
+.dg-empty-sub { font-size: 12px; color: #94a3b8; }
+.dg-readiness-pill {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fef9c3;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  z-index: 4250;
+}
+.dg-readiness-pill.is-grace {
+  border-color: rgba(74, 222, 128, 0.78);
+  color: #bbf7d0;
+}
+.dg-stage-notice {
+  position: fixed;
+  top: 116px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 16px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fef08a;
+  background: rgba(12, 20, 38, 0.9);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
 }
 .dg-body {
   flex: 1;
@@ -24954,4 +25222,10 @@ body.photo-mode-active .h3-atmo-grade {
 
 @media (max-width: 780px) {
   .dg-body { grid-template-columns: 1fr; }
+  .dg-queue-drawer {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(340px, 92%);
+    min-width: 0;
+  }
 }

@@ -99,7 +99,12 @@ export class DungeonMobEntity {
   private activeAttackLines: WorldCapsuleVolume[] = [];
   private attackActiveNow = false;
 
-  constructor(uid: number, spawn: DungeonNpcSpawnDef, tpl: DungeonMobTemplate) {
+  constructor(
+    uid: number,
+    spawn: DungeonNpcSpawnDef,
+    tpl: DungeonMobTemplate,
+    scaling?: { hpMult?: number; atkMult?: number; enhancedBossSuperArmor?: boolean }
+  ) {
     this.uid = uid;
     this.spawn = spawn;
     this.tpl = tpl;
@@ -118,9 +123,10 @@ export class DungeonMobEntity {
     this.isTrap = tpl.class_type === "NCT_THING_TRAP";
     this.isStationary = this.isGate || this.isBox || this.isHouse || this.isTrap;
 
-    // Singular-difficulty HP scaling: authentic KOG base HP scaled cleanly by stage level
+    // Singular-difficulty HP scaling calibrated by its DungeonFactory handler
     const lvScale = 1 + Math.max(0, spawn.level - 1) * 0.045;
-    const rawHp = Math.round(Math.max(300, tpl.stats.max_hp) * lvScale);
+    const hpMult = Math.max(0.4, scaling?.hpMult ?? 1.0);
+    const rawHp = Math.round(Math.max(300, tpl.stats.max_hp) * lvScale * hpMult);
     this.maxHp = this.isGate ? Math.min(rawHp, Math.max(900, Math.round(1200 * lvScale))) : rawHp;
     this.hp = this.maxHp;
 
@@ -311,8 +317,10 @@ export class DungeonMobEntity {
     playerPos: readonly [number, number, number],
     segments: readonly DungeonLineSegment[],
     bounds: { minX: number; maxX: number; landHeight: number },
-    liveBones?: LiveMobBoneOverrides | null
+    liveBones?: LiveMobBoneOverrides | null,
+    opts?: { allowTargeting?: boolean }
   ): MobTickProjectileSpawn | null {
+    const allowTargeting = opts?.allowTargeting ?? true;
     this.animTime += dt;
     if (this.hitFlashSecs > 0) this.hitFlashSecs = Math.max(0, this.hitFlashSecs - dt);
     if (this.invulnerableSecs > 0) this.invulnerableSecs = Math.max(0, this.invulnerableSecs - dt);
@@ -340,6 +348,23 @@ export class DungeonMobEntity {
         }
       }
       this.hurtSpheres = [];
+      return null;
+    }
+
+    // Hard Loading / Spawn-Grace Anti-Targeting Lock: mobs remain strictly idle,
+    // NEVER acquire player aggro, NEVER attack, and NEVER spawn projectiles while loading!
+    if (!allowTargeting) {
+      this.currentAttack = null;
+      this.superArmor = false;
+      if (this.aiState !== "idle") {
+        this.setState("idle", ["Wait", "Wait01", "Start"], true, 0.25);
+      }
+      const g = this.projectOnWalkable(segments, this.pos[0], this.pos[1], this.pos[2], bounds.minX, bounds.maxX);
+      this.pos[0] = g.x;
+      this.pos[2] = g.z;
+      this.tangent = g.tangent;
+      if (!this.tpl.ai.fly_unit) this.pos[1] = g.y;
+      this.hurtSpheres = buildMobHurtSpheres(this.tpl, this.pos, this.tangent, this.isRight, liveBones);
       return null;
     }
 

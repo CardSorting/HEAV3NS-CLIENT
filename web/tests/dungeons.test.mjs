@@ -9,26 +9,40 @@ import {
   buildMobHurtSpheres,
   isAttackBoxEnabled,
   resolveMobDamage,
-  testHitboxVsMobHurtSpheres,
-  testMobAttackVsPlayerHurtbox,
   testObb25DVsCapsule,
   testObb25DVsSphere,
 } from "../src/dungeons/dungeonHitbox.ts";
+import { DungeonLazyAssetLoader } from "../src/dungeons/dungeonLazyLoader.ts";
 import { DungeonQueueState } from "../src/dungeons/dungeonQueueState.ts";
 import {
   computeDungeonRankSummary,
   DungeonRuntimeController,
-  evaluateDungeonClearCond,
   selectNextStageWeighted,
 } from "../src/dungeons/dungeonRuntime.ts";
+import {
+  buildContinentalRegionRoutes,
+  buildDungeonRegionNodeLayout,
+  DUNGEON_MAP_HEIGHT,
+  DUNGEON_MAP_MIN_NODE_SPACING_PX,
+  DUNGEON_MAP_MIN_REGION_SPACING_PX,
+  DUNGEON_MAP_WIDTH,
+  getAllDungeonRegionPlacements,
+} from "../src/dungeons/dungeonWorldMapLayout.ts";
+import { BaseDungeonHandler } from "../src/dungeons/factories/baseDungeonHandler.ts";
+import { createDefaultDungeonFactory } from "../src/dungeons/factories/dungeonFactory.ts";
 import {
   INITIAL_RELEASE_POLICY,
   resolveDungeonCombatEnabled,
   resolveEffectiveCombatEnabled,
 } from "../src/releaseConfig.ts";
+import { DynamicSkillRotator } from "../src/skills/dynamicSkillRotator.ts";
+import { DungeonController } from "../src/ui/dungeonUi.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS_ROOT = path.resolve(__dirname, "../../staging/assets");
+const HUD_CSS_PATH = path.resolve(__dirname, "../src/ui/elswordHud.css");
+const INDEX_HTML_PATH = path.resolve(__dirname, "../index.html");
+const RENDERER_TS_PATH = path.resolve(__dirname, "../src/scene/renderer.ts");
 const MANIFEST_PATH = path.join(ASSETS_ROOT, "dungeons_manifest.json");
 const HAS_STAGED_DUNGEONS = fs.existsSync(MANIFEST_PATH);
 
@@ -36,11 +50,130 @@ function loadJson(relPath) {
   return JSON.parse(fs.readFileSync(path.join(ASSETS_ROOT, relPath), "utf8"));
 }
 
+function makeIdlePose(pos) {
+  return {
+    pos: [...pos],
+    vel: [0, 0, 0],
+    line_index: 0,
+    tangent: [1, 0, 0],
+    is_right: true,
+    on_ground: true,
+    anim_clip: "Wait",
+    anim_time: 0,
+    anim_loop: true,
+    anim_speed: 1,
+    action_seq: 1,
+    attack_active: false,
+    hit_triggered: false,
+    is_special_active: false,
+    awakened_secs: 0,
+    active_action_name: "",
+    mp: 150,
+    max_mp: 300,
+    in_hitstun: false,
+    hit_reaction_phase: "none",
+    kd_gauge: 0,
+    juggle_count: 0,
+    invulnerable_secs: 0,
+    ground_slammed: false,
+    cooldowns: [0, 0, 0, 0, 0, 0, 0, 0],
+  };
+}
+
 test("Release policy enables combat inside Dungeons for parity heroes while preserving Town ADR-0009 & showcase locks", () => {
   assert.equal(INITIAL_RELEASE_POLICY.combatActionsEnabled, false);
   assert.equal(resolveEffectiveCombatEnabled(true), false);
   assert.equal(resolveDungeonCombatEnabled(true), true);
   assert.equal(resolveDungeonCombatEnabled(false), false);
+});
+
+test("STRICT VISIBILITY GUARD: #win-dungeons NEVER appears without user interaction, stays hidden in Lobby/Splash/Title, and coalesces World GLB prefetch", () => {
+  const css = fs.readFileSync(HUD_CSS_PATH, "utf8");
+  const html = fs.readFileSync(INDEX_HTML_PATH, "utf8");
+  const rendererSrc = fs.readFileSync(RENDERER_TS_PATH, "utf8");
+
+  // 1. No base `.dg-window` selector (without .open/.is-closing) may set display: flex/block/grid!
+  const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  let foundBaseDgWindow = false;
+  while ((m = ruleRe.exec(css)) !== null) {
+    const sel = m[1].trim();
+    const body = m[2];
+    const selectors = sel.split(",").map((s) => s.trim());
+    for (const s of selectors) {
+      if (/\.dg-window\b/.test(s) && !/\.dg-window\.(open|is-closing)\b/.test(s)) {
+        foundBaseDgWindow = true;
+        assert.doesNotMatch(
+          body,
+          /\bdisplay\s*:\s*(flex|block|grid|inline-flex)\b/i,
+          `Base selector '${s}' must NEVER override .el-window { display: none; }!`
+        );
+      }
+    }
+  }
+  assert.ok(foundBaseDgWindow, "Base .el-window.dg-window CSS rule must exist");
+
+  // 2. Visibility strictly gated to .open / .is-closing & hard-suppressed in Lobby/Splash/Title
+  assert.match(css, /\.el-window\.dg-window\.open[\s\S]{0,60}\{[^}]*display:\s*flex/);
+  assert.match(css, /body\.lobby-mode\s+#win-dungeons[\s\S]*?display:\s*none\s*!important/);
+  assert.match(css, /body\.splash-active\s+#win-dungeons[\s\S]*?display:\s*none\s*!important/);
+  assert.match(css, /body\.title-menu-active\s+#win-dungeons[\s\S]*?display:\s*none\s*!important/);
+
+  // 3. index.html #win-dungeons starts closed (no .open class) and has zero duplicate outer header chrome
+  const winMatch = /<div\s+id="win-dungeons"([^>]*)>([\s\S]*?)<\/div>/.exec(html);
+  assert.ok(winMatch, "#win-dungeons must exist in web/index.html");
+  assert.doesNotMatch(winMatch[1], /\bopen\b/, "#win-dungeons must NOT start with .open class");
+  assert.equal(winMatch[2].includes("el-win-head"), false, "#win-dungeons uses full-bleed map chrome without duplicate .el-win-head");
+
+  // 4. Renderer switchWorldStage must coalesce in-flight prefetchWorldGlb downloads (zero duplicate GLB fetches!)
+  assert.match(
+    rendererSrc,
+    /worldGlbPrefetchInFlight\.get\(worldKey\)[\s\S]{0,160}await\s+inflight/,
+    "switchWorldStage must coalesce in-flight World GLB prefetch promises"
+  );
+});
+
+test("Combat HUD CSS enables HP/MP plate, Z/X + Dynamic Auto-Rotating Skills and hides town dock in body.dungeon-active", () => {
+  const css = fs.readFileSync(HUD_CSS_PATH, "utf8");
+  assert.match(css, /body\.dungeon-active\s+#el-status/);
+  assert.match(css, /body\.dungeon-active\s+\.mob-right-cluster/);
+  assert.match(css, /body\.dungeon-active\s+#mob-action-dock/);
+  assert.match(css, /body\.dungeon-active\s+#mob-top-actions\s+#mob-btn-map/);
+  assert.match(css, /body\.dungeon-active\s+#el-combo/);
+  assert.match(css, /body\.mobile-ui\.dungeon-active\s+#el-chat\.imvu-chat/);
+
+  // Verify DynamicSkillRotator hydrates & rotates 3 skill lanes cleanly for dungeon combat
+  const rotator = new DynamicSkillRotator();
+  const deck = [1, 2, 3, 4, 5, 6, 7, 8].map((slot) => ({
+    slotIndex: slot - 1,
+    playableSlot: slot,
+    keyLabel: ["A", "S", "D", "C", "Q", "W", "E", "R"][slot - 1],
+    skillId: 1000 + slot,
+    name: `DungeonSkill_${slot}`,
+    iconUrl: `/icon_${slot}.png`,
+    mpCost: slot <= 2 ? 35 : slot <= 5 ? 100 : 200,
+    cooldown: slot <= 2 ? 5 : slot <= 5 ? 10 : 20,
+    recovered: true,
+    recoveredClip: `SP${slot}_Clip`,
+  }));
+  rotator.setDeck(deck);
+  rotator.syncPose(makeIdlePose([0, 0, 0]), 0.016);
+  const snaps = rotator.getSnapshots();
+  assert.equal(snaps.length, 3, "Must populate all 3 dynamic skill orbs (A·FLOW, S·BURST, D·ULT)");
+  assert.deepEqual(
+    snaps.map((s) => s.roleLabel),
+    ["FLOW", "BURST", "ULT"]
+  );
+  assert.ok(snaps.every((s) => s.active && s.active.name.startsWith("DungeonSkill_")));
+  const beforeName = snaps[0].active.name;
+  const trig = rotator.resolveLaneTrigger(0);
+  assert.ok(trig && trig.playableSlot >= 1, "Lane 0 must dispatch an active dungeon skill");
+  // Simulate WASM confirming cooldown start -> Lane 0 MUST auto-rotate to next skill!
+  const cdPose = makeIdlePose([0, 0, 0]);
+  cdPose.cooldowns[trig.playableSlot - 1] = 5.0;
+  rotator.syncPose(cdPose, 0.25);
+  const snapsAfter = rotator.getSnapshots();
+  assert.notEqual(snapsAfter[0].active.name, beforeName, "Lane 0 must auto-rotate after skill cast");
 });
 
 test("Binary KSM hitbox math: OBB vs Sphere, OBB vs Weapon Capsule, DISABLE_ATTACK_BOX, and PvE damage", () => {
@@ -80,12 +213,10 @@ test("Binary KSM hitbox math: OBB vs Sphere, OBB vs Weapon Capsule, DISABLE_ATTA
   assert.equal(testObb25DVsCapsule(playerHurt, swordSweep).hit, true);
   assert.equal(testObb25DVsCapsule(playerHurt, swordMiss).hit, false);
 
-  // KOG DISABLE_ATTACK_BOX exact tag filtering
   assert.equal(isAttackBoxEnabled("Benders", ["Benders", "Rfoot"]), false);
   assert.equal(isAttackBoxEnabled("Rfoot", ["Benders", "Rfoot"]), false);
   assert.equal(isAttackBoxEnabled("Lfoot", ["Benders", "Rfoot"]), true);
 
-  // PvE Damage + Super Armor + Invulnerable + KD=100 knockdown
   const normalHit = resolveMobDamage({
     attackerAtk: 1400,
     skillMult: 1.5,
@@ -138,6 +269,331 @@ test("Binary KSM hitbox math: OBB vs Sphere, OBB vs Weapon Capsule, DISABLE_ATTA
   });
   assert.equal(invulnHit.applied, false);
   assert.equal(invulnHit.damage, 0);
+});
+
+test("Open/Closed DungeonFactory partitions all 49 real dungeons cleanly and supports custom handlers + slug overrides", { skip: !HAS_STAGED_DUNGEONS }, () => {
+  const manifest = loadJson("dungeons_manifest.json");
+  const factory = createDefaultDungeonFactory();
+  assert.equal(factory.getRegisteredHandlerIds().length, 11);
+
+  const expectedByCategory = {
+    secret: "secret",
+    henir: "henir",
+    defence: "defence",
+  };
+  for (const d of manifest.dungeons) {
+    const handler = factory.resolveHandler(d);
+    const prof = factory.resolveProfile(d);
+    const expectedId = expectedByCategory[d.category] ?? d.region.toLowerCase();
+    assert.equal(handler.id, expectedId, `Dungeon ${d.slug} must resolve to handler ${expectedId}`);
+    assert.ok(prof.spawnGraceSecs >= 1.0, `Dungeon ${d.slug} must enforce >= 1.0s spawn grace`);
+    assert.ok(prof.accentHex.startsWith("#"));
+    assert.ok(prof.entranceSubtitle.length > 0);
+  }
+
+  // Verify Henir rest stage hook heals player (rest milestones: 9, 19, 29, 38, 47 -> 65% heal)
+  const henirEntry = manifest.dungeons.find((d) => d.category === "henir");
+  assert.ok(henirEntry);
+  const henirDef = loadJson(henirEntry.def_path);
+  const plan = factory.buildPlan(henirDef, {});
+  assert.equal(plan.hooks.getStageTransitionHealPct?.(9, 0), 0.65);
+  assert.equal(plan.hooks.getStageTransitionHealPct?.(4, 0), 0.22);
+  assert.match(plan.hooks.onStageCombatStart?.(9, henirDef.stages.length) ?? "", /Sanctuary/i);
+
+  // Verify Open/Closed custom 12th handler + slug override
+  class AbyssRaidHandler extends BaseDungeonHandler {
+    constructor() {
+      super({
+        id: "abyss_raid",
+        priority: 200,
+        regionLabel: "Abyss",
+        biomeTag: "abyss",
+        mobHpMultiplier: 1.5,
+        mobAtkMultiplier: 1.3,
+        expMultiplier: 2.0,
+        edMultiplier: 2.0,
+        spawnGraceSecs: 2.0,
+        enhancedBossSuperArmor: true,
+        stageTransitionHealPct: 0.2,
+        entranceSubtitle: "Abyss Raid · Singular",
+        accentHex: "#f43f5e",
+      });
+    }
+    matches(entry) {
+      return entry.region === "Abyss";
+    }
+  }
+  factory.registerHandler(new AbyssRaidHandler());
+  assert.equal(factory.getRegisteredHandlerIds().length, 12);
+  factory.registerSlugOverride("ruben_tree_of_el", new AbyssRaidHandler());
+  assert.equal(
+    factory.resolveHandler({ slug: "ruben_tree_of_el", region: "Ruben", category: "standard" }).id,
+    "abyss_raid"
+  );
+});
+
+test("DungeonLazyAssetLoader streams Tier 1 catalog (~38 KB only), deduplicates Tier 2 prefetch, and pre-warms Stage N+1", { skip: !HAS_STAGED_DUNGEONS }, async () => {
+  const fetchedPaths = [];
+  const mockFetch = async (url) => {
+    const rel = String(url).replace(/^\/staging\/assets\//, "");
+    fetchedPaths.push(rel);
+    const data = loadJson(rel);
+    return { ok: true, status: 200, json: async () => data };
+  };
+
+  const loader = new DungeonLazyAssetLoader("/staging/assets", { fetchImpl: mockFetch });
+
+  // Tier 1: Opening Dungeon World Map fetches ONLY dungeons_manifest.json (NEVER the 1.52 MB mobs_manifest!)
+  const cat1 = await loader.ensureCatalog();
+  assert.equal(cat1.dungeon_count, 49);
+  assert.deepEqual(fetchedPaths, ["dungeons_manifest.json"]);
+  assert.equal(loader.getTelemetry().mobsManifestLoaded, false);
+
+  // Cache hit on second open
+  await loader.ensureCatalog();
+  assert.equal(fetchedPaths.length, 1);
+  assert.ok(loader.getTelemetry().cacheHits >= 1);
+
+  // Tier 2: Hover/Select speculative prefetch (concurrent calls deduplicated!)
+  const prefetchedWorlds = [];
+  const prefetchedMobBatches = [];
+  const hooks = {
+    prefetchWorldGlb: (k, u) => {
+      prefetchedWorlds.push({ k, u });
+    },
+    prefetchMobGlbs: (paths) => {
+      prefetchedMobBatches.push([...paths]);
+    },
+  };
+  const treeEntry = cat1.dungeons.find((d) => d.slug === "ruben_tree_of_el");
+  await Promise.all([
+    loader.prefetchDungeonEntry(treeEntry, hooks),
+    loader.prefetchDungeonEntry(treeEntry, hooks),
+  ]);
+  assert.equal(loader.getTelemetry().mobsManifestLoaded, true);
+  assert.equal(
+    fetchedPaths.filter((p) => p === treeEntry.def_path).length,
+    1,
+    "Concurrent def fetches must deduplicate to 1 network request"
+  );
+  assert.equal(prefetchedWorlds.length, 1, "Stage 0 world GLB must be prefetched once");
+  assert.ok(prefetchedMobBatches.flat().length >= 1, "Stage 0 unique mob GLBs must be prefetched");
+
+  // Tier 3: Stage N+1 lookahead pre-warms Stage 1 world & linemap in background
+  const def = await loader.ensureDungeonDef(treeEntry);
+  await loader.prefetchNextStage(def, 0, hooks);
+  assert.ok(prefetchedWorlds.length >= 2, "Tier 3 lookahead must pre-warm Stage 1 world GLB");
+  assert.ok(loader.getTelemetry().cachedLineMapCount >= 2);
+});
+
+test("Spatial Dungeon World Map layout has zero overlapping regions or dungeon nodes across all 49 dungeons", { skip: !HAS_STAGED_DUNGEONS }, () => {
+  const manifest = loadJson("dungeons_manifest.json");
+  const regions = getAllDungeonRegionPlacements();
+  assert.equal(regions.length, 9);
+  const routes = buildContinentalRegionRoutes();
+  assert.equal(routes.length, 8);
+
+  // 1. Verify all 9 regions are bounded and pairwise separated
+  for (let i = 0; i < regions.length; i++) {
+    const a = regions[i];
+    assert.ok(a.x >= 90 && a.x <= DUNGEON_MAP_WIDTH - 90, `Region ${a.region} X out of bounds`);
+    assert.ok(a.y >= 95 && a.y <= DUNGEON_MAP_HEIGHT - 95, `Region ${a.region} Y out of bounds`);
+    for (let j = i + 1; j < regions.length; j++) {
+      const b = regions[j];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      assert.ok(
+        dist >= DUNGEON_MAP_MIN_REGION_SPACING_PX,
+        `Regions ${a.region} and ${b.region} overlap (${dist.toFixed(1)}px < ${DUNGEON_MAP_MIN_REGION_SPACING_PX}px)`
+      );
+    }
+  }
+
+  // 2. Verify every single dungeon in every single region has bounded, non-overlapping pins
+  let totalPlaced = 0;
+  for (const r of manifest.regions) {
+    const entries = manifest.dungeons.filter((d) => d.region === r);
+    const { nodes } = buildDungeonRegionNodeLayout(entries);
+    assert.equal(nodes.length, entries.length);
+    totalPlaced += nodes.length;
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i];
+      assert.ok(a.x >= 100 && a.x <= DUNGEON_MAP_WIDTH - 100);
+      assert.ok(a.y >= 110 && a.y <= DUNGEON_MAP_HEIGHT - 110);
+      for (let j = i + 1; j < nodes.length; j++) {
+        const b = nodes[j];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        assert.ok(
+          dist >= DUNGEON_MAP_MIN_NODE_SPACING_PX,
+          `Dungeon pins ${a.entry.slug} and ${b.entry.slug} overlap (${dist.toFixed(1)}px)`
+        );
+      }
+    }
+  }
+  assert.equal(totalPlaced, 49);
+});
+
+test("DungeonController gates Queue Drawer strictly to Dungeon World Map node selection and closes map SYNCHRONOUSLY on entrance", { skip: !HAS_STAGED_DUNGEONS }, async () => {
+  // Minimal headless DOM stub for testing DungeonController click/render lifecycle
+  function makeStubEl() {
+    const listeners = new Map();
+    return {
+      innerHTML: "",
+      addEventListener(type, fn) {
+        listeners.set(type, fn);
+      },
+      dispatchClick(attrs) {
+        const fakeTarget = {
+          dataset: attrs,
+          closest(sel) {
+            const m = /^\[data-([a-z-]+)\]$/.exec(sel);
+            if (!m) return null;
+            const camel = m[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            return camel in attrs ? { dataset: attrs } : null;
+          },
+        };
+        listeners.get("click")?.({ target: fakeTarget });
+      },
+    };
+  }
+
+  const mount = makeStubEl();
+  const overlays = makeStubEl();
+  const fetched = [];
+  const loader = new DungeonLazyAssetLoader("/staging/assets", {
+    fetchImpl: async (url) => {
+      const rel = String(url).replace(/^\/staging\/assets\//, "");
+      fetched.push(rel);
+      const data = loadJson(rel);
+      return { ok: true, status: 200, json: async () => data };
+    },
+  });
+
+  let closeCount = 0;
+  let lastCloseImmediate = false;
+  let enterResolved = false;
+  let closeCalledBeforeAsyncEnterFinished = false;
+  let releaseEnter = null;
+
+  const ctrl = new DungeonController(
+    mount,
+    overlays,
+    {
+      async onEnterDungeon() {
+        await new Promise((resolve) => {
+          releaseEnter = resolve;
+        });
+        enterResolved = true;
+      },
+      async onLeaveDungeon() {},
+      onSelectRewardChest() {},
+      onToggleHitboxDebug: () => false,
+      onCloseWindow(immediate) {
+        closeCount += 1;
+        lastCloseImmediate = Boolean(immediate);
+        if (!enterResolved) closeCalledBeforeAsyncEnterFinished = true;
+      },
+      onLog() {},
+      getOnlineSession: () => null,
+    },
+    { lazyLoader: loader }
+  );
+
+  // 1. Before opening map: queue menu strictly hidden AND mount stays completely empty (zero phantom modal!)
+  assert.equal(ctrl.isMapOpen(), false);
+  assert.equal(ctrl.isQueueMenuVisible(), false);
+  assert.equal(mount.innerHTML, "", "Closed DungeonController must not render placeholder DOM");
+
+  // 2. Open map -> Continental World Map shown, Queue Drawer STILL hidden!
+  ctrl.onMapOpen();
+  await ctrl.ensureLoaded();
+  assert.equal(ctrl.isMapOpen(), true);
+  assert.equal(ctrl.getMapView(), "continent");
+  assert.equal(ctrl.isQueueMenuVisible(), false);
+  assert.equal(mount.innerHTML.includes('data-dg-queue-panel="open"'), false);
+  assert.deepEqual(fetched, ["dungeons_manifest.json"]);
+
+  // 3. Click Ruben region -> Region Trail Map shown, Queue Drawer STILL hidden until dungeon node clicked!
+  mount.dispatchClick({ dgOpenRegion: "Ruben" });
+  assert.equal(ctrl.getMapView(), "region");
+  assert.equal(ctrl.isQueueMenuVisible(), false);
+  assert.equal(mount.innerHTML.includes('data-dg-queue-panel="open"'), false);
+
+  // 4. Click Tree of El dungeon node -> Contextual Queue Drawer opens!
+  mount.dispatchClick({ dgSelect: "ruben_tree_of_el" });
+  assert.equal(ctrl.isQueueMenuVisible(), true);
+  assert.equal(mount.innerHTML.includes('data-dg-queue-panel="open"'), true);
+
+  // 5. Click Enter Solo -> Map & Queue Drawer MUST close SYNCHRONOUSLY with immediate=true before async onEnterDungeon finishes!
+  mount.dispatchClick({ dgSolo: "ruben_tree_of_el" });
+  assert.equal(closeCount, 1, "onCloseWindow must fire synchronously on entrance click");
+  assert.equal(lastCloseImmediate, true, "onCloseWindow must pass immediate=true to skip 380ms closing lag");
+  assert.equal(closeCalledBeforeAsyncEnterFinished, true);
+  assert.equal(ctrl.isMapOpen(), false);
+  assert.equal(ctrl.isQueueMenuVisible(), false);
+  assert.equal(mount.innerHTML, "");
+  assert.equal(enterResolved, false, "Map closed BEFORE async stage loading completed");
+
+  releaseEnter?.();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(enterResolved, true);
+});
+
+test("Mobs CANNOT target, chase, attack, or damage player while assets are loading or during spawn grace", { skip: !HAS_STAGED_DUNGEONS }, () => {
+  const manifest = loadJson("dungeons_manifest.json");
+  const mobsManifest = loadJson(manifest.mobs_manifest_path);
+  const treeEntry = manifest.dungeons.find((d) => d.slug === "ruben_tree_of_el");
+  const treeDef = loadJson(treeEntry.def_path);
+  const stage0Lm = loadJson(treeDef.stages[0].world.linemap_path);
+  const factory = createDefaultDungeonFactory();
+
+  const { runtime: rt } = factory.createRuntime(treeDef, mobsManifest.mobs, {
+    playerMaxHp: 10000,
+    playerAtk: 1500,
+    seed: 101,
+  });
+
+  // Enter stage WITHOUT calling markStageAssetsReady() -> readiness MUST be "loading_assets"!
+  const entered = rt.enterStage(0, 0, stage0Lm);
+  assert.equal(rt.readiness, "loading_assets");
+  assert.equal(rt.isPlayerTargetable(), false);
+
+  // Stand player literally ON TOP of first combat mob for 60 ticks (1 full second) while loading!
+  const combatMob = entered.mobs.find((m) => !m.isGate && !m.isBox) ?? entered.mobs[0];
+  const onTopPose = makeIdlePose(combatMob.pos);
+  for (let i = 0; i < 60; i++) {
+    const res = rt.tick(1 / 60, onTopPose, { heroId: "elsword" });
+    assert.equal(res.readiness, "loading_assets");
+    assert.equal(res.playerTargetable, false);
+    assert.equal(res.playerHp, 10000, "Player MUST take ZERO damage while assets are loading");
+    assert.equal(res.impacts.length, 0, "ZERO combat impacts allowed while loading");
+    assert.equal(res.projectiles.length, 0, "ZERO mob projectiles allowed while loading");
+    assert.equal(res.elapsedSecs, 0, "Stage clock MUST remain paused while loading");
+    for (const m of res.mobs) {
+      assert.equal(m.aiState, "idle", `Mob ${m.name} must stay strictly idle while loading`);
+    }
+  }
+
+  // Mark stage assets ready -> enters spawning_grace (mobs STILL cannot target player!)
+  rt.markStageAssetsReady();
+  assert.equal(rt.readiness, "spawning_grace");
+  const graceTick = rt.tick(0.2, onTopPose, { heroId: "elsword" });
+  assert.equal(graceTick.readiness, "spawning_grace");
+  assert.equal(graceTick.playerTargetable, false);
+  assert.equal(graceTick.playerHp, 10000);
+
+  // Once spawn grace expires -> transitions cleanly into combat_live!
+  let liveRes = null;
+  for (let i = 0; i < 50; i++) {
+    liveRes = rt.tick(0.05, onTopPose, { heroId: "elsword" });
+  }
+  assert.equal(liveRes.readiness, "combat_live");
+  assert.equal(liveRes.playerTargetable, true);
+  assert.ok(liveRes.elapsedSecs > 0, "Stage clock resumes once combat_live begins");
+
+  // Stage transition lock immediately re-protects player!
+  rt.beginStageTransition();
+  assert.equal(rt.readiness, "transitioning");
+  assert.equal(rt.isPlayerTargetable(), false);
 });
 
 test("DungeonQueueState manages singular-difficulty catalog, party queue pop, ready timeout & best-rank persistence", () => {
@@ -219,7 +675,6 @@ test("DungeonQueueState manages singular-difficulty catalog, party queue pop, re
     q.setRegion("All");
   }
 
-  // Party Queue -> Searching -> Ready Check -> Timeout -> Re-Queue -> Accept
   assert.equal(q.startPartyQueue({ slug: "ruben_tree_of_el", serverBacked: false }), true);
   assert.equal(q.getSnapshot().phase, "searching");
 
@@ -228,12 +683,10 @@ test("DungeonQueueState manages singular-difficulty catalog, party queue pop, re
   assert.equal(q.getSnapshot().phase, "ready_check");
   assert.ok(q.getSnapshot().party.length >= 2, "Party queue must form multi-member party");
 
-  // Ready check timeout cancels cleanly
   const toEv = q.tick(16.0, 42);
   assert.equal(toEv, "ready_timeout");
   assert.equal(q.getSnapshot().phase, "idle");
 
-  // Solo start + Clear Record persistence (best rank never downgrades)
   const entered = q.startSolo("ruben_tree_of_el");
   assert.ok(entered);
   q.markDungeonLoaded();
@@ -251,11 +704,10 @@ test("DungeonQueueState manages singular-difficulty catalog, party queue pop, re
   assert.equal(q.getSnapshot().clearRecords["ruben_tree_of_el"].clears, 2);
 });
 
-test("Real extracted Banthus Expert KSM hitboxes, DISABLE_ATTACK_BOX, and live Tree of El dungeon clear flow", { skip: !HAS_STAGED_DUNGEONS }, () => {
+test("Real extracted Banthus KSM hitboxes, DISABLE_ATTACK_BOX, and live Tree of El dungeon clear flow", { skip: !HAS_STAGED_DUNGEONS }, () => {
   const manifest = loadJson("dungeons_manifest.json");
   const mobsManifest = loadJson(manifest.mobs_manifest_path);
 
-  // 1. Verify authentic extracted NUI_BENDERS_UPGRADE_NORMAL binary KSM hitboxes + DISABLE_ATTACK_BOX
   const benders = Object.values(mobsManifest.mobs).find((m) => m.enum_name === "NUI_BENDERS_UPGRADE_NORMAL");
   assert.ok(benders, "NUI_BENDERS_UPGRADE_NORMAL must exist in extracted mobs manifest");
 
@@ -276,7 +728,6 @@ test("Real extracted Banthus Expert KSM hitboxes, DISABLE_ATTACK_BOX, and live T
   assert.equal(c2Vols.capsules.length, 1, "BENDERS_COMBO2 enables ONLY weapon blade 'Benders'");
   assert.equal(c2Vols.capsules[0].tag, "Benders");
 
-  // Live Three.js bone override check
   const overrideBones = {
     collisionSpheres: [{ tag: "LiveHead", center: [520, 145, 0], radius: 40 }],
   };
@@ -284,7 +735,6 @@ test("Real extracted Banthus Expert KSM hitboxes, DISABLE_ATTACK_BOX, and live T
   assert.equal(liveHurt.length, 1);
   assert.equal(liveHurt[0].tag, "LiveHead");
 
-  // 2. Live end-to-end combat & clear condition test on REAL extracted Tree of El (30000)
   const treeEntry = manifest.dungeons.find((d) => d.slug === "ruben_tree_of_el");
   assert.ok(treeEntry);
   const treeDef = loadJson(treeEntry.def_path);
@@ -300,23 +750,15 @@ test("Real extracted Banthus Expert KSM hitboxes, DISABLE_ATTACK_BOX, and live T
     seed: 777,
   });
 
-  // Enter Stage 0 -> verify authentic mobs & gate spawned
-  const st0 = rt.enterStage(0, 0, stage0Lm);
+  const st0 = rt.enterStage(0, 0, stage0Lm, { autoReady: true });
   assert.ok(st0.mobs.length >= 4, "Tree of El Stage 0 must spawn authentic mobs and gate");
 
-  // Stand next to the first alive mob and strike it with an active Special Active hitbox!
   const targetMob = st0.mobs[0];
   const strikePose = {
-    pos: [targetMob.pos[0] - 80, targetMob.pos[1], targetMob.pos[2]],
-    vel: [0, 0, 0],
-    line_index: 0,
-    tangent: [1, 0, 0],
-    is_right: true,
-    on_ground: true,
+    ...makeIdlePose([targetMob.pos[0] - 80, targetMob.pos[1], targetMob.pos[2]]),
     anim_clip: "SP2a_FlameGeyser",
     anim_time: 0.25,
     anim_loop: false,
-    anim_speed: 1,
     action_seq: 10,
     attack_active: true,
     hit_triggered: true,
@@ -324,20 +766,12 @@ test("Real extracted Banthus Expert KSM hitboxes, DISABLE_ATTACK_BOX, and live T
     awakened_secs: 15,
     active_action_name: "Flame Geyser",
     mp: 120,
-    max_mp: 300,
-    in_hitstun: false,
-    hit_reaction_phase: "none",
-    kd_gauge: 0,
-    juggle_count: 0,
-    invulnerable_secs: 0,
-    ground_slammed: false,
   };
   const tick1 = rt.tick(0.016, strikePose, { heroId: "elsword" });
   const mobHit = tick1.impacts.find((i) => i.target === "mob" && i.mobUid === targetMob.uid);
   assert.ok(mobHit && mobHit.damage > 0, "Player hitbox must strike real KSM mob hurtbox");
 
-  // Enter final Boss stage -> defeat Boss -> verify CT_GAME clear scorecard & reward chest selection!
-  const bossEnter = rt.enterStage(bossStageIdx, 0, bossStageLm);
+  const bossEnter = rt.enterStage(bossStageIdx, 0, bossStageLm, { autoReady: true });
   const bossMob = bossEnter.mobs.find((m) => m.isBoss) ?? bossEnter.mobs[0];
   assert.ok(bossMob, "Final stage must contain boss mob");
 

@@ -43,6 +43,18 @@ import type {
   LiveMobBoneOverrides,
 } from "./types.ts";
 
+import type {
+  DungeonMechanicsProfile,
+  DungeonStageHooks,
+} from "./factories/types.ts";
+
+export type DungeonReadinessPhase =
+  | "loading_assets"
+  | "spawning_grace"
+  | "combat_live"
+  | "transitioning"
+  | "cleared";
+
 export interface DungeonTickImpactEvent {
   target: "mob" | "player";
   mobUid?: number;
@@ -76,6 +88,10 @@ export interface DungeonTickResult {
     | { kind: "dungeon_clear"; scorecard: DungeonClearScorecard }
     | null;
   elapsedSecs: number;
+  readiness: DungeonReadinessPhase;
+  spawnGraceRemainingSecs: number;
+  playerTargetable: boolean;
+  stageNotice: string | null;
   stageIdx: number;
   subStageIdx: number;
   totalStages: number;
@@ -279,8 +295,14 @@ export function computeDungeonRankSummary(opts: {
 
 export class DungeonRuntimeController {
   public readonly dungeon: DungeonDef;
+  public readonly mechanics: DungeonMechanicsProfile;
+  private readonly hooks: DungeonStageHooks;
   private readonly mobTemplates: Record<string, DungeonMobTemplate>;
   private readonly runSeed: number;
+
+  public readiness: DungeonReadinessPhase = "loading_assets";
+  private spawnGraceRemainingSecs = 0;
+  private pendingStageNotice: string | null = null;
 
   public stageIdx = 0;
   public subStageIdx = 0;
@@ -322,13 +344,64 @@ export class DungeonRuntimeController {
     playerMaxHp?: number;
     playerAtk?: number;
     seed?: number;
+    mechanics?: DungeonMechanicsProfile;
+    hooks?: DungeonStageHooks;
   }) {
     this.dungeon = opts.dungeon;
     this.mobTemplates = opts.mobTemplates;
+    this.mechanics = opts.mechanics ?? {
+      handlerId: "default",
+      region: opts.dungeon.region,
+      category: opts.dungeon.category,
+      biomeTag: "standard",
+      mobHpMultiplier: 1.0,
+      mobAtkMultiplier: 1.0,
+      expMultiplier: 1.0,
+      edMultiplier: 1.0,
+      spawnGraceSecs: 1.25,
+      enhancedBossSuperArmor: false,
+      stageTransitionHealPct: 0.1,
+      entranceSubtitle: `${opts.dungeon.region} · Singular Run`,
+      accentHex: "#f97316",
+    };
+    this.hooks = opts.hooks ?? {};
     this.playerMaxHp = Math.max(2500, opts.playerMaxHp ?? 12500);
     this.playerHp = this.playerMaxHp;
     this.playerAtk = Math.max(450, opts.playerAtk ?? 1450);
     this.runSeed = opts.seed ?? Date.now();
+  }
+
+  /** Locks mob targeting & player damage immediately before async stage streaming begins. */
+  public beginAssetLoading(): void {
+    this.readiness = "loading_assets";
+    this.spawnGraceRemainingSecs = 0;
+  }
+
+  /** Transitions from `loading_assets` into brief spawn grace (mobs remain passive until grace expires). */
+  public markStageAssetsReady(skipGraceForTests = false): void {
+    if (this.dungeonCleared) {
+      this.readiness = "cleared";
+      return;
+    }
+    if (skipGraceForTests || this.mechanics.spawnGraceSecs <= 0) {
+      this.readiness = "combat_live";
+      this.spawnGraceRemainingSecs = 0;
+    } else {
+      this.readiness = "spawning_grace";
+      this.spawnGraceRemainingSecs = this.mechanics.spawnGraceSecs;
+    }
+    this.pendingStageNotice =
+      this.hooks.onStageCombatStart?.(this.stageIdx, this.dungeon.stages.length) ?? null;
+  }
+
+  /** Locks mob aggro atomically when transitioning between rooms/stages. */
+  public beginStageTransition(): void {
+    this.readiness = "transitioning";
+    this.spawnGraceRemainingSecs = 0;
+  }
+
+  public isPlayerTargetable(): boolean {
+    return this.readiness === "combat_live";
   }
 
   public getCurrentStage(): DungeonStageDef {
@@ -346,12 +419,16 @@ export class DungeonRuntimeController {
     );
   }
 
-  /** Loads a stage's LineMap and spawns the active sub-stage's authentic KOG NPCs. */
+  /** Loads a stage's LineMap and spawns the active sub-stage's authentic KOG NPCs.
+   * Leaves `readiness = "loading_assets"` until `markStageAssetsReady()` is called after 3D rigs load! */
   public enterStage(
     stageIdx: number,
     subStageIdx: number,
-    linemap: DungeonWorldLineMap
+    linemap: DungeonWorldLineMap,
+    opts?: { autoReady?: boolean }
   ): { spawnPos: [number, number, number]; mobs: LiveDungeonMobPose[] } {
+    this.readiness = "loading_assets";
+    this.spawnGraceRemainingSecs = 0;
     this.stageIdx = stageIdx;
     this.subStageIdx = subStageIdx;
     this.stageLineMap = linemap;
@@ -359,7 +436,15 @@ export class DungeonRuntimeController {
     this.drops = [];
     this.spawnSubStageMobs();
 
-    // Compute player entry spawn on this sub-stage's START_LINE_SET / MAIN_LINE_SET
+    const healPct = this.hooks.getStageTransitionHealPct?.(stageIdx, subStageIdx) ?? 0;
+    if (stageIdx > 0 && healPct > 0) {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + Math.round(this.playerMaxHp * healPct));
+    }
+
+    if (opts?.autoReady) {
+      this.markStageAssetsReady(true);
+    }
+
     const spawnPos = this.resolveSubStagePlayerSpawn(linemap);
     return {
       spawnPos,
@@ -368,11 +453,19 @@ export class DungeonRuntimeController {
   }
 
   /** Transitions cleanly to another sub-stage inside the SAME world stage without reloading GLB. */
-  public enterSubStageInSameWorld(subStageIdx: number): { mobs: LiveDungeonMobPose[] } {
+  public enterSubStageInSameWorld(
+    subStageIdx: number,
+    opts?: { autoReady?: boolean }
+  ): { mobs: LiveDungeonMobPose[] } {
     this.clearedNodes.add(`${this.stageIdx}:${this.subStageIdx}`);
+    this.readiness = "loading_assets";
+    this.spawnGraceRemainingSecs = 0;
     this.subStageIdx = subStageIdx;
     this.projectiles = [];
     this.spawnSubStageMobs();
+    if (opts?.autoReady) {
+      this.markStageAssetsReady(true);
+    }
     return { mobs: this.mobs.map((m) => m.getPose()) };
   }
 
@@ -415,7 +508,11 @@ export class DungeonRuntimeController {
       const isClearTarget = sub.clear_conds.some((c) => c.target_npc_ids.includes(sp.npc_id));
       if (isGatePost && !isClearTarget) continue;
 
-      const entity = new DungeonMobEntity(this.nextMobUid++, sp, tpl);
+      const entity = new DungeonMobEntity(this.nextMobUid++, sp, tpl, {
+        hpMult: this.mechanics.mobHpMultiplier,
+        atkMult: this.mechanics.mobAtkMultiplier,
+        enhancedBossSuperArmor: this.mechanics.enhancedBossSuperArmor,
+      });
       this.mobs.push(entity);
     }
   }
@@ -507,9 +604,15 @@ export class DungeonRuntimeController {
       playerMaxHp: this.playerMaxHp,
       stagesCleared,
     });
-    const baseExp = Math.max(1200, this.accumulatedExp + this.dungeon.npc_level * 480);
+    const baseExp = Math.round(
+      Math.max(1200, this.accumulatedExp + this.dungeon.npc_level * 480) *
+        this.mechanics.expMultiplier
+    );
     const bonusExp = Math.round((baseExp * summary.bonusExpPct) / 100);
-    const baseEd = Math.max(1500, this.accumulatedEd + this.dungeon.npc_level * 320);
+    const baseEd = Math.round(
+      Math.max(1500, this.accumulatedEd + this.dungeon.npc_level * 320) *
+        this.mechanics.edMultiplier
+    );
     const bonusEd = Math.round((baseEd * summary.bonusEdPct) / 100);
 
     const chests: DungeonRewardChest[] = [0, 1, 2, 3].map((idx) => {
@@ -611,7 +714,68 @@ export class DungeonRuntimeController {
     }
   ): DungeonTickResult {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
-    if (!this.dungeonCleared) {
+    const playerHurtbox = buildFighterHurtbox(playerPose.pos, playerPose.tangent);
+    const segments: DungeonLineSegment[] = this.stageLineMap?.segments ?? [];
+    const bounds = this.getActiveLineSetBounds();
+    const stageNotice = this.pendingStageNotice;
+    this.pendingStageNotice = null;
+
+    // HARD LOADING & TRANSITION BARRIER:
+    // While assets are still loading or transitioning, mobs CANNOT target, chase, or strike
+    // the player, stage clocks remain paused, and player is 100% protected!
+    if (this.readiness === "loading_assets" || this.readiness === "transitioning") {
+      for (const mob of this.mobs) {
+        const liveBones = opts?.mobBoneOverrides?.get(mob.uid) ?? null;
+        mob.tick(safeDt, playerPose.pos, segments, bounds, liveBones, { allowTargeting: false });
+      }
+      const mobPoses = this.mobs.map((m) => m.getPose());
+      const bossMob =
+        mobPoses.find((m) => m.alive && m.isBoss) ??
+        mobPoses.find((m) => m.alive && m.isSubBoss) ??
+        null;
+      const sub = this.getCurrentSubStage();
+      return {
+        mobs: mobPoses,
+        projectiles: [],
+        drops: this.drops.filter((d) => !d.collected),
+        bossMob,
+        playerHp: this.playerHp,
+        playerMaxHp: this.playerMaxHp,
+        playerHitReaction: null,
+        playerHitFlash: false,
+        playerCombo: this.playerCombo,
+        impacts: [],
+        pickedUpDrops: [],
+        subStageCleared: this.subStageCleared,
+        goDirection: "none",
+        activeCurtainLineIndices: (sub?.curtains ?? []).map((c) => c.line_index),
+        exitPortalPos: null,
+        pendingTransition: null,
+        elapsedSecs: this.elapsedSecs,
+        readiness: this.readiness,
+        spawnGraceRemainingSecs: this.spawnGraceRemainingSecs,
+        playerTargetable: false,
+        stageNotice,
+        stageIdx: this.stageIdx,
+        subStageIdx: this.subStageIdx,
+        totalStages: this.dungeon.stages.length,
+        clearedNodes: Array.from(this.clearedNodes),
+        playerHitboxDebug: null,
+        playerHurtboxDebug: playerHurtbox,
+      };
+    }
+
+    // Advance post-load Spawn Grace (ends smoothly after timer OR immediately if player strikes!)
+    if (this.readiness === "spawning_grace") {
+      this.spawnGraceRemainingSecs = Math.max(0, this.spawnGraceRemainingSecs - safeDt);
+      if (this.spawnGraceRemainingSecs <= 0 || playerPose.attack_active || playerPose.is_special_active) {
+        this.readiness = "combat_live";
+        this.spawnGraceRemainingSecs = 0;
+      }
+    }
+
+    const allowMobTargeting = this.readiness === "combat_live";
+    if (!this.dungeonCleared && allowMobTargeting) {
       this.elapsedSecs += safeDt;
       this.subStageElapsedSecs += safeDt;
     }
@@ -623,9 +787,6 @@ export class DungeonRuntimeController {
       if (this.playerComboDecaySecs <= 0) this.playerCombo = 0;
     }
 
-    const segments: DungeonLineSegment[] = this.stageLineMap?.segments ?? [];
-    const bounds = this.getActiveLineSetBounds();
-    const playerHurtbox = buildFighterHurtbox(playerPose.pos, playerPose.tangent);
     const playerHitbox = buildPlayerActiveHitbox(playerPose, {
       heroId: opts?.heroId,
       weaponTipWorldPosCm: opts?.weaponTipWorldPosCm,
@@ -635,11 +796,13 @@ export class DungeonRuntimeController {
     let playerHitReaction: HitReactionInput | null = null;
     let playerHitFlash = false;
 
-    // 1. Tick all mobs + spawn ranged projectiles
+    // 1. Tick all mobs + spawn ranged projectiles (strictly gated by `allowMobTargeting`)
     for (const mob of this.mobs) {
       const liveBones = opts?.mobBoneOverrides?.get(mob.uid) ?? null;
-      const proj = mob.tick(safeDt, playerPose.pos, segments, bounds, liveBones);
-      if (proj) {
+      const proj = mob.tick(safeDt, playerPose.pos, segments, bounds, liveBones, {
+        allowTargeting: allowMobTargeting,
+      });
+      if (proj && allowMobTargeting) {
         this.projectiles.push({ id: this.nextProjId++, ...proj });
       }
     }
@@ -699,7 +862,7 @@ export class DungeonRuntimeController {
     }
 
     // 3. Mob Active Melee Hitboxes (`ATTACK_SPHERE*` + weapon `ATTACK_LINE_*`) -> Player Hurtbox
-    if (this.playerInvulnSecs <= 0 && !this.dungeonCleared) {
+    if (allowMobTargeting && this.playerInvulnSecs <= 0 && !this.dungeonCleared) {
       for (const mob of this.mobs) {
         if (!mob.alive) continue;
         const winIdx = mob.getActiveAttackWindowIndex();
@@ -718,7 +881,10 @@ export class DungeonRuntimeController {
         mob.markAttackWindowHitPlayer(winIdx);
         const baseAtk =
           atk.damage_type === "DT_MAGIC" ? mob.tpl.stats.atk_mag : mob.tpl.stats.atk_phys;
-        const dmg = Math.max(80, Math.round(baseAtk * atk.damage_mult * 0.58));
+        const dmg = Math.max(
+          80,
+          Math.round(baseAtk * atk.damage_mult * 0.58 * this.mechanics.mobAtkMultiplier)
+        );
         this.playerHp = Math.max(1, this.playerHp - dmg);
         this.damageTaken += dmg;
         this.playerInvulnSecs = 0.72;
@@ -755,7 +921,7 @@ export class DungeonRuntimeController {
         this.projectiles.splice(i, 1);
         continue;
       }
-      if (this.playerInvulnSecs <= 0 && !this.dungeonCleared) {
+      if (allowMobTargeting && this.playerInvulnSecs <= 0 && !this.dungeonCleared) {
         const contact = testObb25DVsSphere(playerHurtbox, {
           tag: "Projectile",
           center: p.pos,
@@ -847,6 +1013,7 @@ export class DungeonRuntimeController {
         // CT_GAME: Dungeon Cleared! (Brief 0.9s dramatic finish pause before scorecard)
         if (this.transitionArmedSecs >= 0.9) {
           this.dungeonCleared = true;
+          this.readiness = "cleared";
           this.clearedNodes.add(`${this.stageIdx}:${this.subStageIdx}`);
           this.scorecard = this.buildScorecard();
           pendingTransition = { kind: "dungeon_clear", scorecard: this.scorecard };
@@ -904,6 +1071,10 @@ export class DungeonRuntimeController {
       exitPortalPos,
       pendingTransition,
       elapsedSecs: this.elapsedSecs,
+      readiness: this.readiness,
+      spawnGraceRemainingSecs: this.spawnGraceRemainingSecs,
+      playerTargetable: allowMobTargeting,
+      stageNotice,
       stageIdx: this.stageIdx,
       subStageIdx: this.subStageIdx,
       totalStages: this.dungeon.stages.length,

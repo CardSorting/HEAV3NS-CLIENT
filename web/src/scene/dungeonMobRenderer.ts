@@ -1,19 +1,23 @@
 /**
- * Three.js WebGL2 Live 3D Dungeon Mob, Boss, Curtain, Portal, Drop & Bone-Hitbox Renderer
- * (`dungeonMobRenderer.ts`).
+ * Three.js WebGL2 High-Performance Live 3D Dungeon Mob, Boss, Curtain, Portal, Drop &
+ * Bone-Hitbox Renderer (`dungeonMobRenderer.ts`).
  *
- * Features:
- *   - Shared LRU ArrayBuffer GLB cache per `glb_path` (zero redundant downloads for Mob packs)
- *   - Authentic EC-ART-01 graphic-novel cel shading & KOG outlines (`applyElswordCharacterShader`)
- *   - Real-time extraction of live animated KSM `COLLISION_SPHERE*`, `ATTACK_SPHERE*`, and
- *     weapon `ATTACK_LINE_START*`/`ATTACK_LINE_END*` Three.js Bone world positions in KOG cm
- *     so hitboxes lock frame-accurately to swinging limbs & blades at 60 FPS!
- *   - 3D glowing sub-stage barrier curtains, cleared-stage exit portals, projectiles & floor drops
- *   - Optional live Hitbox/Hurtbox 3D wireframe visualizer (toggleable via `H` in dungeons)
- *   - Strict GPU geometry/material/mixer disposal on stage swap & dungeon exit (zero leaks)
+ * Entrance Speed Optimizations:
+ *   - **Parsed GLTF Prototype Cache + `SkeletonUtils.clone()`**: Every unique mob GLB is
+ *     fetched, parsed (`GLTFLoader.parseAsync`), and cel-shaded (`applyElswordCharacterShader`)
+ *     **EXACTLY ONCE** across the entire session (bounded LRU of 36 prototypes). Spawning
+ *     12 identical mobs in a room executes 1 GLB parse + 12 sub-millisecond `SkeletonUtils.clone`
+ *     operations instead of 12× redundant GLB parses & texture decodes!
+ *   - **Parallel Prototype Hydration**: Distinct unique mob types in a room fetch and parse
+ *     concurrently via `Promise.all` (with `prefetchMobGlbs()` warming prototypes before entry).
+ *   - **Live 60 FPS KSM Bone Hitbox Sampling**: Reads live animated `COLLISION_SPHERE*`,
+ *     `ATTACK_SPHERE*`, and weapon `ATTACK_LINE_START*`/`ATTACK_LINE_END*` world positions.
+ *   - **Leak-Free Per-Instance Disposal**: Disposes only per-instance wrappers/mixers/bars/shadows
+ *     while keeping shared cached prototype geometries/materials/textures intact until LRU eviction.
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import type {
   DungeonFloorDrop,
   DungeonLineSegment,
@@ -31,6 +35,12 @@ import {
   type ElswordShaderGlobals,
 } from "./characterShaders.ts";
 import { compute25DCharacterYaw } from "./orientation.ts";
+
+interface ParsedMobPrototype {
+  glbPath: string;
+  scene: THREE.Object3D;
+  animations: THREE.AnimationClip[];
+}
 
 interface MountedMobRig {
   uid: number;
@@ -69,7 +79,13 @@ export class DungeonMobVisualManager {
   private readonly loader = new GLTFLoader();
 
   private readonly glbCache = new Map<string, ArrayBuffer>();
-  private readonly maxCachedGlbs = 48;
+  private readonly glbInFlight = new Map<string, Promise<ArrayBuffer | null>>();
+  private readonly maxCachedGlbs = 64;
+
+  private readonly prototypeCache = new Map<string, ParsedMobPrototype>();
+  private readonly prototypeInFlight = new Map<string, Promise<ParsedMobPrototype | null>>();
+  private readonly maxCachedPrototypes = 36;
+
   private readonly mounted = new Map<number, MountedMobRig>();
   private readonly projMeshes = new Map<number, THREE.Mesh>();
   private readonly dropMeshes = new Map<number, THREE.Mesh>();
@@ -114,13 +130,34 @@ export class DungeonMobVisualManager {
     return this.hitboxDebugVisible;
   }
 
-  private putCache(path: string, buf: ArrayBuffer): void {
+  private putGlbCache(path: string, buf: ArrayBuffer): void {
     if (this.glbCache.has(path)) this.glbCache.delete(path);
     this.glbCache.set(path, buf);
     while (this.glbCache.size > this.maxCachedGlbs) {
       const oldest = this.glbCache.keys().next().value;
       if (!oldest) break;
       this.glbCache.delete(oldest);
+    }
+  }
+
+  private putPrototypeCache(path: string, proto: ParsedMobPrototype): void {
+    if (this.prototypeCache.has(path)) this.prototypeCache.delete(path);
+    this.prototypeCache.set(path, proto);
+    while (this.prototypeCache.size > this.maxCachedPrototypes) {
+      const oldestKey = this.prototypeCache.keys().next().value;
+      if (!oldestKey) break;
+      // Never evict a prototype currently referenced by a live mounted mob!
+      let inUse = false;
+      for (const m of this.mounted.values()) {
+        if (m.glbPath === oldestKey) {
+          inUse = true;
+          break;
+        }
+      }
+      if (inUse) break;
+      const evicted = this.prototypeCache.get(oldestKey);
+      this.prototypeCache.delete(oldestKey);
+      if (evicted) disposeShadedObjectTree(evicted.scene);
     }
   }
 
@@ -131,15 +168,107 @@ export class DungeonMobVisualManager {
       this.glbCache.set(glbPath, cached);
       return cached;
     }
-    try {
-      const resp = await fetch(`${this.assetBase}/${glbPath}`);
-      if (!resp.ok) return null;
-      const buf = await resp.arrayBuffer();
-      this.putCache(glbPath, buf);
-      return buf;
-    } catch {
-      return null;
+    let pending = this.glbInFlight.get(glbPath);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const resp = await fetch(`${this.assetBase}/${glbPath}`);
+          if (!resp.ok) return null;
+          const buf = await resp.arrayBuffer();
+          this.putGlbCache(glbPath, buf);
+          return buf;
+        } catch {
+          return null;
+        } finally {
+          this.glbInFlight.delete(glbPath);
+        }
+      })();
+      this.glbInFlight.set(glbPath, pending);
     }
+    return pending;
+  }
+
+  /**
+   * Parses and cel-shades a mob GLB **once** into a reusable prototype; subsequent spawns
+   * clone via `SkeletonUtils.clone()` in <1 ms with zero redundant texture decoding!
+   */
+  private async ensureMobPrototype(glbPath: string): Promise<ParsedMobPrototype | null> {
+    const cached = this.prototypeCache.get(glbPath);
+    if (cached) {
+      this.prototypeCache.delete(glbPath);
+      this.prototypeCache.set(glbPath, cached);
+      return cached;
+    }
+    let pending = this.prototypeInFlight.get(glbPath);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const buf = await this.fetchGlb(glbPath);
+          if (!buf) return null;
+          const gltf = await this.loader.parseAsync(buf.slice(0), "");
+          const meshes: Array<THREE.Mesh | THREE.SkinnedMesh> = [];
+          gltf.scene.traverse((obj) => {
+            if ((obj as THREE.SkinnedMesh).isSkinnedMesh || (obj as THREE.Mesh).isMesh) {
+              obj.frustumCulled = false;
+              meshes.push(obj as THREE.Mesh | THREE.SkinnedMesh);
+            }
+          });
+          for (const m of meshes) {
+            const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+            applyElswordCharacterShader(
+              m,
+              this.shaderGlobals,
+              `${m.name} ${mat?.name ?? ""}`,
+              this.maxAnisotropy
+            );
+          }
+          const proto: ParsedMobPrototype = {
+            glbPath,
+            scene: gltf.scene,
+            animations: gltf.animations,
+          };
+          this.putPrototypeCache(glbPath, proto);
+          return proto;
+        } catch {
+          return null;
+        } finally {
+          this.prototypeInFlight.delete(glbPath);
+        }
+      })();
+      this.prototypeInFlight.set(glbPath, pending);
+    }
+    return pending;
+  }
+
+  /** Pre-warms raw GLB bytes (or parsed cel-shaded prototypes when `prewarmPrototypes` is true) in parallel. */
+  public async prefetchMobGlbs(
+    glbPaths: readonly string[],
+    prewarmPrototypes = false
+  ): Promise<void> {
+    const unique = Array.from(new Set(glbPaths.filter(Boolean)));
+    if (unique.length === 0) return;
+    if (prewarmPrototypes) {
+      await Promise.all(unique.map((gp) => this.ensureMobPrototype(gp)));
+    } else {
+      await Promise.all(unique.map((gp) => this.fetchGlb(gp)));
+    }
+  }
+
+  private disposeMountedRig(rig: MountedMobRig): void {
+    if (rig.mixer) {
+      rig.mixer.stopAllAction();
+      rig.mixer.uncacheRoot(rig.mixer.getRoot());
+      rig.mixer = null;
+    }
+    this.root.remove(rig.wrapper);
+    // Dispose ONLY per-instance UI/light objects — shared prototype geometries & textures stay cached!
+    rig.hpBg.geometry.dispose();
+    (rig.hpBg.material as THREE.Material).dispose();
+    rig.hpFill.geometry.dispose();
+    (rig.hpFill.material as THREE.Material).dispose();
+    this.root.remove(rig.shadow);
+    rig.shadow.geometry.dispose();
+    (rig.shadow.material as THREE.Material).dispose();
   }
 
   private clearDebugMeshes(): void {
@@ -156,12 +285,7 @@ export class DungeonMobVisualManager {
   public clearAll(): void {
     this.loadSeq += 1;
     for (const rig of this.mounted.values()) {
-      rig.mixer?.stopAllAction();
-      this.root.remove(rig.wrapper);
-      disposeShadedObjectTree(rig.wrapper);
-      this.root.remove(rig.shadow);
-      rig.shadow.geometry.dispose();
-      (rig.shadow.material as THREE.Material).dispose();
+      this.disposeMountedRig(rig);
     }
     this.mounted.clear();
 
@@ -200,7 +324,11 @@ export class DungeonMobVisualManager {
     this.clearDebugMeshes();
   }
 
-  /** Spawns 3D rigs for all mobs in the current sub-stage, sharing cached GLB buffers cleanly. */
+  /**
+   * Spawns 3D rigs for all mobs in the current sub-stage:
+   *   1. Parses unique mob prototypes in parallel ONCE per `glbPath`.
+   *   2. Instantiates each mob via `SkeletonUtils.clone()` in <1 ms!
+   */
   public async syncSubStageMobs(
     poses: readonly LiveDungeonMobPose[],
     templates: Record<string, DungeonMobTemplate>
@@ -208,15 +336,9 @@ export class DungeonMobVisualManager {
     const seq = ++this.loadSeq;
     const wantedUids = new Set(poses.map((p) => p.uid));
 
-    // Dispose despawned mobs from previous sub-stage
     for (const [uid, rig] of Array.from(this.mounted.entries())) {
       if (!wantedUids.has(uid)) {
-        rig.mixer?.stopAllAction();
-        this.root.remove(rig.wrapper);
-        disposeShadedObjectTree(rig.wrapper);
-        this.root.remove(rig.shadow);
-        rig.shadow.geometry.dispose();
-        (rig.shadow.material as THREE.Material).dispose();
+        this.disposeMountedRig(rig);
         this.mounted.delete(uid);
       }
     }
@@ -224,51 +346,41 @@ export class DungeonMobVisualManager {
     const toSpawn = poses.filter((p) => !this.mounted.has(p.uid));
     if (toSpawn.length === 0) return;
 
-    // Fetch unique GLBs in parallel
+    // Parallel parse & shade of ONLY unique mob prototypes (10 Monkeys -> 1 GLB parse!)
     const uniquePaths = Array.from(new Set(toSpawn.map((p) => p.glbPath).filter(Boolean)));
-    await Promise.all(uniquePaths.map((gp) => this.fetchGlb(gp)));
+    await Promise.all(uniquePaths.map((gp) => this.ensureMobPrototype(gp)));
     if (seq !== this.loadSeq) return;
 
     for (const pose of toSpawn) {
       if (seq !== this.loadSeq) return;
-      const buf = pose.glbPath ? this.glbCache.get(pose.glbPath) : null;
-      if (!buf) continue;
-      let gltf: Awaited<ReturnType<GLTFLoader["parseAsync"]>>;
-      try {
-        gltf = await this.loader.parseAsync(buf.slice(0), "");
-      } catch {
-        continue;
-      }
-      if (seq !== this.loadSeq) return;
+      const proto = pose.glbPath ? this.prototypeCache.get(pose.glbPath) : null;
+      if (!proto) continue;
 
       const tpl = templates[String(pose.npcId)];
       const wrapper = new THREE.Group();
       wrapper.name = `DungeonMob_${pose.uid}_${pose.npcId}`;
 
-      const meshes: Array<THREE.Mesh | THREE.SkinnedMesh> = [];
-      gltf.scene.traverse((obj) => {
+      // Sub-millisecond skinned-skeleton clone sharing prototype GPU buffers & textures!
+      const clonedModel = SkeletonUtils.clone(proto.scene);
+      clonedModel.traverse((obj) => {
         if ((obj as THREE.SkinnedMesh).isSkinnedMesh || (obj as THREE.Mesh).isMesh) {
           obj.frustumCulled = false;
-          meshes.push(obj as THREE.Mesh | THREE.SkinnedMesh);
         }
       });
-      for (const m of meshes) {
-        const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-        applyElswordCharacterShader(
-          m,
-          this.shaderGlobals,
-          `${m.name} ${mat?.name ?? ""}`,
-          this.maxAnisotropy
-        );
-      }
+
       const scale = Math.max(0.4, pose.unitScale || 1.0);
-      gltf.scene.scale.setScalar(scale);
-      wrapper.add(gltf.scene);
+      clonedModel.scale.setScalar(scale);
+      wrapper.add(clonedModel);
 
       // Compact overhead HP bar for non-boss combat mobs
       const hpBg = new THREE.Mesh(
         new THREE.PlaneGeometry(1.15, 0.11),
-        new THREE.MeshBasicMaterial({ color: 0x090d16, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({
+          color: 0x090d16,
+          transparent: true,
+          opacity: 0.78,
+          side: THREE.DoubleSide,
+        })
       );
       const hpFill = new THREE.Mesh(
         new THREE.PlaneGeometry(1.11, 0.075),
@@ -293,23 +405,23 @@ export class DungeonMobVisualManager {
       this.root.add(shadow);
       this.root.add(wrapper);
 
-      // Bind live KSM hitbox & hurtbox bones directly from the mounted skeleton!
+      // Bind live KSM hitbox & hurtbox bones directly from the cloned skeleton!
       const collisionBones: MountedMobRig["collisionBones"] = [];
       const attackBones: MountedMobRig["attackBones"] = [];
       const attackLineBones: MountedMobRig["attackLineBones"] = [];
 
       if (tpl) {
         for (const cs of tpl.hitboxes.collision_spheres) {
-          const b = gltf.scene.getObjectByName(cs.bone);
+          const b = clonedModel.getObjectByName(cs.bone);
           if (b) collisionBones.push({ bone: b, tag: cs.tag, radius: cs.radius * scale });
         }
         for (const as of tpl.hitboxes.attack_spheres) {
-          const b = gltf.scene.getObjectByName(as.bone);
+          const b = clonedModel.getObjectByName(as.bone);
           if (b) attackBones.push({ bone: b, tag: as.tag, radius: as.radius * scale });
         }
         for (const al of tpl.hitboxes.attack_lines) {
-          const sb = gltf.scene.getObjectByName(al.start_bone);
-          const eb = gltf.scene.getObjectByName(al.end_bone);
+          const sb = clonedModel.getObjectByName(al.start_bone);
+          const eb = clonedModel.getObjectByName(al.end_bone);
           if (sb && eb) {
             attackLineBones.push({
               startBone: sb,
@@ -321,11 +433,11 @@ export class DungeonMobVisualManager {
         }
       }
 
-      const mixer = gltf.animations.length > 0 ? new THREE.AnimationMixer(gltf.scene) : null;
+      const mixer = proto.animations.length > 0 ? new THREE.AnimationMixer(clonedModel) : null;
       const actions = new Map<string, THREE.AnimationAction>();
       const clipNames: string[] = [];
       if (mixer) {
-        for (const clip of gltf.animations) {
+        for (const clip of proto.animations) {
           actions.set(clip.name, mixer.clipAction(clip));
           clipNames.push(clip.name);
         }
@@ -336,7 +448,7 @@ export class DungeonMobVisualManager {
         npcId: pose.npcId,
         glbPath: pose.glbPath,
         wrapper,
-        model: gltf.scene,
+        model: clonedModel,
         shadow,
         hpBg,
         hpFill,
@@ -355,10 +467,6 @@ export class DungeonMobVisualManager {
     }
   }
 
-  /**
-   * Samples live animated 3D KSM bone positions (in KOG cm) for every mounted mob so the
-   * hitbox engine evaluates true frame-exact limb & blade collision volumes!
-   */
   public sampleLiveMobBoneHitboxes(): Map<number, LiveMobBoneOverrides> {
     const out = new Map<number, LiveMobBoneOverrides>();
     const invScale = 1 / this.worldScale;
@@ -420,7 +528,12 @@ export class DungeonMobVisualManager {
     return out;
   }
 
-  private playRigClip(rig: MountedMobRig, clipName: string, loop: boolean, forceRestart: boolean): void {
+  private playRigClip(
+    rig: MountedMobRig,
+    clipName: string,
+    loop: boolean,
+    forceRestart: boolean
+  ): void {
     if (!rig.mixer || rig.actions.size === 0) return;
     let resolved = rig.actions.has(clipName) ? clipName : "";
     if (!resolved) {
@@ -474,7 +587,6 @@ export class DungeonMobVisualManager {
     rig.shadow.visible = pose.alive;
     rig.shadow.position.set(wx, wy + 0.025, wz);
 
-    // HP bar ratio + billboard face toward camera
     const hpRatio = Math.max(0, Math.min(1, pose.hp / Math.max(1, pose.maxHp)));
     rig.hpBg.visible = pose.alive && pose.showGage && !pose.isBoss;
     rig.hpFill.visible = rig.hpBg.visible && hpRatio > 0;
@@ -492,7 +604,6 @@ export class DungeonMobVisualManager {
     }
   }
 
-  /** Updates all mounted mobs, projectiles, floor drops, stage curtains, exit portal, and hitbox debug wires. */
   public update(opts: {
     mobs: readonly LiveDungeonMobPose[];
     projectiles: readonly DungeonProjectile[];
@@ -505,7 +616,6 @@ export class DungeonMobVisualManager {
   }): void {
     const { dt, camera } = opts;
 
-    // 1. Mobs
     for (const pose of opts.mobs) {
       const rig = this.mounted.get(pose.uid);
       if (!rig) continue;
@@ -516,7 +626,6 @@ export class DungeonMobVisualManager {
       }
     }
 
-    // 2. Projectiles
     const liveProjIds = new Set(opts.projectiles.map((p) => p.id));
     for (const [id, mesh] of Array.from(this.projMeshes.entries())) {
       if (!liveProjIds.has(id)) {
@@ -536,10 +645,13 @@ export class DungeonMobVisualManager {
         this.fxGroup.add(mesh);
         this.projMeshes.set(p.id, mesh);
       }
-      mesh.position.set(p.pos[0] * this.worldScale, p.pos[1] * this.worldScale, -p.pos[2] * this.worldScale);
+      mesh.position.set(
+        p.pos[0] * this.worldScale,
+        p.pos[1] * this.worldScale,
+        -p.pos[2] * this.worldScale
+      );
     }
 
-    // 3. Floor drops
     const liveDropIds = new Set(opts.drops.map((d) => d.id));
     for (const [id, mesh] of Array.from(this.dropMeshes.entries())) {
       if (!liveDropIds.has(id)) {
@@ -553,7 +665,13 @@ export class DungeonMobVisualManager {
       let mesh = this.dropMeshes.get(d.id);
       if (!mesh) {
         const col =
-          d.kind === "ed" ? 0xfacc15 : d.kind === "hp_orb" ? 0xef4444 : d.kind === "mp_orb" ? 0x3b82f6 : 0xa855f7;
+          d.kind === "ed"
+            ? 0xfacc15
+            : d.kind === "hp_orb"
+              ? 0xef4444
+              : d.kind === "mp_orb"
+                ? 0x3b82f6
+                : 0xa855f7;
         mesh = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.24, 0),
           new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.65 })
@@ -561,11 +679,14 @@ export class DungeonMobVisualManager {
         this.fxGroup.add(mesh);
         this.dropMeshes.set(d.id, mesh);
       }
-      mesh.position.set(d.pos[0] * this.worldScale, d.pos[1] * this.worldScale, -d.pos[2] * this.worldScale);
+      mesh.position.set(
+        d.pos[0] * this.worldScale,
+        d.pos[1] * this.worldScale,
+        -d.pos[2] * this.worldScale
+      );
       mesh.rotation.y += dt * 3.0;
     }
 
-    // 4. Sub-stage Curtains (translucent energy barriers while sub-stage is uncleared)
     if (this.curtainMeshes.length !== opts.activeCurtainLines.length) {
       for (const cm of this.curtainMeshes) {
         this.fxGroup.remove(cm);
@@ -595,7 +716,6 @@ export class DungeonMobVisualManager {
       }
     }
 
-    // 5. Cleared Exit Stage Portal Ring
     if (opts.exitPortalPos) {
       if (!this.exitPortalMesh) {
         const grp = new THREE.Group();
@@ -627,7 +747,6 @@ export class DungeonMobVisualManager {
       this.exitPortalMesh.visible = false;
     }
 
-    // 6. Optional Live 3D Hitbox/Hurtbox Debug Wireframes (`COLLISION_SPHERE*` = cyan, `ATTACK_SPHERE*`/`ATTACK_LINE_*` = crimson)
     if (this.hitboxDebugVisible) {
       this.clearDebugMeshes();
       for (const m of opts.mobs) {

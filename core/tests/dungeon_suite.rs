@@ -10,9 +10,32 @@ use elsword_client_core::dungeon::{
     compute_dungeon_rank, evaluate_clear_condition, is_attack_box_enabled, resolve_mob_damage,
     select_next_stage, test_obb25d_vs_capsule, test_obb25d_vs_sphere, test_sphere_vs_sphere,
     ClearConditionKind, ClearConditionRule, ClearEvalMob, ClearType, DungeonClearMetrics,
-    DungeonRankGrade, HitboxCapsule, HitboxSphere, MobDamageInput, NextStageOption, Obb25D,
-    SingularDungeonQueueHub, SINGULAR_DIFFICULTY,
+    DungeonRankGrade, DungeonReadinessPhase, HitboxCapsule, HitboxSphere, MobDamageInput,
+    NextStageOption, Obb25D, SingularDungeonQueueHub, SINGULAR_DIFFICULTY,
 };
+
+#[test]
+fn readiness_phase_strictly_forbids_mob_targeting_while_loading_or_transitioning() {
+    for protected in [
+        DungeonReadinessPhase::LoadingAssets,
+        DungeonReadinessPhase::SpawningGrace,
+        DungeonReadinessPhase::Transitioning,
+        DungeonReadinessPhase::Cleared,
+    ] {
+        assert!(
+            !protected.allows_mob_targeting(),
+            "{:?} must NEVER permit mob targeting",
+            protected
+        );
+        assert!(
+            protected.is_player_protected(),
+            "{:?} must protect the player",
+            protected
+        );
+    }
+    assert!(DungeonReadinessPhase::CombatLive.allows_mob_targeting());
+    assert!(!DungeonReadinessPhase::CombatLive.is_player_protected());
+}
 
 #[test]
 fn obb25d_vs_ksm_collision_sphere_detects_hit_and_miss_on_angled_rail() {

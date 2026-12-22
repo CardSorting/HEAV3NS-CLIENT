@@ -704,7 +704,7 @@ export class WindowManagerWidget implements HudWidget {
     }
   }
 
-  private applyWindowDomState(): void {
+  private applyWindowDomState(immediate = false): void {
     const top = this.overlayWindowId ?? this.openWindowId;
     const isSparringOverlay = this.openWindowId === "win-sparring" && this.overlayWindowId !== null;
 
@@ -721,7 +721,7 @@ export class WindowManagerWidget implements HudWidget {
         }
         el.classList.remove("is-closing");
         el.classList.add("open");
-      } else if (wasOpen) {
+      } else if (wasOpen && !immediate) {
         if (pendingTimer !== undefined) {
           clearTimeout(pendingTimer);
         }
@@ -732,7 +732,12 @@ export class WindowManagerWidget implements HudWidget {
           el.classList.remove("is-closing");
         }, this.windowCloseBufferMs);
         this.closingTimers.set(wid, timer);
-      } else if (pendingTimer === undefined) {
+      } else {
+        if (pendingTimer !== undefined) {
+          clearTimeout(pendingTimer);
+          this.closingTimers.delete(wid);
+        }
+        el.classList.remove("open");
         el.classList.remove("is-closing");
       }
       el.classList.toggle("is-sparring-overlay", isSparringOverlay && wid === this.overlayWindowId);
@@ -795,10 +800,10 @@ export class WindowManagerWidget implements HudWidget {
     this.closeWindows();
   }
 
-  public closeWindows(): void {
+  public closeWindows(immediate = false): void {
     this.overlayWindowId = null;
     this.openWindowId = null;
-    this.applyWindowDomState();
+    this.applyWindowDomState(immediate);
   }
 
   public dispose(): void {

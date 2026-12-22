@@ -141,6 +141,29 @@ pub struct MobDamageResolution {
     pub effective_reaction: u8,
 }
 
+/// Authoritative Dungeon Stage Readiness lifecycle barrier preventing mobs from
+/// targeting or damaging players while stage worlds, mob GLBs, or skill decks load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DungeonReadinessPhase {
+    LoadingAssets,
+    SpawningGrace,
+    CombatLive,
+    Transitioning,
+    Cleared,
+}
+
+impl DungeonReadinessPhase {
+    /// Strict invariant: mobs may ONLY target, chase, or strike the player in `CombatLive`.
+    pub const fn allows_mob_targeting(self) -> bool {
+        matches!(self, Self::CombatLive)
+    }
+
+    /// Strict invariant: player is fully immune to mob damage outside `CombatLive`.
+    pub const fn is_player_protected(self) -> bool {
+        !matches!(self, Self::CombatLive)
+    }
+}
+
 /// Elsword Dungeon Clear Rank Grade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum DungeonRankGrade {

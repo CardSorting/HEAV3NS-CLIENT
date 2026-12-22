@@ -149,8 +149,8 @@ export class ElswordHud {
     this.getWidget<MinimapWidget>("minimap")?.setWorldBounds(minX, maxX, minimapUrl, worldName);
   }
 
-  public closeWindows(): void {
-    this.getWidget<WindowManagerWidget>("windowManager")?.closeWindows();
+  public closeWindows(immediate = false): void {
+    this.getWidget<WindowManagerWidget>("windowManager")?.closeWindows(immediate);
   }
 
   public setUnitInfo(unit: UnitSummary): void {

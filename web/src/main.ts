@@ -88,6 +88,11 @@ import { TitleMenuController } from "./ui/titleMenu";
 import { WorldMapController } from "./ui/worldMapUi";
 import { DungeonController } from "./ui/dungeonUi";
 import { DungeonRuntimeController } from "./dungeons/dungeonRuntime";
+import {
+  DungeonLazyAssetLoader,
+  type DungeonPrefetchHooks,
+} from "./dungeons/dungeonLazyLoader";
+import { createDefaultDungeonFactory } from "./dungeons/factories/dungeonFactory";
 import { GuildController } from "./ui/guildUi";
 import { CompanionState } from "./companions/companionState";
 import { CompanionController } from "./ui/companionUi";
@@ -240,7 +245,7 @@ async function bootstrap(): Promise<void> {
       } else if (openWinId === "win-worlds") {
         void lazyAssets.ensure("worlds_manifest").then(() => worldMapRef?.onOpen());
       } else if (openWinId === "win-dungeons") {
-        void lazyAssets.ensure("dungeons_manifest");
+        dungeonRef?.onMapOpen();
       } else if (openWinId === "win-sparring") {
         void lazyAssets.ensure("sparring_stages").then(() => sparringRef?.render());
       } else if (openWinId === "win-guild") {
@@ -251,6 +256,9 @@ async function bootstrap(): Promise<void> {
         void lazyAssets.ensure("pvp_arena");
       } else if (openWinId === "win-skill") {
         void lazyAssets.ensure("skill_tree");
+      }
+      if (openWinId !== "win-dungeons" && dungeonRef?.isMapOpen()) {
+        dungeonRef.onMapClosed();
       }
       inventoryRef?.setWindowOpen(bagOpen);
       if (!bagOpen) {
@@ -650,7 +658,7 @@ async function bootstrap(): Promise<void> {
     hud.applyEquippedSlots(slots);
     touchControls.applyEquippedSlots(slots);
     dynamicSkillRotator.setDeck(slots);
-    if (sparringStageActive && pose) {
+    if ((sparringStageActive || activeDungeonRuntime) && pose) {
       dynamicSkillRotator.syncPose(pose, 0);
       touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
     }
@@ -689,7 +697,16 @@ async function bootstrap(): Promise<void> {
       renderer.townNpcs.setVisible(!inLobby && !document.body.classList.contains("boutique-open"));
       if (inLobby) {
         npcDialogRef?.closeDialog(false);
-        hud.closeWindows();
+        hud.closeWindows(true);
+        dungeonRef?.onMapClosed();
+        if (activeDungeonRuntime) {
+          activeDungeonRuntime = null;
+          dungeonTransitionInFlight = false;
+          renderer.dungeonMobs.clearAll();
+          dungeonRef?.clearLiveRunHud();
+          document.body.classList.remove("dungeon-active");
+          syncActiveHeroCombatPolicy();
+        }
         // Preserve Daylight Over Astralyn while on the initial Splash / Title Menu!
         const zoneMusic = onTitleScreen ? "title_menu" : "lobby_sanctuary";
         worldBgm.playForZone(zoneMusic);
@@ -2028,105 +2045,202 @@ async function bootstrap(): Promise<void> {
     "PvP Arena & Epic NPC Manifest"
   );
 
-  // Restored Singular-Difficulty Elsword Dungeons, Mobs, Binary KSM Hitboxes & Party Queue (F)
+  // Restored Singular-Difficulty Elsword Dungeons: Factory Pattern, 3-Tier Lazy Loader,
+  // Spatial World Map, Full Combat HUD + Auto-Rotating Skills & Anti-Targeting Readiness Gate (F)
+  const dungeonFactory = createDefaultDungeonFactory();
+  const dungeonLazyLoader = new DungeonLazyAssetLoader("/staging/assets");
+  const getDungeonPrefetchHooks = (): DungeonPrefetchHooks => ({
+    prefetchWorldGlb: (worldKey, glbUrl) => renderer.prefetchWorldGlb(worldKey, glbUrl),
+    prefetchMobGlbs: (glbPaths) => renderer.dungeonMobs.prefetchMobGlbs(glbPaths),
+  });
+
+  const hydrateDungeonCombatDeck = async (): Promise<void> => {
+    await Promise.all([
+      lazyAssets.ensure("skill_tree"),
+      lazyAssets.ensure("fx_catalog"),
+    ]);
+    if (activeCharacterProfile) {
+      void renderer.preloadHeroSkillEffects(activeCharacterProfile.id);
+      if (skillTree.isLoaded()) {
+        if (activeEquippedSlots.length !== 8) {
+          skillTree.setActiveClass(activeCharacterProfile.id, activeSecondClassId);
+        } else {
+          applyLiveEquippedSlots(activeEquippedSlots);
+        }
+      }
+    }
+    syncActiveHeroCombatPolicy();
+    touchControls.syncLayoutMode();
+    if (pose && activeEquippedSlots.length === 8) {
+      dynamicSkillRotator.syncPose(pose, 0);
+      touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
+    }
+  };
+
   const loadDungeonStageWorld = async (
     rt: DungeonRuntimeController,
     stageIdx: number,
     subStageIdx: number
   ): Promise<void> => {
-    const st = rt.dungeon.stages.find((s) => s.stage_idx === stageIdx) ?? rt.dungeon.stages[0];
+    rt.beginStageTransition();
+    const hooks = getDungeonPrefetchHooks();
+    const bundle = await dungeonLazyLoader.loadStageBundle(rt.dungeon, stageIdx, hooks);
+    const st = bundle.stage;
     if (!st?.world) return;
-    const lm = await dungeonCtrl.fetchWorldLineMap(st.world_id, st.world.linemap_path);
-    await renderer.switchWorldStage(
-      `dungeon_w_${st.world_id}`,
-      `/staging/assets/${st.world.glb_path}`,
-      lm.segments,
-      {
-        isArena: true,
-        atmosphere: {
-          skyColor: st.world.atmosphere.sky_color,
-          fogColor: st.world.atmosphere.fog_color,
-          fogNear: st.world.atmosphere.fog_near,
-          fogFar: st.world.atmosphere.fog_far,
-        },
-      }
-    );
-    const entered = rt.enterStage(stageIdx, subStageIdx, lm);
-    activeStageWorldId = lm.world_id;
-    activeStageLineMap = lm.segments;
+    // Download & parse World GLB + unique Stage Mob Prototypes IN PARALLEL for maximum speed!
+    await Promise.all([
+      renderer.switchWorldStage(
+        `dungeon_w_${st.world_id}`,
+        `/staging/assets/${st.world.glb_path}`,
+        bundle.linemap.segments,
+        {
+          isArena: true,
+          atmosphere: {
+            skyColor: st.world.atmosphere.sky_color,
+            fogColor: st.world.atmosphere.fog_color,
+            fogNear: st.world.atmosphere.fog_near,
+            fogFar: st.world.atmosphere.fog_far,
+          },
+        }
+      ),
+      renderer.dungeonMobs.prefetchMobGlbs(bundle.uniqueMobGlbPaths, true),
+    ]);
+    const entered = rt.enterStage(stageIdx, subStageIdx, bundle.linemap);
+    activeStageWorldId = bundle.linemap.world_id;
+    activeStageLineMap = bundle.linemap.segments;
     activeStageSpawn = [...entered.spawnPos];
-    activeStageLandHeight = lm.land_height - 400;
+    activeStageLandHeight = bundle.linemap.land_height - 400;
     pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
     core.resetHitReaction();
-    const mobsManifest = dungeonCtrl.getMobsManifest();
-    if (mobsManifest) {
-      await renderer.dungeonMobs.syncSubStageMobs(entered.mobs, mobsManifest.mobs);
+    await renderer.dungeonMobs.syncSubStageMobs(entered.mobs, bundle.mobsManifest.mobs);
+    syncPlayerArenaHpBar(rt.playerHp, rt.playerMaxHp);
+    if (activeEquippedSlots.length === 8) {
+      dynamicSkillRotator.syncPose(pose, 0);
+      touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
     }
     setStageHeaderLabels(rt.dungeon.name, `Stage ${stageIdx + 1}/${rt.dungeon.stages.length}`);
+    // ONLY unlock mob targeting after world + linemap + 3D mob rigs are 100% loaded!
+    if (activeDungeonRuntime === rt) {
+      rt.markStageAssetsReady();
+      void dungeonLazyLoader.prefetchNextStage(rt.dungeon, stageIdx, hooks);
+    }
   };
 
   const dungeonCtrl = new DungeonController(
     $<HTMLDivElement>("dungeons-mount"),
     $<HTMLDivElement>("dungeon-overlays"),
     {
-      async onEnterDungeon(entry, def, mobsManifest, firstLm) {
-        syncSparringStageMode(false);
-        activeEpicBrain = null;
-        renderer.epicNpc.despawn();
-        renderer.townNpcs.clear();
-        renderer.setWorldPortals([]);
-        activeWorldPortals = [];
-        npcDialogRef?.closeDialog(false);
-        posePicker.close();
-        document.body.classList.add("dungeon-active");
+      async onEnterDungeon(entry) {
+        const profile = dungeonFactory.resolveProfile(entry);
+        const hooks = getDungeonPrefetchHooks();
+        let createdRt: DungeonRuntimeController | null = null;
+        let firstStageIdx = 0;
 
-        const stats = inventory.state.computeStats();
-        const rt = new DungeonRuntimeController({
-          dungeon: def,
-          mobTemplates: mobsManifest.mobs,
-          playerMaxHp: stats.maxHp,
-          playerAtk: Math.max(1200, stats.physAtk, stats.magAtk),
-        });
-        activeDungeonRuntime = rt;
-        syncActiveHeroCombatPolicy();
-        if (activeCharacterProfile) {
-          const heroId = activeCharacterProfile.id;
-          void lazyAssets.ensure("fx_catalog").then(() => renderer.preloadHeroSkillEffects(heroId));
-          void lazyAssets.ensure("skill_tree");
-        }
-        touchControls.syncLayoutMode();
-        syncPlayerArenaHpBar(rt.playerHp, rt.playerMaxHp);
-
-        const st0 = def.stages[0];
-        if (st0?.world) {
-          await renderer.switchWorldStage(
-            `dungeon_w_${st0.world_id}`,
-            `/staging/assets/${st0.world.glb_path}`,
-            firstLm.segments,
+        try {
+          await pageTransitions.runBuffered(
             {
-              isArena: true,
-              atmosphere: {
-                skyColor: st0.world.atmosphere.sky_color,
-                fogColor: st0.world.atmosphere.fog_color,
-                fogNear: st0.world.atmosphere.fog_near,
-                fogFar: st0.world.atmosphere.fog_far,
-              },
+              kicker: `${profile.entranceSubtitle.toUpperCase()} · LV.${entry.min_level}–${entry.max_level}`,
+              title: entry.name,
+              postcardUrl: getPostcardForZone("ruben_village"),
+              minHoldMs: 220,
+            },
+            async () => {
+              syncSparringStageMode(false);
+              activeEpicBrain = null;
+              renderer.epicNpc.despawn();
+              renderer.townNpcs.clear();
+              renderer.setWorldPortals([]);
+              activeWorldPortals = [];
+              npcDialogRef?.closeDialog(false);
+              posePicker.close();
+              document.body.classList.add("dungeon-active");
+
+              // Load dungeon def + mobs manifest + skill tree + FX catalog in parallel!
+              const [def, mobsManifest] = await Promise.all([
+                dungeonLazyLoader.ensureDungeonDef(entry),
+                dungeonLazyLoader.ensureMobsManifest(),
+                lazyAssets.ensure("skill_tree"),
+                lazyAssets.ensure("fx_catalog"),
+              ]);
+
+              const stats = inventory.state.computeStats();
+              const built = dungeonFactory.createRuntime(def, mobsManifest.mobs, {
+                playerMaxHp: stats.maxHp,
+                playerAtk: Math.max(1200, stats.physAtk, stats.magAtk),
+              });
+              const rt = built.runtime;
+              // Explicitly keep readiness = "loading_assets" while Stage 0 streams
+              rt.beginAssetLoading();
+              createdRt = rt;
+              activeDungeonRuntime = rt;
+
+              await hydrateDungeonCombatDeck();
+              syncPlayerArenaHpBar(rt.playerHp, rt.playerMaxHp);
+
+              const st0 = def.stages[0];
+              firstStageIdx = st0?.stage_idx ?? 0;
+              const firstSubIdx = st0?.sub_stages[0]?.sub_stage_idx ?? 0;
+              const bundle = await dungeonLazyLoader.loadStageBundle(def, firstStageIdx, hooks);
+              // Parallelize Stage 0 World GLB + all unique Stage 0 Mob GLB prototype parses!
+              const stageTasks: Array<Promise<unknown>> = [
+                renderer.dungeonMobs.prefetchMobGlbs(bundle.uniqueMobGlbPaths, true),
+              ];
+              if (bundle.stage?.world) {
+                stageTasks.push(
+                  renderer.switchWorldStage(
+                    `dungeon_w_${bundle.stage.world_id}`,
+                    `/staging/assets/${bundle.stage.world.glb_path}`,
+                    bundle.linemap.segments,
+                    {
+                      isArena: true,
+                      atmosphere: {
+                        skyColor: bundle.stage.world.atmosphere.sky_color,
+                        fogColor: bundle.stage.world.atmosphere.fog_color,
+                        fogNear: bundle.stage.world.atmosphere.fog_near,
+                        fogFar: bundle.stage.world.atmosphere.fog_far,
+                      },
+                    }
+                  )
+                );
+              }
+              await Promise.all(stageTasks);
+
+              const entered = rt.enterStage(firstStageIdx, firstSubIdx, bundle.linemap);
+              activeStageWorldId = bundle.linemap.world_id;
+              activeStageLineMap = bundle.linemap.segments;
+              activeStageSpawn = [...entered.spawnPos];
+              activeStageLandHeight = bundle.linemap.land_height - 400;
+              pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+              core.resetHitReaction();
+              await renderer.dungeonMobs.syncSubStageMobs(entered.mobs, mobsManifest.mobs);
+              if (activeEquippedSlots.length === 8) {
+                dynamicSkillRotator.syncPose(pose, 0);
+                touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
+              }
+              setStageHeaderLabels(entry.name, `Stage 1/${def.stages.length}`);
+              hud.appendChat(
+                `[DUNGEON] Entered ${entry.name} (${built.plan.profile.handlerId} · Singular Difficulty · ${def.stages.length} Stages · Boss: ${entry.boss_name})`,
+                "combat"
+              );
             }
           );
+        } catch (err) {
+          activeDungeonRuntime = null;
+          dungeonTransitionInFlight = false;
+          renderer.dungeonMobs.clearAll();
+          document.body.classList.remove("dungeon-active");
+          syncActiveHeroCombatPolicy();
+          touchControls.syncLayoutMode();
+          throw err;
         }
-        const entered = rt.enterStage(st0?.stage_idx ?? 0, st0?.sub_stages[0]?.sub_stage_idx ?? 0, firstLm);
-        activeStageWorldId = firstLm.world_id;
-        activeStageLineMap = firstLm.segments;
-        activeStageSpawn = [...entered.spawnPos];
-        activeStageLandHeight = firstLm.land_height - 400;
-        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
-        core.resetHitReaction();
-        await renderer.dungeonMobs.syncSubStageMobs(entered.mobs, mobsManifest.mobs);
-        setStageHeaderLabels(entry.name, `Stage 1/${def.stages.length}`);
-        hud.appendChat(
-          `[DUNGEON] Entered ${entry.name} (Singular Difficulty · ${def.stages.length} Stages · Boss: ${entry.boss_name})`,
-          "combat"
-        );
+
+        // ONLY after buffered curtain finishes and every Stage 0 asset + skill deck is ready:
+        // lift loading barrier -> brief spawn grace -> live combat, and pre-warm Stage 1!
+        const liveRt = createdRt as DungeonRuntimeController | null;
+        if (liveRt && activeDungeonRuntime === liveRt) {
+          liveRt.markStageAssetsReady();
+          void dungeonLazyLoader.prefetchNextStage(liveRt.dungeon, firstStageIdx, hooks);
+        }
       },
       async onLeaveDungeon() {
         activeDungeonRuntime = null;
@@ -2155,8 +2269,8 @@ async function bootstrap(): Promise<void> {
         renderer.dungeonMobs.setHitboxDebugVisible(next);
         return next;
       },
-      onCloseWindow() {
-        hud.closeWindows();
+      onCloseWindow(immediate) {
+        hud.closeWindows(Boolean(immediate));
       },
       onLog(msg) {
         hud.appendChat(msg, "system");
@@ -2165,25 +2279,27 @@ async function bootstrap(): Promise<void> {
         if (!net.activeUnit) return null;
         return { username: inpUser.value.trim(), unitUid: net.activeUnit.unit_uid };
       },
+      getPrefetchHooks: getDungeonPrefetchHooks,
+    },
+    {
+      assetBase: "/staging/assets",
+      lazyLoader: dungeonLazyLoader,
+      factory: dungeonFactory,
     }
   );
   dungeonRef = dungeonCtrl;
   lazyAssets.register(
     "dungeons_manifest",
     async () => dungeonCtrl.ensureLoaded(),
-    "49 Restored Singular-Difficulty Dungeons & Binary KSM Mob Hitboxes"
+    "49 Restored Singular-Difficulty Dungeons & Spatial World Map"
   );
 
-  // Hotkeys: F opens Dungeons (when not typing / not in lobby), H toggles 3D KSM Hitbox debug inside Dungeons
+  // Hotkey: Shift+H toggles 3D KSM Hitbox debug inside Dungeons (F handled cleanly via input.onInteractNpc)
   window.addEventListener("keydown", (e) => {
     if (inLobby) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (e.code === "KeyF" && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      if (!activeDungeonRuntime && !npcDialog.isOpen()) {
-        hud.toggleWindow("win-dungeons");
-      }
-    } else if (e.code === "KeyH" && activeDungeonRuntime && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (e.code === "KeyH" && e.shiftKey && activeDungeonRuntime && !e.ctrlKey && !e.altKey && !e.metaKey) {
       const next = !renderer.dungeonMobs.isHitboxDebugVisible();
       renderer.dungeonMobs.setHitboxDebugVisible(next);
       hud.appendChat(`[HITBOX] 3D KSM Collision/Attack Spheres: ${next ? "ON" : "OFF"}`, "system");
@@ -2880,10 +2996,17 @@ async function bootstrap(): Promise<void> {
   };
   input.onInteractNpc = () => {
     if (!inLobby && !modalBlocked) {
+      if (hud.isWindowOpen("win-dungeons")) {
+        hud.toggleWindow("win-dungeons");
+        return;
+      }
       if (npcDialog.isOpen()) {
         npcDialog.closeDialog();
-      } else {
-        npcDialog.openNearby();
+        return;
+      }
+      npcDialog.openNearby();
+      if (!npcDialog.isOpen() && !activeDungeonRuntime) {
+        hud.toggleWindow("win-dungeons");
       }
     }
   };
@@ -3139,7 +3262,10 @@ async function bootstrap(): Promise<void> {
     cashShop,
     pvpArena,
     dungeon: dungeonCtrl,
+    dungeonFactory,
+    dungeonLazyLoader,
     getDungeonManifest: () => dungeonCtrl.state?.manifest ?? null,
+    getDungeonLazyTelemetry: () => dungeonLazyLoader.getTelemetry(),
     inventory,
     lobby,
     poseController,
@@ -3579,7 +3705,12 @@ async function bootstrap(): Promise<void> {
         camera: renderer.camera,
       });
 
-      if (now - lastDungeonHudSync >= 120 || dgRes.impacts.length > 0 || dgRes.subStageCleared) {
+      if (
+        now - lastDungeonHudSync >= 120 ||
+        dgRes.impacts.length > 0 ||
+        dgRes.subStageCleared ||
+        Boolean(dgRes.stageNotice)
+      ) {
         lastDungeonHudSync = now;
         dungeonCtrl.syncLiveRunHud({
           def: activeDungeonRuntime.dungeon,
@@ -3589,17 +3720,31 @@ async function bootstrap(): Promise<void> {
           clearedNodes: dgRes.clearedNodes,
           goDirection: dgRes.goDirection,
           bossMob: dgRes.bossMob,
+          readiness: dgRes.readiness,
+          spawnGraceRemainingSecs: dgRes.spawnGraceRemainingSecs,
+          stageNotice: dgRes.stageNotice,
         });
       }
 
       if (dgRes.pendingTransition && !dungeonTransitionInFlight) {
         const tr = dgRes.pendingTransition;
         if (tr.kind === "sub_stage") {
-          const next = activeDungeonRuntime.enterSubStageInSameWorld(tr.nextSubStageIdx);
-          const mobsManifest = dungeonCtrl.getMobsManifest();
-          if (mobsManifest) {
-            void renderer.dungeonMobs.syncSubStageMobs(next.mobs, mobsManifest.mobs);
-          }
+          dungeonTransitionInFlight = true;
+          const rtRef = activeDungeonRuntime;
+          const next = rtRef.enterSubStageInSameWorld(tr.nextSubStageIdx);
+          const mobsManifest = dungeonLazyLoader.getCachedMobsManifest();
+          const syncPromise = mobsManifest
+            ? renderer.dungeonMobs.syncSubStageMobs(next.mobs, mobsManifest.mobs)
+            : Promise.resolve();
+          void syncPromise
+            .then(() => {
+              if (activeDungeonRuntime === rtRef) {
+                rtRef.markStageAssetsReady();
+              }
+            })
+            .finally(() => {
+              dungeonTransitionInFlight = false;
+            });
           hud.appendChat(`[DUNGEON] Advanced to Stage ${dgRes.stageIdx + 1} · Room ${tr.nextSubStageIdx + 1}`, "combat");
         } else if (tr.kind === "stage") {
           dungeonTransitionInFlight = true;

@@ -551,7 +551,9 @@ export class ElswordRenderer {
     isArenaOverride?: boolean
   ): Promise<number> {
     const seq = expectedSeq ?? ++this.worldLoadSeq;
-    this.putWorldGlbCache(worldKey, buffer.slice(0));
+    if (!this.worldGlbCache.has(worldKey)) {
+      this.putWorldGlbCache(worldKey, buffer.slice(0));
+    }
     const gltf = await this.loader.parseAsync(buffer, "");
     if (seq !== this.worldLoadSeq) return 0;
 
@@ -607,6 +609,13 @@ export class ElswordRenderer {
     // Synchronously clear previous stage's Town NPCs so NPCs NEVER leak into arenas, ships, or new zones
     this.townNpcs.clear();
     let buf = this.worldGlbCache.get(worldKey);
+    if (!buf) {
+      const inflight = this.worldGlbPrefetchInFlight.get(worldKey);
+      if (inflight) {
+        await inflight;
+        buf = this.worldGlbCache.get(worldKey);
+      }
+    }
     const fromCache = Boolean(buf);
     if (!buf) {
       const resp = await fetch(glbUrl);
