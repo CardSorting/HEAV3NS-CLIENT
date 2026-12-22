@@ -46,6 +46,7 @@ export const SHARDS_NEW_3 = 10;
 export const SHARDS_DUPE_2 = 10;
 export const SHARDS_NEW_2 = 5;
 export const TEN_PULL_ABUNDANCE_SHARDS = 15;
+export const FIRST_FIVE_STAR_ASTRAL_REBATE = 160;
 
 export const ABUNDANCE_MILESTONES: readonly AbundanceMilestoneSpec[] = Object.freeze([
   { threshold: 10, title: "First Resonance Cascade", label: "+2 Starlight Vouchers", icon: "🎫", limitedVouchers: 2 },
@@ -76,6 +77,7 @@ interface PersistedGachaState {
   standardSelectorClaimed: boolean;
   unlockedVignettes: string[];
   claimedAbundanceMilestones?: number[];
+  firstFiveStarRebateLanes?: BannerLaneId[];
   rollSeq: number;
 }
 
@@ -104,6 +106,7 @@ export class GachaEngine {
   };
   private standardSelectorClaimed = false;
   private readonly claimedAbundanceMilestones = new Set<number>();
+  private readonly firstFiveStarRebateLanes = new Set<BannerLaneId>();
   private rollSeq = 0;
 
   constructor(
@@ -289,6 +292,7 @@ export class GachaEngine {
           crestsEarned: 0,
           totalStardustAwarded: 0,
           totalLumenShardsAwarded: 0,
+          celebrationAstralsAwarded: 0,
           pityAfter: pityBefore,
           crestsAfter: this.getBannerCrests(bannerId),
         };
@@ -313,6 +317,7 @@ export class GachaEngine {
         crestsEarned: 0,
         totalStardustAwarded: 0,
         totalLumenShardsAwarded: 0,
+        celebrationAstralsAwarded: 0,
         pityAfter: pityBefore,
         crestsAfter: this.getBannerCrests(bannerId),
       };
@@ -433,8 +438,16 @@ export class GachaEngine {
       totalShards += TEN_PULL_ABUNDANCE_SHARDS;
     }
 
-    if (totalStardust > 0 || totalShards > 0) {
+    // Rule of Abundance: First-time 5★ Super Rare pull on each banner lane awards a celebratory +160 ✦ Free Wish Rebate!
+    let celebrationAstralsAwarded = 0;
+    if (highestRarity === 5 && !this.firstFiveStarRebateLanes.has(lane)) {
+      this.firstFiveStarRebateLanes.add(lane);
+      celebrationAstralsAwarded = FIRST_FIVE_STAR_ASTRAL_REBATE;
+    }
+
+    if (totalStardust > 0 || totalShards > 0 || celebrationAstralsAwarded > 0) {
       this.economy.applyDelta({
+        astrals: celebrationAstralsAwarded,
         radiantStardust: totalStardust,
         lumenShards: totalShards,
       });
@@ -456,6 +469,7 @@ export class GachaEngine {
       crestsEarned,
       totalStardustAwarded: totalStardust,
       totalLumenShardsAwarded: totalShards,
+      celebrationAstralsAwarded,
       pityAfter: { ...curPity },
       crestsAfter: this.getBannerCrests(bannerId),
     };
@@ -523,6 +537,7 @@ export class GachaEngine {
         standardSelectorClaimed: this.standardSelectorClaimed,
         unlockedVignettes: Array.from(this.unlockedVignettes),
         claimedAbundanceMilestones: Array.from(this.claimedAbundanceMilestones),
+        firstFiveStarRebateLanes: Array.from(this.firstFiveStarRebateLanes),
         rollSeq: this.rollSeq,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -550,6 +565,7 @@ export class GachaEngine {
       for (const id of parsed.ownedPrizeIds ?? []) this.ownedPrizeIds.add(id);
       for (const v of parsed.unlockedVignettes ?? []) this.unlockedVignettes.add(v);
       for (const m of parsed.claimedAbundanceMilestones ?? []) this.claimedAbundanceMilestones.add(m);
+      for (const l of parsed.firstFiveStarRebateLanes ?? []) this.firstFiveStarRebateLanes.add(l);
       if (parsed.historyByLane) {
         for (const lane of Object.keys(this.historyByLane) as BannerLaneId[]) {
           if (Array.isArray(parsed.historyByLane[lane])) {

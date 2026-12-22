@@ -43,6 +43,7 @@ export interface WishDomActions {
   onOpenDrawer: (mode: WishDrawerMode) => void;
   onChangeRatesFilter?: (filter: WishRatesFilter) => void;
   onClaimDiary: () => void;
+  onClaimDailyFreeVoucher?: () => void;
   onClaimAbundanceMilestone?: (threshold: number) => void;
   onClaimCommission: (id: DailyCommissionId) => void;
   onClaimDailyBonus: () => void;
@@ -127,6 +128,8 @@ export function renderWishHallDom(
   const markov = analyzeBannerMarkovRates(activeBanner.rules);
   const selector = engine.getStandardSelectorState();
   const abundance = engine.getAbundanceMilestoneState();
+  const canClaimFreeDaily = engine.economy.canClaimDailyFreeVoucher();
+  const ownedTotal = engine.getOwnedCount();
   const unclaimedCount = engine.economy.getUnclaimedRewardBadgeCount() + abundance.claimableCount;
   const isDepartureDone = activeBanner.id === "departure_skies" && engine.isDepartureCompleted();
   const isSoftPityActive = pity.fiveStarPity >= activeBanner.rules.softPityStart;
@@ -509,7 +512,9 @@ export function renderWishHallDom(
         </div>
       </div>
       <div class="h3-wish-wallets">
+        ${canClaimFreeDaily ? `<button type="button" class="h3-wal-free-gift" data-claim-free-daily="1" title="Daily Rule of Abundance Gift: +1 Free Starlight Voucher!">🎁 Free Daily +1 🎫</button>` : ""}
         ${totalPullsReady >= 10 ? `<span class="h3-wal-ready" title="Combined Tickets + Astrals ready to wish">🌠 <b>${totalPullsReady}</b> Wishes Ready</span>` : ""}
+        ${ownedTotal > 0 ? `<span class="h3-wal-pill vault" title="Unique Relics & Costumes collected in your Vault">🏛️ <b>${ownedTotal}</b></span>` : ""}
         <button type="button" class="h3-wal-pill astrals is-action" data-wish-drawer="exchange" title="Astrals (160 = 1 Wish) — Click to open Exchange & Blessings">✦ <b>${wallet.astrals.toLocaleString()}</b><i class="h3-wal-plus">+</i></button>
         <span class="h3-wal-pill limited" title="Starlight Vouchers (Limited Banners)">🎫 <b>${wallet.limitedVouchers}</b></span>
         <span class="h3-wal-pill standard" title="Wanderer's Tickets (Departure & Standard)">🎟️ <b>${wallet.standardTickets}</b></span>
@@ -701,6 +706,7 @@ export function renderWishHallDom(
     });
   });
   container.querySelector<HTMLButtonElement>("[data-claim-diary]")?.addEventListener("click", () => actions.onClaimDiary());
+  container.querySelector<HTMLButtonElement>("[data-claim-free-daily]")?.addEventListener("click", () => actions.onClaimDailyFreeVoucher?.());
   container.querySelectorAll<HTMLButtonElement>("[data-claim-abundance]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const threshold = Number(btn.dataset.claimAbundance ?? 0);

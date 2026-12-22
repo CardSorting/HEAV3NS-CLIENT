@@ -128,6 +128,7 @@ interface PersistedEconomy {
   wallet: EconomyWallet;
   diaryDayIndex: number;
   diaryLastClaimKey: string | null;
+  dailyFreeVoucherClaimKey?: string | null;
   commissionsDateKey: string;
   completedCommissions: DailyCommissionId[];
   claimedCommissions: DailyCommissionId[];
@@ -155,6 +156,7 @@ export class EconomyLedger {
 
   private diaryDayIndex = 0; // 0..6 next day to claim
   private diaryLastClaimKey: string | null = null;
+  private dailyFreeVoucherClaimKey: string | null = null;
 
   private commissionsDateKey = todayUtcKey();
   private readonly completedCommissions = new Set<DailyCommissionId>();
@@ -264,6 +266,23 @@ export class EconomyLedger {
       ticketsSpent: check.ticketsToUse,
       astralsSpent: check.astralsNeeded,
     };
+  }
+
+  // ── Rule of Abundance: Daily Free Starlight Voucher ─────────────────────
+
+  public canClaimDailyFreeVoucher(now = new Date()): boolean {
+    return this.dailyFreeVoucherClaimKey !== todayUtcKey(now);
+  }
+
+  public claimDailyFreeVoucher(now = new Date()): { ok: boolean; error?: string; vouchers: number } {
+    const key = todayUtcKey(now);
+    if (this.dailyFreeVoucherClaimKey === key) {
+      return { ok: false, error: "Today's Free Starlight Voucher was already claimed.", vouchers: 0 };
+    }
+    this.dailyFreeVoucherClaimKey = key;
+    this.wallet.limitedVouchers += 1;
+    this.emit();
+    return { ok: true, vouchers: 1 };
   }
 
   // ── 7-Day Starlight Login Diary ──────────────────────────────────────────
@@ -476,6 +495,7 @@ export class EconomyLedger {
 
   public getUnclaimedRewardBadgeCount(now = new Date()): number {
     let count = 0;
+    if (this.canClaimDailyFreeVoucher(now)) count += 1;
     if (!this.getDiaryStatus(now).claimedToday) count += 1;
     const comms = this.getDailyCommissions(now);
     for (const item of comms.items) {
@@ -497,6 +517,7 @@ export class EconomyLedger {
         wallet: this.wallet,
         diaryDayIndex: this.diaryDayIndex,
         diaryLastClaimKey: this.diaryLastClaimKey,
+        dailyFreeVoucherClaimKey: this.dailyFreeVoucherClaimKey,
         commissionsDateKey: this.commissionsDateKey,
         completedCommissions: Array.from(this.completedCommissions),
         claimedCommissions: Array.from(this.claimedCommissions),
@@ -531,6 +552,9 @@ export class EconomyLedger {
       }
       if (typeof parsed.diaryDayIndex === "number") this.diaryDayIndex = parsed.diaryDayIndex;
       if (typeof parsed.diaryLastClaimKey === "string") this.diaryLastClaimKey = parsed.diaryLastClaimKey;
+      if (typeof parsed.dailyFreeVoucherClaimKey === "string") {
+        this.dailyFreeVoucherClaimKey = parsed.dailyFreeVoucherClaimKey;
+      }
       if (typeof parsed.commissionsDateKey === "string") this.commissionsDateKey = parsed.commissionsDateKey;
       for (const id of parsed.completedCommissions ?? []) this.completedCommissions.add(id);
       for (const id of parsed.claimedCommissions ?? []) this.claimedCommissions.add(id);

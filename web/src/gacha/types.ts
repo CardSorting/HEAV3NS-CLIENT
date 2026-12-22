@@ -206,6 +206,8 @@ export interface GachaRollOutcome {
   readonly crestsEarned: number;
   readonly totalStardustAwarded: number;
   readonly totalLumenShardsAwarded: number;
+  /** First-time per-lane 5★ Celebration Astral Rebate (+160 ✦ Rule of Abundance bonus!). */
+  readonly celebrationAstralsAwarded: number;
   readonly pityAfter: LanePityState;
   readonly crestsAfter: number;
 }

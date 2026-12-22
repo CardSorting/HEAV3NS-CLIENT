@@ -137,6 +137,22 @@ export class WishController {
       onWishAgain: (count) => {
         this.executeWish(count);
       },
+      onClaimAbundanceMilestone: (threshold) => {
+        const res = this.engine.claimAbundanceMilestone(threshold);
+        if (res.ok && res.milestone) {
+          this.showToast(`🎁 Abundance Bonus Claimed: ${res.milestone.label}!`);
+          return true;
+        }
+        return false;
+      },
+      getClaimableMilestone: () => this.engine.getAbundanceMilestoneState().firstClaimable,
+      onCompleteReveal: (outcome) => {
+        // Deferred until after Blind-Box unboxing completes so chat NEVER spoils rarity early!
+        const fiveCount = outcome.results.filter((r) => r.rarity === 5).length;
+        this.cb.onLog?.(
+          `[WISH] Unboxed ${outcome.count}× on ${getBannerSpec(outcome.bannerId).title} (${fiveCount}× 5★ · Pity ${outcome.pityAfter.fiveStarPity})`
+        );
+      },
       onClose: () => {
         if (this.openState) {
           this.atmosphere.start();
@@ -331,11 +347,7 @@ export class WishController {
       this.cb.onGrantPrize(r.prize, false);
     }
 
-    const fiveCount = outcome.results.filter((r) => r.rarity === 5).length;
-    this.cb.onLog?.(
-      `[WISH] Cast ${count}× on ${getBannerSpec(this.activeBannerId).title} (${fiveCount}× 5★ · Pity ${outcome.pityAfter.fiveStarPity})`
-    );
-    // Pause background hall media while full-screen Veo Starfall Ritual takes over (0 dual decode cost!)
+    // Pause background hall media while full-screen Blind-Box Ritual takes over (0 dual decode cost & 0 chat spoiler!)
     this.atmosphere.stop();
     this.videoEl.pause();
     this.ritual.start(outcome);
@@ -390,6 +402,15 @@ export class WishController {
         onClaimDiary: () => {
           const res = this.economy.claimDailyDiary();
           this.showToast(res.ok ? `✦ Claimed ${res.reward?.label}!` : res.error ?? "Already claimed.");
+        },
+        onClaimDailyFreeVoucher: () => {
+          const res = this.economy.claimDailyFreeVoucher();
+          if (res.ok) {
+            this.audio.playReveal(4);
+            this.showToast("🎁 Daily Abundance Gift: +1 🎫 Starlight Voucher claimed!");
+          } else {
+            this.showToast(res.error ?? "Already claimed today.");
+          }
         },
         onClaimAbundanceMilestone: (threshold) => {
           const res = this.engine.claimAbundanceMilestone(threshold);

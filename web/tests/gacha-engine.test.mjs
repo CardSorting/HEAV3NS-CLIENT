@@ -35,6 +35,7 @@ import {
 } from "../src/gacha/economyLedger.ts";
 import {
   ABUNDANCE_MILESTONES,
+  FIRST_FIVE_STAR_ASTRAL_REBATE,
   GachaEngine,
   SHARDS_DUPE_2,
   SHARDS_DUPE_3,
@@ -434,6 +435,7 @@ test("GachaEngine atomic commit, Spark (pity preserved), Separate Pets & Mounts 
   assert.equal(SHARDS_DUPE_2, 10);
   assert.equal(SHARDS_NEW_2, 5);
   assert.equal(TEN_PULL_ABUNDANCE_SHARDS, 15);
+  assert.equal(FIRST_FIVE_STAR_ASTRAL_REBATE, 160);
   assert.equal(engine.getLaneHistory("standard_atelier").length, 200);
 });
 
@@ -442,6 +444,9 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   const d1 = new Date("2026-12-22T12:00:00Z");
 
   assert.equal(STARLIGHT_DIARY_REWARDS.length, 7);
+  assert.equal(eco.canClaimDailyFreeVoucher(d1), true);
+  assert.equal(eco.claimDailyFreeVoucher(d1).ok, true);
+  assert.equal(eco.claimDailyFreeVoucher(d1).ok, false);
   assert.equal(eco.claimDailyDiary(d1).ok, true);
   assert.equal(eco.claimDailyDiary(d1).ok, false);
   assert.equal(eco.recordCommissionActivity("visit_realm", d1), true);
@@ -489,7 +494,13 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   // Verify giant 3D unsealing Celestial Invitation Envelope, post-open z-index flap drop & large mobile Wish icons
   const hudCss = fs.readFileSync(path.join(WEB_ROOT, "src/ui/elswordHud.css"), "utf8");
   assert.ok(hudCss.includes(".h3-ritual-video.tier-mystery"), "Act I & II MUST start in neutral mystery palette with zero early rarity spoiler");
-  assert.ok(hudCss.includes(".h3-seal-envelope.is-ignited .h3-env-letter"), "Missing delayed rarity ignition reveal animation");
+  assert.ok(hudCss.includes(".h3-blind-card"), "Missing identical face-down Sealed Blind-Box card CSS");
+  assert.ok(hudCss.includes(".h3-wal-free-gift"), "Missing Daily Free Starlight Voucher Abundance CTA CSS");
+  const ritualTs = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRitualCanvas.ts"), "utf8");
+  assert.ok(ritualTs.includes("data-blind-idx"), "Blind-box ritual must deal interactive face-down sealed cards");
+  assert.ok(ritualTs.includes("enterBlindBoxTable"), "Unsealing envelope must lead to Blind-Box Table without spoiling rarity");
+  const wishUiTs = fs.readFileSync(path.join(WEB_ROOT, "src/ui/wishUi.ts"), "utf8");
+  assert.ok(wishUiTs.includes("onCompleteReveal:"), "WishController must defer chat rarity log until blind-box reveal completes");
   assert.ok(hudCss.includes(".h3-env-flap"), "Missing 3D hinged envelope flap CSS");
   assert.ok(hudCss.includes(".h3-seal-envelope.is-flap-behind .h3-env-flap"), "Opened flap MUST drop strictly behind body & rising letter (z-index: 2)");
   assert.ok(hudCss.includes(".h3-seal-envelope.is-presented .h3-env-letter"), "Missing center-stage letter presentation elevation (z-index: 12)");
