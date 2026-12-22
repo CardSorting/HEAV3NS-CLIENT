@@ -87,6 +87,38 @@ export class WishAudioSynth {
     });
   }
 
+  /** Act I Mystery Starfall: Identical mystical celesta descent for ALL pulls (ZERO early rarity spoiler!). */
+  public playStarfallMystery(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const scale = [392.0, 493.88, 587.33, 739.99, 880.0];
+    scale.forEach((f, idx) => {
+      this.tone(ctx, f, idx * 0.095, 0.76, 0.13, "sine");
+      this.tone(ctx, f * 2, idx * 0.095 + 0.015, 0.45, 0.045, "triangle", 3);
+    });
+  }
+
+  /** Delayed Rarity Ignition Chord as the levitating mystery card reveals its destiny tier! */
+  public playTierIgnition(tier: 2 | 3 | 4 | 5): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    if (tier === 5) {
+      this.tone(ctx, 130.81, 0, 0.85, 0.22, "sine");
+      [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((f, i) => {
+        this.tone(ctx, f, i * 0.032, 1.35, 0.16, "triangle", i * 2);
+      });
+    } else if (tier === 4) {
+      this.tone(ctx, 164.81, 0, 0.55, 0.16, "sine");
+      [440, 554.37, 659.25, 880, 1108.73].forEach((f, i) => {
+        this.tone(ctx, f, i * 0.035, 0.82, 0.13, "triangle");
+      });
+    } else {
+      [523.25, 659.25, 783.99].forEach((f, i) => {
+        this.tone(ctx, f, i * 0.035, 0.48, 0.11, "sine");
+      });
+    }
+  }
+
   /** Act I: Comet launch & ascending cosmic harp sweep. */
   public playStarfall(rarity: 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
@@ -115,6 +147,37 @@ export class WishAudioSynth {
     const freq = pentatonic[Math.min(pentatonic.length - 1, Math.floor(clamped * pentatonic.length))];
     this.tone(ctx, freq, 0, 0.24, 0.12, "sine");
     this.tone(ctx, freq * 1.5, 0.01, 0.16, 0.04, "triangle");
+  }
+
+  /** Act II Suspense Hold: Rising crystalline tension shimmer leading into a breathless hush before shatter! */
+  public playSuspenseRiser(rarity: 2 | 3 | 4 | 5): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const t0 = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc2.type = "triangle";
+    const startFreq = rarity === 5 ? 440 : 392;
+    const endFreq = rarity === 5 ? 1760 : rarity === 4 ? 1318.51 : 1046.5;
+    osc.frequency.setValueAtTime(startFreq, t0);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, t0 + 0.29);
+    osc2.frequency.setValueAtTime(startFreq * 1.5, t0);
+    osc2.frequency.exponentialRampToValueAtTime(endFreq * 1.5, t0 + 0.29);
+
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(0.14 * this.volume, t0 + 0.24);
+    // Breathless hush right before impact at 0.31s
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.31);
+
+    osc.connect(gain);
+    osc2.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t0);
+    osc2.start(t0);
+    osc.stop(t0 + 0.33);
+    osc2.stop(t0 + 0.33);
   }
 
   /** Act II Unseal: Crisp wax-seal snap + rising crystalline shimmer as the invitation flap opens! */

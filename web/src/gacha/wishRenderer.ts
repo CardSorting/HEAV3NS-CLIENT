@@ -43,6 +43,7 @@ export interface WishDomActions {
   onOpenDrawer: (mode: WishDrawerMode) => void;
   onChangeRatesFilter?: (filter: WishRatesFilter) => void;
   onClaimDiary: () => void;
+  onClaimAbundanceMilestone?: (threshold: number) => void;
   onClaimCommission: (id: DailyCommissionId) => void;
   onClaimDailyBonus: () => void;
   onRedeemExchange: (offerId: string) => void;
@@ -125,7 +126,8 @@ export function renderWishHallDom(
   const crests = engine.getBannerCrests(activeBanner.id);
   const markov = analyzeBannerMarkovRates(activeBanner.rules);
   const selector = engine.getStandardSelectorState();
-  const unclaimedCount = engine.economy.getUnclaimedRewardBadgeCount();
+  const abundance = engine.getAbundanceMilestoneState();
+  const unclaimedCount = engine.economy.getUnclaimedRewardBadgeCount() + abundance.claimableCount;
   const isDepartureDone = activeBanner.id === "departure_skies" && engine.isDepartureCompleted();
   const isSoftPityActive = pity.fiveStarPity >= activeBanner.rules.softPityStart;
   const ratesFilter: WishRatesFilter = opts.ratesFilter ?? "all";
@@ -139,6 +141,7 @@ export function renderWishHallDom(
   const ticketName = activeBanner.currencyKind === "limited" ? "Vouchers" : "Tickets";
   const haveTickets =
     activeBanner.currencyKind === "limited" ? wallet.limitedVouchers : wallet.standardTickets;
+  const totalPullsReady = haveTickets + Math.floor(wallet.astrals / Math.max(1, cost1.singleCostAstrals));
 
   const railHtml = engine
     .getAllBanners()
@@ -434,6 +437,24 @@ export function renderWishHallDom(
           <div class="h3-disc-foot">
             🗺️ Realms Discovered: <b>${disc.realmsFound} / 16</b> (+160 ✦ each) · 🎭 Story Chronicles: <b>${disc.storiesCompleted} / 8</b> (+160 ✦ each)
           </div>
+          <div class="h3-comm-head">
+            <span>🎁 Celestial Abundance Milestones (${abundance.totalWishes} Total Wishes)</span>
+          </div>
+          <div class="h3-ab-grid">
+            ${abundance.items
+              .map(
+                (m) => `<div class="h3-ab-card${m.canClaim ? " is-ready" : ""}${m.claimed ? " is-done" : ""}">
+                  <span class="h3-ab-step">${m.threshold} Wishes</span>
+                  <i>${m.icon}</i>
+                  <b>${escapeHtml(m.title)}</b>
+                  <small>${escapeHtml(m.label)}</small>
+                  <button type="button" class="h3-wish-btn ${m.canClaim ? "gold" : "ghost"}" data-claim-abundance="${m.threshold}" ${m.canClaim ? "" : "disabled"}>
+                    ${m.claimed ? "✓ Claimed" : m.canClaim ? "✦ Claim Now" : `${Math.min(abundance.totalWishes, m.threshold)}/${m.threshold}`}
+                  </button>
+                </div>`
+              )
+              .join("")}
+          </div>
         </div>
       </div>
     `;
@@ -488,6 +509,7 @@ export function renderWishHallDom(
         </div>
       </div>
       <div class="h3-wish-wallets">
+        ${totalPullsReady >= 10 ? `<span class="h3-wal-ready" title="Combined Tickets + Astrals ready to wish">🌠 <b>${totalPullsReady}</b> Wishes Ready</span>` : ""}
         <button type="button" class="h3-wal-pill astrals is-action" data-wish-drawer="exchange" title="Astrals (160 = 1 Wish) — Click to open Exchange & Blessings">✦ <b>${wallet.astrals.toLocaleString()}</b><i class="h3-wal-plus">+</i></button>
         <span class="h3-wal-pill limited" title="Starlight Vouchers (Limited Banners)">🎫 <b>${wallet.limitedVouchers}</b></span>
         <span class="h3-wal-pill standard" title="Wanderer's Tickets (Departure & Standard)">🎟️ <b>${wallet.standardTickets}</b></span>
@@ -570,6 +592,25 @@ export function renderWishHallDom(
                       </div>
                       <div class="h3-g-track"><i style="width:${Math.min(100, Math.round((pity.totalPulls / activeBanner.rules.maxLifetimePulls) * 100))}%"></i></div>
                     </div>`
+            }
+            ${
+              abundance.firstClaimable
+                ? `<button type="button" class="h3-gauge abundance is-ready" data-claim-abundance="${abundance.firstClaimable.threshold}">
+                    <div class="h3-g-top">
+                      <span>🎁 CLAIM BONUS!</span>
+                      <b>${escapeHtml(abundance.firstClaimable.label)}</b>
+                    </div>
+                    <div class="h3-g-track"><i style="width:100%"></i></div>
+                  </button>`
+                : abundance.nextTarget
+                  ? `<button type="button" class="h3-gauge abundance" data-wish-drawer="diary">
+                      <div class="h3-g-top">
+                        <span>🎁 ${escapeHtml(abundance.nextTarget.label)}</span>
+                        <b>${abundance.totalWishes} / ${abundance.nextTarget.threshold}</b>
+                      </div>
+                      <div class="h3-g-track"><i style="width:${Math.min(100, Math.round((abundance.totalWishes / abundance.nextTarget.threshold) * 100))}%"></i></div>
+                    </button>`
+                  : ""
             }
           </div>
 
@@ -660,6 +701,12 @@ export function renderWishHallDom(
     });
   });
   container.querySelector<HTMLButtonElement>("[data-claim-diary]")?.addEventListener("click", () => actions.onClaimDiary());
+  container.querySelectorAll<HTMLButtonElement>("[data-claim-abundance]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const threshold = Number(btn.dataset.claimAbundance ?? 0);
+      if (threshold > 0) actions.onClaimAbundanceMilestone?.(threshold);
+    });
+  });
   container.querySelector<HTMLButtonElement>("[data-claim-bonus]")?.addEventListener("click", () => actions.onClaimDailyBonus());
   container.querySelectorAll<HTMLButtonElement>("[data-claim-comm]").forEach((btn) => {
     btn.addEventListener("click", () => actions.onClaimCommission(btn.dataset.claimComm as DailyCommissionId));

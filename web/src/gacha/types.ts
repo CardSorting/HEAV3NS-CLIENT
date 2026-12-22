@@ -257,6 +257,23 @@ export interface StarlightDiaryDay {
   readonly standardTickets?: number;
 }
 
+export interface AbundanceMilestoneSpec {
+  readonly threshold: number;
+  readonly title: string;
+  readonly label: string;
+  readonly icon: string;
+  readonly astrals?: number;
+  readonly limitedVouchers?: number;
+  readonly standardTickets?: number;
+  readonly radiantStardust?: number;
+}
+
+export interface AbundanceMilestoneStatus extends AbundanceMilestoneSpec {
+  readonly unlocked: boolean;
+  readonly claimed: boolean;
+  readonly canClaim: boolean;
+}
+
 export interface MonthlyExchangeOffer {
   readonly id: string;
   readonly title: string;

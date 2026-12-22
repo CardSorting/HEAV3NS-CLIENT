@@ -34,14 +34,18 @@ import {
   STARLIGHT_DIARY_REWARDS,
 } from "../src/gacha/economyLedger.ts";
 import {
+  ABUNDANCE_MILESTONES,
   GachaEngine,
   SHARDS_DUPE_2,
   SHARDS_DUPE_3,
+  SHARDS_NEW_2,
+  SHARDS_NEW_3,
   STANDARD_SELECTOR_THRESHOLD,
   STARDUST_DUPE_4,
   STARDUST_DUPE_5,
   STARDUST_NEW_4,
   STARDUST_NEW_5,
+  TEN_PULL_ABUNDANCE_SHARDS,
 } from "../src/gacha/gachaEngine.ts";
 import {
   LANE_PITY_RULES,
@@ -368,6 +372,19 @@ test("GachaEngine atomic commit, Spark (pity preserved), Separate Pets & Mounts 
   assert.equal(r10.astralsSpent, 800);
   assert.equal(engine.getBannerCrests("ib_starlight_choir"), 10);
   assert.ok(r10.results.some((x) => x.rarity >= 4), "10-pull must guarantee at least one 4★+ IB Rare or Super Rare");
+  // Rule of Abundance: zero dead pulls (every 10-pull yields Cascade Shards + unlocks 10-wish Abundance Milestone!)
+  assert.ok(r10.totalLumenShardsAwarded >= TEN_PULL_ABUNDANCE_SHARDS, "10-pull must grant Abundance Cascade shards");
+  assert.equal(ABUNDANCE_MILESTONES.length, 8);
+  const abState = engine.getAbundanceMilestoneState();
+  assert.equal(abState.claimableCount, 1);
+  assert.equal(abState.firstClaimable?.threshold, 10);
+  const vouchersBefore = eco.getWallet().limitedVouchers;
+  const claimAb = engine.claimAbundanceMilestone(10);
+  assert.equal(claimAb.ok, true);
+  assert.equal(eco.getWallet().limitedVouchers, vouchersBefore + 2, "10-wish Abundance Milestone must grant +2 Starlight Vouchers");
+  assert.equal(engine.claimAbundanceMilestone(10).ok, false, "Abundance Milestone must not double-claim");
+  // Consume the 2 bonus vouchers so subsequent test assertions match exact voucher math
+  eco.applyDelta({ limitedVouchers: -2 });
 
   // 2. Dedicated Pets Banner & Dedicated Mounts Banner track independent pity lanes!
   eco.applyDelta({ limitedVouchers: 20 });
@@ -413,7 +430,10 @@ test("GachaEngine atomic commit, Spark (pity preserved), Separate Pets & Mounts 
   assert.equal(STARDUST_DUPE_4, 5);
   assert.equal(STARDUST_NEW_4, 2);
   assert.equal(SHARDS_DUPE_3, 15);
+  assert.equal(SHARDS_NEW_3, 10);
   assert.equal(SHARDS_DUPE_2, 10);
+  assert.equal(SHARDS_NEW_2, 5);
+  assert.equal(TEN_PULL_ABUNDANCE_SHARDS, 15);
   assert.equal(engine.getLaneHistory("standard_atelier").length, 200);
 });
 
@@ -435,11 +455,16 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
     synth.playBannerSwitch();
     synth.playDrawerToggle(true);
     synth.playDrawerToggle(false);
+    synth.playStarfallMystery();
     synth.playStarfall(2);
     synth.playStarfall(5);
     synth.playSignStroke(0.5);
+    synth.playSuspenseRiser(5);
     synth.playWaxBreak(3);
     synth.playWaxBreak(5);
+    synth.playTierIgnition(3);
+    synth.playTierIgnition(4);
+    synth.playTierIgnition(5);
     synth.playMiracleUpgrade();
     synth.playStarStamp(0, 5);
     synth.playStarStamp(4, 5);
@@ -461,10 +486,14 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
     assert.equal(fs.readFileSync(abs).subarray(0, 4).toString("ascii"), "RIFF", `Invalid WebP header: ${rel}`);
   }
 
-  // Verify giant 3D unsealing Celestial Invitation Envelope & large mobile Wish icon rules in CSS
+  // Verify giant 3D unsealing Celestial Invitation Envelope, post-open z-index flap drop & large mobile Wish icons
   const hudCss = fs.readFileSync(path.join(WEB_ROOT, "src/ui/elswordHud.css"), "utf8");
+  assert.ok(hudCss.includes(".h3-ritual-video.tier-mystery"), "Act I & II MUST start in neutral mystery palette with zero early rarity spoiler");
+  assert.ok(hudCss.includes(".h3-seal-envelope.is-ignited .h3-env-letter"), "Missing delayed rarity ignition reveal animation");
   assert.ok(hudCss.includes(".h3-env-flap"), "Missing 3D hinged envelope flap CSS");
-  assert.ok(hudCss.includes(".h3-env-letter"), "Missing rising invitation letter CSS");
+  assert.ok(hudCss.includes(".h3-seal-envelope.is-flap-behind .h3-env-flap"), "Opened flap MUST drop strictly behind body & rising letter (z-index: 2)");
+  assert.ok(hudCss.includes(".h3-seal-envelope.is-presented .h3-env-letter"), "Missing center-stage letter presentation elevation (z-index: 12)");
+  assert.ok(hudCss.includes(".h3-env-godrays"), "Missing cathedral god-ray fan VFX");
   assert.ok(hudCss.includes(".h3-env-wreath-plane"), "Missing 3D floating filigree wreath plane CSS");
   assert.ok(hudCss.includes(".h3-wax-half.left"), "Missing two-half splitting wax seal CSS");
   assert.ok(hudCss.includes("rotateX(-174deg)"), "Missing 3D flap open transform");

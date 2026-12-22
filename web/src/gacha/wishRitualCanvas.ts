@@ -38,8 +38,17 @@ interface SparkParticle {
   size: number;
   color: string;
   shard?: boolean;
+  star?: boolean;
   rot?: number;
   vrot?: number;
+}
+
+interface ImplosionStreak {
+  ang: number;
+  dist: number;
+  maxDist: number;
+  speed: number;
+  color: string;
 }
 
 interface ShockRing {
@@ -66,6 +75,13 @@ function escapeHtml(s: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
+const MYSTERY_THEME = {
+  primary: "#f1f5f9",
+  glow: "#93c5fd",
+  label: "DESTINY SEALED",
+  stars: "✦ ? ✦",
+} as const;
 
 function rarityTheme(rarity: GachaRarity): { primary: string; glow: string; label: string; stars: string } {
   if (rarity === 5) {
@@ -112,6 +128,10 @@ export class WishRitualStage {
   private particles: SparkParticle[] = [];
   private rings: ShockRing[] = [];
   private bolts: LightningBolt[] = [];
+  private implosions: ImplosionStreak[] = [];
+  private unsealStage: "none" | "charging" | "shattered" | "opening" | "rising" | "presented" | "ignited" = "none";
+  /** Current visual color theme on canvas/envelope — stays neutral MYSTERY until Beat 5 delayed ignition! */
+  private revealedVisualRarity: GachaRarity | null = null;
   private flashAlpha = 0;
   private shakeAmp = 0;
   private phaseTimers: Array<ReturnType<typeof setTimeout>> = [];
@@ -163,6 +183,9 @@ export class WishRitualStage {
     this.particles = [];
     this.rings = [];
     this.bolts = [];
+    this.implosions = [];
+    this.unsealStage = "none";
+    this.revealedVisualRarity = null;
     this.flashAlpha = 0;
     this.shakeAmp = 0;
     this.signPoints = [];
@@ -180,7 +203,7 @@ export class WishRitualStage {
     this.hostEl.classList.add("is-active");
     this.hostEl.innerHTML = `
       <div class="h3-ritual-sky" style="background-image:url('/gacha/wish_starfall_ritual.webp');"></div>
-      <video class="h3-ritual-video tier-${this.displayedRarity}" src="/gacha/wish_starfall_ritual.mp4" poster="/gacha/wish_starfall_ritual.webp" autoplay muted playsinline preload="auto"></video>
+      <video class="h3-ritual-video tier-mystery" src="/gacha/wish_starfall_ritual.mp4" poster="/gacha/wish_starfall_ritual.webp" autoplay muted playsinline preload="auto"></video>
       <canvas class="h3-ritual-canvas"></canvas>
       <div class="h3-ritual-layer"></div>
       <button type="button" class="h3-ritual-skip" data-ritual-skip="1">Skip &raquo;</button>
@@ -239,30 +262,85 @@ export class WishRitualStage {
     this.ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  // ── Act I: Cosmic Starfall & Astrolabe Alignment ──────────────────────────
+  // ── Act I: Universal Mystery Starfall (ZERO Early Rarity Spoiler!) ────────
 
   private enterStarfall(): void {
     this.phase = "starfall";
     this.phaseStartMs = performance.now();
-    this.audio.playStarfall(this.displayedRarity);
+    this.revealedVisualRarity = null;
+    this.audio.playStarfallMystery();
     if (this.overlayEl) {
-      const th = rarityTheme(this.displayedRarity);
       this.overlayEl.innerHTML = `
-        <div class="h3-ritual-banner-hint" style="--r-col:${th.primary};">
-          <span>✦ CELESTIAL RESONANCE CALLING ✦</span>
+        <div class="h3-ritual-banner-hint" style="--r-col:${MYSTERY_THEME.primary};">
+          <span>✦ CELESTIAL RESONANCE DESCENDING ✦</span>
         </div>
       `;
     }
     this.startLoop();
   }
 
-  // ── Act II: Giant Physical 3D Unsealing Celestial Invitation Envelope ────
+  // ── Act II: 5-Beat High-Suspense Ceremonial Unsealing Choreography ───────
+
+  private spawnImplosionStreaks(color: string, count: number): void {
+    const w = this.hostEl.clientWidth || window.innerWidth;
+    const h = this.hostEl.clientHeight || window.innerHeight;
+    const maxR = Math.min(w, h) * 0.42;
+    for (let i = 0; i < count; i++) {
+      const dist = maxR * (0.55 + Math.random() * 0.55);
+      this.implosions.push({
+        ang: (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.2,
+        dist,
+        maxDist: dist,
+        speed: dist / 0.34,
+        color: i % 3 === 0 ? "#ffffff" : color,
+      });
+    }
+  }
+
+  /** Visually ignites the levitating mystery invitation card to a destiny tier (Sapphire -> Amethyst -> Solar Gold!). */
+  private igniteMysteryCardToTier(tier: GachaRarity): void {
+    this.revealedVisualRarity = tier;
+    this.unsealStage = "ignited";
+    const th = rarityTheme(tier);
+    const stageEl = this.overlayEl?.querySelector<HTMLElement>(".h3-seal-stage");
+    const envEl = this.overlayEl?.querySelector<HTMLElement>(".h3-seal-envelope");
+    const starsEl = this.overlayEl?.querySelector<HTMLElement>(".h3-env-letter-stars");
+    const kickerEl = this.overlayEl?.querySelector<HTMLElement>(".h3-env-letter-kicker");
+
+    if (stageEl) {
+      stageEl.style.setProperty("--r-col", th.primary);
+      stageEl.style.setProperty("--r-glow", th.glow);
+    }
+    if (envEl) {
+      envEl.classList.remove("is-ignited");
+      void envEl.offsetWidth;
+      envEl.classList.add("is-ignited");
+    }
+    if (starsEl) starsEl.textContent = th.stars;
+    if (kickerEl) kickerEl.textContent = `✦ ${th.label} ✦`;
+    if (this.starfallVideo) {
+      this.starfallVideo.classList.remove("tier-mystery", "tier-2", "tier-3", "tier-4", "tier-5");
+      this.starfallVideo.classList.add(`tier-${tier}`);
+    }
+
+    const w = this.hostEl.clientWidth || window.innerWidth;
+    const h = this.hostEl.clientHeight || window.innerHeight;
+    const cx = w * 0.5;
+    const cy = h * 0.48;
+    this.audio.playTierIgnition(tier);
+    this.flashAlpha = tier === 5 ? 0.8 : tier === 4 ? 0.52 : 0.34;
+    this.shakeAmp = tier === 5 ? 11 : tier === 4 ? 6 : 3;
+    this.spawnRing(cx, cy, Math.min(w, h) * (tier === 5 ? 0.72 : 0.52), th.primary);
+    if (tier === 5) this.spawnRing(cx, cy, Math.min(w, h) * 0.48, th.glow);
+    this.spawnBurst(cx, cy, th.primary, tier === 5 ? 72 : tier === 4 ? 44 : 26, tier >= 4, true);
+  }
 
   private completeSealInteraction(): void {
     if (this.signCompleted || this.phase !== "seal") return;
     this.signCompleted = true;
     this.signing = false;
     this.phase = "unsealing";
+    this.unsealStage = "charging";
     this.phaseStartMs = performance.now();
 
     const envEl = this.overlayEl?.querySelector<HTMLElement>(".h3-seal-envelope");
@@ -275,47 +353,111 @@ export class WishRitualStage {
     const h = this.hostEl.clientHeight || window.innerHeight;
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const initialTheme = rarityTheme(this.displayedRarity);
 
-    // Beat 1 (0ms): Real painted wax seal snaps & splits into two tumbling 3D halves + crisp wax-break SFX!
-    waxEl?.classList.add("is-broken");
-    envEl?.classList.add("is-cracked");
-    this.audio.playWaxBreak(this.displayedRarity);
-    this.shakeAmp = this.displayedRarity === 5 ? 10 : 5.5;
-    this.spawnRing(cx, cy, Math.min(w, h) * 0.56, initialTheme.primary);
-    this.spawnBurst(cx, cy, initialTheme.primary, 56, true);
-    this.spawnBurst(cx, cy, "#fffbeb", 28, false);
+    // Beat 1 (0ms — Breathless Neutral Mystery Hold & Inward Pearl-White Energy Implosion — ZERO SPOILER!):
+    envEl?.classList.add("is-charging");
+    this.audio.playSuspenseRiser(3);
+    this.shakeAmp = 4.2;
+    this.spawnImplosionStreaks(MYSTERY_THEME.primary, 28);
+    this.spawnBurst(cx, cy + 20, "#ffffff", 18, false, true);
 
-    // Beat 2 (200ms): Floating filigree wreath blooms outward & 3D painted golden-lace flap unfolds wide open!
+    // Beat 2 (380ms — Neutral Wax Seal Shatters Into 2 Tumbling 3D Halves — STILL MYSTERY!):
     this.schedulePhaseTimer(() => {
       if (this.phase !== "unsealing") return;
+      this.unsealStage = "shattered";
+      envEl?.classList.remove("is-charging");
+      envEl?.classList.add("is-cracked");
+      waxEl?.classList.add("is-broken");
+      this.audio.playWaxBreak(3);
+      this.flashAlpha = 0.52;
+      this.shakeAmp = 7.5;
+      this.spawnRing(cx, cy + 16, Math.min(w, h) * 0.6, MYSTERY_THEME.primary);
+      this.spawnRing(cx, cy + 16, Math.min(w, h) * 0.38, MYSTERY_THEME.glow);
+      this.spawnBurst(cx, cy + 16, "#fffbeb", 58, true);
+      this.spawnBurst(cx, cy + 16, MYSTERY_THEME.glow, 32, false, true);
+    }, 380);
+
+    // Beat 3 (580ms — Majestic 3D Golden-Lace Flap Unhinges Wide Open in Pure Pearl-White Light!):
+    this.schedulePhaseTimer(() => {
+      if (this.phase !== "unsealing") return;
+      this.unsealStage = "opening";
       envEl?.classList.add("is-unsealing");
-      this.spawnRing(cx, cy - 28, Math.min(w, h) * 0.72, initialTheme.glow);
-      this.spawnBurst(cx, cy - 16, initialTheme.primary, 42, false);
-    }, 200);
+      this.spawnRing(cx, cy - 22, Math.min(w, h) * 0.72, MYSTERY_THEME.glow);
+      this.spawnBurst(cx, cy - 12, "#ffffff", 36, false, true);
+    }, 580);
 
-    // Beat 3 (470ms): Illuminated midnight-gold cathedral invitation card rises out from inside the ivory pocket!
+    // Beat 3B (820ms — Flap Crosses 90° Edge-On -> Strictly Drops Behind Envelope Body & Rising Letter!):
     this.schedulePhaseTimer(() => {
       if (this.phase !== "unsealing") return;
-      envEl?.classList.add("is-rising");
-      this.spawnRing(cx, cy - 86, Math.min(w, h) * 0.52, "#fef08a");
-      this.spawnBurst(cx, cy - 82, "#fffbeb", 34, false);
-    }, 470);
+      envEl?.classList.add("is-flap-behind");
+    }, 820);
 
-    // Beat 4 (760ms Miracle OR 1240ms Normal): Celestial Miracle lightning strike OR ceremonial bloom into Act III!
-    if (this.outcome?.hasMiracleFakeout) {
-      this.schedulePhaseTimer(() => {
-        if (this.phase === "unsealing") {
-          this.enterMiracleUpgrade();
-        }
-      }, 760);
-    } else {
+    // Beat 4 (940ms — Uncolored "? ? ?" Mystery Invitation Card Glides Out From Inside the Ivory Pocket!):
+    this.schedulePhaseTimer(() => {
+      if (this.phase !== "unsealing") return;
+      this.unsealStage = "rising";
+      envEl?.classList.add("is-rising");
+      this.spawnRing(cx, cy - 70, Math.min(w, h) * 0.52, MYSTERY_THEME.primary);
+      this.spawnBurst(cx, cy - 76, "#ffffff", 34, false, true);
+    }, 940);
+
+    // Beat 4B (1280ms — Envelope Recedes, Uncolored Mystery Card Levitates Center Stage — PEAK SUSPENSE!):
+    this.schedulePhaseTimer(() => {
+      if (this.phase !== "unsealing") return;
+      this.unsealStage = "presented";
+      envEl?.classList.add("is-presented");
+    }, 1280);
+
+    // Beat 5 (1460ms — DELAYED MULTI-TIER RARITY IGNITION! The moment the player finally discovers destiny!):
+    const target = this.displayedRarity;
+    const isMiracle = Boolean(this.outcome?.hasMiracleFakeout);
+
+    // Step 5A (1460ms): Initial Sapphire Ignition (or final reveal for 2★/3★)
+    this.schedulePhaseTimer(() => {
+      if (this.phase !== "unsealing") return;
+      this.igniteMysteryCardToTier(target <= 3 ? target : 3);
+    }, 1460);
+
+    if (target <= 3) {
       this.schedulePhaseTimer(() => {
         if (this.phase !== "unsealing") return;
-        this.flashAlpha = 0.88;
-        this.spawnRing(cx, cy, Math.max(w, h) * 0.72, initialTheme.primary);
+        this.flashAlpha = 0.85;
         this.enterNextDebutOrSpread();
-      }, 1240);
+      }, 1980);
+    } else if (target === 4) {
+      // Step 5B (1720ms): Escalates from Sapphire -> ROYAL AMETHYST 4★!
+      this.schedulePhaseTimer(() => {
+        if (this.phase !== "unsealing") return;
+        this.igniteMysteryCardToTier(4);
+      }, 1720);
+
+      if (isMiracle) {
+        // Step 5C (2260ms): Heart-stopping 540ms pause on Amethyst -> CELESTIAL MIRACLE LIGHTNING SHATTER!
+        this.schedulePhaseTimer(() => {
+          if (this.phase === "unsealing") this.enterMiracleUpgrade();
+        }, 2260);
+      } else {
+        this.schedulePhaseTimer(() => {
+          if (this.phase !== "unsealing") return;
+          this.flashAlpha = 0.88;
+          this.enterNextDebutOrSpread();
+        }, 2260);
+      }
+    } else {
+      // Standard 5★ Super Rare: Sapphire (1460ms) -> Amethyst (1700ms) -> PRISMATIC SOLAR GOLD (1980ms)!
+      this.schedulePhaseTimer(() => {
+        if (this.phase !== "unsealing") return;
+        this.igniteMysteryCardToTier(4);
+      }, 1700);
+      this.schedulePhaseTimer(() => {
+        if (this.phase !== "unsealing") return;
+        this.igniteMysteryCardToTier(5);
+      }, 1980);
+      this.schedulePhaseTimer(() => {
+        if (this.phase !== "unsealing") return;
+        this.flashAlpha = 0.94;
+        this.enterNextDebutOrSpread();
+      }, 2560);
     }
   }
 
@@ -325,15 +467,15 @@ export class WishRitualStage {
     this.signPoints = [];
     this.signDistance = 0;
     this.signCompleted = false;
+    this.revealedVisualRarity = null;
     if (!this.overlayEl) return;
 
-    const th = rarityTheme(this.displayedRarity);
-    const tierCls = this.displayedRarity === 5 ? "tier-5" : this.displayedRarity === 4 ? "tier-4" : "tier-3";
     const bannerTitle = this.outcome ? getBannerSpec(this.outcome.bannerId).title : "Astral Resonance";
     this.overlayEl.innerHTML = `
-      <div class="h3-seal-stage ${tierCls}" style="--r-col:${th.primary};--r-glow:${th.glow};">
+      <div class="h3-seal-stage tier-mystery" style="--r-col:${MYSTERY_THEME.primary};--r-glow:${MYSTERY_THEME.glow};">
         <div class="h3-seal-envelope h3-holo-card" data-seal-pad="1" style="--seal-charge:0;">
           <div class="h3-env-aura" aria-hidden="true"></div>
+          <div class="h3-env-godrays" aria-hidden="true"></div>
           <div class="h3-env-beam" aria-hidden="true"></div>
 
           <!-- Plane 1 (Z=0): Real Alpha-Extracted Painted Ivory & Gold Filigree Envelope Body -->
@@ -342,13 +484,13 @@ export class WishRitualStage {
             <span class="h3-holo-glare"></span>
           </div>
 
-          <!-- Plane 3 (Z=14px): Real Alpha-Extracted Midnight & Gold Illuminated Invitation Card -->
+          <!-- Plane 3 (Z=14px): Real Alpha-Extracted Midnight & Gold Illuminated Invitation Card (Uncolored Mystery!) -->
           <div class="h3-env-letter" aria-hidden="true">
             <img class="h3-env-letter-img" src="/gacha/envelope/env_letter_card.webp" alt="" draggable="false" />
             <div class="h3-env-letter-copy">
-              <span class="h3-env-letter-kicker">✦ CELESTIAL RESONANCE ✦</span>
+              <span class="h3-env-letter-kicker">✦ UNSEALING DESTINY ✦</span>
               <strong class="h3-env-letter-title">${escapeHtml(bannerTitle)}</strong>
-              <span class="h3-env-letter-stars">${th.stars}</span>
+              <span class="h3-env-letter-stars">? &nbsp; ? &nbsp; ?</span>
             </div>
           </div>
 
@@ -384,7 +526,7 @@ export class WishRitualStage {
           <!-- Plane 8 (Z=66px): Ceremonial Invitation Prompt & Swipe Meter -->
           <div class="h3-env-hud">
             <div class="h3-seal-crest">✦ HEAV3NS ASTRAL INVITATION ✦</div>
-            <div class="h3-seal-prompt">⟶ Swipe across the wax seal to unseal — or tap ⟶</div>
+            <div class="h3-seal-prompt">⟶ Swipe across the wax seal to reveal destiny — or tap ⟶</div>
             <div class="h3-seal-meter"><i class="h3-seal-meter-fill" style="width:0%"></i></div>
           </div>
         </div>
@@ -412,7 +554,7 @@ export class WishRitualStage {
       if (meterFill) meterFill.style.width = `${Math.round(pct * 100)}%`;
       pad.style.setProperty("--seal-charge", pct.toFixed(2));
       this.audio.playSignStroke(pct);
-      this.spawnBurst(x, y, rarityTheme(this.displayedRarity).primary, 3);
+      this.spawnBurst(x, y, MYSTERY_THEME.primary, 3);
       if (pct >= 1) this.completeSealInteraction();
     };
 
@@ -668,17 +810,19 @@ export class WishRitualStage {
       .filter(Boolean)
       .join("");
 
+    const newCount = this.outcome.results.filter((r) => r.isNew).length;
     this.overlayEl.innerHTML = `
       <div class="h3-spread-wrap">
         <div class="h3-spread-head">
           <div>
             <span class="h3-spread-kicker">CELESTIAL CHRONICLE SUMMARY · ${escapeHtml(this.outcome.receiptId)}</span>
-            <h3>${this.outcome.count === 10 ? "10× Astral Resonance Results" : "Astral Resonance Result"}</h3>
+            <h3>${this.outcome.count === 10 ? "10× Astral Resonance Harvest" : "Astral Resonance Harvest"}</h3>
           </div>
           <div class="h3-spread-totals">
+            ${newCount > 0 ? `<span class="h3-pill new">✦ +${newCount} NEW Relics</span>` : ""}
             ${this.outcome.crestsEarned > 0 ? `<span class="h3-pill crest">+${this.outcome.crestsEarned} Spark Crests</span>` : ""}
             ${this.outcome.totalStardustAwarded > 0 ? `<span class="h3-pill dust">+${this.outcome.totalStardustAwarded} ✨ Stardust</span>` : ""}
-            ${this.outcome.totalLumenShardsAwarded > 0 ? `<span class="h3-pill shard">+${this.outcome.totalLumenShardsAwarded} ✧ Shards</span>` : ""}
+            ${this.outcome.totalLumenShardsAwarded > 0 ? `<span class="h3-pill shard">+${this.outcome.totalLumenShardsAwarded} ✧ Shards${this.outcome.count === 10 ? " (incl. +15 Cascade)" : ""}</span>` : ""}
           </div>
         </div>
         <div class="h3-spread-tierbar">
@@ -854,20 +998,21 @@ export class WishRitualStage {
     this.rings.push({ x, y, r: 10, maxR, life: 0, maxLife: 0.65, color });
   }
 
-  private spawnBurst(x: number, y: number, color: string, count: number, shard = false): void {
+  private spawnBurst(x: number, y: number, color: string, count: number, shard = false, star = false): void {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = (shard ? 90 : 40) + Math.random() * (shard ? 320 : 240);
+      const spd = (shard ? 105 : 45) + Math.random() * (shard ? 340 : 250);
       this.particles.push({
         x,
         y,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
         life: 0,
-        maxLife: 0.48 + Math.random() * 0.68,
-        size: shard ? 3.5 + Math.random() * 5.5 : 1.5 + Math.random() * 3.5,
+        maxLife: 0.52 + Math.random() * 0.72,
+        size: shard ? 3.8 + Math.random() * 6 : star ? 4 + Math.random() * 4.5 : 1.6 + Math.random() * 3.5,
         color,
         shard,
+        star,
         rot: Math.random() * Math.PI * 2,
         vrot: (Math.random() - 0.5) * 11,
       });
@@ -896,7 +1041,13 @@ export class WishRitualStage {
     ctx.clearRect(0, 0, w, h);
 
     const elapsed = (now - this.phaseStartMs) / 1000;
-    const th = rarityTheme(this.displayedRarity);
+    // Stay strictly neutral MYSTERY_THEME during Act I & pre-ignition Act II so rarity is NEVER spoiled early!
+    const th =
+      this.phase === "starfall" ||
+      this.phase === "seal" ||
+      (this.phase === "unsealing" && this.revealedVisualRarity === null)
+        ? MYSTERY_THEME
+        : rarityTheme(this.revealedVisualRarity ?? this.displayedRarity);
 
     ctx.save();
     if (this.shakeAmp > 0.25) {
@@ -943,14 +1094,14 @@ export class WishRitualStage {
         grad.addColorStop(1, "#ffffff");
         ctx.save();
         ctx.strokeStyle = grad;
-        ctx.lineWidth = (this.displayedRarity === 5 ? 9.5 : 6.5) * scale;
+        ctx.lineWidth = 7.5 * scale;
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(mx - tailLen, my - tailLen * 0.34);
         ctx.lineTo(mx, my);
         ctx.stroke();
 
-        const flareR = (this.displayedRarity === 5 ? 78 : 50) * scale;
+        const flareR = 58 * scale;
         const rad = ctx.createRadialGradient(mx, my, 2, mx, my, flareR);
         rad.addColorStop(0, "#ffffff");
         rad.addColorStop(0.32, th.primary);
@@ -962,7 +1113,7 @@ export class WishRitualStage {
         ctx.restore();
 
         if (scale >= 0.9 && Math.random() < 0.8) {
-          this.spawnBurst(mx, my, th.primary, this.displayedRarity === 5 ? 3 : 2);
+          this.spawnBurst(mx, my, th.primary, 2);
         }
       };
 
@@ -974,10 +1125,104 @@ export class WishRitualStage {
         const ix = w * 0.88;
         const iy = h * 0.56;
         this.flashAlpha = 0.65;
-        this.shakeAmp = this.displayedRarity === 5 ? 8 : 4;
+        this.shakeAmp = 5;
         this.spawnRing(ix, iy, Math.min(w, h) * 0.55, th.primary);
         this.spawnBurst(ix, iy, th.primary, 42);
         this.enterSeal();
+      }
+    }
+
+    // Act II Ambient Orbiting Stardust & Unsealing Volumetric Fountain / Runic Astrolabe VFX
+    if (this.phase === "seal" || this.phase === "unsealing") {
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+
+      // Subtle golden/rarity astrolabe runic halo behind the envelope that flares bright during unsealing
+      const ringAlpha =
+        this.phase === "seal"
+          ? 0.22
+          : this.unsealStage === "charging"
+            ? 0.58
+            : 0.44;
+      const ringR =
+        Math.min(w, h) *
+        (this.unsealStage === "charging"
+          ? 0.34 - Math.min(0.12, elapsed * 0.3)
+          : this.unsealStage === "presented"
+            ? 0.44
+            : 0.39);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.globalAlpha = ringAlpha;
+      ctx.strokeStyle = th.primary;
+      ctx.lineWidth = 1.6;
+      ctx.rotate(now * 0.00035 * (this.unsealStage === "charging" ? 4.5 : 1));
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const len = i % 4 === 0 ? 12 : 6;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (ringR - len), Math.sin(a) * (ringR - len));
+        ctx.lineTo(Math.cos(a) * (ringR + len), Math.sin(a) * (ringR + len));
+        ctx.stroke();
+      }
+      ctx.rotate(-now * 0.00072);
+      ctx.setLineDash([6, 12]);
+      ctx.strokeStyle = th.glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Continuous rising volumetric stardust fountain pouring out of the opened envelope throat!
+      if (
+        this.phase === "unsealing" &&
+        (this.unsealStage === "opening" ||
+          this.unsealStage === "rising" ||
+          this.unsealStage === "presented" ||
+          this.unsealStage === "ignited")
+      ) {
+        for (let k = 0; k < 2; k++) {
+          this.particles.push({
+            x: cx + (Math.random() - 0.5) * Math.min(w * 0.42, 340),
+            y: cy + 16 + (Math.random() - 0.5) * 28,
+            vx: (Math.random() - 0.5) * 48,
+            vy: -(110 + Math.random() * 190),
+            life: 0,
+            maxLife: 0.65 + Math.random() * 0.55,
+            size: 2.2 + Math.random() * 3.8,
+            color: k === 0 ? th.primary : "#fffbeb",
+            star: Math.random() < 0.45,
+          });
+        }
+      }
+
+      // Beat 1 Inward Implosion Energy Streams converging into the wax seal!
+      for (let i = this.implosions.length - 1; i >= 0; i--) {
+        const st = this.implosions[i];
+        st.dist -= st.speed * dt;
+        if (st.dist <= 6) {
+          this.implosions.splice(i, 1);
+          continue;
+        }
+        const tailDist = Math.min(st.maxDist, st.dist + 56);
+        const x1 = cx + Math.cos(st.ang) * st.dist;
+        const y1 = cy + 16 + Math.sin(st.ang) * st.dist;
+        const x2 = cx + Math.cos(st.ang) * tailDist;
+        const y2 = cy + 16 + Math.sin(st.ang) * tailDist;
+        ctx.save();
+        ctx.strokeStyle = st.color;
+        ctx.shadowColor = st.color;
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 2.4;
+        ctx.globalAlpha = Math.min(1, (1 - st.dist / st.maxDist) * 1.4);
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+        ctx.restore();
       }
     }
 
@@ -1070,6 +1315,22 @@ export class WishRitualStage {
         ctx.lineTo(p.size * 0.75, 0);
         ctx.lineTo(0, p.size * 1.4);
         ctx.lineTo(-p.size * 0.75, 0);
+        ctx.closePath();
+        ctx.fill();
+      } else if (p.star) {
+        ctx.translate(p.x, p.y);
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 10;
+        const s = p.size * (0.6 + 0.5 * alpha);
+        ctx.beginPath();
+        ctx.moveTo(0, -s * 1.6);
+        ctx.lineTo(s * 0.3, -s * 0.3);
+        ctx.lineTo(s * 1.6, 0);
+        ctx.lineTo(s * 0.3, s * 0.3);
+        ctx.lineTo(0, s * 1.6);
+        ctx.lineTo(-s * 0.3, s * 0.3);
+        ctx.lineTo(-s * 1.6, 0);
+        ctx.lineTo(-s * 0.3, -s * 0.3);
         ctx.closePath();
         ctx.fill();
       } else {

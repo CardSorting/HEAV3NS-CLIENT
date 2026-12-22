@@ -391,6 +391,15 @@ export class WishController {
           const res = this.economy.claimDailyDiary();
           this.showToast(res.ok ? `✦ Claimed ${res.reward?.label}!` : res.error ?? "Already claimed.");
         },
+        onClaimAbundanceMilestone: (threshold) => {
+          const res = this.engine.claimAbundanceMilestone(threshold);
+          if (res.ok && res.milestone) {
+            this.audio.playReveal(5);
+            this.showToast(`🎁 Abundance Bonus Claimed: ${res.milestone.label}!`);
+          } else {
+            this.showToast(res.error ?? "Milestone not ready yet.");
+          }
+        },
         onClaimCommission: (id) => {
           const res = this.economy.claimCommission(id);
           if (res.ok) this.showToast(`✦ Commission claimed (+${res.astrals} Astrals)!`);

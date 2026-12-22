@@ -19,6 +19,8 @@ import {
 } from "./gachaMath.ts";
 import { GACHA_BANNERS, getBannerSpec } from "./bannerCatalog.ts";
 import type {
+  AbundanceMilestoneSpec,
+  AbundanceMilestoneStatus,
   BannerLaneId,
   GachaBannerId,
   GachaBannerPool,
@@ -40,7 +42,21 @@ export const STARDUST_NEW_5 = 10;
 export const STARDUST_DUPE_4 = 5;
 export const STARDUST_NEW_4 = 2;
 export const SHARDS_DUPE_3 = 15;
+export const SHARDS_NEW_3 = 10;
 export const SHARDS_DUPE_2 = 10;
+export const SHARDS_NEW_2 = 5;
+export const TEN_PULL_ABUNDANCE_SHARDS = 15;
+
+export const ABUNDANCE_MILESTONES: readonly AbundanceMilestoneSpec[] = Object.freeze([
+  { threshold: 10, title: "First Resonance Cascade", label: "+2 Starlight Vouchers", icon: "🎫", limitedVouchers: 2 },
+  { threshold: 25, title: "Starlight Cache", label: "+320 ✦ & +2 Tickets", icon: "🎁", astrals: 320, standardTickets: 2 },
+  { threshold: 50, title: "Half-Century Boon", label: "+5 Starlight Vouchers", icon: "🌠", limitedVouchers: 5 },
+  { threshold: 80, title: "Radiant Harvest", label: "+640 ✦ & +3 Vouchers", icon: "✨", astrals: 640, limitedVouchers: 3 },
+  { threshold: 120, title: "Sovereign Bounty", label: "+5 Vouchers & +25 ✨", icon: "👑", limitedVouchers: 5, radiantStardust: 25 },
+  { threshold: 180, title: "Astral Treasury", label: "+800 ✦ & +5 Tickets", icon: "💎", astrals: 800, standardTickets: 5 },
+  { threshold: 240, title: "Celestial Vault", label: "+8 Starlight Vouchers", icon: "🌟", limitedVouchers: 8 },
+  { threshold: 300, title: "Grand Abundance Crown", label: "+1,600 ✦ & +10 Vouchers", icon: "🏆", astrals: 1600, limitedVouchers: 10 },
+]);
 
 function createEmptyPity(): LanePityState {
   return {
@@ -59,6 +75,7 @@ interface PersistedGachaState {
   historyByLane: Record<BannerLaneId, GachaHistoryEntry[]>;
   standardSelectorClaimed: boolean;
   unlockedVignettes: string[];
+  claimedAbundanceMilestones?: number[];
   rollSeq: number;
 }
 
@@ -86,6 +103,7 @@ export class GachaEngine {
     standard_atelier: [],
   };
   private standardSelectorClaimed = false;
+  private readonly claimedAbundanceMilestones = new Set<number>();
   private rollSeq = 0;
 
   constructor(
@@ -162,6 +180,58 @@ export class GachaEngine {
       canClaim: !this.standardSelectorClaimed && progress >= STANDARD_SELECTOR_THRESHOLD,
       claimed: this.standardSelectorClaimed,
     };
+  }
+
+  public getTotalWishesCast(): number {
+    let total = 0;
+    for (const lane of Object.values(this.pityByLane)) {
+      total += lane.totalPulls;
+    }
+    return total;
+  }
+
+  public getAbundanceMilestoneState(): {
+    totalWishes: number;
+    items: readonly AbundanceMilestoneStatus[];
+    claimableCount: number;
+    firstClaimable: AbundanceMilestoneStatus | null;
+    nextTarget: AbundanceMilestoneStatus | null;
+  } {
+    const totalWishes = this.getTotalWishesCast();
+    const items: AbundanceMilestoneStatus[] = ABUNDANCE_MILESTONES.map((m) => {
+      const unlocked = totalWishes >= m.threshold;
+      const claimed = this.claimedAbundanceMilestones.has(m.threshold);
+      return { ...m, unlocked, claimed, canClaim: unlocked && !claimed };
+    });
+    const firstClaimable = items.find((i) => i.canClaim) ?? null;
+    const nextTarget = items.find((i) => !i.claimed) ?? null;
+    const claimableCount = items.filter((i) => i.canClaim).length;
+    return { totalWishes, items, claimableCount, firstClaimable, nextTarget };
+  }
+
+  public claimAbundanceMilestone(threshold: number): {
+    ok: boolean;
+    error?: string;
+    milestone?: AbundanceMilestoneSpec;
+  } {
+    const spec = ABUNDANCE_MILESTONES.find((m) => m.threshold === threshold);
+    if (!spec) return { ok: false, error: "Unknown abundance milestone." };
+    if (this.claimedAbundanceMilestones.has(threshold)) {
+      return { ok: false, error: "Abundance milestone already claimed." };
+    }
+    const total = this.getTotalWishesCast();
+    if (total < threshold) {
+      return { ok: false, error: `Cast ${threshold - total} more wishes to unlock ${spec.title}.` };
+    }
+    this.claimedAbundanceMilestones.add(threshold);
+    this.economy.applyDelta({
+      astrals: spec.astrals ?? 0,
+      limitedVouchers: spec.limitedVouchers ?? 0,
+      standardTickets: spec.standardTickets ?? 0,
+      radiantStardust: spec.radiantStardust ?? 0,
+    });
+    this.emit();
+    return { ok: true, milestone: spec };
   }
 
   public getPullCost(bannerId: GachaBannerId, count: 1 | 10): {
@@ -305,10 +375,10 @@ export class GachaEngine {
         stardustAwarded = isNew ? STARDUST_NEW_5 : STARDUST_DUPE_5;
       } else if (step.rarity === 4) {
         stardustAwarded = isNew ? STARDUST_NEW_4 : STARDUST_DUPE_4;
-      } else if (step.rarity === 3 && !isNew) {
-        lumenShardsAwarded = SHARDS_DUPE_3;
-      } else if (step.rarity === 2 && !isNew) {
-        lumenShardsAwarded = SHARDS_DUPE_2;
+      } else if (step.rarity === 3) {
+        lumenShardsAwarded = isNew ? SHARDS_NEW_3 : SHARDS_DUPE_3;
+      } else if (step.rarity === 2) {
+        lumenShardsAwarded = isNew ? SHARDS_NEW_2 : SHARDS_DUPE_2;
       }
       totalStardust += stardustAwarded;
       totalShards += lumenShardsAwarded;
@@ -357,6 +427,10 @@ export class GachaEngine {
     const crestsEarned = spec.rules.sparkThreshold > 0 ? count : 0;
     if (crestsEarned > 0) {
       this.crestsByBanner[bannerId] = (this.crestsByBanner[bannerId] ?? 0) + crestsEarned;
+    }
+
+    if (count === 10) {
+      totalShards += TEN_PULL_ABUNDANCE_SHARDS;
     }
 
     if (totalStardust > 0 || totalShards > 0) {
@@ -448,6 +522,7 @@ export class GachaEngine {
         historyByLane: this.historyByLane,
         standardSelectorClaimed: this.standardSelectorClaimed,
         unlockedVignettes: Array.from(this.unlockedVignettes),
+        claimedAbundanceMilestones: Array.from(this.claimedAbundanceMilestones),
         rollSeq: this.rollSeq,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -474,6 +549,7 @@ export class GachaEngine {
       }
       for (const id of parsed.ownedPrizeIds ?? []) this.ownedPrizeIds.add(id);
       for (const v of parsed.unlockedVignettes ?? []) this.unlockedVignettes.add(v);
+      for (const m of parsed.claimedAbundanceMilestones ?? []) this.claimedAbundanceMilestones.add(m);
       if (parsed.historyByLane) {
         for (const lane of Object.keys(this.historyByLane) as BannerLaneId[]) {
           if (Array.isArray(parsed.historyByLane[lane])) {
