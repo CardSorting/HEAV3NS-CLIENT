@@ -4,6 +4,7 @@
  * Orchestrates `PvpState`, `PvpQueueClient`, `PvpQueueRenderer`, live stage LineMap fetching,
  * 250ms matchmaking/countdown ticks, and seamless stage hot-swapping via `main.ts` callbacks.
  */
+import { getClassDisplayName, sanitizeBrandText } from "../branding/brandIdentity.ts";
 import type { EpicNpcManifest, EpicNpcPose } from "../pvp/epicNpc/types.ts";
 import { PvpQueueClient } from "../pvp/pvpQueueClient.ts";
 import { PvpQueueRenderer } from "../pvp/pvpQueueRenderer.ts";
@@ -188,7 +189,9 @@ export class PvpArenaController {
     classTitle: string,
     eligibility?: PvpFighterEligibility
   ): void {
-    this.renderer.setFighterIdentity(nickname, classTitle);
+    const displayNick = sanitizeBrandText(nickname);
+    const displayClass = getClassDisplayName(classTitle);
+    this.renderer.setFighterIdentity(displayNick, displayClass);
     if (eligibility) {
       this.pendingEligibility = {
         pvpEligible: eligibility.pvpEligible,
@@ -204,7 +207,7 @@ export class PvpArenaController {
         if (sess && sess.unitUid > 0) {
           void this.client.cancel(sess.unitUid);
         }
-        this.cb.onLog(`[PVP] Queue cancelled — ${classTitle} is disabled from PvP Arena.`);
+        this.cb.onLog(`[PVP] Queue cancelled — ${displayClass} is disabled from PvP Arena.`);
       }
     }
     this.render();

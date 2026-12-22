@@ -15,7 +15,14 @@
  *       * Desktop: 3-column showcase with full Show-Don't-Tell PvP pedagogy deck.
  */
 import { isCharacterPvpEligible } from "../characters/heroes/index.ts";
-import { getHeroLobbyBackdropUrl, getHeroPortraitUrl } from "../branding/brandIdentity.ts";
+import {
+  getClassDisplayName,
+  getClassShortCode,
+  getHeroDisplayName,
+  getHeroLobbyBackdropUrl,
+  getHeroPortraitUrl,
+  sanitizeBrandText,
+} from "../branding/brandIdentity.ts";
 import { resolveEffectivePvpEligible } from "../releaseConfig.ts";
 import { bindDragScroll } from "../ui/touchDragScroll.ts";
 import { MAX_CHARACTER_SLOTS, PVP_START_LEVEL, type LobbyState } from "./lobbyState.ts";
@@ -215,7 +222,7 @@ export function renderLobbyChrome(
     serverStatus === "online" ? "ok" : serverStatus === "connecting" ? "warn" : "local";
 
   const feedbackHtml = state.feedbackMessage
-    ? `<div class="lob-feedback ${state.feedbackKind}" role="status" aria-live="polite">${escapeHtml(state.feedbackMessage)}</div>`
+    ? `<div class="lob-feedback ${state.feedbackKind}" role="status" aria-live="polite">${escapeHtml(sanitizeBrandText(state.feedbackMessage))}</div>`
     : "";
 
   if (state.screen === "create") {
@@ -227,6 +234,8 @@ export function renderLobbyChrome(
       .map((c) => {
         const active = c.id === activeTpl.id;
         const cSc = c.secondClasses?.[0];
+        const heroDisplayName = getHeroDisplayName(c.id, c.name);
+        const classDisplaySub = cSc ? getClassDisplayName(cSc.id, cSc.name) : c.weaponLabel;
         const portrait = cSc?.cutinImage ?? (active && c.buttonOverImage ? c.buttonOverImage : c.buttonImage);
         const bespokePortrait = getHeroPortraitUrl(c.id);
         return `<button
@@ -237,11 +246,11 @@ export function renderLobbyChrome(
           aria-pressed="${active}"
         >
           <div class="lob-pick-art">
-            <img src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portrait}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(c.name)}" />
+            <img src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portrait}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(heroDisplayName)}" />
           </div>
           <div class="lob-pick-meta">
-            <span class="lob-pick-name">${escapeHtml(c.name)}</span>
-            <span class="lob-pick-sub">${escapeHtml(cSc?.name ?? c.weaponLabel)}</span>
+            <span class="lob-pick-name">${escapeHtml(heroDisplayName)}</span>
+            <span class="lob-pick-sub">${escapeHtml(classDisplaySub)}</span>
           </div>
         </button>`;
       })
@@ -253,6 +262,8 @@ export function renderLobbyChrome(
             ${secondClasses
               .map((sc) => {
                 const isSel = activeSc?.id === sc.id;
+                const scDisplayName = getClassDisplayName(sc.id, sc.name);
+                const scShort = getClassShortCode(sc.id, sc.shortCode);
                 return `<button
                   type="button"
                   class="lob-sc-card${isSel ? " active" : ""}"
@@ -261,11 +272,11 @@ export function renderLobbyChrome(
                   aria-pressed="${isSel}"
                 >
                   <div class="lob-sc-art">
-                    <img src="${baseUrl}/${sc.cutinImage}" alt="${escapeHtml(sc.name)}" />
-                    <span class="lob-sc-code">${escapeHtml(sc.shortCode)}</span>
+                    <img src="${baseUrl}/${sc.cutinImage}" alt="${escapeHtml(scDisplayName)}" />
+                    <span class="lob-sc-code">${escapeHtml(scShort)}</span>
                   </div>
                   <div class="lob-sc-body">
-                    <span class="lob-sc-name">${escapeHtml(sc.name)}</span>
+                    <span class="lob-sc-name">${escapeHtml(scDisplayName)}</span>
                     <span class="lob-sc-arch">${escapeHtml(sc.archetype)}</span>
                   </div>
                   ${renderMiniRangeFingerprint(sc.rangeZones, sc.accent)}
@@ -290,17 +301,21 @@ export function renderLobbyChrome(
         </div>`
       : "";
 
+    const activeHeroName = getHeroDisplayName(activeTpl.id, activeTpl.name);
+    const activeScDisplayName = activeSc ? getClassDisplayName(activeSc.id, activeSc.name) : activeHeroName;
+    const activeScShort = activeSc ? getClassShortCode(activeSc.id, activeSc.shortCode) : activeHeroName;
+
     const pedagogyDetailHtml = activeSc
       ? `
           <div class="lob-sc-hero-banner" style="--sc-accent:${accent};">
-            <img class="lob-sc-banner-art" src="${baseUrl}/${activeSc.cutinImage}" alt="${escapeHtml(activeSc.name)}" />
+            <img class="lob-sc-banner-art" src="${baseUrl}/${activeSc.cutinImage}" alt="${escapeHtml(activeScDisplayName)}" />
             <div class="lob-sc-banner-scrim"></div>
             <div class="lob-sc-banner-meta">
               <div class="lob-sc-banner-badges">
                 <span class="lob-pill pvp-lv">Lv.${PVP_START_LEVEL}</span>
                 <span class="lob-pill arch">${escapeHtml(activeSc.archetype)}</span>
               </div>
-              <div class="lob-info-name">${escapeHtml(activeSc.name)}</div>
+              <div class="lob-info-name">${escapeHtml(activeScDisplayName)}</div>
             </div>
           </div>
 
@@ -394,10 +409,10 @@ export function renderLobbyChrome(
               <span class="lob-id-class">${escapeHtml(activeSc?.archetype ?? activeTpl.weaponLabel)}</span>
             </div>
             <div class="lob-id-row">
-              <div class="lob-id-name">${escapeHtml(activeSc?.name ?? activeTpl.name)}</div>
+              <div class="lob-id-name">${escapeHtml(activeScDisplayName)}</div>
               <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
             </div>
-            <div class="lob-id-sub">${escapeHtml(activeTpl.name)} · Instant All-Skills Unlocked</div>
+            <div class="lob-id-sub">${escapeHtml(activeHeroName)} · Instant All-Skills Unlocked</div>
           </div>
           <span class="lob-spin-hint" aria-hidden="true">↔ 360°</span>
         </div>
@@ -427,7 +442,7 @@ export function renderLobbyChrome(
                 aria-label="Fighter nickname"
               />
               <button type="button" class="lob-cta-primary" data-action="confirm-create">
-                ⚔ Create ${escapeHtml(activeSc?.shortCode ?? activeTpl.name)}
+                ⚔ Create ${escapeHtml(activeScShort)}
               </button>
             </div>
           </div>
@@ -456,6 +471,9 @@ export function renderLobbyChrome(
       const bespokePortrait = getHeroPortraitUrl(ch.characterId);
       const cardAccent = chSc?.accent ?? tpl.accent;
 
+      const chDisplayNick = sanitizeBrandText(ch.nickname);
+      const chDisplayShort = chSc ? getClassShortCode(chSc.id, chSc.shortCode) : getClassDisplayName(ch.classTitle);
+
       gachaCards.push(`<div
         class="lob-gacha-card filled${isSel ? " selected" : ""}"
         data-select-uid="${ch.uid}"
@@ -464,17 +482,17 @@ export function renderLobbyChrome(
         aria-pressed="${isSel}"
         style="--char-accent:${cardAccent};"
       >
-        <img class="lob-gc-art" src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portraitPath}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(ch.nickname)}" />
+        <img class="lob-gc-art" src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portraitPath}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(chDisplayNick)}" />
         <div class="lob-gc-scrim"></div>
         <span class="lob-gc-lv">Lv.${ch.level}</span>
         ${
           isSel
-            ? `<button type="button" class="lob-gc-del" data-delete-uid="${ch.uid}" title="Delete ${escapeHtml(ch.nickname)}" aria-label="Delete ${escapeHtml(ch.nickname)}">✕</button>`
+            ? `<button type="button" class="lob-gc-del" data-delete-uid="${ch.uid}" title="Delete ${escapeHtml(chDisplayNick)}" aria-label="Delete ${escapeHtml(chDisplayNick)}">✕</button>`
             : ""
         }
         <div class="lob-gc-foot">
-          <div class="lob-gc-nick">${escapeHtml(ch.nickname)}</div>
-          <div class="lob-gc-cls">${escapeHtml(chSc?.shortCode ?? ch.classTitle)}</div>
+          <div class="lob-gc-nick">${escapeHtml(chDisplayNick)}</div>
+          <div class="lob-gc-cls">${escapeHtml(chDisplayShort)}</div>
         </div>
       </div>`);
     }
@@ -496,6 +514,10 @@ export function renderLobbyChrome(
       : selEligible
         ? `⚔ ENTER WORLD`
         : `🏘 ENTER VILLAGE`;
+
+    const selDisplayNick = sel ? sanitizeBrandText(sel.nickname) : "";
+    const selDisplayClass = sel ? getClassDisplayName(sel.secondClassId ?? sel.classTitle, sel.classTitle) : "";
+    const selHeroName = getHeroDisplayName(activeTpl.id, activeTpl.name);
 
     chromeEl.innerHTML = `
       <header class="lob-topbar">
@@ -519,13 +541,13 @@ export function renderLobbyChrome(
               ? `<div class="lob-hero-identity" style="--char-accent:${selAccent};">
                   <div class="lob-id-kicker">
                     <span class="lob-id-lv">LV.${sel.level}</span>
-                    <span class="lob-id-class">${escapeHtml(sel.classTitle)}</span>
+                    <span class="lob-id-class">${escapeHtml(selDisplayClass)}</span>
                   </div>
                   <div class="lob-id-row">
-                    <div class="lob-id-name">${escapeHtml(sel.nickname)}</div>
+                    <div class="lob-id-name">${escapeHtml(selDisplayNick)}</div>
                     <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
                   </div>
-                  <div class="lob-id-sub">${escapeHtml(activeTpl.name)} · ${selEligible ? "⚔ PvP Arena &amp; Astralyn Realms" : "🏘 Astralyn Realms"}</div>
+                  <div class="lob-id-sub">${escapeHtml(selHeroName)} · ${selEligible ? "⚔ PvP Arena &amp; Astralyn Realms" : "🏘 Astralyn Realms"}</div>
                 </div>`
               : ""
           }
@@ -548,7 +570,7 @@ export function renderLobbyChrome(
           <div class="lob-dock-cta">
             <button type="button" class="lob-cta-primary start" data-action="start-game" ${!sel || enteringWorld ? "disabled" : ""}>
               <span>${enterLabel}</span>
-              ${sel && !enteringWorld ? `<em class="lob-cta-who">${escapeHtml(sel.nickname)}</em>` : ""}
+              ${sel && !enteringWorld ? `<em class="lob-cta-who">${escapeHtml(selDisplayNick)}</em>` : ""}
             </button>
           </div>
         </aside>

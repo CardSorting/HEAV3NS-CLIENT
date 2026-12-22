@@ -1,6 +1,7 @@
 /**
  * Top-Left Character Status Plate, Buff Bar & Way of the Sword Widget.
  */
+import { getClassDisplayName, sanitizeBrandText } from "../../branding/brandIdentity.ts";
 import type { CharacterRuntimeProfile } from "../../characters/types.ts";
 import { createAstralCoreGemUri } from "../../icons/celestialStarterIcons.ts";
 import type { ComputedCharacterStats, ConsumeMutationResult } from "../../inventory/types.ts";
@@ -95,7 +96,7 @@ export class StatusPlateWidget implements HudWidget {
     this.maxHp = Math.max(1, u.total_hp || 11250);
     this.curHp = this.maxHp;
     if (!this.mountedDom) return;
-    this.charNameEl.textContent = u.nickname;
+    this.charNameEl.textContent = sanitizeBrandText(u.nickname);
     this.lvTagEl.textContent = `Lv.${pvpLevel}`;
     this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
   }
@@ -109,12 +110,13 @@ export class StatusPlateWidget implements HudWidget {
     this.supportsArmageddonBuff = profile.capabilities.supportsArmageddonBuff;
     this.clipToSkillName = new Map(Object.entries(profile.skills.clipToDisplayName));
     if (!this.mountedDom) return;
-    this.charNameEl.textContent = nickname;
-    if (this.classTagEl) this.classTagEl.textContent = classTitle;
+    const displayNick = sanitizeBrandText(nickname);
+    this.charNameEl.textContent = displayNick;
+    if (this.classTagEl) this.classTagEl.textContent = getClassDisplayName(classTitle);
     this.lvTagEl.textContent = `Lv.${level}`;
     if (this.portraitImgEl) {
       this.portraitImgEl.src = profile.meshes.portraitUrl;
-      this.portraitImgEl.alt = nickname;
+      this.portraitImgEl.alt = displayNick;
     }
   }
 

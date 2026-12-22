@@ -23,7 +23,7 @@ import {
   getAtlasPlacement,
   getCategoryIcon,
 } from "../worlds/worldAtlasLayout";
-import { getWorldDisplayName } from "../branding/brandIdentity";
+import { getWorldDisplayIdentity, getWorldDisplayName } from "../branding/brandIdentity";
 import { WorldCatalogState } from "../worlds/worldCatalogState";
 import { getAdjacentWorldSlugs } from "../worlds/worldGraph";
 import type {
@@ -589,8 +589,8 @@ export class WorldMapController {
       { id: "all", icon: "✦", label: "All", count: counts.all, active: !favOnly && activeFilter === "all" },
       { id: "town", icon: "🏰", label: "Towns", count: counts.town, active: !favOnly && activeFilter === "town" },
       { id: "rest_area", icon: "⛺", label: "Rest", count: counts.rest_area, active: !favOnly && activeFilter === "rest_area" },
-      { id: "field", icon: "⛵", label: "Ship", count: counts.field, active: !favOnly && activeFilter === "field" },
-      { id: "guild_hall", icon: "🏛️", label: "Guild", count: counts.guild_hall, active: !favOnly && activeFilter === "guild_hall" },
+      { id: "field", icon: "⛵", label: "Galleon", count: counts.field, active: !favOnly && activeFilter === "field" },
+      { id: "guild_hall", icon: "🏛️", label: "Sanctuary", count: counts.guild_hall, active: !favOnly && activeFilter === "guild_hall" },
       { id: "favorites", icon: "★", label: "Pins", count: favCount, active: favOnly },
     ];
 
@@ -654,6 +654,7 @@ export class WorldMapController {
           ${isFav ? "★" : "☆"}
         </button>
         <div class="wma-insp-title-wrap">
+          <div class="wma-insp-kicker" style="font-size:10px;font-weight:800;letter-spacing:0.14em;color:var(--wm-accent);margin-bottom:2px;">${escapeHtml(getWorldDisplayIdentity(world.slug)?.regionKicker ?? "")}</div>
           <h2 class="wma-insp-title">${escapeHtml(displayName)}</h2>
         </div>
       </div>

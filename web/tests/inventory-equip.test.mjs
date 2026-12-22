@@ -107,7 +107,7 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   assert.equal(inv.getEquipped("costume_weapon"), null);
   const blockedCrossHero = inv.equipItem("starter_weapon_elsword");
   assert.equal(blockedCrossHero.ok, false, "Must block equipping Elsword weapon onto Aisha");
-  assert.match(blockedCrossHero.reason ?? "", /Elsword/i);
+  assert.match(blockedCrossHero.reason ?? "", /Vael/i);
 
   // Switch back to Elsword -> Elsword's equipped costume_weapon & backup_sword are preserved!
   inv.setActiveHero("elsword");

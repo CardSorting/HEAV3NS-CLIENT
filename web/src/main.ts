@@ -15,6 +15,7 @@ import {
   WORLD_DISPLAY_IDENTITY,
   getWorldDisplayIdentity,
   getWorldDisplayName,
+  sanitizeBrandText,
 } from "./branding/brandIdentity";
 import { getLoreForZone } from "./branding/astralLore";
 import { getTimeOfDayGreeting } from "./branding/ambientPresence";
@@ -716,10 +717,9 @@ async function bootstrap(): Promise<void> {
       }
 
       const displayEnterZone = getWorldDisplayName(enterZone);
+      const displayHeroNick = sanitizeBrandText(char.nickname);
       hud.appendChat(
-        pvpEligible
-          ? `[REALM] ${getTimeOfDayGreeting(new Date().getHours(), char.nickname, displayEnterZone)}`
-          : `[REALM] ${getTimeOfDayGreeting(new Date().getHours(), char.nickname, displayEnterZone)}`,
+        `[REALM] ${getTimeOfDayGreeting(new Date().getHours(), displayHeroNick, displayEnterZone)}`,
         "system"
       );
     },
@@ -1321,7 +1321,9 @@ async function bootstrap(): Promise<void> {
     getCanvas: () => viewportEl,
     getZoneDisplayName: () => getWorldDisplayName(renderer.getActiveWorldKey() || "ruben_village"),
     getHeroDisplayName: () =>
-      lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "Traveler",
+      sanitizeBrandText(
+        lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "Traveler"
+      ),
     getAtmosphereChoice: () => renderer.atmosphere.getPrefs().timeChoice,
     getWeatherChoice: () => renderer.atmosphere.getPrefs().weatherChoice,
     onSetAtmosphere: (choice) => {

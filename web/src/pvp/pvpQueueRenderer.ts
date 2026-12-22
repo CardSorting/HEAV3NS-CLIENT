@@ -5,6 +5,7 @@
  *   3. Match Found Ready-Check Modal (`#pvp-match-found-modal`)
  *   4. In-Arena Top-Center Match Scoreboard HUD (`#pvp-arena-hud`)
  */
+import { getClassDisplayName, sanitizeBrandText } from "../branding/brandIdentity.ts";
 import type { EpicNpcEntry } from "./epicNpc/types.ts";
 import { MAX_MAP_BANS, MATCH_READY_TIMEOUT_SECS, getMatchModeSpec } from "./pvpState.ts";
 import type {
@@ -71,8 +72,8 @@ export class PvpQueueRenderer {
   }
 
   public setFighterIdentity(nickname: string, classTitle: string): void {
-    this.heroName = nickname;
-    this.heroClass = classTitle;
+    this.heroName = sanitizeBrandText(nickname);
+    this.heroClass = getClassDisplayName(classTitle);
   }
 
   public render(
@@ -407,7 +408,7 @@ export class PvpQueueRenderer {
               <div class="pvp-epic-head">
                 <span class="pvp-epic-badge">EPIC NPC</span>
                 <span class="pvp-epic-name">Lv.${npc.level} ${escapeHtml(npc.name)}</span>
-                <span class="pvp-epic-cls">${escapeHtml(npc.classTitle)}</span>
+                <span class="pvp-epic-cls">${escapeHtml(getClassDisplayName(npc.classTitle))}</span>
               </div>
               <div class="pvp-epic-hp-track">
                 <div class="pvp-epic-hp-fill" style="width:${hpPct.toFixed(1)}%"></div>

@@ -7,6 +7,7 @@
  *   cutinBanner, minimap, chatBox, windowManager.
  */
 import type { CashShopDeliveredBagItem } from "../cashshop/types.ts";
+import { getClassDisplayName } from "../branding/brandIdentity.ts";
 import type { CharacterRuntimeProfile } from "../characters/types.ts";
 import { HudEventBus } from "../hud/hudEventBus.ts";
 import { createDefaultHudWidgetFactory, type HudWidgetFactory } from "../hud/hudWidgetFactory.ts";
@@ -188,7 +189,7 @@ export class ElswordHud {
     );
     const stTitle = typeof document !== "undefined" ? document.getElementById("skill-tree-title") : null;
     if (stTitle) {
-      stTitle.textContent = `Skill Tree — ${classTitle} · Lv.${level} PvP (K)`;
+      stTitle.textContent = `Skill Tree — ${getClassDisplayName(classTitle)} · Lv.${level} (K)`;
     }
   }
 

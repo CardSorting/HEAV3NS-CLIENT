@@ -6,17 +6,22 @@ import { fileURLToPath } from "node:url";
 
 import {
   BRAND,
+  CLASS_DISPLAY_IDENTITY,
   HERO_DISPLAY_IDENTITY,
   NPC_PORTRAIT_URLS,
   WORLD_DISPLAY_IDENTITY,
   formatAstrals,
   formatLumen,
+  getClassDisplayName,
+  getClassShortCode,
+  getHeroDisplayName,
   getHeroLobbyBackdropUrl,
   getHeroPortraitUrl,
   getNpcPortraitUrl,
   getWorldDisplayName,
   sanitizeBrandText,
 } from "../src/branding/brandIdentity.ts";
+import { CASHSHOP_HERO_LABELS } from "../src/cashshop/cashShopState.ts";
 import { UiSfxPlayer, getFootstepSurfaceForZone } from "../src/audio/uiSfx.ts";
 import { getNpcRoleBadge, listNpcRoleBadges } from "../src/icons/npcRoleEmblems.ts";
 import { buildStoryInviteSummary, downloadStoryInviteCardPng } from "../src/sparring/storyInviteCard.ts";
@@ -507,4 +512,80 @@ test("Wave 7: Story Rooms, chat chips, arrival banner, and time-of-day greetings
   assert.equal(getSessionMoodLabel(23), "Starlight Watch");
   assert.match(getTimeOfDayGreeting(9, "Vael", "Sylphwood Haven"), /Good morning, Vael/);
   assert.match(getTimeOfDayGreeting(22, "Lyra", "Mirage Oasis"), /Starlight greets you, Lyra/);
+});
+
+test("Hero & class display-name remap uses unique HEAV3NS names everywhere without mutating internal IDs", () => {
+  const officialHeroNames = /\b(Elsword|Aisha|Rena|Raven|Eve|Chung|Ara|Elesis)\b/;
+  const officialClassNames =
+    /\b(Lord Knight|Rune Slayer|Elemental Master|Wind Sneaker|Blade Master|Code:\s*Nemesis|Iron Paladin|Sakra Devanam|Blazing Heart)\b/i;
+
+  const expectedHeroes = {
+    elsword: "Vael",
+    aisha: "Lyra",
+    rena: "Sylva",
+    raven: "Kael",
+    eve: "Seraph",
+    chung: "Orin",
+    ara: "Hana",
+    elesis: "Astrid",
+  };
+  assert.equal(Object.keys(HERO_DISPLAY_IDENTITY).length, 8);
+  const seenHeroNames = new Set();
+  for (const [id, expected] of Object.entries(expectedHeroes)) {
+    const actual = getHeroDisplayName(id);
+    assert.equal(actual, expected, `Unexpected display name for ${id}`);
+    assert.doesNotMatch(actual, officialHeroNames);
+    assert.ok(!seenHeroNames.has(actual), `Duplicate hero display name: ${actual}`);
+    seenHeroNames.add(actual);
+    assert.equal(CASHSHOP_HERO_LABELS[id], expected, `CASHSHOP_HERO_LABELS mismatch for ${id}`);
+  }
+  assert.equal(CASHSHOP_HERO_LABELS.all, "Universal");
+
+  const expectedClasses = {
+    lord_knight: ["Solar Paladin", "SP"],
+    rune_slayer: ["Rune Arcanist", "RA"],
+    elemental_master: ["Astral Sage", "AS"],
+    wind_sneaker: ["Gale Runner", "GR"],
+    blade_master: ["Ashblade", "AB"],
+    code_nemesis: ["Seraph Sovereign", "SS"],
+    iron_paladin: ["Azure Bastion", "ZB"],
+    sakra_devanam: ["Lotus Lancer", "LL"],
+    blazing_heart: ["Dawnbreaker", "DB"],
+  };
+  assert.equal(Object.keys(CLASS_DISPLAY_IDENTITY).length, 9);
+  for (const [classId, [expectedName, expectedCode]] of Object.entries(expectedClasses)) {
+    assert.equal(getClassDisplayName(classId), expectedName, `Class name mismatch for ${classId}`);
+    assert.equal(getClassShortCode(classId), expectedCode, `Short code mismatch for ${classId}`);
+    assert.doesNotMatch(expectedName, officialClassNames);
+  }
+
+  // Case-sensitive hero scrubbing MUST protect common English words ("even", "evening", "ever")
+  const scrubbed = sanitizeBrandText(
+    "Elsword Lord Knight, Aisha Elemental Master, Rena Wind Sneaker, Raven Blade Master, Eve Code: Nemesis, Chung Iron Paladin, Ara Sakra Devanam, and Elesis Blazing Heart met even on an evening ever remembered."
+  );
+  assert.doesNotMatch(scrubbed, officialHeroNames);
+  assert.doesNotMatch(scrubbed, officialClassNames);
+  assert.match(scrubbed, /Vael Solar Paladin/);
+  assert.match(scrubbed, /Lyra Astral Sage/);
+  assert.match(scrubbed, /Sylva Gale Runner/);
+  assert.match(scrubbed, /Kael Ashblade/);
+  assert.match(scrubbed, /Seraph Seraph Sovereign/);
+  assert.match(scrubbed, /Orin Azure Bastion/);
+  assert.match(scrubbed, /Hana Lotus Lancer/);
+  assert.match(scrubbed, /Astrid Dawnbreaker/);
+  assert.match(scrubbed, /even on an evening ever remembered/);
+
+  const webRoot = path.resolve(__dirname, "..");
+  const invState = fs.readFileSync(path.join(webRoot, "src/inventory/inventoryState.ts"), "utf8");
+  const invRen = fs.readFileSync(path.join(webRoot, "src/inventory/inventoryRenderer.ts"), "utf8");
+  for (const name of Object.values(expectedHeroes)) {
+    assert.ok(invState.includes(`"${name}"`), `inventoryState.ts missing hero display name ${name}`);
+    assert.ok(invRen.includes(`"${name}"`), `inventoryRenderer.ts missing hero display name ${name}`);
+  }
+  const lobbyRen = fs.readFileSync(path.join(webRoot, "src/lobby/lobbyRenderer.ts"), "utf8");
+  assert.ok(lobbyRen.includes("getHeroDisplayName("), "lobbyRenderer.ts must remap hero names via getHeroDisplayName()");
+  assert.ok(lobbyRen.includes("getClassDisplayName("), "lobbyRenderer.ts must remap class names via getClassDisplayName()");
+  assert.ok(lobbyRen.includes("getClassShortCode("), "lobbyRenderer.ts must remap short codes via getClassShortCode()");
+  const pvpUi = fs.readFileSync(path.join(webRoot, "src/ui/pvpUi.ts"), "utf8");
+  assert.ok(pvpUi.includes("getClassDisplayName("), "pvpUi.ts must remap class titles via getClassDisplayName()");
 });

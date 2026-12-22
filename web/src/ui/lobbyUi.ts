@@ -5,6 +5,7 @@
  * client lifecycle (hiding gameplay HUD while in Lobby, suspending Lobby WebGL loop
  * when entering Ruben Village, and syncing selected/created characters cleanly).
  */
+import { getClassDisplayName, sanitizeBrandText } from "../branding/brandIdentity";
 import { renderLobbyChrome, type LobbyCreateMobileTab } from "../lobby/lobbyRenderer";
 import { LobbyState } from "../lobby/lobbyState";
 import { LobbyStage3D } from "../lobby/lobbyStage3d";
@@ -269,7 +270,7 @@ export class LobbyController {
         if (res.ok && res.character) {
           this.cb.onCharacterCreated?.(res.character);
           this.cb.onLog(
-            `[LOBBY] Created Lv.${res.character.level} '${res.character.nickname}' (${res.character.classTitle}) — All Skills Unlocked`
+            `[LOBBY] Created Lv.${res.character.level} '${sanitizeBrandText(res.character.nickname)}' (${getClassDisplayName(res.character.classTitle)}) — All Skills Unlocked`
           );
           this.cb.onModeChanged?.(st.screen);
           this.stage?.setFramingMode(st.screen === "create" ? "create" : "select");

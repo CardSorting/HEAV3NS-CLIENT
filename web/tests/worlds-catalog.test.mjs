@@ -197,6 +197,14 @@ test("Gacha World Atlas enforces zero pin overlap, safe margins, right-inspector
   assert.equal(/width_m|segment_count|glb_bytes|\brails\b|\bMB\b/.test(uiSrc), false, "worldMapUi.ts must not display raw metrics");
   assert.equal(/Elrios|Elsword/i.test(uiSrc), false, "worldMapUi.ts must not leak Elsword/Elrios copy");
 
+  for (const p of getAllAtlasPlacements()) {
+    assert.doesNotMatch(
+      p.pinLabel,
+      /\b(Ruben|Elder|Bethma|Altera|Feita|Velder|Hamel|Sander|Guild Hall)\b/i,
+      `Atlas pinLabel for ${p.slug} must use renamed HEAV3NS name (got "${p.pinLabel}")`
+    );
+  }
+
   const css = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
   assert.ok(css.includes("/worlds/world-atlas-bg.webp"), "CSS must reference bespoke world-atlas-bg.webp");
   assert.ok(css.includes(".wm-cat-guild_hall"), "CSS must style .wm-cat-guild_hall");

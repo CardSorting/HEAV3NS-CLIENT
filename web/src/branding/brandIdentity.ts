@@ -285,12 +285,30 @@ export const HERO_DISPLAY_IDENTITY: Readonly<Record<string, HeroDisplayIdentity>
   },
   elesis: {
     id: "elesis",
-    callname: "Crimson",
+    callname: "Astrid",
     epithet: "Dawnbreaker",
     accentHex: "#dc2626",
     portraitUrl: "/portraits/hero_elesis.webp",
     lobbyBgUrl: "/postcards/postcard_oasis.webp",
   },
+});
+
+export interface ClassDisplayIdentity {
+  id: string;
+  displayName: string;
+  shortCode: string;
+}
+
+export const CLASS_DISPLAY_IDENTITY: Readonly<Record<string, ClassDisplayIdentity>> = Object.freeze({
+  lord_knight: { id: "lord_knight", displayName: "Solar Paladin", shortCode: "SP" },
+  rune_slayer: { id: "rune_slayer", displayName: "Rune Arcanist", shortCode: "RA" },
+  elemental_master: { id: "elemental_master", displayName: "Astral Sage", shortCode: "AS" },
+  wind_sneaker: { id: "wind_sneaker", displayName: "Gale Runner", shortCode: "GR" },
+  blade_master: { id: "blade_master", displayName: "Ashblade", shortCode: "AB" },
+  code_nemesis: { id: "code_nemesis", displayName: "Seraph Sovereign", shortCode: "SS" },
+  iron_paladin: { id: "iron_paladin", displayName: "Azure Bastion", shortCode: "ZB" },
+  sakra_devanam: { id: "sakra_devanam", displayName: "Lotus Lancer", shortCode: "LL" },
+  blazing_heart: { id: "blazing_heart", displayName: "Dawnbreaker", shortCode: "DB" },
 });
 
 export interface NpcDisplayIdentity {
@@ -327,6 +345,22 @@ export function getHeroLobbyBackdropUrl(heroId: string): string {
 export function getHeroDisplayIdentity(heroId: string): HeroDisplayIdentity | undefined {
   const norm = String(heroId || "").toLowerCase().trim();
   return HERO_DISPLAY_IDENTITY[norm];
+}
+
+export function getHeroDisplayName(heroId: string, fallback?: string): string {
+  return getHeroDisplayIdentity(heroId)?.callname ?? fallback ?? heroId;
+}
+
+export function getClassDisplayName(classIdOrTitle: string, fallback?: string): string {
+  const norm = String(classIdOrTitle || "").toLowerCase().trim();
+  if (CLASS_DISPLAY_IDENTITY[norm]) return CLASS_DISPLAY_IDENTITY[norm].displayName;
+  const cleaned = sanitizeBrandText(String(classIdOrTitle || ""));
+  return cleaned || fallback || classIdOrTitle;
+}
+
+export function getClassShortCode(classId: string, fallback?: string): string {
+  const norm = String(classId || "").toLowerCase().trim();
+  return CLASS_DISPLAY_IDENTITY[norm]?.shortCode ?? fallback ?? "";
 }
 
 export function getNpcPortraitUrl(npcNameOrId: string): string | null {
@@ -388,6 +422,23 @@ const BRAND_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bVelder\b/g, "Solstice"],
   [/\bHamel\b/g, "Tidewater"],
   [/\bSander\b/g, "Mirage"],
+  [/\bCode:\s*Nemesis\b/gi, "Seraph Sovereign"],
+  [/\bLord\s+Knight\b/gi, "Solar Paladin"],
+  [/\bRune\s+Slayer\b/gi, "Rune Arcanist"],
+  [/\bElemental\s+Master\b/gi, "Astral Sage"],
+  [/\bWind\s+Sneaker\b/gi, "Gale Runner"],
+  [/\bBlade\s+Master\b/gi, "Ashblade"],
+  [/\bIron\s+Paladin\b/gi, "Azure Bastion"],
+  [/\bSakra\s+Devanam\b/gi, "Lotus Lancer"],
+  [/\bBlazing\s+Heart\b/gi, "Dawnbreaker"],
+  [/\bElsword\b/g, "Vael"],
+  [/\bAisha\b/g, "Lyra"],
+  [/\bRena\b/g, "Sylva"],
+  [/\bRaven\b/g, "Kael"],
+  [/\bEve\b/g, "Seraph"],
+  [/\bChung\b/g, "Orin"],
+  [/\bAra\b/g, "Hana"],
+  [/\bElesis\b/g, "Astrid"],
 ];
 
 /**

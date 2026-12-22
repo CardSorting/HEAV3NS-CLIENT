@@ -18,6 +18,7 @@
  */
 import type { CharacterRuntimeProfile } from "../characters/types";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
+import { getClassDisplayName, sanitizeBrandText } from "../branding/brandIdentity";
 import type { PvpManifest } from "../pvp/types";
 import { downloadStoryInviteCardPng } from "../sparring/storyInviteCard";
 import {
@@ -1009,7 +1010,7 @@ export class SparringRoomController {
           <div class="els-pcard-footer-stack">
             <div class="els-pcard-plate rp-cast-plate">
               <div class="els-pcard-name-row">
-                <span class="els-pcard-nick">${escapeHtml(occ.nickname)}</span>
+                <span class="els-pcard-nick">${escapeHtml(sanitizeBrandText(occ.nickname))}</span>
                 <div class="els-pcard-plate-acts">
                   ${
                     occ.isPlayer
@@ -1024,7 +1025,7 @@ export class SparringRoomController {
                 </div>
               </div>
               <div class="els-pcard-sub-row">
-                <span class="els-pcard-cls">${escapeHtml(occ.classTitle)}</span>
+                <span class="els-pcard-cls">${escapeHtml(getClassDisplayName(occ.classTitle))}</span>
               </div>
             </div>
           </div>
@@ -1056,7 +1057,7 @@ export class SparringRoomController {
                         <div class="rp-cast-pop-head">Invite Scene Cast</div>
                         ${SPARRING_BOT_PARTNERS.map(
                           (b) =>
-                            `<button type="button" class="rp-cast-opt" data-spar-add-bot="${b.id}">+ ${escapeHtml(b.nickname)} <span>${escapeHtml(b.classTitle)}</span></button>`
+                            `<button type="button" class="rp-cast-opt" data-spar-add-bot="${b.id}">+ ${escapeHtml(b.nickname)} <span>${escapeHtml(getClassDisplayName(b.classTitle))}</span></button>`
                         ).join("")}
                       </div>`
                     : ""

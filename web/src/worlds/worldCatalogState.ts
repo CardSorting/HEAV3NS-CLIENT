@@ -209,7 +209,7 @@ export class WorldCatalogState {
       case "field":
         return "Field";
       case "guild_hall":
-        return "Guild Hall";
+        return "Sanctuary";
     }
   }
 

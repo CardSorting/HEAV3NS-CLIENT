@@ -34,14 +34,14 @@ const BASE_STATS = {
 };
 
 const HERO_DISPLAY_LABELS: Record<string, { name: string; weapon: string }> = {
-  elsword: { name: "Elsword", weapon: "Wooden Practice Broadsword (+5)" },
-  aisha: { name: "Aisha", weapon: "Apprentice Mage Staff (+5)" },
-  rena: { name: "Rena", weapon: "Elven Wooden Longbow (+5)" },
-  raven: { name: "Raven", weapon: "Crow Mercenary Blade (+5)" },
-  eve: { name: "Eve", weapon: "Nasod Core Drones — Moby & Remy (+5)" },
-  chung: { name: "Chung", weapon: "Hamel Guardian Destroyer (+5)" },
-  ara: { name: "Ara", weapon: "Martial Training Spear (+5)" },
-  elesis: { name: "Elesis", weapon: "Free Knight Claymore (+5)" },
+  elsword: { name: "Vael", weapon: "Wooden Practice Broadsword (+5)" },
+  aisha: { name: "Lyra", weapon: "Apprentice Astral Staff (+5)" },
+  rena: { name: "Sylva", weapon: "Sylphwood Longbow (+5)" },
+  raven: { name: "Kael", weapon: "Obsidian Mercenary Blade (+5)" },
+  eve: { name: "Seraph", weapon: "Automata Core Drones — Halo & Pulse (+5)" },
+  chung: { name: "Orin", weapon: "Tidewater Guardian Destroyer (+5)" },
+  ara: { name: "Hana", weapon: "Lotus Training Spear (+5)" },
+  elesis: { name: "Astrid", weapon: "Dawnbreaker Claymore (+5)" },
 };
 
 function createStarterEquipped(heroId = "elsword"): Partial<Record<EquipSlotId, InventoryItem>> {

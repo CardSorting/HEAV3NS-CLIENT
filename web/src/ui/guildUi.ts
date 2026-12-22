@@ -8,6 +8,7 @@
  *   - Elrios Guild Recruitment Board
  *   - Guild Chat
  */
+import { getClassDisplayName, sanitizeBrandText } from "../branding/brandIdentity";
 import {
   GUILD_EMBLEMS,
   GUILD_GRADE_LABELS,
@@ -392,8 +393,8 @@ export class GuildController {
               (m) => `<div class="g-member-row${m.isPlayer ? " is-me" : ""}">
                 <span class="g-dot${m.online ? " on" : ""}"></span>
                 <div class="g-mem-info">
-                  <div class="g-mem-name">${escapeHtml(m.nickname)} <span class="g-grade-pill">${escapeHtml(GUILD_GRADE_LABELS[m.grade])}</span></div>
-                  <div class="g-mem-sub">Lv.${m.level} ${escapeHtml(m.classTitle)} · ${m.honorPoints.toLocaleString()} Honor · "${escapeHtml(m.message)}"</div>
+                  <div class="g-mem-name">${escapeHtml(sanitizeBrandText(m.nickname))} <span class="g-grade-pill">${escapeHtml(GUILD_GRADE_LABELS[m.grade])}</span></div>
+                  <div class="g-mem-sub">Lv.${m.level} ${escapeHtml(getClassDisplayName(m.classTitle))} · ${m.honorPoints.toLocaleString()} Honor · "${escapeHtml(m.message)}"</div>
                 </div>
                 ${
                   this.state.canManageGuild() && !m.isPlayer && m.grade !== "GUG_MASTER"

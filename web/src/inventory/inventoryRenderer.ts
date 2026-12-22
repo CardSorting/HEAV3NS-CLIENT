@@ -57,14 +57,14 @@ export interface InventoryDomActions {
 }
 
 const HERO_TITLES: Record<string, string> = {
-  elsword: "Elsword",
-  aisha: "Aisha",
-  rena: "Rena",
-  raven: "Raven",
-  eve: "Eve",
-  chung: "Chung",
-  ara: "Ara",
-  elesis: "Elesis",
+  elsword: "Vael",
+  aisha: "Lyra",
+  rena: "Sylva",
+  raven: "Kael",
+  eve: "Seraph",
+  chung: "Orin",
+  ara: "Hana",
+  elesis: "Astrid",
 };
 
 const COSTUME_SLOT_DEFS = EQUIP_SLOT_DEFS.filter((d) => d.group === "costume");

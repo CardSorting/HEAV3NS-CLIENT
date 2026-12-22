@@ -123,14 +123,14 @@ export const BOUTIQUE_SHELVES: readonly {
 ];
 
 export const CASHSHOP_HERO_LABELS: Record<string, string> = {
-  elsword: "Elsword",
-  aisha: "Aisha",
-  rena: "Rena",
-  raven: "Raven",
-  eve: "Eve",
-  chung: "Chung",
-  ara: "Ara",
-  elesis: "Elesis",
+  elsword: "Vael",
+  aisha: "Lyra",
+  rena: "Sylva",
+  raven: "Kael",
+  eve: "Seraph",
+  chung: "Orin",
+  ara: "Hana",
+  elesis: "Astrid",
   all: "Universal",
 };
 

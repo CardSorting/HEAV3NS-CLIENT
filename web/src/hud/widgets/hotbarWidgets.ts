@@ -3,6 +3,7 @@
  *   - `SkillHotbarWidget`: 4×2 Skill Slot A/B Bar (A/S/D/C ↔ Q/W/E/R + Space Swap + Ctrl Awaken)
  *   - Consumable QuickSlots (1..6) intentionally removed for PvP-focused gameplay.
  */
+import { getClassDisplayName } from "../../branding/brandIdentity.ts";
 import type { EquippedSlotInfo } from "../../ui/skillTreeUi.ts";
 import type { PlayerPose } from "../../wasm/coreBridge.ts";
 import type { HudContext, HudWidget } from "../types.ts";
@@ -76,7 +77,7 @@ export class SkillHotbarWidget implements HudWidget {
 
   public setCombatActionsEnabled(enabled: boolean, classTitle = ""): void {
     this.combatActionsEnabled = enabled;
-    this.visualOnlyClassTitle = classTitle;
+    this.visualOnlyClassTitle = getClassDisplayName(classTitle);
     const hotbar = typeof document !== "undefined" ? document.getElementById("el-hotbar") : null;
     if (hotbar) {
       hotbar.classList.toggle("is-visual-only", !enabled);
@@ -90,7 +91,7 @@ export class SkillHotbarWidget implements HudWidget {
       if (!enabled) {
         btn.disabled = true;
         btn.classList.add("visual-only-locked");
-        btn.title = `Visual Showcase Only — Skills & Z/X attacks are disabled for ${classTitle || "this character"}`;
+        btn.title = `Visual Showcase Only — Skills & Z/X attacks are disabled for ${this.visualOnlyClassTitle || "this character"}`;
       } else {
         btn.classList.remove("visual-only-locked");
         btn.disabled = (this.slotToPlayable[i] ?? 0) <= 0;
