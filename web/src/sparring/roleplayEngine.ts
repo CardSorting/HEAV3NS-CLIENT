@@ -134,12 +134,12 @@ export const STORY_TEMPLATES: readonly StoryTemplateSpec[] = [
   },
   {
     id: "tpl_sander_oasis",
-    title: "Moonlit Sander Oasis Camp",
+    title: "Moonlit Mirage Oasis Camp",
     theme: "fantasy",
     mood: "midnight",
     stageSlug: "sander_oasis",
     scenario:
-      "Lanterns shimmer over Sander Oasis while desert scouts swap legends and wait out the approaching sandstorm.",
+      "Lanterns shimmer over Mirage Oasis while desert scouts swap legends and wait out the approaching sandstorm.",
     choices: [
       "🏮 Light the silver signal lantern",
       "🗺 Unroll the ancient El map",
@@ -190,12 +190,12 @@ export const STORY_TEMPLATES: readonly StoryTemplateSpec[] = [
   },
   {
     id: "tpl_velder_shadows",
-    title: "Velder Ember Pact",
+    title: "Solstice Ember Pact",
     theme: "drama",
     mood: "hearthfire",
     stageSlug: "winter_velder",
     scenario:
-      "Torchlight flickers across Winter Velder's snow-dusted plaza as an urgent courier arrives with half a burned letter.",
+      "Torchlight flickers across Winter Solstice's snow-dusted plaza as an urgent courier arrives with half a burned letter.",
     choices: [
       "🔥 Read the surviving lines aloud",
       "🚪 Bar the courtyard gates",
@@ -204,14 +204,14 @@ export const STORY_TEMPLATES: readonly StoryTemplateSpec[] = [
   },
   {
     id: "tpl_courtyard_tea",
-    title: "Elrios Courtyard Tea & Banter",
+    title: "Astralyn Courtyard Tea & Banter",
     theme: "slice_of_life",
     mood: "hearthfire",
     stageSlug: "training_room",
     scenario:
       "Warm spiced tea and lighthearted banter fill the lantern-lit wooden courtyard after a long journey.",
     choices: [
-      "🍵 Pour another round of Ruben tea",
+      "🍵 Pour another round of Sylphwood tea",
       "📖 Tell an exaggerated adventure tale",
       "😄 Dare everyone to an emote-off",
     ],
@@ -373,7 +373,7 @@ const CAST_PERSONAS: Record<string, CastPersona> = {
       "*points ahead excitedly* Look! Did you see that shimmer near the ridge?",
     ],
     chill: [
-      "*kicks her feet gently* Best hangout spot in Elrios, hands down!",
+      "*kicks her feet gently* Best hangout spot in Astralyn, hands down!",
       "*admires the lantern glow* Your style totally fits this scene!",
     ],
     drama: [
@@ -382,7 +382,7 @@ const CAST_PERSONAS: Record<string, CastPersona> = {
     ],
     slice_of_life: [
       "*claps happily* More tea and stories! Who's going first?",
-      "*giggles* This is way cozier than running errands across Sander!",
+      "*giggles* This is way cozier than running errands across Mirage Dunes!",
     ],
     onChoice: [
       "*eyes sparkle* Ooh, plot twist! I'm totally in!",
@@ -397,7 +397,7 @@ const CAST_PERSONAS: Record<string, CastPersona> = {
       "*traces a small rune in the air* An intriguing chapter begins tonight.",
     ],
     fantasy: [
-      "*examines the glowing inscriptions* These runes predate even Hamel's founding.",
+      "*examines the glowing inscriptions* These runes predate even Tidewater's founding.",
       "*channels a soft blue spark* Let me illuminate the path ahead for us.",
     ],
     chill: [

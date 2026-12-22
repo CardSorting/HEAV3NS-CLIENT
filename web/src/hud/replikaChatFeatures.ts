@@ -130,7 +130,7 @@ const HYPE_FOLLOWUPS: readonly ChatSuggestionChip[] = [
   { label: "🔥 Let's go!", text: "Let's go!! 🔥" },
   { label: "💃 *dances*", text: "*dances to the beat* 💃" },
   { label: "👑 Iconic!", text: "So iconic! 👑" },
-  { label: "✨ Vibe!", text: "Best vibes in Ruben Village! ✨" },
+  { label: "✨ Vibe!", text: "Best vibes in Sylphwood Haven! ✨" },
 ];
 
 const CALM_FOLLOWUPS: readonly ChatSuggestionChip[] = [

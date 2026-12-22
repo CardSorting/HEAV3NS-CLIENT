@@ -22,6 +22,7 @@ import { getNpcRoleBadge, listNpcRoleBadges } from "../src/icons/npcRoleEmblems.
 import { buildStoryInviteSummary, downloadStoryInviteCardPng } from "../src/sparring/storyInviteCard.ts";
 import { ALL_PASSPORT_REALM_SLUGS, ExplorerPassport } from "../src/worlds/explorerPassport.ts";
 import { filterCommandItems } from "../src/ui/commandPalette.ts";
+import { getSessionMoodLabel, getTimeOfDayGreeting } from "../src/branding/ambientPresence.ts";
 import {
   BIOME_AMBIENCE_SPECS,
   BiomeAmbiencePlayer,
@@ -484,4 +485,26 @@ test("Wave 6: sanitizeBrandText scrubs ALL live town_npcs_manifest titles/greeti
   assert.equal(filterCommandItems(sample, "aetheria")[0].id, "2");
   assert.equal(filterCommandItems(sample, "amber")[0].id, "3");
   assert.equal(filterCommandItems(sample, "zzzz_nope").length, 0);
+});
+
+test("Wave 7: Story Rooms, chat chips, arrival banner, and time-of-day greetings are 100% HEAV3NS", () => {
+  const rp = fs.readFileSync(path.resolve(__dirname, "../src/sparring/roleplayEngine.ts"), "utf8");
+  assert.doesNotMatch(rp, /\b(Elrios|Ruben|Sander Oasis|Winter Velder|Velder Ember|Hamel's founding)\b/);
+
+  const chat = fs.readFileSync(path.resolve(__dirname, "../src/hud/replikaChatFeatures.ts"), "utf8");
+  assert.ok(!chat.includes("Ruben Village"), "Quick suggestion chip must not mention Ruben Village");
+
+  const mainTs = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
+  assert.ok(mainTs.includes("info?.displayName ?? world.name"), "showZoneArrivalBanner must display remapped HEAV3NS name");
+  assert.ok(
+    !mainTs.includes("Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)"),
+    "main.ts boot chat must not leak WASM filename"
+  );
+
+  assert.equal(getSessionMoodLabel(7), "Dawn Horizon");
+  assert.equal(getSessionMoodLabel(14), "Sunlit Skies");
+  assert.equal(getSessionMoodLabel(19), "Golden Dusk");
+  assert.equal(getSessionMoodLabel(23), "Starlight Watch");
+  assert.match(getTimeOfDayGreeting(9, "Vael", "Sylphwood Haven"), /Good morning, Vael/);
+  assert.match(getTimeOfDayGreeting(22, "Lyra", "Mirage Oasis"), /Starlight greets you, Lyra/);
 });

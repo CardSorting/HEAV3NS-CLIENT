@@ -17,6 +17,7 @@ import {
   getWorldDisplayName,
 } from "./branding/brandIdentity";
 import { getLoreForZone } from "./branding/astralLore";
+import { getTimeOfDayGreeting } from "./branding/ambientPresence";
 import { ExplorerPassport } from "./worlds/explorerPassport";
 import { JukeboxPopoverController, JUKEBOX_TRACKS, getJukeboxTrackTitle } from "./ui/jukeboxPopover";
 import { CommandPaletteController, type CommandPaletteItem } from "./ui/commandPalette";
@@ -189,7 +190,7 @@ async function bootstrap(): Promise<void> {
     onMpDelta: (delta) => input.queueMpDelta(delta),
     onToggleRail: () => {
       const on = renderer.toggleLineMap();
-      hud.appendChat(`[DEBUG] Ruben LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
+      hud.appendChat(`[DEBUG] 2.5D LineMap rail overlay: ${on ? "ON" : "OFF"}`, "system");
     },
     onWindowChange: (openWinId) => {
       shopModalOpen = openWinId === "win-shop";
@@ -475,7 +476,7 @@ async function bootstrap(): Promise<void> {
     hud.toggleChat();
   });
 
-  hud.appendChat("[BOOT] Initializing HEAV3NS-CLIENT (WebGL2 + elsword_client_core.wasm)...", "system");
+  hud.appendChat("[BOOT] Opening the gates to HEAV3NS...", "system");
 
   function resolveActiveClassProfile(heroId: string, secondClassId?: string) {
     if (secondClassId && classFactory.has(secondClassId)) {
@@ -709,12 +710,11 @@ async function bootstrap(): Promise<void> {
         syncCoreHeroSkills(profile);
       }
 
+      const displayEnterZone = getWorldDisplayName(enterZone);
       hud.appendChat(
         pvpEligible
-          ? `[PVP] Entered Ruben Village as Lv.${char.level} ${char.nickname} (${char.classTitle}) — PvP Arena Ready`
-          : INITIAL_RELEASE_POLICY.initialReleasePvpDisabled
-            ? `[VILLAGE] Entered Ruben Village as Lv.${char.level} ${char.nickname} (${char.classTitle}) — Initial Release (PvP, Z/X & Skills Disabled)`
-            : `[VISUALS ONLY] Entered Ruben Village as Lv.${char.level} ${char.nickname} (${char.classTitle}) — Visual Showcase Only (Z/X, Skills & PvP Disabled)`,
+          ? `[REALM] ${getTimeOfDayGreeting(new Date().getHours(), char.nickname, displayEnterZone)}`
+          : `[REALM] ${getTimeOfDayGreeting(new Date().getHours(), char.nickname, displayEnterZone)}`,
         "system"
       );
     },
@@ -1807,14 +1807,11 @@ async function bootstrap(): Promise<void> {
     zoneBannerEl.classList.remove("is-visible");
     const reveal = () => {
       zoneBannerDelayTimer = null;
-      const catLabel =
-        world.category === "town"
-          ? "TOWN"
-          : world.category === "rest_area"
-            ? "REST AREA"
-            : "FIELD";
-      if (zbKickerEl) zbKickerEl.textContent = `${world.region.toUpperCase()} · ${catLabel}`;
-      if (zbTitleEl) zbTitleEl.textContent = world.name;
+      const info = getWorldDisplayIdentity(world.slug);
+      if (zbKickerEl) zbKickerEl.textContent = info?.regionKicker ?? world.region.toUpperCase();
+      if (zbTitleEl) zbTitleEl.textContent = info?.displayName ?? world.name;
+      const zbTagEl = document.getElementById("el-zb-tagline");
+      if (zbTagEl && info?.tagline) zbTagEl.textContent = info.tagline;
       zoneBannerEl.classList.add("is-visible");
       zoneBannerTimer = setTimeout(() => {
         zoneBannerEl.classList.remove("is-visible");
@@ -2003,7 +2000,7 @@ async function bootstrap(): Promise<void> {
           syncActiveWorldPortals(world.slug, lm);
           void renderer.loadWorldTownNpcs(world.slug);
           hud.appendChat(
-            `[WORLD] ${opts?.entrySide ? "Warped" : "Traveled"} to ${world.name} (${world.region}) — ${meshCount} meshes${fromCache ? " (instant cache)" : ""}, ${lm.segments.length} rails`,
+            `[WORLD] ${opts?.entrySide ? "Warped" : "Arrived"} at ${displayWorldName} (${getWorldDisplayIdentity(world.slug)?.regionKicker ?? world.region})${fromCache ? " · instant" : ""}`,
             "system"
           );
           return true;
