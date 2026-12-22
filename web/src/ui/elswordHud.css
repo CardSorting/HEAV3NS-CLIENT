@@ -19963,3 +19963,9 @@ button.h3-now-playing:hover {
   .h3-tm-cta-wrap { margin-bottom: 14px; }
   .h3-tm-start-strip { padding: 10px 24px; }
 }
+
+.h3-tm-ico.is-waiting {
+  border-color: #38bdf8;
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.72);
+  animation: h3-tm-strip-pulse 1.5s ease-in-out infinite;
+}

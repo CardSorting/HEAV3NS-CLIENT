@@ -27,7 +27,9 @@ export const TITLE_SCENES: readonly TitleSceneSpec[] = Object.freeze([
 export interface TitleMenuCallbacks {
   onStart: () => void | Promise<void>;
   onToggleMute?: () => boolean;
+  onUnlockAudio?: () => void;
   isMuted?: () => boolean;
+  isAwaitingGesture?: () => boolean;
   onOpenServer?: () => void;
   onOpenHelp?: () => void;
   onStartSfx?: () => void;
@@ -108,9 +110,15 @@ export class TitleMenuController {
     const btn = this.rootEl?.querySelector<HTMLButtonElement>("[data-tm-mute]");
     if (!btn) return;
     const muted = this.cb.isMuted?.() ?? false;
-    btn.textContent = muted ? "🔇" : "🔊";
+    const waiting = !muted && (this.cb.isAwaitingGesture?.() ?? false);
+    btn.textContent = muted ? "🔇" : waiting ? "🎵" : "🔊";
+    btn.classList.toggle("is-waiting", waiting);
     btn.setAttribute("aria-pressed", String(!muted));
-    btn.title = muted ? "Unmute Music" : "Mute Music";
+    btn.title = muted
+      ? "Unmute Music"
+      : waiting
+        ? "Click to enable Title Music"
+        : "Mute Music";
   }
 
   public open(): void {
@@ -196,7 +204,13 @@ export class TitleMenuController {
       }
       if (target.closest("[data-tm-mute]")) {
         e.stopPropagation();
-        this.cb.onToggleMute?.();
+        const muted = this.cb.isMuted?.() ?? false;
+        const waiting = !muted && (this.cb.isAwaitingGesture?.() ?? false);
+        if (waiting && this.cb.onUnlockAudio) {
+          this.cb.onUnlockAudio();
+        } else {
+          this.cb.onToggleMute?.();
+        }
         this.syncMuteButton();
         return;
       }

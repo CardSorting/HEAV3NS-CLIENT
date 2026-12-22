@@ -53,8 +53,54 @@ test("resolveBgmTrackForZone maps all 17 worlds, paired rest areas, Lobby, and S
   assert.equal(resolveBgmTrackForZone("lobby_sanctuary").id, "lobby_sanctuary");
   assert.equal(resolveBgmTrackForZone("title_menu").id, "title_theme");
   assert.equal(resolveBgmTrackForZone("splash").id, "title_theme");
+});
 
-  // Story Room stages resolve intelligently to matching biome BGM
+test("WorldBgmPlayer recovers cleanly from autoplay rejection via unlockPlayback without getting stuck at volume 0", async () => {
+  let allowPlay = false;
+  const decks = [];
+  const createDeck = (url) => {
+    const d = {
+      src: url,
+      loop: false,
+      preload: "auto",
+      volume: 0,
+      paused: true,
+      async play() {
+        if (!allowPlay) {
+          const err = new Error("Autoplay blocked");
+          err.name = "NotAllowedError";
+          throw err;
+        }
+        this.paused = false;
+      },
+      pause() {
+        this.paused = true;
+      },
+    };
+    decks.push(d);
+    return d;
+  };
+  const bgm = new WorldBgmPlayer({ createDeck, crossfadeMs: 800, persistPrefs: false });
+  bgm.setVolume(0.5);
+  bgm.playForZone("title_menu");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(bgm.getSnapshot().awaitingGesture, true);
+
+  // Switching track while blocked must NOT leave incoming deck stuck at volume 0
+  bgm.playForZone("lobby_sanctuary");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(decks[1].volume > 0.4, `Expected non-zero target volume, got ${decks[1].volume}`);
+
+  // Explicit unlock succeeds and starts playback cleanly
+  allowPlay = true;
+  bgm.unlockPlayback();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(bgm.getSnapshot().awaitingGesture, false);
+  assert.equal(decks[1].paused, false);
+  bgm.dispose();
+});
+
+test("resolveBgmTrackForZone check", () => {
   assert.equal(resolveBgmTrackForZone("sparring_sander_oasis").id, "sander_village");
   assert.equal(resolveBgmTrackForZone("sparring_garpai_rock").id, "besma_village");
   assert.equal(resolveBgmTrackForZone("sparring_druid_forest_glade").id, "ruben_village");

@@ -157,6 +157,7 @@ async function bootstrap(): Promise<void> {
   void renderer.companions.ensureManifest();
 
   let inLobby = true;
+  let onTitleScreen = true;
   let modalBlocked = false;
   let portraitLocked = touchControls.isPortraitLocked();
   const syncCombatBlock = () => {
@@ -598,9 +599,12 @@ async function bootstrap(): Promise<void> {
         npcDialogRef?.closeDialog(false);
         hud.closeWindows();
         touchControls.setMenuDrawerOpen(false);
-        worldBgm.playForZone("lobby_sanctuary");
+        // Preserve Daylight Over Astralyn while on the initial Splash / Title Menu!
+        const zoneMusic = onTitleScreen ? "title_menu" : "lobby_sanctuary";
+        worldBgm.playForZone(zoneMusic);
         setAmbienceZone("lobby_sanctuary");
       } else {
+        onTitleScreen = false;
         nowPlaying.resetDedup();
       }
       syncCombatBlock();
@@ -800,13 +804,22 @@ async function bootstrap(): Promise<void> {
   // Blue Archive–inspired Initial Title Menu shown right after Splash and before Character Select Lobby
   const titleMenu = new TitleMenuController(document.getElementById("el-title-menu"), {
     onStart: () => {
+      onTitleScreen = false;
       uiSfx.play("open");
       worldBgm.playForZone("lobby_sanctuary");
+      worldBgm.unlockPlayback();
       void lobby.waitForInitialStageReady();
     },
-    onStartSfx: () => uiSfx.play("unlock"),
+    onStartSfx: () => {
+      uiSfx.unlock();
+      uiSfx.play("unlock");
+    },
     onClickSfx: () => uiSfx.play("click"),
     isMuted: () => worldBgm.isMuted(),
+    isAwaitingGesture: () => worldBgm.getSnapshot().awaitingGesture,
+    onUnlockAudio: () => {
+      worldBgm.unlockPlayback();
+    },
     onToggleMute: () => worldBgm.toggleMute(),
     onOpenServer: () => hud.toggleWindow("win-server"),
     onOpenHelp: () => hud.toggleWindow("win-help"),

@@ -41,6 +41,7 @@ export interface BgmSnapshot {
   volume: number;
   awaitingGesture: boolean;
   locked?: boolean;
+  error?: string | null;
 }
 
 export interface BgmAudioDeck {
@@ -211,6 +212,7 @@ export class WorldBgmPlayer {
   private lockedTrackId: BgmTrackId | null = null;
   private awaitingGesture = false;
   private hiddenPaused = false;
+  private lastError: string | null = null;
   private disposed = false;
 
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
@@ -233,6 +235,13 @@ export class WorldBgmPlayer {
         el.loop = true;
         el.preload = "auto";
         el.volume = 0;
+        el.addEventListener("error", () => {
+          const code = el.error?.code;
+          const msg = `[BGM] Failed to load '${url}' (code=${code ?? "unknown"})`;
+          this.lastError = msg;
+          console.warn(msg);
+          this.emit();
+        });
         return el as unknown as BgmAudioDeck;
       });
 
@@ -271,7 +280,20 @@ export class WorldBgmPlayer {
       volume: this.volume,
       awaitingGesture: this.awaitingGesture,
       locked: this.lockedTrackId !== null,
+      error: this.lastError,
     };
+  }
+
+  /** Explicitly attempts to unlock & resume playback on the active deck (used by audio pills / Enter key). */
+  public unlockPlayback(): boolean {
+    if (this.disposed || this.muted || this.hiddenPaused || !this.activeDeck) return false;
+    this.stopFadeTimer();
+    this.releaseDeck(this.fadingOutDeck);
+    this.fadingOutDeck = null;
+    this.awaitingGesture = false;
+    this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(this.activeTrack));
+    this.emit();
+    return true;
   }
 
   public isTrackLocked(): boolean {
@@ -383,6 +405,7 @@ export class WorldBgmPlayer {
       return nextTrack;
     }
 
+    this.lastError = null;
     nextDeck.loop = true;
     nextDeck.volume = 0;
 
@@ -394,7 +417,9 @@ export class WorldBgmPlayer {
     }
 
     const targetVol = this.getTargetDeckVolume(nextTrack);
-    if (this.crossfadeMs <= 0 || !prevDeck) {
+    // If previous deck wasn't actually playing (e.g. blocked before first gesture), skip crossfade
+    // so the new track starts cleanly at full target volume as soon as playback is unlocked.
+    if (this.crossfadeMs <= 0 || !prevDeck || prevDeck.paused || this.awaitingGesture) {
       this.releaseDeck(this.fadingOutDeck);
       this.fadingOutDeck = null;
       this.startDeckPlayback(nextDeck, targetVol);
@@ -471,19 +496,35 @@ export class WorldBgmPlayer {
       const p = deck.play();
       if (p && typeof p.then === "function") {
         p.then(() => {
-          if (this.disposed) return;
+          if (this.disposed || this.activeDeck !== deck) return;
+          this.lastError = null;
           if (this.awaitingGesture) {
             this.awaitingGesture = false;
             this.emit();
           }
-        }).catch(() => {
-          if (this.disposed) return;
-          this.awaitingGesture = true;
+        }).catch((err: unknown) => {
+          if (this.disposed || this.activeDeck !== deck) return;
+          const name = (err as { name?: string } | null)?.name ?? "";
+          // Only mark awaitingGesture for autoplay blocks; surface real decode/load failures cleanly.
+          if (name === "NotAllowedError" || name === "AbortError" || !name) {
+            this.awaitingGesture = true;
+          } else {
+            this.lastError = `[BGM] Playback failed (${name}): ${this.activeTrack?.url ?? ""}`;
+            console.warn(this.lastError, err);
+          }
+          // If a crossfade was blocked at volume 0, abort the stalled fade and park at target volume
+          if (this.fadeTimer !== null) {
+            this.stopFadeTimer();
+            this.releaseDeck(this.fadingOutDeck);
+            this.fadingOutDeck = null;
+            deck.volume = this.getTargetDeckVolume(this.activeTrack);
+          }
           this.emit();
         });
       }
-    } catch {
+    } catch (err) {
       this.awaitingGesture = true;
+      console.warn("[BGM] play() threw synchronously", err);
       this.emit();
     }
   }
@@ -492,6 +533,9 @@ export class WorldBgmPlayer {
     if (this.disposed || this.muted || this.hiddenPaused) return;
     if (this.activeDeck && (this.awaitingGesture || this.activeDeck.paused)) {
       this.awaitingGesture = false;
+      this.stopFadeTimer();
+      this.releaseDeck(this.fadingOutDeck);
+      this.fadingOutDeck = null;
       this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(this.activeTrack));
       this.emit();
     }
