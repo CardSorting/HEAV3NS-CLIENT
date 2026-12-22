@@ -40,11 +40,36 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+const LORE_DISPATCHES = Object.freeze([
+  {
+    id: "vanguard",
+    tag: "VANGUARD",
+    title: "Celestial Vanguard",
+    image: "/banners/adboard_a03.webp",
+    body: "Knights of the Astrolabe gather at the Astral Sanctuary to safeguard the skyways linking every realm of Astralyn.",
+  },
+  {
+    id: "festival",
+    tag: "FESTIVAL",
+    title: "Starlight Lantern Festival",
+    image: "/banners/adboard_rest.webp",
+    body: "At dusk, golden lanterns drift above the tranquil canals and rest havens—a quiet promise that every traveler finds home.",
+  },
+  {
+    id: "skyways",
+    tag: "ASTRALYN",
+    title: "The Floating Sanctums",
+    image: "/splash/splash-keyart-sky.webp",
+    body: "From Sylphwood Haven to Aetheria Citadel and Mirage Oasis, ancient astrolabe gates weave seventeen realms into one endless sky.",
+  },
+]);
+
 export class ProfileCardController {
   public readonly state = new ProfileCardState();
   private readonly winEl: HTMLElement;
   private readonly cb: ProfileCardCallbacks;
   private openFlag = false;
+  private loreIdx = 0;
 
   constructor(cb: ProfileCardCallbacks) {
     this.cb = cb;
@@ -90,6 +115,7 @@ export class ProfileCardController {
     const muse = getDailyStyleMuse();
     const passport = this.cb.getPassport?.() ?? new ExplorerPassport(false);
     const pSum = passport.getSummary();
+    const dispatch = LORE_DISPATCHES[this.loreIdx % LORE_DISPATCHES.length];
 
     this.winEl.innerHTML = `
       <div class="el-win-head">
@@ -171,6 +197,25 @@ export class ProfileCardController {
             </div>
           </div>
 
+          <div class="h3-lore-box">
+            <div class="h3-lore-head">
+              <span>📜 Astralyn Lore Dispatches</span>
+              <div class="h3-lore-tabs">
+                ${LORE_DISPATCHES.map(
+                  (d, idx) =>
+                    `<button type="button" class="h3-lore-tab${idx === this.loreIdx ? " is-active" : ""}" data-pc-lore="${idx}">${escapeHtml(d.tag)}</button>`
+                ).join("")}
+              </div>
+            </div>
+            <div class="h3-lore-card">
+              <img class="h3-lore-art" src="${dispatch.image}" alt="${escapeHtml(dispatch.title)}" loading="lazy" decoding="async" />
+              <div class="h3-lore-copy">
+                <b>${escapeHtml(dispatch.title)}</b>
+                <p>${escapeHtml(dispatch.body)}</p>
+              </div>
+            </div>
+          </div>
+
           <div class="h3-pc-lookbook-box">
             <div class="h3-pc-lb-head">
               <span>👗 Lookbook Share Codes</span>
@@ -238,6 +283,16 @@ export class ProfileCardController {
         this.state.update({ bannerId: btn.dataset.pcBanner });
         this.cb.onClickSfx?.();
         this.render();
+      });
+    });
+    this.winEl.querySelectorAll<HTMLButtonElement>("[data-pc-lore]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextIdx = Number(btn.dataset.pcLore ?? 0);
+        if (Number.isFinite(nextIdx)) {
+          this.loreIdx = ((nextIdx % LORE_DISPATCHES.length) + LORE_DISPATCHES.length) % LORE_DISPATCHES.length;
+          this.cb.onClickSfx?.();
+          this.render();
+        }
       });
     });
     this.winEl.querySelector("[data-pc-stamp-muse]")?.addEventListener("click", () => {

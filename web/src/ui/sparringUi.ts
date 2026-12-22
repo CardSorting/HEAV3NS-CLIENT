@@ -931,10 +931,10 @@ export class SparringRoomController {
                     <button type="button" class="rp-fav-star ${isFav ? "is-fav" : ""}" data-rp-fav="${r.id}" title="${isFav ? "Remove bookmark" : "Bookmark story"}" aria-label="Bookmark story">${isFav ? "★" : "☆"}</button>
                   </div>
                   <div class="rp-card-body">
-                    <h3 class="rp-card-title">${escapeHtml(r.title)}</h3>
-                    <p class="rp-card-scenario">“${escapeHtml(r.scenario)}”</p>
+                    <h3 class="rp-card-title">${escapeHtml(sanitizeBrandText(r.title))}</h3>
+                    <p class="rp-card-scenario">“${escapeHtml(sanitizeBrandText(r.scenario))}”</p>
                     <div class="rp-card-foot">
-                      <span class="rp-card-host">Hosted by <b>${escapeHtml(r.hostName)}</b> · Ch.${r.chapter}</span>
+                      <span class="rp-card-host">Hosted by <b>${escapeHtml(sanitizeBrandText(r.hostName))}</b> · Ch.${r.chapter}</span>
                       <span class="rp-card-join">Join Story →</span>
                     </div>
                   </div>
@@ -951,7 +951,7 @@ export class SparringRoomController {
             <span class="rp-brand-sub">${totalRooms} Live</span>
           </div>
           <div class="rp-search-wrap">
-            <input id="rp-browser-search" class="rp-search-inp" type="search" placeholder="Search stories, themes, codes (EL-102)..." value="${escapeHtml(this.state.searchQuery)}" aria-label="Search Story Rooms" />
+            <input id="rp-browser-search" class="rp-search-inp" type="search" placeholder="Search stories, themes, codes (H3-102)..." value="${escapeHtml(this.state.searchQuery)}" aria-label="Search Story Rooms" />
           </div>
           <div class="rp-top-acts">
             <button type="button" class="rp-host-btn" data-spar-open-create>+ Host Story</button>
@@ -1040,7 +1040,7 @@ export class SparringRoomController {
             <span class="rp-badge-theme">${theme.icon} ${escapeHtml(theme.shortLabel)}</span>
             <button type="button" class="rp-code-chip" data-rp-copy-code title="Copy shareable room code">${room.password ? "🔒" : "🌐"} ${escapeHtml(room.roomCode)} 📋</button>
             <button type="button" class="rp-code-chip" data-rp-export-invite title="Download PNG Story Room Invite Card">📸 Card</button>
-            <span class="rp-room-title">${escapeHtml(room.title)}</span>
+            <span class="rp-room-title">${escapeHtml(sanitizeBrandText(room.title))}</span>
             <span class="rp-room-cast-cnt">${mood.icon} ${room.participants.length}/${openCap}</span>
           </div>
           <div class="rp-room-header-acts">
@@ -1302,7 +1302,7 @@ export class SparringRoomController {
       <div class="els-modal-backdrop">
         <div class="rp-modal-card">
           <div class="rp-modal-head">
-            <span class="rp-modal-title">📜 Story Chronicle · ${escapeHtml(room.title)}</span>
+            <span class="rp-modal-title">📜 Story Chronicle · ${escapeHtml(sanitizeBrandText(room.title))}</span>
             <button type="button" class="rp-close-btn" data-rp-close-chronicle aria-label="Close">✕</button>
           </div>
           <div class="rp-modal-body rp-chronicle-body">
@@ -1315,8 +1315,8 @@ export class SparringRoomController {
                   <div class="rp-chr-row is-${entry.kind}">
                     <span class="rp-chr-ch">Ch.${entry.chapter}</span>
                     <div class="rp-chr-txt">
-                      <b>${escapeHtml(entry.speaker)}</b>
-                      <span>${formatRoleplayInline(entry.text)}</span>
+                      <b>${escapeHtml(sanitizeBrandText(entry.speaker))}</b>
+                      <span>${formatRoleplayInline(sanitizeBrandText(entry.text))}</span>
                     </div>
                   </div>`
                     )

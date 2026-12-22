@@ -356,7 +356,7 @@ export class PvpArenaController {
       await this.cb.onReturnToVillage();
       this.state.leaveArena();
       this.render();
-      this.cb.onLog("[PVP] Returned to Ruben Village.");
+      this.cb.onLog("[PVP] Returned to Sylphwood Haven.");
     } finally {
       this.isTransitioning = false;
     }

@@ -293,9 +293,9 @@ export class GuildController {
               (ad) => `<div class="g-board-card${ad.isPlayerGuild ? " is-mine" : ""}">
                 <div class="g-board-emblem">${ad.emblem}</div>
                 <div class="g-board-info">
-                  <div class="g-board-name">${escapeHtml(ad.guildName)} <span class="g-lv-pill">Lv.${ad.level}</span></div>
-                  <div class="g-board-meta">Master: ${escapeHtml(ad.masterName)} · ${ad.memberCount}/${ad.maxMembers} Members</div>
-                  <div class="g-board-tag">${escapeHtml(ad.tagline)}</div>
+                  <div class="g-board-name">${escapeHtml(sanitizeBrandText(ad.guildName))} <span class="g-lv-pill">Lv.${ad.level}</span></div>
+                  <div class="g-board-meta">Master: ${escapeHtml(sanitizeBrandText(ad.masterName))} · ${ad.memberCount}/${ad.maxMembers} Members</div>
+                  <div class="g-board-tag">${escapeHtml(sanitizeBrandText(ad.tagline))}</div>
                 </div>
                 ${
                   !g
@@ -312,7 +312,7 @@ export class GuildController {
     } else if (!g) {
       const emblemsHtml = GUILD_EMBLEMS.map(
         (em, idx) =>
-          `<button type="button" class="g-emblem-btn${idx === this.selectedEmblemIdx ? " active" : ""}" data-guild-emblem="${idx}" title="${escapeHtml(em.label)}">${em.icon}</button>`
+          `<button type="button" class="g-emblem-btn${idx === this.selectedEmblemIdx ? " active" : ""}" data-guild-emblem="${idx}" title="${escapeHtml(sanitizeBrandText(em.label))}">${em.icon}</button>`
       ).join("");
 
       bodyHtml = `
@@ -342,7 +342,7 @@ export class GuildController {
           <div class="g-emblem-lg" style="border-color:${escapeHtml(g.accentColor)};">${g.emblem}</div>
           <div class="g-overview-meta">
             <div class="g-title-row">
-              <span class="g-name">${escapeHtml(g.name)}</span>
+              <span class="g-name">${escapeHtml(sanitizeBrandText(g.name))}</span>
               <span class="g-lv-pill">Guild Lv.${g.level}</span>
               <span class="g-sp-pill">SP: ${this.state.getAvailableSkillPoints()}</span>
             </div>
@@ -366,10 +366,10 @@ export class GuildController {
           ${
             this.state.canManageGuild()
               ? `<div class="g-inline-bar">
-                  <input id="g-notice-input" class="g-input" maxlength="140" value="${escapeHtml(g.notice)}" />
+                  <input id="g-notice-input" class="g-input" maxlength="140" value="${escapeHtml(sanitizeBrandText(g.notice))}" />
                   <button type="button" class="wm-route-btn" data-guild-save-notice="1">Save</button>
                 </div>`
-              : `<div class="g-notice-text">${escapeHtml(g.notice)}</div>`
+              : `<div class="g-notice-text">${escapeHtml(sanitizeBrandText(g.notice))}</div>`
           }
         </div>
         <div class="g-btn-row">
@@ -394,7 +394,7 @@ export class GuildController {
                 <span class="g-dot${m.online ? " on" : ""}"></span>
                 <div class="g-mem-info">
                   <div class="g-mem-name">${escapeHtml(sanitizeBrandText(m.nickname))} <span class="g-grade-pill">${escapeHtml(GUILD_GRADE_LABELS[m.grade])}</span></div>
-                  <div class="g-mem-sub">Lv.${m.level} ${escapeHtml(getClassDisplayName(m.classTitle))} · ${m.honorPoints.toLocaleString()} Honor · "${escapeHtml(m.message)}"</div>
+                  <div class="g-mem-sub">Lv.${m.level} ${escapeHtml(getClassDisplayName(m.classTitle))} · ${m.honorPoints.toLocaleString()} Honor · "${escapeHtml(sanitizeBrandText(m.message))}"</div>
                 </div>
                 ${
                   this.state.canManageGuild() && !m.isPlayer && m.grade !== "GUG_MASTER"
@@ -425,11 +425,11 @@ export class GuildController {
               <div class="g-sk-head">
                 <span class="g-sk-ico">${sk.icon}</span>
                 <div>
-                  <div class="g-sk-name">${escapeHtml(sk.name)}</div>
+                  <div class="g-sk-name">${escapeHtml(sanitizeBrandText(sk.name))}</div>
                   <div class="g-sk-lv">Lv.${cur} / ${sk.maxLevel} · ${escapeHtml(sk.bonusPerLevel)}</div>
                 </div>
               </div>
-              <div class="g-sk-desc">${escapeHtml(sk.description)}</div>
+              <div class="g-sk-desc">${escapeHtml(sanitizeBrandText(sk.description))}</div>
               <button type="button" class="wm-travel-btn g-btn" data-guild-skill="${escapeHtml(sk.id)}" ${locked || cur >= sk.maxLevel || avail < 1 || !this.state.canManageGuild() ? "disabled" : ""}>
                 ${locked ? `Req. Guild Lv.${sk.requiredGuildLevel}` : cur >= sk.maxLevel ? "MAXED" : "+ Upgrade (1 SP)"}
               </button>
@@ -444,7 +444,7 @@ export class GuildController {
             .map(
               (c) => `<div class="g-chat-line">
                 <span class="g-grade-pill">${escapeHtml(GUILD_GRADE_LABELS[c.grade])}</span>
-                <b>${escapeHtml(c.sender)}:</b> ${escapeHtml(c.text)}
+                <b>${escapeHtml(sanitizeBrandText(c.sender))}:</b> ${escapeHtml(sanitizeBrandText(c.text))}
               </div>`
             )
             .join("")}

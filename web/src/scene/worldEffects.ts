@@ -20,6 +20,9 @@ export const WORLD_BANNER_OVERRIDES: Readonly<Record<string, string>> = Object.f
   "elder_village_poster2.dds": "/banners/poster_astral_atelier.webp",
   "ruben_board_wanted.dds": "/banners/poster_sylphwood_notice.webp",
   "besma_village_board_name01.dds": "/banners/sign_sunstone_vault.webp",
+  "ruben_village_pvp_bong.dds": "/banners/pennant_celestial_vanguard.webp",
+  "elder_village_sign_bank.dds": "/banners/sign_lumen_vault.webp",
+  "belder_village_builld_banesa_emblem.dds": "/banners/emblem_solstice_vanguard.webp",
 });
 
 export function getLoreBannerOverrideUrl(materialName: string): string | null {
@@ -75,7 +78,11 @@ export class WorldBannerReplacer {
         const loreTex = this.getOrLoadTexture(url, maxAnisotropy);
         if (loreTex && std.map !== loreTex) {
           std.map = loreTex;
-          if (url.endsWith("sign_sunstone_vault.webp")) {
+          if (
+            url.endsWith("sign_sunstone_vault.webp") ||
+            url.endsWith("sign_lumen_vault.webp") ||
+            url.endsWith("pennant_celestial_vanguard.webp")
+          ) {
             std.transparent = true;
             std.alphaTest = 0.15;
           }

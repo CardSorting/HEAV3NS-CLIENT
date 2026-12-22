@@ -1502,6 +1502,8 @@ async function bootstrap(): Promise<void> {
   function setStageHeaderLabels(fullName: string, shortName: string, zoneSlug?: string): void {
     const info = zoneSlug ? getWorldDisplayIdentity(zoneSlug) : undefined;
     const displayFull = info?.displayName ?? fullName;
+    const mmRegionEl = document.getElementById("el-mm-region");
+    if (mmRegionEl) mmRegionEl.textContent = info?.regionKicker ?? "ASTRALYN";
     if (mmTitleEl) mmTitleEl.textContent = displayFull;
     if (mobMapNameEl) mobMapNameEl.textContent = info?.displayName ?? shortName;
     const zbKicker = document.getElementById("el-zb-kicker");

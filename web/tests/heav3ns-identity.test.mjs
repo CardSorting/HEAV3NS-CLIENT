@@ -598,4 +598,18 @@ test("Hero & class display-name remap uses unique HEAV3NS names everywhere witho
   assert.ok(lobbyRen.includes("getClassShortCode("), "lobbyRenderer.ts must remap short codes via getClassShortCode()");
   const pvpUi = fs.readFileSync(path.join(webRoot, "src/ui/pvpUi.ts"), "utf8");
   assert.ok(pvpUi.includes("getClassDisplayName("), "pvpUi.ts must remap class titles via getClassDisplayName()");
+  assert.ok(!pvpUi.includes("Returned to Ruben Village"), "pvpUi.ts must not mention Ruben Village");
+
+  const html = fs.readFileSync(path.join(webRoot, "index.html"), "utf8");
+  assert.ok(!html.includes("Low (Lord Knight)"), "index.html Scene Cast must use Solar Paladin");
+  assert.ok(!html.includes("Edan (Blade Master)"), "index.html Scene Cast must use Ashblade");
+  assert.ok(!html.includes("Lime (Wind Sneaker)"), "index.html Scene Cast must use Gale Runner");
+  assert.ok(!html.includes("Penensio (Rune Slayer)"), "index.html Scene Cast must use Rune Arcanist");
+  assert.ok(html.includes('id="el-mm-region"'), "Minimap header must include Astrolabe region kicker");
+
+  const guildUi = fs.readFileSync(path.join(webRoot, "src/ui/guildUi.ts"), "utf8");
+  assert.ok(guildUi.includes("sanitizeBrandText(ad.guildName)"), "guildUi.ts must sanitize board guild names");
+  const pcUi = fs.readFileSync(path.join(webRoot, "src/ui/profileCardUi.ts"), "utf8");
+  assert.ok(pcUi.includes("Astralyn Lore Dispatches"), "profileCardUi.ts must render Astralyn Lore Dispatches");
+  assert.equal(sanitizeBrandText("Wrath of the El · El Shard"), "Wrath of the Stars · Astral Shard");
 });

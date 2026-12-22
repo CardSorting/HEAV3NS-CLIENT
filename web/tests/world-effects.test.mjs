@@ -15,9 +15,9 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
 
-test("all bespoke HEAV3NS lore announcement banners and posters exist on disk", () => {
+test("all bespoke HEAV3NS lore announcement banners, pennants, emblems, and vault signs exist on disk", () => {
   const urls = new Set(Object.values(WORLD_BANNER_OVERRIDES));
-  assert.equal(urls.size, 8);
+  assert.equal(urls.size, 11);
   for (const url of urls) {
     const full = path.join(PUBLIC_DIR, url.replace(/^\//, ""));
     assert.ok(fs.existsSync(full), `Missing lore banner asset: ${url}`);
@@ -36,6 +36,9 @@ test("all bespoke HEAV3NS lore announcement banners and posters exist on disk", 
     "Elder_Village_Poster2.dds",
     "ruben_board_wanted.dds",
     "Besma_Village_Board_Name01.dds",
+    "ruben_village_pvp_bong.dds",
+    "Elder_Village_sign_bank.dds",
+    "Belder_Village_Builld_BANESA_EMBLEM.dds",
   ];
   for (const mat of required) {
     assert.ok(isLoreBannerMaterial(mat), `Legacy banner material not overridden: ${mat}`);
