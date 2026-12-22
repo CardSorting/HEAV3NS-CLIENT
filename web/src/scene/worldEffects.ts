@@ -39,6 +39,58 @@ export function isLoreBannerMaterial(materialName: string): boolean {
   return getLoreBannerOverrideUrl(materialName) !== null;
 }
 
+const VILLAGE_SIGNPOST_NODE_RE =
+  /(leejungpyo|ijungpyo|elder_village_pointer|elder_village_typo\d|altera_village_ganpan\d|besma_village_milestone|village_hamel_milestone|sand_villeage_information\d|sand_villeage_sign_(exit|start|type)|field_peita_villeage_sign|field_elder_stage.*guide|field_.*_navi(?:\.?y)?(?:_\d+)?$|field_altera_rest_stage_type_[ab]|field_hamel_(rest_stage_type|stage1_typo)_[ab]|field_sander_rest_type(?:\.?y)?(?:_\d+)?$|besma_village_headlineboard)/i;
+
+const VILLAGE_SIGNPOST_MATERIALS = new Set<string>([
+  "elder_village_villagename.dds",
+  "elder_village_leejungpyo.dds",
+  "elder_village_ganpan_typo.dds",
+  "elder_village_typo_bigsangin.dds",
+  "ruben_build_typo.dds",
+  "ruben_build_icon.dds",
+  "field_ruben_dungeon_gate_font.dds",
+  "ruben_dungeon_gate_font.dds",
+  "elder_dungeon_gate_font.dds",
+  "field_elder_type1.dds",
+  "besma_village_milestone.dds",
+  "field_besma_village_milestone.dds",
+  "field_besma_milestone.dds",
+  "field_besma_milestone_lv.dds",
+  "field_altera_type.dds",
+  "field_altera_type1.dds",
+  "field_peita_type1.dds",
+  "belder_village_type1.dds",
+  "field_velder_ty1.dds",
+  "village_hamel_milesto_typo.dds",
+  "field_hamel_type1.dds",
+  "field_hamel_type2.dds",
+  "sand_villeage_type.dds",
+  "field_sand_type1.dds",
+  "field_sand_navi.dds",
+  "besma_village_board_name.dds",
+]);
+
+/**
+ * Identifies obsolete village/rest-area directional signposts, wooden milestones,
+ * town-name pointers, and dungeon-gate direction text overlays so they are
+ * omitted cleanly while preserving buildings, fences, roads, and HEAV3NS lore billboards.
+ */
+export function isVillageSignpostMesh(
+  meshName: string,
+  parentName: string,
+  materialName: string
+): boolean {
+  if (VILLAGE_SIGNPOST_NODE_RE.test(meshName) || VILLAGE_SIGNPOST_NODE_RE.test(parentName)) {
+    return true;
+  }
+  const matNorm = String(materialName || "").toLowerCase().trim();
+  if (!matNorm) return false;
+  if (VILLAGE_SIGNPOST_MATERIALS.has(matNorm)) return true;
+  const matBase = matNorm.replace(/_\d+$/, "");
+  return VILLAGE_SIGNPOST_MATERIALS.has(matBase);
+}
+
 export class WorldBannerReplacer {
   private readonly texCache = new Map<string, THREE.Texture>();
   private readonly loader: THREE.TextureLoader | null;

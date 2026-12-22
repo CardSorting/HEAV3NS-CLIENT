@@ -17,6 +17,7 @@ import {
   applyElswordCharacterShader,
   type ElswordShaderGlobals,
 } from "../characterShaders.ts";
+import { isVillageSignpostMesh } from "../worldEffects.ts";
 import type { RenderQualityProfile } from "./qualityProfile";
 import type { WorldBuildStats } from "./renderTelemetry";
 
@@ -122,6 +123,12 @@ export function buildGraphicNovelEnvironment(
     // 1. Defect D-01: Skip untextured 3ds Max `mesh_m1` tree-canopy dummy blocks
     if (!Array.isArray(m.material) && isUntexturedDummyMaterial(singleMat)) {
       filteredDummyMeshes += 1;
+      m.visible = false;
+      return;
+    }
+
+    // 1B. Omit obsolete village directional signposts, milestones, and legacy gate direction signs
+    if (isVillageSignpostMesh(m.name, m.parent?.name || "", matName)) {
       m.visible = false;
       return;
     }
