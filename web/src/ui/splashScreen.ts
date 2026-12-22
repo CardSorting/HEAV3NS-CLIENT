@@ -56,8 +56,8 @@ const SPLASH_TIPS: ReadonlyArray<string> = [
   "Press M to try on outfits and accessories in the Celestial Atelier",
   "Press F9 anytime to capture framed snapshots with Celestial Camera",
   "Every Astrolabe Gate turns in harmony with the horizon chimes of Astralyn",
-  "Press J to customize your Astral Card and stamp the Daily Style Muse",
-  "Tap the Now Playing pill anytime to open the Astral Jukebox",
+  "Press I anytime to swap outfits, accessories, and gear in your Item Bag",
+  "Press Ctrl+K anytime to open the Celestial Quick Command Palette",
 ];
 
 const INTERNAL_ERROR_LEAK_RE =

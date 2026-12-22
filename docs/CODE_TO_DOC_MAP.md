@@ -162,7 +162,6 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/cashshop/cashShopRenderer.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/cashshop/cashShopState.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/cashshop/lookbookCodes.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
-| `web/src/cashshop/dailyStyleMuse.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/cashshop/itemHandlers.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/cashshop/types.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `web/src/cashshop/styling/beamOptimizer.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
@@ -217,8 +216,6 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/ui/petEmotePopoverUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/photo/photoModeState.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/photoModeUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
-| `web/src/profile/profileCardState.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
-| `web/src/ui/profileCardUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/nowPlayingToast.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/commandPalette.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/companions/types.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
@@ -237,7 +234,6 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/worlds/worldAtlasLayout.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/worlds/worldCatalogState.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/worlds/worldGraph.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
-| `web/src/worlds/explorerPassport.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 
 ## 6. Governance & Documentation Tooling (`bin/`)
 

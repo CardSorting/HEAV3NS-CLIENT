@@ -19,7 +19,6 @@ import {
 } from "./branding/brandIdentity";
 import { getLoreForZone } from "./branding/astralLore";
 import { getTimeOfDayGreeting } from "./branding/ambientPresence";
-import { ExplorerPassport } from "./worlds/explorerPassport";
 import { CommandPaletteController, type CommandPaletteItem } from "./ui/commandPalette";
 import {
   ATMOSPHERE_CHOICES,
@@ -29,9 +28,7 @@ import {
   getPostcardForZone,
 } from "./scene/atmosphereEngine";
 import { PhotoModeController } from "./ui/photoModeUi";
-import { ProfileCardController } from "./ui/profileCardUi";
 import { NowPlayingToast } from "./ui/nowPlayingToast";
-import { decodeLookbookCode, saveLookbookEntry } from "./cashshop/lookbookCodes";
 import { createDefaultCharacterFactory } from "./characters/characterFactory";
 import { createDefaultClassFactory } from "./characters/classes/classFactory";
 import {
@@ -135,7 +132,6 @@ async function bootstrap(): Promise<void> {
   let cashShopRef: CashShopController | null = null;
   let uiSfxRef: UiSfxPlayer | null = null;
   let photoModeRef: PhotoModeController | null = null;
-  let profileCardRef: ProfileCardController | null = null;
   let cmdPaletteRef: CommandPaletteController | null = null;
   let coreRef: WasmCoreBridge | null = null;
   let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
@@ -332,7 +328,6 @@ async function bootstrap(): Promise<void> {
   uiSfx.attachAutoUnlock();
   const biomeAmbience = new BiomeAmbiencePlayer();
   biomeAmbience.attachVisibilityHandler();
-  const passport = new ExplorerPassport(true);
   const nowPlaying = new NowPlayingToast();
   const resolveDisplayTrackTitle = (trackId: BgmTrackId | null, fallback: string): string => {
     if (!trackId) return fallback || "Celestial Sanctuary";
@@ -992,10 +987,6 @@ async function bootstrap(): Promise<void> {
         photoModeRef.close();
         return;
       }
-      if (profileCardRef?.isOpen()) {
-        profileCardRef.close();
-        return;
-      }
       const atmoPop = document.getElementById("el-atmo-popover");
       if (atmoPop && !atmoPop.hidden) {
         atmoPop.hidden = true;
@@ -1005,12 +996,6 @@ async function bootstrap(): Promise<void> {
     if (e.code === "F9" || ((e.key === "c" || e.key === "C") && e.shiftKey && !e.ctrlKey && !e.metaKey)) {
       e.preventDefault();
       photoModeRef?.toggle();
-      return;
-    }
-    if ((e.key === "j" || e.key === "J") && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault();
-      uiSfx.play(profileCardRef?.isOpen() ? "close" : "open");
-      profileCardRef?.toggle();
       return;
     }
     if ((e.key === "b" || e.key === "B") && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1369,10 +1354,9 @@ async function bootstrap(): Promise<void> {
     onOpenChange: (open) => {
       if (open) {
         if (atmoPopover) atmoPopover.hidden = true;
-        profileCardRef?.close();
         touchControls.setMenuDrawerOpen(false);
       }
-      modalBlocked = open || (profileCardRef?.isOpen() ?? false);
+      modalBlocked = open;
       syncCombatBlock();
     },
   });
@@ -1383,46 +1367,10 @@ async function bootstrap(): Promise<void> {
     photoMode.toggle();
   });
 
-  // --- Phase 6B & 6C: Astral Profile Card & Portable Lookbook Codes (J) ---
-  const profileCard = new ProfileCardController({
-    getHeroId: () => activeCharacterProfile?.id ?? "elsword",
-    getZoneDisplayName: () => getWorldDisplayName(renderer.getActiveWorldKey() || "ruben_village"),
-    getActiveCompanionName: () => companionState.getActivePet()?.name ?? "",
-    getPassport: () => passport,
-    onExportCurrentLookbook: (customTitle) => {
-      const exported = cashShop.exportFittingLookbook(customTitle);
-      if (!exported) return null;
-      saveLookbookEntry({
-        heroId: exported.recipe.heroId,
-        title: exported.recipe.title,
-        code: exported.code,
-      });
-      uiSfx.play("favorite");
-      return exported.code;
-    },
-    onImportLookbookCode: (code) => {
-      const decoded = decodeLookbookCode(code);
-      if (!decoded.ok) return { ok: false, message: decoded.error };
-      const applied = cashShop.applyLookbookRecipe(decoded.recipe);
-      if (applied.ok) {
-        saveLookbookEntry({
-          heroId: decoded.recipe.heroId,
-          title: decoded.recipe.title,
-          code,
-        });
-        uiSfx.play("unlock");
-      }
-      return { ok: applied.ok, message: applied.message };
-    },
-    onClickSfx: () => uiSfx.play("click"),
-  });
-  profileCardRef = profileCard;
-
   // --- Wave 6: Celestial Quick Command Palette (Ctrl+K / Cmd+K) ---
   const buildCommandPaletteItems = (): CommandPaletteItem[] => {
     const items: CommandPaletteItem[] = [
       { id: "act-photo", group: "Actions", icon: "📸", label: "Celestial Camera Photo Mode", hint: "F9 / Shift+C", keywords: "screenshot snapshot png", run: () => photoMode.open() },
-      { id: "act-card", group: "Actions", icon: "🪪", label: "Astral Card, Muse & Passport", hint: "J", keywords: "profile lookbook daily", run: () => profileCard.toggle() },
       { id: "act-atelier", group: "Actions", icon: "🛍️", label: "Celestial Atelier", hint: "M", keywords: "boutique outfits shop fashion", run: () => hud.toggleWindow("win-shop") },
       { id: "act-bag", group: "Actions", icon: "🎒", label: "Wardrobe & Item Bag", hint: "I", keywords: "gear costume equip", run: () => hud.toggleWindow("win-bag") },
       { id: "act-rooms", group: "Actions", icon: "🎭", label: "Story & Roleplay Rooms", hint: "T", keywords: "social chat dice", run: () => hud.toggleWindow("win-sparring") },
@@ -1488,15 +1436,6 @@ async function bootstrap(): Promise<void> {
     uiSfx.play("open");
     cmdPalette.toggle();
   });
-  document.getElementById("menu-profile")?.addEventListener("click", () => {
-    uiSfx.play(profileCard.isOpen() ? "close" : "open");
-    profileCard.toggle();
-  });
-  document.getElementById("mob-btn-profile")?.addEventListener("click", () => {
-    touchControls.setMenuDrawerOpen(false);
-    uiSfx.play(profileCard.isOpen() ? "close" : "open");
-    profileCard.toggle();
-  });
   input.onUnboundSkillKey = (idx) => {
     const keys = ["A", "S", "D", "C", "Q", "W", "E", "R"];
     hud.appendChat(
@@ -1531,7 +1470,6 @@ async function bootstrap(): Promise<void> {
     if (info && zbKicker) zbKicker.textContent = info.regionKicker;
     if (zbTitle) zbTitle.textContent = displayFull;
     if (info && zbTagline) zbTagline.textContent = info.tagline;
-    if (zoneSlug) passport.stampZone(zoneSlug);
   }
 
   // Register heavy world/FX/UI assets on LazyAssetManager (zero boot blocking!)

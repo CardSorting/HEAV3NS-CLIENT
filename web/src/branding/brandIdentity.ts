@@ -21,7 +21,6 @@ export const BRAND = Object.freeze({
   sanctuary: "Astral Sanctuary",
   storyRooms: "Story Rooms",
   photoStudio: "Celestial Camera",
-  profileCard: "Astral Card",
 });
 
 export interface WorldDisplayIdentity {

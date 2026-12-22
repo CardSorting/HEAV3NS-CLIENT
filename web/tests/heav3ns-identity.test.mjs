@@ -25,7 +25,6 @@ import { CASHSHOP_HERO_LABELS } from "../src/cashshop/cashShopState.ts";
 import { UiSfxPlayer, getFootstepSurfaceForZone } from "../src/audio/uiSfx.ts";
 import { getNpcRoleBadge, listNpcRoleBadges } from "../src/icons/npcRoleEmblems.ts";
 import { buildStoryInviteSummary, downloadStoryInviteCardPng } from "../src/sparring/storyInviteCard.ts";
-import { ALL_PASSPORT_REALM_SLUGS, ExplorerPassport } from "../src/worlds/explorerPassport.ts";
 import { filterCommandItems } from "../src/ui/commandPalette.ts";
 import { getSessionMoodLabel, getTimeOfDayGreeting } from "../src/branding/ambientPresence.ts";
 import {
@@ -60,14 +59,7 @@ import {
 } from "../src/icons/celestialStarterIcons.ts";
 import { NowPlayingToast } from "../src/ui/nowPlayingToast.ts";
 import { GENERAL_ASTRAL_LORE, ZONE_MICRO_LORE, getLoreForZone } from "../src/branding/astralLore.ts";
-import { STYLE_MUSE_POOL, getDailyStyleMuse } from "../src/cashshop/dailyStyleMuse.ts";
 import { WORLD_BGM_TRACKS, WorldBgmPlayer } from "../src/audio/worldBgm.ts";
-import {
-  PROFILE_BANNERS,
-  PROFILE_MOOD_TAGS,
-  PROFILE_TITLES,
-  ProfileCardState,
-} from "../src/profile/profileCardState.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
@@ -253,34 +245,23 @@ test("Lookbook share codes roundtrip cleanly and reject tampered or invalid payl
   assert.equal(decodeLookbookCode(emptyCode).ok, false);
 });
 
-test("ProfileCardState validates banners, titles, moods, tiers, and clamps text fields", () => {
-  assert.equal(PROFILE_BANNERS.length, 8);
-  assert.equal(PROFILE_TITLES.length, 8);
-  assert.equal(PROFILE_MOOD_TAGS.length, 6);
+test("Astral Card (J-Card) UI, hotkey, Command Palette item, and dead modules stay removed", () => {
+  const webRoot = path.resolve(__dirname, "..");
+  assert.equal(fs.existsSync(path.join(webRoot, "src/ui/profileCardUi.ts")), false);
+  assert.equal(fs.existsSync(path.join(webRoot, "src/profile/profileCardState.ts")), false);
+  assert.equal(fs.existsSync(path.join(webRoot, "src/cashshop/dailyStyleMuse.ts")), false);
+  assert.equal(fs.existsSync(path.join(webRoot, "src/worlds/explorerPassport.ts")), false);
 
-  const card = new ProfileCardState(false);
-  const next = card.update({
-    displayName: "Sky\nVoyager\t" + "x".repeat(40),
-    titleCrest: "Celestial Icon",
-    bio: "B".repeat(200),
-    moodTag: "📸 Photo Mode",
-    bannerId: "aurora_vault",
-    frameTier: "sr",
-  });
-  assert.equal(next.displayName.length, 24);
-  assert.equal(next.titleCrest, "Celestial Icon");
-  assert.equal(next.bio.length, 120);
-  assert.equal(next.moodTag, "📸 Photo Mode");
-  assert.equal(next.bannerId, "aurora_vault");
-  assert.equal(next.frameTier, "sr");
-  assert.equal(card.getBannerSpec().id, "aurora_vault");
+  const html = fs.readFileSync(path.join(webRoot, "index.html"), "utf8");
+  assert.ok(!html.includes("menu-profile"));
+  assert.ok(!html.includes("mob-btn-profile"));
+  assert.ok(!html.includes("J Card"));
+  assert.ok(!html.includes("Astral Card"));
 
-  const ignored = card.update({
-    titleCrest: "Fake Unauthorized Title",
-    bannerId: "nonexistent",
-  });
-  assert.equal(ignored.titleCrest, "Celestial Icon");
-  assert.equal(ignored.bannerId, "aurora_vault");
+  const mainTs = fs.readFileSync(path.join(webRoot, "src/main.ts"), "utf8");
+  assert.ok(!mainTs.includes("ProfileCardController"));
+  assert.ok(!mainTs.includes("act-card"));
+  assert.ok(!mainTs.includes("menu-profile"));
 });
 
 test("player-facing UI surfaces contain zero legacy ELRIOS BOUTIQUE / K-Ching / Elrios Guild leaks", () => {
@@ -354,7 +335,7 @@ test("Wave 2: PWA icons, manifest, hero lobby backdrops, zero legacy UI sprites,
   assert.doesNotThrow(() => toast.dispose());
 });
 
-test("Wave 3: Astralyn micro-lore, Daily Style Muse, and automatic BGM follow without obtrusive Jukebox UI", () => {
+test("Wave 3: Astralyn micro-lore and automatic BGM follow without obtrusive Jukebox UI", () => {
   assert.equal(Object.keys(ZONE_MICRO_LORE).length, 16);
   assert.ok(GENERAL_ASTRAL_LORE.length >= 4);
   for (const slug of Object.keys(WORLD_DISPLAY_IDENTITY)) {
@@ -362,15 +343,6 @@ test("Wave 3: Astralyn micro-lore, Daily Style Muse, and automatic BGM follow wi
     assert.ok(lore.length > 20, `Missing lore for ${slug}`);
     assert.doesNotMatch(lore, /Elsword|Elrios|Ruben|K-Ching|Cobo/i, `Legacy leak in lore for ${slug}`);
   }
-
-  assert.equal(STYLE_MUSE_POOL.length, 14);
-  const d1 = getDailyStyleMuse(new Date("2026-12-21T12:00:00Z"));
-  const d1Repeat = getDailyStyleMuse(new Date("2026-12-21T23:59:00Z"));
-  const d2 = getDailyStyleMuse(new Date("2026-12-22T12:00:00Z"));
-  assert.equal(d1.dateKey, "2026-12-21");
-  assert.equal(d1.id, d1Repeat.id, "Daily Style Muse must be deterministic per UTC day");
-  assert.equal(d1.palette.length, 3);
-  assert.ok(d2.title.length > 0);
 
   assert.equal(Object.keys(WORLD_BGM_TRACKS).length, 12);
   const bgm = new WorldBgmPlayer({ createDeck: () => null, persistPrefs: false });
@@ -448,22 +420,9 @@ test("Wave 4: NPC role emblems, surface footsteps, portal hum, and Story Room in
   );
 });
 
-test("Wave 5: ExplorerPassport tracks visited realms and WorldMapUi remaps display names", () => {
-  assert.equal(ALL_PASSPORT_REALM_SLUGS.length, 16);
-  const pp = new ExplorerPassport(false);
-  assert.deepEqual(pp.getSummary(), { visited: 0, total: 16, pct: 0 });
-  assert.equal(pp.stampZone("ruben_village"), true);
-  assert.equal(pp.stampZone("ruben_village"), false, "Duplicate stamp must return false");
-  assert.equal(pp.stampZone("nonexistent_realm"), false);
-  assert.equal(pp.stampZone("hamel_village"), true);
-  assert.equal(pp.hasVisited("ruben_village"), true);
-  assert.equal(pp.hasVisited("hamel_village"), true);
-  assert.equal(pp.getSummary().visited, 2);
-
+test("Wave 5: WorldMapUi remaps display names through getWorldDisplayName", () => {
   const wm = fs.readFileSync(path.resolve(__dirname, "../src/ui/worldMapUi.ts"), "utf8");
   assert.ok(wm.includes("getWorldDisplayName"), "WorldMapUi must route labels through getWorldDisplayName()");
-  const mainTs = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
-  assert.ok(mainTs.includes("passport.stampZone"), "main.ts must stamp visited realms in ExplorerPassport");
 });
 
 test("Wave 6: sanitizeBrandText scrubs ALL live town_npcs_manifest titles/greetings and Command Palette filters cleanly", () => {
@@ -609,7 +568,5 @@ test("Hero & class display-name remap uses unique HEAV3NS names everywhere witho
 
   const guildUi = fs.readFileSync(path.join(webRoot, "src/ui/guildUi.ts"), "utf8");
   assert.ok(guildUi.includes("sanitizeBrandText(ad.guildName)"), "guildUi.ts must sanitize board guild names");
-  const pcUi = fs.readFileSync(path.join(webRoot, "src/ui/profileCardUi.ts"), "utf8");
-  assert.ok(pcUi.includes("Astralyn Lore Dispatches"), "profileCardUi.ts must render Astralyn Lore Dispatches");
   assert.equal(sanitizeBrandText("Wrath of the El · El Shard"), "Wrath of the Stars · Astral Shard");
 });

@@ -3,8 +3,7 @@
  *
  * Modern spotlight launcher (`Ctrl+K` / `Cmd+K`) giving players instant
  * keyboard- or tap-driven access to every Astralyn realm warp, sky/weather preset,
- * Photo Mode, Astral Card & Passport, Story Rooms, Celestial Atelier, Companions,
- * and Wardrobe.
+ * Photo Mode, Story Rooms, Celestial Atelier, Companions, and Wardrobe.
  */
 
 export interface CommandPaletteItem {
