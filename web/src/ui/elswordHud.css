@@ -21439,14 +21439,16 @@ body.photo-mode-active .h3-atmo-grade {
   box-shadow: 0 0 18px rgba(251, 191, 36, 0.45);
 }
 
-/* Open-Cosmos Single-Pull Tiered Cathedral Spotlight Aura */
+/* Open-Cosmos Single-Pull Tiered Cathedral Spotlight Aura (Smooth Opacity Fade-In) */
 .h3-single-aura {
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 0;
-  animation: h3FadeIn 0.45s ease both;
+  opacity: 0;
+  transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1);
 }
+.h3-single-aura.is-lit { opacity: 1; }
 .h3-single-aura.tier-5 {
   background:
     radial-gradient(ellipse at 50% 45%, rgba(253, 224, 71, 0.42) 0%, rgba(244, 114, 182, 0.16) 36%, transparent 68%),
@@ -21481,11 +21483,75 @@ body.photo-mode-active .h3-atmo-grade {
   padding: 12px 4px;
 }
 
+/* Persistent Zero-Destroy 3D Double-Sided Card Slot (Buttery-Smooth 60 FPS GPU Flip, ZERO Flicker!) */
+.h3-card-slot {
+  position: relative;
+  perspective: 1150px;
+  min-height: 224px;
+  animation: h3SlotDealIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) var(--deal-delay, 0ms) both;
+}
+.h3-card-slot.is-single {
+  min-height: 404px;
+}
+@keyframes h3SlotDealIn {
+  0% { opacity: 0; transform: translate3d(0, 20px, 0) scale(0.92); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.h3-card-flipper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  will-change: transform;
+  transition: transform 0.54s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.h3-card-slot.is-charging-flip .h3-card-flipper {
+  transform: translate3d(0, -10px, 28px) scale(1.06) rotateY(14deg);
+}
+.h3-card-slot.is-charging-flip .h3-sealed-card {
+  border-color: #fffbeb;
+  box-shadow: 0 20px 46px rgba(0, 0, 0, 0.72), 0 0 38px rgba(254, 240, 138, 0.85);
+  filter: brightness(1.24);
+}
+.h3-card-slot.is-flipped .h3-card-flipper {
+  transform: rotateY(180deg);
+}
+.h3-card-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  display: flex;
+}
+.h3-card-face.is-back {
+  transform: rotateY(0deg) translateZ(1px);
+  z-index: 2;
+}
+.h3-card-face.is-front {
+  transform: rotateY(180deg) translateZ(1px);
+  z-index: 1;
+  pointer-events: none;
+}
+/* Prevent nested perspective() inside preserve-3d flipper from flattening backface-visibility in Chromium/Safari */
+.h3-card-face .h3-holo-card {
+  transform: none;
+  transform-style: flat;
+  will-change: auto;
+}
+.h3-card-slot.is-flipped .h3-card-face.is-front .h3-holo-card.is-tilting {
+  transform: rotateX(var(--rx)) rotateY(var(--ry));
+}
+.h3-card-slot.is-flipped .h3-card-face.is-back { pointer-events: none; }
+.h3-card-slot.is-flipped .h3-card-face.is-front { pointer-events: auto; z-index: 3; }
+
 /* Identical Face-Down Sealed Celestial Cards (100% Zero-Spoiler Before Tap/Swipe) */
 .h3-sealed-card {
   position: relative;
   overflow: hidden;
-  min-height: 190px;
+  width: 100%;
+  height: 100%;
   padding: 10px 8px;
   border-radius: 18px;
   background: linear-gradient(160deg, #0b132b 0%, #172554 55%, #091024 100%);
@@ -21498,11 +21564,9 @@ body.photo-mode-active .h3-atmo-grade {
   cursor: pointer;
   user-select: none;
   touch-action: manipulation;
-  animation: h3MiraclePop 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.2s ease;
+  transition: border-color 0.18s ease, box-shadow 0.22s ease, filter 0.18s ease;
 }
 .h3-sealed-card.is-single {
-  min-height: 332px;
   border-radius: 26px;
   border-width: 2px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.76), 0 0 42px rgba(253, 224, 71, 0.34);
@@ -21510,15 +21574,6 @@ body.photo-mode-active .h3-atmo-grade {
 .h3-sealed-card:hover {
   border-color: #fef08a;
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72), 0 0 32px rgba(253, 224, 71, 0.48);
-}
-.h3-sealed-card.is-flipping {
-  animation: h3SealedCardLiftFlip 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  pointer-events: none;
-}
-@keyframes h3SealedCardLiftFlip {
-  0% { transform: perspective(900px) scale(1) rotateY(0deg); filter: brightness(1); }
-  55% { transform: perspective(900px) scale(1.1) translateY(-10px) rotateY(45deg); filter: brightness(1.85) drop-shadow(0 0 28px #ffffff); }
-  100% { transform: perspective(900px) scale(1.06) rotateY(92deg); filter: brightness(2.2); }
 }
 .h3-sealed-bg {
   position: absolute;
@@ -21577,6 +21632,8 @@ body.photo-mode-active .h3-atmo-grade {
 .h3-spread-card {
   position: relative;
   overflow: hidden;
+  width: 100%;
+  height: 100%;
   padding: 0 0 10px;
   border-radius: 18px;
   background: linear-gradient(168deg, #1e293b 0%, #172033 52%, #0f172a 100%);
@@ -21587,13 +21644,14 @@ body.photo-mode-active .h3-atmo-grade {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 6px;
   cursor: pointer;
-  animation: h3CardFlip3D 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .h3-spread-card.tier-2 {
-  background: linear-gradient(168deg, #243044 0%, #172033 48%, #0f172a 100%);
-  border: 1.5px solid rgba(148, 163, 184, 0.52);
+  background: linear-gradient(168deg, #1b2434 0%, #131b2b 52%, #0c1220 100%);
+  border: 1.25px solid rgba(148, 163, 184, 0.36);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.54);
 }
 .h3-spread-card.tier-3 {
   background: linear-gradient(168deg, #0b3a6e 0%, #0c4a6e 36%, #0b1e3f 78%, #071127 100%);
@@ -21940,6 +21998,30 @@ body.photo-mode-active .h3-atmo-grade {
   border-radius: 22px 22px 0 0;
   backdrop-filter: blur(14px);
 }
+.h3-reveal-dock.is-dock-entering {
+  animation: h3DockGlideIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes h3DockGlideIn {
+  0% { opacity: 0.35; transform: translate3d(0, 16px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* Non-Destructive 5★ Spotlight & Miracle Overlay Layer (Grid Stays Mounted Underneath — ZERO Flicker!) */
+.h3-spotlight-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(3, 7, 18, 0.74);
+  backdrop-filter: blur(10px);
+  animation: h3FadeIn 0.24s ease both;
+  transition: opacity 0.2s ease;
+}
+.h3-spotlight-overlay[hidden] { display: none; }
+.h3-spotlight-overlay.is-fading-out { opacity: 0; pointer-events: none; }
 .h3-gravity-strip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -22140,6 +22222,8 @@ body.photo-mode-active .h3-atmo-grade {
   .h3-fc-meta b { font-size: 13px; }
   .h3-spread-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .h3-spread-grid.count-1 { grid-template-columns: minmax(0, min(90vw, 336px)); }
+  .h3-card-slot { min-height: 218px; }
+  .h3-card-slot.is-single { min-height: 378px; }
   .h3-sp-img-wrap { width: 92px; height: 92px; border-radius: 16px; }
   .h3-spread-card.is-single .h3-sp-img-wrap { width: 184px; height: 184px; }
   .h3-sp-name { font-size: 12.5px; height: auto; }
@@ -22169,6 +22253,8 @@ body.photo-mode-active .h3-atmo-grade {
   .h3-reveal-dock { padding: 7px 10px 8px; gap: 6px; }
   .h3-gravity-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .h3-grav-btn.hero-gold { min-height: 48px; padding: 7px 16px; }
+  .h3-card-slot { min-height: 188px; }
+  .h3-card-slot.is-single { min-height: 260px; }
   .h3-spread-card.is-single { padding: 0 0 12px; gap: 6px; }
   .h3-spread-card.is-single .h3-sp-img-wrap { width: 118px; height: 118px; padding: 6px; }
   .h3-spread-card.is-single .h3-cf-stars { font-size: 15px; margin-top: -11px; }

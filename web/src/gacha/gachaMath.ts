@@ -1,15 +1,16 @@
 /**
  * Exact 4-Tier Markov Probability, Soft-Pity & CSPRNG Roll Engine (`gacha/gachaMath.ts`).
  *
- * Implements HEAV3NS's verified 4-tier hybrid probability model:
- *   - Super Rare (5★ — IB Hair/Wings/Crown, or Pets on Pets Banner, or Mounts on Mounts Banner):
- *       * Ice Burner Lane:     1.20% base, soft 60 (+6.5%), hard 75 -> 2.240% consolidated
- *       * Dedicated Pets Lane: 1.60% base, soft 50 (+8.0%), hard 65 -> 2.782% consolidated
- *       * Dedicated Mounts:    1.40% base, soft 55 (+7.0%), hard 70 -> 2.496% consolidated
- *   - IB Rare    (4★ — Ice Burner Body Pieces: Top/Bottom/Gloves/Shoes):
- *       * 8.00% base, soft 9 (+46.0%), hard 10 -> 14.633% consolidated
- *   - Rare       (3★ — Non-Ice-Burner Costumes): 26.0% base
- *   - Common     (2★ — Dungeon & NPC Equipment: Weapon/Top/Bottom/Gloves/Shoes): remainder (~64.8% base)
+ * Implements HEAV3NS's verified flagship scarce 4-tier probability model (Genshin/HSR scarcity + Abundance):
+ *   - Super Rare (5★ SSR — IB Weapons/Hair/Wings/Crowns, or Pets on Pets Banner, or Mounts on Mounts Banner):
+ *       * Ice Burner & Standard: 0.60% base, soft 74 (+6.0%/pull), hard 90 -> 1.605% consolidated
+ *       * Dedicated Pets Lane:   0.75% base, soft 66 (+7.0%/pull), hard 80 -> 1.843% consolidated
+ *       * Dedicated Mounts Lane: 0.70% base, soft 70 (+6.5%/pull), hard 85 -> 1.734% consolidated
+ *       * Newcomer Welcome Lane: 0.80% base, soft 40 (+9.5%/pull), hard 50 -> 2.754% consolidated (50-pull cap)
+ *   - IB Rare    (4★ SR — Ice Burner Body Pieces: Top/Bottom/Gloves/Shoes):
+ *       * 4.20% base, soft 9 (+48.0%), hard 10 -> 12.553% consolidated (10-pull 4★+ guaranteed)
+ *   - Rare       (3★ R — Non-Ice-Burner Costumes): 7.20% base (scarce boutique drop)
+ *   - Common     (2★ N — Dungeon & NPC Equipment: Weapon/Top/Bottom/Gloves/Shoes): 88.00% base (IB/Std)
  */
 import type {
   BannerLaneId,
@@ -32,69 +33,69 @@ export function rarityToTierId(rarity: GachaRarity): GachaTierId {
 
 export const LANE_PITY_RULES: Readonly<Record<BannerLaneId, BannerPityRules>> = Object.freeze({
   ice_burner: {
-    baseFiveStarRate: 0.012,
-    softPityStart: 60,
-    softPitySlope: 0.065,
-    hardPity: 75,
-    baseFourStarRate: 0.08,
+    baseFiveStarRate: 0.006,
+    softPityStart: 74,
+    softPitySlope: 0.06,
+    hardPity: 90,
+    baseFourStarRate: 0.042,
     fourStarSoftStart: 9,
-    fourStarSoftSlope: 0.46,
+    fourStarSoftSlope: 0.48,
     fourStarHardPity: 10,
-    baseThreeStarRate: 0.26,
+    baseThreeStarRate: 0.072,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: true,
-    sparkThreshold: 120,
+    sparkThreshold: 160,
     maxLifetimePulls: 0,
     singleCostAstrals: 160,
     tenCostAstrals: 1600,
     tenCostTickets: 10,
   },
   companion_pets: {
-    baseFiveStarRate: 0.016,
-    softPityStart: 50,
-    softPitySlope: 0.08,
-    hardPity: 65,
-    baseFourStarRate: 0.08,
+    baseFiveStarRate: 0.0075,
+    softPityStart: 66,
+    softPitySlope: 0.07,
+    hardPity: 80,
+    baseFourStarRate: 0.042,
     fourStarSoftStart: 9,
-    fourStarSoftSlope: 0.46,
+    fourStarSoftSlope: 0.48,
     fourStarHardPity: 10,
-    baseThreeStarRate: 0.26,
+    baseThreeStarRate: 0.072,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: true,
-    sparkThreshold: 100,
+    sparkThreshold: 140,
     maxLifetimePulls: 0,
     singleCostAstrals: 160,
     tenCostAstrals: 1600,
     tenCostTickets: 10,
   },
   companion_mounts: {
-    baseFiveStarRate: 0.014,
-    softPityStart: 55,
-    softPitySlope: 0.07,
-    hardPity: 70,
-    baseFourStarRate: 0.08,
+    baseFiveStarRate: 0.007,
+    softPityStart: 70,
+    softPitySlope: 0.065,
+    hardPity: 85,
+    baseFourStarRate: 0.042,
     fourStarSoftStart: 9,
-    fourStarSoftSlope: 0.46,
+    fourStarSoftSlope: 0.48,
     fourStarHardPity: 10,
-    baseThreeStarRate: 0.26,
+    baseThreeStarRate: 0.072,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: true,
-    sparkThreshold: 100,
+    sparkThreshold: 140,
     maxLifetimePulls: 0,
     singleCostAstrals: 160,
     tenCostAstrals: 1600,
     tenCostTickets: 10,
   },
   welcome_departure: {
-    baseFiveStarRate: 0.016,
+    baseFiveStarRate: 0.008,
     softPityStart: 40,
     softPitySlope: 0.095,
     hardPity: 50,
-    baseFourStarRate: 0.08,
+    baseFourStarRate: 0.042,
     fourStarSoftStart: 9,
-    fourStarSoftSlope: 0.46,
+    fourStarSoftSlope: 0.48,
     fourStarHardPity: 10,
-    baseThreeStarRate: 0.26,
+    baseThreeStarRate: 0.072,
     featuredRateUpRatio: 0.5,
     hasCarryOverGuarantee: false,
     sparkThreshold: 0,
@@ -104,15 +105,15 @@ export const LANE_PITY_RULES: Readonly<Record<BannerLaneId, BannerPityRules>> = 
     tenCostTickets: 8,
   },
   standard_atelier: {
-    baseFiveStarRate: 0.012,
-    softPityStart: 60,
-    softPitySlope: 0.065,
-    hardPity: 75,
-    baseFourStarRate: 0.08,
+    baseFiveStarRate: 0.006,
+    softPityStart: 74,
+    softPitySlope: 0.06,
+    hardPity: 90,
+    baseFourStarRate: 0.042,
     fourStarSoftStart: 9,
-    fourStarSoftSlope: 0.46,
+    fourStarSoftSlope: 0.48,
     fourStarHardPity: 10,
-    baseThreeStarRate: 0.26,
+    baseThreeStarRate: 0.072,
     featuredRateUpRatio: 0.0,
     hasCarryOverGuarantee: false,
     sparkThreshold: 0,

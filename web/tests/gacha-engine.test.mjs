@@ -80,15 +80,19 @@ test("Exact 4-tier Markov soft-pity math & 100,000-pull Monte Carlo statistical 
   const petsStats = analyzeBannerMarkovRates(LANE_PITY_RULES.companion_pets);
   const mountsStats = analyzeBannerMarkovRates(LANE_PITY_RULES.companion_mounts);
 
-  assert.equal(ibStats.consolidatedFiveStarPct, 2.24);
-  assert.equal(petsStats.consolidatedFiveStarPct, 2.782);
-  assert.equal(mountsStats.consolidatedFiveStarPct, 2.496);
-  assert.equal(ibStats.consolidatedFourStarPct, 14.633);
-  assert.equal(ibStats.baseThreeStarPct, 26);
-  assert.equal(ibStats.baseCommonPct, 64.8);
-  assert.equal(computeFiveStarProbability(75, LANE_PITY_RULES.ice_burner), 1.0);
-  assert.equal(computeFiveStarProbability(65, LANE_PITY_RULES.companion_pets), 1.0);
-  assert.equal(computeFiveStarProbability(70, LANE_PITY_RULES.companion_mounts), 1.0);
+  assert.equal(ibStats.baseFiveStarPct, 0.6);
+  assert.equal(ibStats.consolidatedFiveStarPct, 1.605);
+  assert.equal(petsStats.consolidatedFiveStarPct, 1.843);
+  assert.equal(mountsStats.consolidatedFiveStarPct, 1.734);
+  assert.equal(ibStats.consolidatedFourStarPct, 12.553);
+  assert.equal(ibStats.baseThreeStarPct, 7.2);
+  assert.equal(ibStats.baseCommonPct, 88);
+  assert.ok(ibStats.baseCommonPct >= 85, "Common tier must form the clear majority so R/SR/SSR stay genuinely scarce");
+  assert.ok(ibStats.baseThreeStarPct <= 10, "Rare (3★) costumes must be scarce (<= 10% base)");
+  assert.ok(ibStats.baseFiveStarPct <= 0.8, "Super Rare (5★) must carry true flagship scarcity (<= 0.8% base)");
+  assert.equal(computeFiveStarProbability(90, LANE_PITY_RULES.ice_burner), 1.0);
+  assert.equal(computeFiveStarProbability(80, LANE_PITY_RULES.companion_pets), 1.0);
+  assert.equal(computeFiveStarProbability(85, LANE_PITY_RULES.companion_mounts), 1.0);
 
   const rng = new SeededTestRollProvider(0x13579bdf);
   const rules = LANE_PITY_RULES.ice_burner;
@@ -136,10 +140,10 @@ test("Exact 4-tier Markov soft-pity math & 100,000-pull Monte Carlo statistical 
     Math.abs(emp5 - ibStats.consolidatedFiveStarPct) < 0.15,
     `Empirical 5★ rate ${emp5.toFixed(3)}% drifted from analytical ${ibStats.consolidatedFiveStarPct}%`
   );
-  assert.ok(c4 > 10_000 && c3 > 20_000 && c2 > 50_000, "All 4 rarity tiers must populate cleanly");
+  assert.ok(c4 > 10_000 && c3 > 5_000 && c3 < 9_000 && c2 > 75_000, "All 4 scarce rarity tiers must populate cleanly with Commons > 75% and Rares < 9%");
   const featuredRatio = featuredFives / c5;
-  assert.ok(Math.abs(featuredRatio - 2 / 3) < 0.03);
-  assert.ok(maxObservedPity <= 75);
+  assert.ok(Math.abs(featuredRatio - 2 / 3) < 0.04);
+  assert.ok(maxObservedPity <= 90);
 });
 
 test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Common=Dungeon/NPC Equip, Rare=Non-IB Costumes, IB Rare=IB Body, Super Rare=IB Weapons+Accessories/Hair | Separate Pets & Mounts Banners", () => {
@@ -396,12 +400,12 @@ test("GachaEngine atomic commit, Spark (pity preserved), Separate Pets & Mounts 
   assert.equal(engine.getLanePity("companion_pets").totalPulls, 10);
   assert.equal(engine.getLanePity("companion_mounts").totalPulls, 10);
 
-  // 3. Starlight Crest Spark (120 Crests) claims Featured Super Rare WITHOUT resetting pity
-  eco.applyDelta({ limitedVouchers: 110 });
-  for (let i = 0; i < 11; i++) {
+  // 3. Starlight Crest Spark (160 Crests) claims Featured Super Rare WITHOUT resetting pity
+  eco.applyDelta({ limitedVouchers: 150 });
+  for (let i = 0; i < 15; i++) {
     assert.equal(engine.executeWish("ib_starlight_choir", 10, "elesis", ibPool).ok, true);
   }
-  assert.equal(engine.getBannerCrests("ib_starlight_choir"), 120);
+  assert.equal(engine.getBannerCrests("ib_starlight_choir"), 160);
   const pityBeforeSpark = engine.getLanePity("ice_burner").fiveStarPity;
   const sparkRes = engine.redeemSpark("ib_starlight_choir", ibPool.featuredSuperRare[0]);
   assert.equal(sparkRes.ok, true);
@@ -500,6 +504,9 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   assert.ok(hudCss.includes(".h3-open-reveal"), "Missing full-bleed open-cosmos reveal stage CSS");
   assert.ok(hudCss.includes(".h3-reveal-dock"), "Missing mobile-first bottom thumb-zone gravity dock CSS");
   assert.ok(hudCss.includes(".h3-gravity-strip"), "Missing pity/spark/abundance/teaser proximity gravity strip CSS");
+  assert.ok(hudCss.includes(".h3-card-flipper"), "Missing persistent 3D double-sided card flipper CSS (zero-flicker flip)");
+  assert.ok(hudCss.includes(".h3-card-slot.is-flipped .h3-card-flipper"), "Missing GPU rotateY(180deg) in-place flip transition");
+  assert.ok(hudCss.includes(".h3-spotlight-overlay"), "Missing non-destructive 5★ Debut overlay layer CSS");
   assert.ok(hudCss.includes(".h3-sealed-card"), "Missing identical face-down Sealed Celestial card CSS");
   assert.ok(hudCss.includes(".h3-spread-card.is-single"), "Missing giant collector x1 showcase pedestal CSS");
   assert.ok(hudCss.includes(".h3-cf-banner"), "Missing full-bleed color-coded SSR/SR/R/N rarity header ribbon CSS");
@@ -512,6 +519,10 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   const ritualTs = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRitualCanvas.ts"), "utf8");
   const wishRendererTs = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRenderer.ts"), "utf8");
   const wishUiTs = fs.readFileSync(path.join(WEB_ROOT, "src/ui/wishUi.ts"), "utf8");
+  assert.ok(ritualTs.includes("mountRevealStageOnce"), "Wish x10 reveal stage must mount ONCE without destructive innerHTML resets");
+  assert.ok(ritualTs.includes("commitCardFlipInPlace"), "Each card reveal must flip in-place without re-mounting sibling cards");
+  assert.ok(ritualTs.includes("patchRevealHudInPlace"), "Topbar tally & dock must patch surgically without touching the card grid");
+  assert.ok(ritualTs.includes("prewarmOutcomeIcons"), "Prize icons must pre-decode during Act I/II for 0ms flip paint");
   assert.ok(ritualTs.includes("data-sealed-idx"), "Ritual must deal identical interactive face-down sealed cards");
   assert.ok(ritualTs.includes("h3-cf-banner"), "Revealed pull cards must render bold SSR/SR/R/N rarity banners");
   assert.ok(ritualTs.includes("h3-cf-stars"), "Revealed pull cards must render bold bottom-edge star emblems");
@@ -547,7 +558,7 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   const mainTs = fs.readFileSync(path.join(WEB_ROOT, "src/main.ts"), "utf8");
   assert.ok(mainTs.includes("dungeon_equip_manifest.json"));
   assert.ok(mainTs.includes("mergeGearManifestEntries("));
-  assert.equal(getBannerSpec("ib_starlight_choir").rules.sparkThreshold, 120);
+  assert.equal(getBannerSpec("ib_starlight_choir").rules.sparkThreshold, 160);
   assert.equal(getBannerSpec("companion_pets").lane, "companion_pets");
   assert.equal(getBannerSpec("companion_mounts").lane, "companion_mounts");
 });

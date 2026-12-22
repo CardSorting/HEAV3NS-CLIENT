@@ -254,9 +254,9 @@ export function renderWishHallDom(
         </div>
         <div class="h3-wd-body">
           <div class="h3-rate-grid">
-            <div class="h3-rate-box gold"><b>${markov.consolidatedFiveStarPct}%</b><span>SSR · Super Rare 5★ (${escapeHtml(activeBanner.superRareLabel)})</span></div>
-            <div class="h3-rate-box violet"><b>${markov.consolidatedFourStarPct}%</b><span>SR · IB Rare 4★ (IB Top/Bot/Glove/Shoe)</span></div>
-            <div class="h3-rate-box blue"><b>${markov.baseThreeStarPct}%</b><span>R · Rare 3★ (Non-IB Costumes)</span></div>
+            <div class="h3-rate-box gold"><b>${markov.baseFiveStarPct}%</b><span>SSR · Super Rare 5★ (${markov.consolidatedFiveStarPct}% incl. pity · ${escapeHtml(activeBanner.superRareLabel)})</span></div>
+            <div class="h3-rate-box violet"><b>${(activeBanner.rules.baseFourStarRate * 100).toFixed(1)}%</b><span>SR · IB Rare 4★ (${markov.consolidatedFourStarPct}% incl. 10-pull pity)</span></div>
+            <div class="h3-rate-box blue"><b>${markov.baseThreeStarPct}%</b><span>R · Rare 3★ (Scarce Non-IB Costumes)</span></div>
             <div class="h3-rate-box"><b>${markov.baseCommonPct}%</b><span>N · Common 2★ (Dungeon/NPC Equip)</span></div>
           </div>
           <p class="h3-wd-note">
