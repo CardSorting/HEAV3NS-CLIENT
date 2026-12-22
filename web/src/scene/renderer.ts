@@ -41,7 +41,7 @@ import {
 import { RenderTelemetryTracker, type RenderTelemetrySnapshot } from "./rendering/renderTelemetry";
 import { WorldGroundConformer } from "./worldGroundConformer";
 import { WorldPortalVisuals } from "./worldPortals";
-import { WorldEffectsAnimator } from "./worldEffects";
+import { WorldBannerReplacer } from "./worldEffects";
 import { TownNpcManager } from "./townNpcManager";
 import { CompanionManager, type PetScreenAnchor } from "./companionManager";
 import type { PortalSide, WorldPortalPoint } from "../worlds/worldGraph";
@@ -113,7 +113,7 @@ export class ElswordRenderer {
   private activeWorldIsArena = false;
   private worldLoadSeq = 0;
   private readonly worldPortals: WorldPortalVisuals;
-  private readonly worldEffects: WorldEffectsAnimator;
+  private readonly worldBanners = new WorldBannerReplacer();
   private readonly groundConformer = new WorldGroundConformer();
   private visualFootOffsetY = 0;
 
@@ -216,7 +216,6 @@ export class ElswordRenderer {
     );
     this.skillFx.setMaxActiveFx(this.qualityProfile.maxActiveFx);
     this.worldPortals = new WorldPortalVisuals(this.scene, this.worldScale);
-    this.worldEffects = new WorldEffectsAnimator(this.scene, this.worldScale);
     this.townNpcs = new TownNpcManager(
       this.scene,
       this.shaderGlobals,
@@ -545,7 +544,6 @@ export class ElswordRenderer {
     if (seq !== this.worldLoadSeq) return 0;
 
     if (this.worldRoot) {
-      this.worldEffects.clear();
       this.scene.remove(this.worldRoot);
       disposeWorldTree(this.worldRoot);
       this.worldRoot = null;
@@ -554,8 +552,7 @@ export class ElswordRenderer {
     const { root, stats } = buildGraphicNovelEnvironment(
       gltf.scene,
       this.shaderGlobals,
-      this.qualityProfile,
-      worldKey
+      this.qualityProfile
     );
     root.name = `World_${worldKey}`;
     this.worldRoot = root;
@@ -574,7 +571,7 @@ export class ElswordRenderer {
     this.applyAtmosphere(atmosphere);
     this.telemetry.recordWorldStats(stats);
     this.scene.add(root);
-    this.worldEffects.bindWorld(worldKey, root, this.maxAnisotropy);
+    this.worldBanners.applyToWorld(root, this.maxAnisotropy);
     this.groundConformer.buildFromWorldRoot(root);
     this.companions.resetWorldPosition();
     this.visualFootOffsetY = 0;
@@ -1401,7 +1398,6 @@ export class ElswordRenderer {
       this.equipmentVisuals.getActiveSlashTraceColor()
     );
     this.worldPortals.update(dt);
-    this.worldEffects.update(dt);
     this.townNpcs.update(dt);
 
     if (this.boutiqueActive) {

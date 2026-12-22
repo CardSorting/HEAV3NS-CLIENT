@@ -17,7 +17,6 @@ import {
   applyElswordCharacterShader,
   type ElswordShaderGlobals,
 } from "../characterShaders.ts";
-import { isAnimatedWorldNode, isLoreBannerMaterial } from "../worldEffects.ts";
 import type { RenderQualityProfile } from "./qualityProfile";
 import type { WorldBuildStats } from "./renderTelemetry";
 
@@ -38,21 +37,7 @@ export function isWaterOrWaterfallMesh(meshName: string, materialName: string): 
   return (
     combined.includes("pokpo") ||
     combined.includes("water1") ||
-    combined.includes("alpa6water") ||
-    combined.includes("waterfall") ||
-    combined.includes("fountain_water") ||
-    combined.includes("bunsu") ||
-    combined.includes("water_uv") ||
-    combined.includes("_water") ||
-    combined.includes("water_") ||
-    combined.includes("waterwave") ||
-    combined.includes("sea_pado") ||
-    combined.includes("sea01") ||
-    combined.includes("electricity") ||
-    combined.includes("power_source_energy") ||
-    combined.includes("alpa_redlight") ||
-    combined.includes("bigsang_ganpan") ||
-    combined.includes("bk_aura")
+    combined.includes("alpa6water")
   );
 }
 
@@ -110,8 +95,7 @@ function normalizeGeometryForBatch(
 export function buildGraphicNovelEnvironment(
   gltfScene: THREE.Group,
   shaderGlobals: ElswordShaderGlobals,
-  profile: RenderQualityProfile,
-  worldKey?: string
+  profile: RenderQualityProfile
 ): { root: THREE.Group; stats: WorldBuildStats } {
   gltfScene.updateMatrixWorld(true);
 
@@ -152,27 +136,8 @@ export function buildGraphicNovelEnvironment(
     }
 
     // 3. Configure materials for true matte hand-painted graphic-novel finish (zero plastic specular!)
-    const parentName = m.parent?.name || "";
-    const isAnimatedProp = isAnimatedWorldNode(m.name, parentName, worldKey);
-    const isBannerMat = isLoreBannerMaterial(matName);
-    const isWater =
-      isWaterOrWaterfallMesh(m.name, matName) || isWaterOrWaterfallMesh(parentName, matName);
-
-    // Clone material on animated UV-scroll props so scrolling water never scrolls static rock sharing the same texture!
-    let targetMaterial: THREE.Material | THREE.Material[] = m.material;
-    if (isAnimatedProp && !Array.isArray(m.material) && singleMat) {
-      const cloned = singleMat.clone();
-      const stdClone = cloned as THREE.MeshStandardMaterial;
-      if (stdClone.map) {
-        stdClone.map = stdClone.map.clone();
-        stdClone.map.wrapS = THREE.RepeatWrapping;
-        stdClone.map.wrapT = THREE.RepeatWrapping;
-        stdClone.map.needsUpdate = true;
-      }
-      targetMaterial = cloned;
-    }
-
-    const mats = Array.isArray(targetMaterial) ? targetMaterial : [targetMaterial];
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const isWater = isWaterOrWaterfallMesh(m.name, matName) || isWaterOrWaterfallMesh(m.parent?.name || "", matName);
 
     for (const mat of mats) {
       const std = mat as THREE.MeshStandardMaterial;
@@ -188,19 +153,17 @@ export function buildGraphicNovelEnvironment(
       }
       if (isWater) {
         std.depthWrite = false;
-      } else if (profile.enableWorldTonalCohesion && !std.transparent && !isAnimatedProp && !isBannerMat) {
+      } else if (profile.enableWorldTonalCohesion && !std.transparent) {
         applyGraphicNovelWorldCohesion(std);
       }
     }
 
-    // 4. Water / alpha-blended / animated / banner / multi-material meshes remain unmerged for accurate sorting & animation
+    // 4. Water / alpha-blended / multi-material meshes remain unmerged for accurate transparency depth sorting
     const canBatch =
       profile.enableWorldBatching &&
-      !Array.isArray(targetMaterial) &&
+      !Array.isArray(m.material) &&
       singleMat != null &&
       !isWater &&
-      !isAnimatedProp &&
-      !isBannerMat &&
       !(singleMat as THREE.MeshStandardMaterial).transparent;
 
     if (canBatch) {
@@ -217,9 +180,8 @@ export function buildGraphicNovelEnvironment(
     }
 
     // Keep standalone (baked to world space so flat hierarchy has zero nested matrix overhead)
-    const standalone = new THREE.Mesh(m.geometry.clone(), targetMaterial);
-    standalone.name = m.name || parentName;
-    standalone.userData.sourceParentName = parentName;
+    const standalone = new THREE.Mesh(m.geometry.clone(), m.material);
+    standalone.name = m.name;
     standalone.geometry.applyMatrix4(m.matrixWorld);
     standalone.frustumCulled = false;
     standalone.receiveShadow = !isWater;
