@@ -52,6 +52,22 @@ export class WishController {
 
   private sources: BannerCatalogSources | null = null;
   private readonly poolCache = new Map<string, GachaBannerPool>();
+  private envelopePreloaded = false;
+
+  private preloadEnvelopeAssets(): void {
+    if (this.envelopePreloaded || typeof Image === "undefined") return;
+    this.envelopePreloaded = true;
+    for (const url of [
+      "/gacha/envelope/env_body.webp",
+      "/gacha/envelope/env_flap.webp",
+      "/gacha/envelope/env_wax_seal.webp",
+      "/gacha/envelope/env_ornament_ring.webp",
+      "/gacha/envelope/env_letter_card.webp",
+    ]) {
+      const img = new Image();
+      img.src = url;
+    }
+  }
 
   private openState = false;
   private activeBannerId: GachaBannerId = "ib_starlight_choir";
@@ -248,6 +264,7 @@ export class WishController {
     document.body.classList.add("wish-open");
     this.cb.onOpenChange?.(true);
     this.syncBannerMedia(this.activeBannerId);
+    this.preloadEnvelopeAssets();
     this.atmosphere.start();
     this.audio.playBannerSwitch();
 

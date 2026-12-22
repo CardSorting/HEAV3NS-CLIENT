@@ -277,43 +277,45 @@ export class WishRitualStage {
     const cy = h * 0.5;
     const initialTheme = rarityTheme(this.displayedRarity);
 
-    // Beat 1 (0ms): Wax seal snaps & splits into two halves with molten shards + crisp wax-break SFX!
+    // Beat 1 (0ms): Real painted wax seal snaps & splits into two tumbling 3D halves + crisp wax-break SFX!
     waxEl?.classList.add("is-broken");
+    envEl?.classList.add("is-cracked");
     this.audio.playWaxBreak(this.displayedRarity);
-    this.shakeAmp = this.displayedRarity === 5 ? 9 : 5;
-    this.spawnRing(cx, cy, Math.min(w, h) * 0.55, initialTheme.primary);
-    this.spawnBurst(cx, cy, initialTheme.primary, 52, true);
-    this.spawnBurst(cx, cy, "#fffbeb", 24, false);
+    this.shakeAmp = this.displayedRarity === 5 ? 10 : 5.5;
+    this.spawnRing(cx, cy, Math.min(w, h) * 0.56, initialTheme.primary);
+    this.spawnBurst(cx, cy, initialTheme.primary, 56, true);
+    this.spawnBurst(cx, cy, "#fffbeb", 28, false);
 
-    // Beat 2 (130ms): 3D hinged envelope flap swings wide open, unleashing volumetric light beam!
+    // Beat 2 (200ms): Floating filigree wreath blooms outward & 3D painted golden-lace flap unfolds wide open!
     this.schedulePhaseTimer(() => {
       if (this.phase !== "unsealing") return;
       envEl?.classList.add("is-unsealing");
-      this.spawnRing(cx, cy - 30, Math.min(w, h) * 0.7, initialTheme.glow);
-      this.spawnBurst(cx, cy - 20, initialTheme.primary, 36, false);
-    }, 130);
+      this.spawnRing(cx, cy - 28, Math.min(w, h) * 0.72, initialTheme.glow);
+      this.spawnBurst(cx, cy - 16, initialTheme.primary, 42, false);
+    }, 200);
 
-    // Beat 3 (300ms): Luminous invitation letter rises dramatically out of the opened envelope!
+    // Beat 3 (470ms): Illuminated midnight-gold cathedral invitation card rises out from inside the ivory pocket!
     this.schedulePhaseTimer(() => {
       if (this.phase !== "unsealing") return;
       envEl?.classList.add("is-rising");
-      this.spawnBurst(cx, cy - 70, "#fffbeb", 28, false);
-    }, 300);
+      this.spawnRing(cx, cy - 86, Math.min(w, h) * 0.52, "#fef08a");
+      this.spawnBurst(cx, cy - 82, "#fffbeb", 34, false);
+    }, 470);
 
-    // Beat 4 (520ms or 880ms): Trigger Celestial Miracle surge OR luminous bloom into Act III Debut!
+    // Beat 4 (760ms Miracle OR 1240ms Normal): Celestial Miracle lightning strike OR ceremonial bloom into Act III!
     if (this.outcome?.hasMiracleFakeout) {
       this.schedulePhaseTimer(() => {
         if (this.phase === "unsealing") {
           this.enterMiracleUpgrade();
         }
-      }, 540);
+      }, 760);
     } else {
       this.schedulePhaseTimer(() => {
         if (this.phase !== "unsealing") return;
-        this.flashAlpha = 0.85;
-        this.spawnRing(cx, cy, Math.max(w, h) * 0.68, initialTheme.primary);
+        this.flashAlpha = 0.88;
+        this.spawnRing(cx, cy, Math.max(w, h) * 0.72, initialTheme.primary);
         this.enterNextDebutOrSpread();
-      }, 880);
+      }, 1240);
     }
   }
 
@@ -331,32 +333,58 @@ export class WishRitualStage {
     this.overlayEl.innerHTML = `
       <div class="h3-seal-stage ${tierCls}" style="--r-col:${th.primary};--r-glow:${th.glow};">
         <div class="h3-seal-envelope h3-holo-card" data-seal-pad="1" style="--seal-charge:0;">
+          <div class="h3-env-aura" aria-hidden="true"></div>
           <div class="h3-env-beam" aria-hidden="true"></div>
-          <div class="h3-env-letter" aria-hidden="true">
-            <span class="h3-env-letter-kicker">✦ CELESTIAL RESONANCE ✦</span>
-            <strong class="h3-env-letter-title">${escapeHtml(bannerTitle)}</strong>
-            <span class="h3-env-letter-stars">${th.stars}</span>
-            <div class="h3-env-letter-sigil">✦</div>
-          </div>
-          <div class="h3-env-back" aria-hidden="true">
+
+          <!-- Plane 1 (Z=0): Real Alpha-Extracted Painted Ivory & Gold Filigree Envelope Body -->
+          <div class="h3-env-body-plane" aria-hidden="true">
+            <img class="h3-env-body-img" src="/gacha/envelope/env_body.webp" alt="" draggable="false" />
             <span class="h3-holo-glare"></span>
           </div>
-          <div class="h3-env-pocket" aria-hidden="true"></div>
-          <div class="h3-env-flap" aria-hidden="true">
-            <div class="h3-env-flap-inner"></div>
-          </div>
-          <div class="h3-env-content">
-            <div class="h3-seal-crest">✦ HEAV3NS ASTRAL INVITATION ✦</div>
-            <div class="h3-seal-wax-wrap" aria-hidden="true">
-              <div class="h3-seal-orbit outer"></div>
-              <div class="h3-seal-orbit inner"></div>
-              <div class="h3-env-wax">
-                <div class="h3-wax-half left"><span>✦</span></div>
-                <div class="h3-wax-half right"><span>✦</span></div>
-                <div class="h3-wax-crack"></div>
-              </div>
+
+          <!-- Plane 3 (Z=14px): Real Alpha-Extracted Midnight & Gold Illuminated Invitation Card -->
+          <div class="h3-env-letter" aria-hidden="true">
+            <img class="h3-env-letter-img" src="/gacha/envelope/env_letter_card.webp" alt="" draggable="false" />
+            <div class="h3-env-letter-copy">
+              <span class="h3-env-letter-kicker">✦ CELESTIAL RESONANCE ✦</span>
+              <strong class="h3-env-letter-title">${escapeHtml(bannerTitle)}</strong>
+              <span class="h3-env-letter-stars">${th.stars}</span>
             </div>
-            <div class="h3-seal-prompt">Swipe across the wax seal to unseal — or tap</div>
+          </div>
+
+          <!-- Plane 4 (Z=22px): Lower V-Fold Envelope Pocket (Masks Rising Letter Until It Emerges!) -->
+          <div class="h3-env-pocket" aria-hidden="true">
+            <img class="h3-env-pocket-img" src="/gacha/envelope/env_body.webp" alt="" draggable="false" />
+          </div>
+
+          <!-- Plane 5 (Z=30px): Real Alpha-Extracted 3D Hinged Embossed Golden-Lace Top Flap -->
+          <div class="h3-env-flap" aria-hidden="true">
+            <img class="h3-env-flap-img" src="/gacha/envelope/env_flap.webp" alt="" draggable="false" />
+          </div>
+
+          <!-- Plane 6 (Z=44px): Real Alpha-Extracted Floating Gold Astrolabe Filigree Wreath -->
+          <div class="h3-env-wreath-plane" aria-hidden="true">
+            <img class="h3-env-wreath-img outer" src="/gacha/envelope/env_ornament_ring.webp" alt="" draggable="false" />
+            <img class="h3-env-wreath-img inner" src="/gacha/envelope/env_ornament_ring.webp" alt="" draggable="false" />
+          </div>
+
+          <!-- Plane 7 (Z=58px): Real Alpha-Extracted Sculpted Wax Seal (Splits Cleanly Along Fracture Line!) -->
+          <div class="h3-env-wax-plane" aria-hidden="true">
+            <div class="h3-env-wax">
+              <div class="h3-wax-half left">
+                <img src="/gacha/envelope/env_wax_seal.webp" alt="" draggable="false" />
+              </div>
+              <div class="h3-wax-half right">
+                <img src="/gacha/envelope/env_wax_seal.webp" alt="" draggable="false" />
+              </div>
+              <div class="h3-wax-crack"></div>
+            </div>
+          </div>
+
+          <!-- Plane 8 (Z=66px): Ceremonial Invitation Prompt & Swipe Meter -->
+          <div class="h3-env-hud">
+            <div class="h3-seal-crest">✦ HEAV3NS ASTRAL INVITATION ✦</div>
+            <div class="h3-seal-prompt">⟶ Swipe across the wax seal to unseal — or tap ⟶</div>
             <div class="h3-seal-meter"><i class="h3-seal-meter-fill" style="width:0%"></i></div>
           </div>
         </div>
@@ -366,7 +394,7 @@ export class WishRitualStage {
     const pad = this.overlayEl.querySelector<HTMLElement>("[data-seal-pad]");
     const meterFill = this.overlayEl.querySelector<HTMLElement>(".h3-seal-meter-fill");
     if (!pad) return;
-    attachHoloTilt(pad, 6);
+    attachHoloTilt(pad, 9);
 
     const recordPt = (clientX: number, clientY: number) => {
       const rect = this.hostEl.getBoundingClientRect();

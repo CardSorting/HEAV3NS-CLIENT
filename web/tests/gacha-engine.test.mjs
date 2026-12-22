@@ -448,14 +448,29 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
     synth.dispose();
   });
 
+  // Verify all 5 alpha-extracted bespoke painted Celestial Invitation Envelope layers exist on disk
+  for (const rel of [
+    "gacha/envelope/env_body.webp",
+    "gacha/envelope/env_flap.webp",
+    "gacha/envelope/env_wax_seal.webp",
+    "gacha/envelope/env_ornament_ring.webp",
+    "gacha/envelope/env_letter_card.webp",
+  ]) {
+    const abs = path.join(PUBLIC_DIR, rel);
+    assert.equal(fs.existsSync(abs), true, `Missing painted alpha envelope layer: ${abs}`);
+    assert.equal(fs.readFileSync(abs).subarray(0, 4).toString("ascii"), "RIFF", `Invalid WebP header: ${rel}`);
+  }
+
   // Verify giant 3D unsealing Celestial Invitation Envelope & large mobile Wish icon rules in CSS
   const hudCss = fs.readFileSync(path.join(WEB_ROOT, "src/ui/elswordHud.css"), "utf8");
   assert.ok(hudCss.includes(".h3-env-flap"), "Missing 3D hinged envelope flap CSS");
   assert.ok(hudCss.includes(".h3-env-letter"), "Missing rising invitation letter CSS");
+  assert.ok(hudCss.includes(".h3-env-wreath-plane"), "Missing 3D floating filigree wreath plane CSS");
   assert.ok(hudCss.includes(".h3-wax-half.left"), "Missing two-half splitting wax seal CSS");
-  assert.ok(hudCss.includes("rotateX(-172deg)"), "Missing 3D flap open transform");
+  assert.ok(hudCss.includes("rotateX(-174deg)"), "Missing 3D flap open transform");
+  assert.ok(hudCss.includes("translateZ(58px)"), "Missing 3D elevated wax seal Z-plane");
   assert.ok(hudCss.includes("width: 218px;"), "Spotlight debut art frame must be large (>=218px desktop)");
-  assert.ok(hudCss.includes("width: 92px;\n    height: 92px;"), "Mobile portrait spread icons must be large (92px)");
+  assert.match(hudCss, /\.h3-sp-img-wrap\s*\{\s*width:\s*92px;\s*height:\s*92px;/, "Mobile portrait spread icons must be large (92px)");
 
   const mainTs = fs.readFileSync(path.join(WEB_ROOT, "src/main.ts"), "utf8");
   assert.ok(mainTs.includes("dungeon_equip_manifest.json"));

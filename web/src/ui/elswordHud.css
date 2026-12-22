@@ -20695,234 +20695,298 @@ body.photo-mode-active .h3-atmo-grade {
   text-shadow: 0 0 24px var(--r-col, #fbbf24);
 }
 
-/* Act II: Giant 3D Unsealing Celestial Invitation Envelope (Blue Archive × Star Rail Scale) */
+/* Act II: True 3D Multi-Plane Alpha-Layered Ceremonial Celestial Invitation Envelope */
 .h3-seal-stage {
   width: 100%;
-  max-width: 760px;
-  perspective: 1500px;
+  max-width: 820px;
+  perspective: 1650px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 .h3-seal-envelope {
   position: relative;
-  width: min(94vw, 720px);
-  min-height: min(64dvh, 420px);
-  border-radius: 28px;
-  color: #0f172a;
+  width: min(92vw, 740px);
+  aspect-ratio: 1024 / 558;
+  color: #fffbeb;
   text-align: center;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   user-select: none;
   touch-action: none;
   cursor: crosshair;
   transform-style: preserve-3d;
-  animation: h3EnvArrive 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: h3EnvArrive 0.68s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 @keyframes h3EnvArrive {
-  0% { opacity: 0; transform: perspective(1400px) translateY(60px) scale(0.84) rotateX(18deg); }
-  100% { opacity: 1; transform: perspective(1400px) translateY(0) scale(1) rotateX(0deg); }
+  0% { opacity: 0; transform: perspective(1600px) translate3d(0, 74px, -120px) scale(0.8) rotateX(22deg); }
+  100% { opacity: 1; transform: perspective(1600px) translate3d(0, 0, 0) scale(1) rotateX(0deg); }
 }
-.h3-env-back {
+/* Plane 0 (Z=-48px): Pulsing Celestial Halo Aura Behind Envelope */
+.h3-env-aura {
+  position: absolute;
+  inset: -16% -10%;
+  border-radius: 50%;
+  pointer-events: none;
+  transform: translateZ(-48px);
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--r-col, #fbbf24) 55%, transparent) 0%,
+    color-mix(in srgb, var(--r-glow, #38bdf8) 26%, transparent) 46%,
+    transparent 74%
+  );
+  filter: blur(26px);
+  opacity: calc(0.68 + var(--seal-charge, 0) * 0.32);
+  transition: opacity 0.25s ease, transform 0.6s ease;
+}
+.h3-seal-envelope.is-unsealing .h3-env-aura {
+  transform: translateZ(-48px) scale(1.24);
+  opacity: 1;
+}
+
+/* Plane 1 (Z=0): Alpha-Extracted Hand-Painted Ivory & Gold Filigree Envelope Body */
+.h3-env-body-plane {
   position: absolute;
   inset: 0;
-  z-index: 1;
-  border-radius: 28px;
-  overflow: hidden;
-  background: linear-gradient(155deg, #fffef8 0%, #f0f9ff 52%, #e0f2fe 100%);
-  border: 2.5px solid var(--r-col, #38bdf8);
-  box-shadow:
-    inset 0 0 0 8px rgba(251, 191, 36, 0.16),
-    inset 0 0 0 9.5px rgba(251, 191, 36, 0.38),
-    0 34px 90px rgba(0, 0, 0, 0.78),
-    0 0 calc(40px + var(--seal-charge, 0) * 65px) color-mix(in srgb, var(--r-col, #38bdf8) 68%, transparent);
+  transform: translateZ(0px);
+  pointer-events: none;
+  filter: drop-shadow(0 32px 62px rgba(0, 0, 0, 0.82)) drop-shadow(0 0 calc(20px + var(--seal-charge, 0) * 44px) color-mix(in srgb, var(--r-col, #38bdf8) 58%, transparent));
 }
+.h3-env-body-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+/* Plane 2 (Z=8px): Volumetric Upward Light Shaft Unleashed When Flap Opens */
+.h3-env-beam {
+  position: absolute;
+  left: 50%;
+  bottom: 40%;
+  width: 82%;
+  height: 150vh;
+  transform: translateX(-50%) translateZ(8px) scaleY(0.08);
+  transform-origin: bottom center;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--r-col, #fbbf24) 44%, transparent) 24%,
+    rgba(255, 255, 255, 0.96) 50%,
+    color-mix(in srgb, var(--r-col, #fbbf24) 44%, transparent) 76%,
+    transparent 100%
+  );
+  filter: blur(20px);
+  transition: transform 0.68s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.42s ease;
+}
+.h3-seal-envelope.is-unsealing .h3-env-beam {
+  opacity: 1;
+  transform: translateX(-50%) translateZ(8px) scaleY(1);
+}
+
+/* Plane 3 (Z=14px): Alpha-Extracted Midnight-Sapphire & Gold Cathedral Invitation Card */
+.h3-env-letter {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  top: 7%;
+  bottom: 7%;
+  transform: translate3d(0, 12px, 14px) scale(0.92);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.7s cubic-bezier(0.16, 1.12, 0.28, 1), opacity 0.36s ease, filter 0.45s ease;
+  filter: drop-shadow(0 18px 46px rgba(0, 0, 0, 0.72)) drop-shadow(0 0 38px color-mix(in srgb, var(--r-col, #fbbf24) 72%, transparent));
+}
+.h3-seal-envelope.is-unsealing .h3-env-letter {
+  opacity: 0.96;
+  transform: translate3d(0, -48px, 24px) scale(0.98);
+}
+.h3-seal-envelope.is-rising .h3-env-letter {
+  opacity: 1;
+  transform: translate3d(0, -148px, 48px) scale(1.13);
+  filter: drop-shadow(0 30px 76px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 68px var(--r-col, #fbbf24));
+}
+.h3-env-letter-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+.h3-env-letter-copy {
+  position: absolute;
+  inset: 22% 14% 16%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.h3-env-letter-kicker { font-size: 11px; font-weight: 900; letter-spacing: 0.26em; color: #fde68a; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85); }
+.h3-env-letter-title { font-family: var(--h3-font-display); font-size: clamp(19px, 3vw, 30px); color: #ffffff; text-shadow: 0 2px 18px var(--r-col, #fbbf24); line-height: 1.15; }
+.h3-env-letter-stars { font-size: 22px; letter-spacing: 0.2em; color: var(--r-col, #fbbf24); text-shadow: 0 0 20px var(--r-col, #fbbf24); }
+
+/* Plane 4 (Z=22px): Lower V-Fold Ivory Pocket — Rising Letter Physically Emerges From Inside It! */
 .h3-env-pocket {
   position: absolute;
   inset: 0;
-  z-index: 3;
-  border-radius: 28px;
+  transform: translateZ(22px);
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 253, 245, 0.94), rgba(224, 242, 254, 0.98));
-  clip-path: polygon(0 38%, 50% 62%, 100% 38%, 100% 100%, 0 100%);
-  box-shadow: inset 0 2px 18px rgba(15, 23, 42, 0.08);
+  clip-path: polygon(0 28%, 50% 68%, 100% 28%, 100% 100%, 0 100%);
+  filter: drop-shadow(0 -4px 12px rgba(15, 23, 42, 0.16));
 }
-/* 3D Hinged Top Triangular Envelope Flap — Swings Wide Open on Unseal! */
+.h3-env-pocket-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+/* Plane 5 (Z=30px): Real Alpha-Extracted Embossed Golden-Lace 3D Hinged Top Flap */
 .h3-env-flap {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: 58%;
-  z-index: 4;
+  height: 92%;
   transform-origin: top center;
-  transform: rotateX(0deg);
-  transition: transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), filter 0.3s ease;
+  transform: translateZ(30px) rotateX(0deg);
+  transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1), filter 0.38s ease;
   pointer-events: none;
-  transform-style: preserve-3d;
+  filter: drop-shadow(0 14px 24px rgba(15, 23, 42, 0.34));
 }
-.h3-env-flap-inner {
+.h3-env-flap-img {
   width: 100%;
   height: 100%;
-  border-radius: 26px 26px 0 0;
-  background: linear-gradient(180deg, #fffbeb 0%, #f8fafc 42%, #dbeafe 100%);
-  clip-path: polygon(0 0, 100% 0, 50% 100%);
-  filter: drop-shadow(0 12px 22px rgba(15, 23, 42, 0.22));
-  border-top: 2px solid rgba(251, 191, 36, 0.65);
+  display: block;
+  object-fit: contain;
+  object-position: top center;
 }
 .h3-seal-envelope.is-unsealing .h3-env-flap {
-  transform: rotateX(-172deg);
-  z-index: 1;
+  transform: translateZ(10px) rotateX(-174deg);
+  filter: drop-shadow(0 -10px 26px color-mix(in srgb, var(--r-col, #fbbf24) 55%, transparent)) brightness(1.06);
 }
-/* Volumetric Light Shaft Erupting Out of the Unsealed Envelope */
-.h3-env-beam {
+
+/* Plane 6 (Z=44px): Real Alpha-Extracted Floating Gold Astrolabe Filigree Wreath */
+.h3-env-wreath-plane {
   position: absolute;
   left: 50%;
-  bottom: 42%;
-  width: 78%;
-  height: 145vh;
-  transform: translateX(-50%) scaleY(0.1);
-  transform-origin: bottom center;
-  opacity: 0;
-  z-index: 2;
+  top: 60%;
+  width: min(38vw, 248px);
+  height: min(38vw, 248px);
+  transform: translate(-50%, -50%) translateZ(44px);
   pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--r-col, #fbbf24) 36%, transparent) 26%,
-    rgba(255, 255, 255, 0.92) 50%,
-    color-mix(in srgb, var(--r-col, #fbbf24) 36%, transparent) 74%,
-    transparent 100%
-  );
-  filter: blur(18px);
-  transition: transform 0.58s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.36s ease;
+  transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.45s ease;
 }
-.h3-seal-envelope.is-unsealing .h3-env-beam {
-  opacity: 0.95;
-  transform: translateX(-50%) scaleY(1);
-}
-/* Hidden Luminous Celestial Invitation Letter Rising Out of the Envelope */
-.h3-env-letter {
-  position: absolute;
-  left: 10%;
-  right: 10%;
-  top: 12%;
-  bottom: 16%;
-  z-index: 2;
-  border-radius: 20px;
-  padding: 24px 20px;
-  background: linear-gradient(160deg, #0b132b 0%, #172554 55%, #0f172a 100%);
-  border: 2px solid var(--r-col, #fbbf24);
-  box-shadow: 0 0 46px color-mix(in srgb, var(--r-col, #fbbf24) 68%, transparent);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  opacity: 0.2;
-  transform: translateY(24px) scale(0.92);
-  transition: transform 0.58s cubic-bezier(0.18, 1.12, 0.3, 1), opacity 0.34s ease, box-shadow 0.4s ease;
-  pointer-events: none;
-}
-.h3-seal-envelope.is-unsealing .h3-env-letter {
-  opacity: 0.92;
-  transform: translateY(-48px) scale(1);
-}
-.h3-seal-envelope.is-rising .h3-env-letter {
-  opacity: 1;
-  z-index: 6;
-  transform: translateY(-128px) scale(1.12);
-  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72), 0 0 78px var(--r-col, #fbbf24);
-}
-.h3-env-letter-kicker { font-size: 11px; font-weight: 900; letter-spacing: 0.24em; color: #fde68a; }
-.h3-env-letter-title { font-family: var(--h3-font-display); font-size: clamp(20px, 3.2vw, 30px); color: #ffffff; text-shadow: 0 0 20px var(--r-col, #fbbf24); }
-.h3-env-letter-stars { font-size: 22px; letter-spacing: 0.18em; color: var(--r-col, #fbbf24); text-shadow: 0 0 18px var(--r-col, #fbbf24); }
-.h3-env-letter-sigil { font-size: 38px; color: #fffbeb; filter: drop-shadow(0 0 20px var(--r-col, #fbbf24)); }
-
-.h3-env-content {
-  position: relative;
-  z-index: 5;
-  width: 100%;
-  padding: 28px 26px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  transition: opacity 0.24s ease;
-}
-.h3-seal-envelope.is-unsealing .h3-seal-crest,
-.h3-seal-envelope.is-unsealing .h3-seal-prompt,
-.h3-seal-envelope.is-unsealing .h3-seal-meter {
-  opacity: 0;
-}
-.h3-seal-crest { font-size: 12.5px; font-weight: 900; letter-spacing: 0.26em; color: #0369a1; transition: opacity 0.22s ease; }
-.h3-seal-wax-wrap {
-  position: relative;
-  width: 146px;
-  height: 146px;
-  display: grid;
-  place-items: center;
-}
-.h3-seal-orbit {
+.h3-env-wreath-img {
   position: absolute;
   inset: 0;
-  border-radius: 50%;
-  border: 2px dashed color-mix(in srgb, var(--r-col, #38bdf8) 76%, transparent);
-  animation: h3SunburstSpin 11s linear infinite;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.42)) drop-shadow(0 0 18px color-mix(in srgb, var(--r-col, #fbbf24) 65%, transparent));
 }
-.h3-seal-orbit.inner {
-  inset: 14px;
-  border-style: solid;
-  border-width: 1.5px;
-  border-color: color-mix(in srgb, var(--r-col, #fbbf24) 55%, transparent);
-  animation: h3SunburstSpin 16s linear infinite reverse;
+.h3-env-wreath-img.outer {
+  animation: h3SunburstSpin 18s linear infinite;
 }
-.h3-seal-envelope.is-unsealing .h3-seal-orbit { opacity: 0; transform: scale(1.55); transition: opacity 0.3s ease, transform 0.4s ease; }
-/* Sculpted Split-Ready Wax Seal Medallion */
+.h3-env-wreath-img.inner {
+  inset: 12%;
+  width: 76%;
+  height: 76%;
+  opacity: 0.55;
+  animation: h3SunburstSpin 26s linear infinite reverse;
+}
+.h3-seal-envelope.is-cracked .h3-env-wreath-plane {
+  transform: translate(-50%, -50%) translateZ(72px) scale(1.68);
+  opacity: 0;
+}
+
+/* Plane 7 (Z=58px): Real Alpha-Extracted Sculpted Wax Seal Split Across Two 3D Tumbling Halves */
+.h3-env-wax-plane {
+  position: absolute;
+  left: 50%;
+  top: 60%;
+  transform: translate(-50%, -50%) translateZ(58px);
+  pointer-events: none;
+}
 .h3-env-wax {
   position: relative;
-  width: 112px;
-  height: 112px;
+  width: min(23vw, 148px);
+  height: min(23vw, 148px);
   transform: scale(calc(1 + var(--seal-charge, 0) * 0.16));
   transition: transform 0.08s ease;
-  filter: drop-shadow(0 0 calc(20px + var(--seal-charge, 0) * 32px) var(--r-col, #38bdf8));
+  filter: drop-shadow(0 14px 24px rgba(0, 0, 0, 0.52)) drop-shadow(0 0 calc(16px + var(--seal-charge, 0) * 38px) var(--r-col, #fbbf24));
 }
 .h3-wax-half {
   position: absolute;
   inset: 0;
-  border-radius: 50%;
-  background: radial-gradient(circle at 32% 30%, #ffffff 0%, var(--r-col, #38bdf8) 54%, var(--r-glow, #7dd3fc) 100%);
-  border: 3px solid rgba(255, 255, 255, 0.72);
-  display: grid;
-  place-items: center;
-  font-size: 46px;
-  color: #fff;
-  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.46s ease;
+  transition: transform 0.62s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.52s ease;
 }
-.h3-wax-half.left { clip-path: polygon(0 0, 52% 0, 44% 38%, 56% 64%, 46% 100%, 0 100%); }
-.h3-wax-half.right { clip-path: polygon(52% 0, 100% 0, 100% 100%, 46% 100%, 56% 64%, 44% 38%); }
+.h3-wax-half img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+.h3-wax-half.left { clip-path: polygon(0 0, 52% 0, 44% 36%, 56% 64%, 46% 100%, 0 100%); }
+.h3-wax-half.right { clip-path: polygon(52% 0, 100% 0, 100% 100%, 46% 100%, 56% 64%, 44% 36%); }
 .h3-wax-crack {
   position: absolute;
-  inset: 4px 44%;
+  inset: 8% 43%;
   background: linear-gradient(180deg, transparent, #ffffff, #fef08a, #ffffff, transparent);
-  filter: blur(2px);
-  opacity: calc(var(--seal-charge, 0) * 1.15);
-  transform: scaleX(calc(0.4 + var(--seal-charge, 0) * 1.4));
+  filter: blur(2.5px);
+  opacity: calc(var(--seal-charge, 0) * 1.2);
+  transform: scaleX(calc(0.35 + var(--seal-charge, 0) * 1.6));
   pointer-events: none;
 }
 .h3-env-wax.is-broken .h3-wax-half.left {
-  transform: translate(-86px, -26px) rotate(-36deg) scale(0.84);
+  transform: translate3d(-112px, -28px, 68px) rotateZ(-42deg) rotateY(-46deg) scale(0.84);
   opacity: 0;
 }
 .h3-env-wax.is-broken .h3-wax-half.right {
-  transform: translate(86px, 26px) rotate(36deg) scale(0.84);
+  transform: translate3d(112px, 28px, 68px) rotateZ(42deg) rotateY(46deg) scale(0.84);
   opacity: 0;
 }
 .h3-env-wax.is-broken .h3-wax-crack { opacity: 0; }
-.h3-seal-prompt { font-size: 15px; font-weight: 900; color: #0f172a; transition: opacity 0.22s ease; }
-.h3-seal-meter { width: 78%; height: 9px; border-radius: 999px; background: rgba(15, 23, 42, 0.16); overflow: hidden; transition: opacity 0.22s ease; }
+
+/* Plane 8 (Z=66px): Ceremonial Banner & Swipe Progress Dock Below the Envelope */
+.h3-env-hud {
+  position: absolute;
+  left: 50%;
+  bottom: -68px;
+  width: min(92vw, 520px);
+  transform: translateX(-50%) translateZ(66px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  transition: opacity 0.28s ease, transform 0.35s ease;
+}
+.h3-seal-envelope.is-cracked .h3-env-hud {
+  opacity: 0;
+  transform: translateX(-50%) translateY(16px) translateZ(66px);
+}
+.h3-seal-crest {
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(8, 14, 32, 0.78);
+  border: 1px solid color-mix(in srgb, var(--r-col, #fbbf24) 65%, white);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.24em;
+  color: #fef08a;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+}
+.h3-seal-prompt {
+  font-size: 14px;
+  font-weight: 900;
+  color: #ffffff;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+}
+.h3-seal-meter { width: 82%; height: 9px; border-radius: 999px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(255, 255, 255, 0.22); overflow: hidden; }
 .h3-seal-meter-fill { display: block; height: 100%; background: linear-gradient(90deg, var(--r-col, #38bdf8), #f59e0b, #fef08a); transition: width 0.06s linear; }
 
 /* Act II-B: Celestial Miracle Fakeout Flash */
@@ -21180,9 +21244,8 @@ body.photo-mode-active .h3-atmo-grade {
   .h3-sp-name { font-size: 12.5px; height: auto; }
   .h3-pull-btn { flex: 1 1 0; min-width: 0; min-height: 52px; }
   .h3-wish-ctas { width: 100%; }
-  .h3-seal-envelope { min-height: 360px; }
-  .h3-env-wax { width: 96px; height: 96px; }
-  .h3-wax-half { font-size: 40px; }
+  .h3-seal-envelope { width: min(94vw, 560px); }
+  .h3-env-hud { bottom: -78px; }
 }
 /* Compact Short Landscape Phones (e.g. iPhone/Android Landscape <= 500px tall) */
 @media (max-height: 500px) {
@@ -21192,6 +21255,7 @@ body.photo-mode-active .h3-atmo-grade {
   .h3-fc-art-frame { width: 62px; height: 62px; }
   .h3-wish-dock { padding: 7px 10px; }
   .h3-pull-btn { min-width: 134px; padding: 7px 14px; }
-  .h3-seal-envelope { min-height: min(74dvh, 320px); }
+  .h3-seal-envelope { width: min(68vw, 480px); }
+  .h3-env-hud { bottom: -54px; gap: 4px; }
   .h3-debut-art-wrap { width: 156px; height: 156px; }
 }
