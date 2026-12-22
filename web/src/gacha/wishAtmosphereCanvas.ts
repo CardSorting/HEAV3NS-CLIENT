@@ -1,14 +1,15 @@
 /**
- * Living Per-Banner Atmospheric Particle Engine (`gacha/wishAtmosphereCanvas.ts`).
+ * Living Per-Banner Atmospheric Particle & Celestial Astrolabe Engine (`gacha/wishAtmosphereCanvas.ts`).
  *
  * Layers crisp 60 FPS GPU-lightweight Canvas2D ambient effects above each banner's
  * seamless looping Google Flow Veo 3.1 video backdrop:
- *   - `feathers` (Starlight Choir): Drifting luminous golden-ivory feathers & starlight diamond glints
- *   - `blossoms` (Astral Menagerie): Floating cherry blossom petals & rising warm lantern embers
- *   - `plasma`   (Aether Props): Swirling cyan/violet energy orbs & delicate rotating astrolabe arcs
- *   - `sunbeams` (Departure & Wanderer's Atelier): Sky-blue petals & floating champagne-gold dust motes
+ *   - `feathers` (Ice Burner Starlight Choir): Drifting golden-ivory feathers, bokeh orbs & astrolabe rings
+ *   - `blossoms` (Dedicated Pets Banner): Floating sakura petals & rising warm lantern embers
+ *   - `plasma`   (Dedicated Mounts Banner): Swirling cyan/violet energy orbs & dual counter-rotating astrolabe rings
+ *   - `sunbeams` (Departure & Wanderer's Atelier): Sky-blue petals, light bokeh & champagne-gold dust motes
  *
- * Cleanly suspends its rAF loop whenever the Wish Hall closes or the Summon Ritual takes over.
+ * Interactive pointer wake gently swirls nearby particles as the user moves across the Wish Hall.
+ * Respects `prefers-reduced-motion` and cleanly suspends whenever the Hall closes or the Ritual runs.
  */
 import type { BannerAtmosphereTheme } from "./types.ts";
 
@@ -23,7 +24,7 @@ interface AmbientMote {
   alpha: number;
   phase: number;
   tint: string;
-  shape: "feather" | "petal" | "spark" | "ember";
+  shape: "feather" | "petal" | "spark" | "ember" | "bokeh";
 }
 
 const THEME_PALETTES: Record<BannerAtmosphereTheme, readonly string[]> = {
@@ -43,6 +44,10 @@ export class WishAtmosphereCanvas {
   private elapsed = 0;
   private pointerX = 0;
   private pointerY = 0;
+  private pointerPxX = -999;
+  private pointerPxY = -999;
+  private pointerVelX = 0;
+  private pointerVelY = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -55,9 +60,17 @@ export class WishAtmosphereCanvas {
     this.seedMotes();
   }
 
-  public setPointerNormalized(nx: number, ny: number): void {
+  public setPointerNormalized(nx: number, ny: number, clientX?: number, clientY?: number): void {
     this.pointerX = Math.max(-1, Math.min(1, nx));
     this.pointerY = Math.max(-1, Math.min(1, ny));
+    if (typeof clientX === "number" && typeof clientY === "number") {
+      if (this.pointerPxX > -500) {
+        this.pointerVelX = Math.max(-45, Math.min(45, (clientX - this.pointerPxX) * 0.45));
+        this.pointerVelY = Math.max(-45, Math.min(45, (clientY - this.pointerPxY) * 0.45));
+      }
+      this.pointerPxX = clientX;
+      this.pointerPxY = clientY;
+    }
   }
 
   public resize(): void {
@@ -99,14 +112,18 @@ export class WishAtmosphereCanvas {
     const w = Math.max(320, this.canvas.parentElement?.clientWidth || window.innerWidth);
     const h = Math.max(200, this.canvas.parentElement?.clientHeight || window.innerHeight);
     const palette = THEME_PALETTES[this.theme];
-    const count = 34;
+    const count = 42;
     this.motes = [];
     for (let i = 0; i < count; i++) {
       const tint = palette[i % palette.length];
       let shape: AmbientMote["shape"] = "spark";
       let vy = 10 + Math.random() * 18;
       let vx = -8 + Math.random() * 22;
-      if (this.theme === "feathers") {
+      if (i < 7) {
+        shape = "bokeh";
+        vy = -(4 + Math.random() * 8);
+        vx = -4 + Math.random() * 8;
+      } else if (this.theme === "feathers") {
         shape = i % 3 === 0 ? "feather" : "spark";
         vy = 8 + Math.random() * 16;
         vx = 10 + Math.random() * 18;
@@ -128,15 +145,75 @@ export class WishAtmosphereCanvas {
         y: Math.random() * h,
         vx,
         vy,
-        size: shape === "feather" ? 6 + Math.random() * 6 : shape === "petal" ? 4.5 + Math.random() * 4 : 2 + Math.random() * 3,
+        size:
+          shape === "bokeh"
+            ? 14 + Math.random() * 22
+            : shape === "feather"
+              ? 6 + Math.random() * 6
+              : shape === "petal"
+                ? 4.5 + Math.random() * 4
+                : 2 + Math.random() * 3,
         rot: Math.random() * Math.PI * 2,
         vrot: (Math.random() - 0.5) * 1.4,
-        alpha: 0.35 + Math.random() * 0.55,
+        alpha: shape === "bokeh" ? 0.09 + Math.random() * 0.1 : 0.36 + Math.random() * 0.54,
         phase: Math.random() * Math.PI * 2,
         tint,
         shape,
       });
     }
+  }
+
+  private drawAstrolabe(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const ringCol =
+      this.theme === "plasma"
+        ? "rgba(192,132,252,0.18)"
+        : this.theme === "blossoms"
+          ? "rgba(45,212,191,0.15)"
+          : this.theme === "sunbeams"
+            ? "rgba(125,211,252,0.16)"
+            : "rgba(253,224,71,0.17)";
+    const cx = w * 0.34 + this.pointerX * 14;
+    const cy = h * 0.46 + this.pointerY * 10;
+    const r = Math.min(w, h) * 0.34;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.strokeStyle = ringCol;
+    ctx.lineWidth = 1.25;
+
+    // Outer rotating celestial compass ring
+    ctx.save();
+    ctx.rotate(this.elapsed * 0.05);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * (r - 6), Math.sin(a) * (r - 6));
+      ctx.lineTo(Math.cos(a) * (r + 6), Math.sin(a) * (r + 6));
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Inner counter-rotating dashed astrolabe ring + cardinal star nodes
+    ctx.save();
+    ctx.rotate(-this.elapsed * 0.085);
+    ctx.setLineDash([5, 9]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = ringCol;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    ctx.restore();
   }
 
   private stepAndRender(dt: number): void {
@@ -146,60 +223,69 @@ export class WishAtmosphereCanvas {
     const h = Math.max(200, this.canvas.parentElement?.clientHeight || window.innerHeight);
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle astrolabe celestial ring watermark on the `plasma` and `feathers` banners
-    if (this.theme === "plasma" || this.theme === "feathers") {
-      ctx.save();
-      const cx = w * 0.68 + this.pointerX * 10;
-      const cy = h * 0.44 + this.pointerY * 8;
-      const r = Math.min(w, h) * 0.36;
-      ctx.translate(cx, cy);
-      ctx.rotate(this.elapsed * 0.06);
-      ctx.strokeStyle = this.theme === "plasma" ? "rgba(192,132,252,0.14)" : "rgba(253,224,71,0.14)";
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([6, 10]);
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
+    this.drawAstrolabe(ctx, w, h);
+
+    // Decay pointer wake velocity smoothly
+    this.pointerVelX *= 0.9;
+    this.pointerVelY *= 0.9;
 
     for (const m of this.motes) {
       const sway = Math.sin(this.elapsed * 1.4 + m.phase) * 14;
-      m.x += (m.vx + sway * 0.35 + this.pointerX * 8) * dt;
-      m.y += (m.vy + this.pointerY * 4) * dt;
+      let wakeX = 0;
+      let wakeY = 0;
+      if (this.pointerPxX > -500 && m.shape !== "bokeh") {
+        const dx = m.x - this.pointerPxX;
+        const dy = m.y - this.pointerPxY;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 22_000 && d2 > 1) {
+          const infl = 1 - Math.sqrt(d2) / 148;
+          wakeX = this.pointerVelX * infl * 2.4 + (dx / Math.sqrt(d2)) * infl * 18;
+          wakeY = this.pointerVelY * infl * 2.4 + (dy / Math.sqrt(d2)) * infl * 18;
+        }
+      }
+
+      m.x += (m.vx + sway * 0.35 + this.pointerX * 8 + wakeX) * dt;
+      m.y += (m.vy + this.pointerY * 4 + wakeY) * dt;
       m.rot += m.vrot * dt;
 
-      if (m.x > w + 24) m.x = -20;
-      if (m.x < -24) m.x = w + 20;
-      if (m.y > h + 24) m.y = -20;
-      if (m.y < -24) m.y = h + 20;
+      if (m.x > w + 40) m.x = -34;
+      if (m.x < -40) m.x = w + 34;
+      if (m.y > h + 40) m.y = -34;
+      if (m.y < -40) m.y = h + 34;
 
-      const twinkle = 0.65 + 0.35 * Math.sin(this.elapsed * 2.6 + m.phase);
+      const twinkle = 0.65 + 0.35 * Math.sin(this.elapsed * 2.4 + m.phase);
       ctx.save();
       ctx.translate(m.x, m.y);
       ctx.rotate(m.rot);
       ctx.globalAlpha = m.alpha * twinkle;
-      ctx.fillStyle = m.tint;
 
-      if (m.shape === "feather") {
+      if (m.shape === "bokeh") {
+        const rad = ctx.createRadialGradient(0, 0, 1, 0, 0, m.size);
+        rad.addColorStop(0, m.tint);
+        rad.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = rad;
+        ctx.beginPath();
+        ctx.arc(0, 0, m.size, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (m.shape === "feather") {
+        ctx.fillStyle = m.tint;
         ctx.shadowColor = m.tint;
         ctx.shadowBlur = 10;
         ctx.beginPath();
         ctx.ellipse(0, 0, m.size * 1.45, m.size * 0.42, 0, 0, Math.PI * 2);
         ctx.fill();
       } else if (m.shape === "petal") {
+        ctx.fillStyle = m.tint;
         ctx.beginPath();
         ctx.moveTo(0, -m.size);
         ctx.quadraticCurveTo(m.size * 0.9, 0, 0, m.size);
         ctx.quadraticCurveTo(-m.size * 0.9, 0, 0, -m.size);
         ctx.fill();
       } else if (m.shape === "spark") {
+        ctx.fillStyle = m.tint;
         ctx.shadowColor = m.tint;
         ctx.shadowBlur = 8;
-        const s = m.size * 1.3;
+        const s = m.size * 1.35;
         ctx.beginPath();
         ctx.moveTo(0, -s);
         ctx.lineTo(s * 0.28, -s * 0.28);
@@ -212,6 +298,7 @@ export class WishAtmosphereCanvas {
         ctx.closePath();
         ctx.fill();
       } else {
+        ctx.fillStyle = m.tint;
         ctx.shadowColor = m.tint;
         ctx.shadowBlur = 12;
         ctx.beginPath();

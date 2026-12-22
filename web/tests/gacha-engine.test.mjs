@@ -6,7 +6,8 @@
  *        - Common (2★)     = JoySwordCloud Dungeon & NPC Equipment ONLY (weapon, top, bottom, gloves, shoes)
  *        - Rare (3★)       = Non-Ice-Burner Costumes ONLY
  *        - IB Rare (4★)    = Ice Burner Body Pieces (top, bottom, gloves, shoes)
- *        - Super Rare (5★) = IB Hair/Wings/Crown on IB banners; Pets ONLY on Pets Banner; Mounts ONLY on Mounts Banner!
+ *        - Super Rare (5★) = IB Weapons, Hair, Wings, Crowns & All IB Accessories on IB banners;
+ *                            Pets ONLY on Pets Banner; Mounts ONLY on Mounts Banner!
  *   4. Zero-Fallback Custody: every icon WebP, 216 Dungeon GLBs, and all 5 Google Flow Veo MP4s exist on disk
  *   5. Atomic EconomyLedger, Spark (pity preserved), Departure 50-pull cap, 300-Pull Selector & RP Commissions
  */
@@ -134,14 +135,15 @@ test("Exact 4-tier Markov soft-pity math & 100,000-pull Monte Carlo statistical 
   assert.ok(maxObservedPity <= 75);
 });
 
-test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Common=Dungeon/NPC Equip, Rare=Non-IB Costumes, IB Rare=IB Body, Super Rare=IB Hair/Wings/Crown | Separate Pets & Mounts Banners", () => {
-  // 1. Verify Open/Closed Factory registers all 6 canonical tier handlers
+test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Common=Dungeon/NPC Equip, Rare=Non-IB Costumes, IB Rare=IB Body, Super Rare=IB Weapons+Accessories/Hair | Separate Pets & Mounts Banners", () => {
+  // 1. Verify Open/Closed Factory registers all 7 canonical tier handlers
   const tierFactory = createDefaultGachaTierFactory();
   assert.deepEqual(
     tierFactory.getHandlers().map((h) => h.id),
     [
       "mount_super_rare",
       "pet_super_rare",
+      "ib_weapon_super_rare",
       "ib_accessory_super_rare",
       "ib_body_rare",
       "regular_costume_rare",
@@ -236,11 +238,31 @@ test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Common=Dungeon/NPC Equip, Rar
           assert.equal(sr.rarity, 5);
         }
       } else {
-        // Ice Burner / Departure / Standard -> STRICTLY IB Hair, Wings & Crowns (zero pets, zero mounts, zero body pieces!)
+        // Ice Burner / Departure / Standard -> STRICTLY IB Weapons + IB Accessories/Hair (zero pets, zero mounts, zero body pieces!)
         for (const sr of allSr) {
-          assert.equal(sr.kind, "ib_accessory_hair", `IB Super Rare leaked wrong kind: ${sr.name} (${sr.kind})`);
+          assert.ok(
+            sr.kind === "ib_weapon" || sr.kind === "ib_accessory_hair",
+            `IB Super Rare leaked wrong kind: ${sr.name} (${sr.kind})`
+          );
           assert.equal(sr.rarity, 5);
         }
+        // Every hero MUST have BOTH Super Rare IB Weapons AND Super Rare IB Accessories represented!
+        assert.ok(
+          pool.featuredSuperRare.some((sr) => sr.kind === "ib_weapon"),
+          `${heroId}/${banner.id}: featuredSuperRare must showcase an IB Weapon`
+        );
+        assert.ok(
+          pool.featuredSuperRare.some((sr) => sr.kind === "ib_accessory_hair"),
+          `${heroId}/${banner.id}: featuredSuperRare must showcase an IB Accessory/Hair`
+        );
+        assert.ok(
+          allSr.some((sr) => sr.kind === "ib_weapon"),
+          `${heroId}/${banner.id}: Super Rare pool missing IB Weapons`
+        );
+        assert.ok(
+          allSr.some((sr) => sr.kind === "ib_accessory_hair"),
+          `${heroId}/${banner.id}: Super Rare pool missing IB Accessories`
+        );
       }
 
       // Zero off-hero drops & zero missing icons on disk across ALL tiers
@@ -346,10 +368,15 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
 
   const synth = new WishAudioSynth();
   assert.doesNotThrow(() => {
+    synth.playBannerSwitch();
+    synth.playDrawerToggle(true);
+    synth.playDrawerToggle(false);
     synth.playStarfall(2);
     synth.playStarfall(5);
     synth.playSignStroke(0.5);
     synth.playMiracleUpgrade();
+    synth.playStarStamp(0, 5);
+    synth.playStarStamp(4, 5);
     synth.playReveal(2);
     synth.playCardFlip(3);
     synth.dispose();

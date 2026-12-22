@@ -2,14 +2,15 @@
  * Open/Closed Gacha Rarity Tier Classifier Factory (`gacha/factories/tierClassifierFactory.ts`).
  *
  * Cleanly separates every item archetype into its exact canonical rarity tier via
- * registered `IGachaTierHandler` strategies (zero sprawling if/else monoliths):
+ * 7 registered `IGachaTierHandler` strategies (zero sprawling if/else monoliths):
  *   1. `MountSuperRareHandler`              -> `super_rare` (5★) — Animated 3D Riding Mounts
  *   2. `PetSuperRareHandler`                -> `super_rare` (5★) — Animated 3D Pets
- *   3. `IceBurnerAccessorySuperRareHandler` -> `super_rare` (5★) — IB Hair, IB Wings, IB Crowns/Halos/Accessories
- *   4. `IceBurnerBodyRareHandler`           -> `ib_rare`    (4★) — IB Top, Bottom, Gloves, Shoes
- *   5. `RegularCostumeRareHandler`          -> `rare`       (3★) — Non-Ice-Burner Regular Costumes
- *   6. `DungeonEquipmentCommonHandler`      -> `common`     (2★) — JoySwordCloud Dungeon & NPC Equipment
- *                                                                 (Weapon, Top, Bottom, Gloves, Shoes)
+ *   3. `IceBurnerWeaponSuperRareHandler`    -> `super_rare` (5★) — Ice Burner Weapons (`EP_WEAPON_HAND`)
+ *   4. `IceBurnerAccessorySuperRareHandler` -> `super_rare` (5★) — IB Hair, Wings, Crowns, Halos & All IB Accessories
+ *   5. `IceBurnerBodyRareHandler`           -> `ib_rare`    (4★) — IB Body Pieces (`Top`, `Bottom`, `Gloves`, `Shoes`)
+ *   6. `RegularCostumeRareHandler`          -> `rare`       (3★) — Non-Ice-Burner Regular Costumes
+ *   7. `DungeonEquipmentCommonHandler`      -> `common`     (2★) — JoySwordCloud Dungeon & NPC Equipment
+ *                                                                 (`Weapon`, `Top`, `Bottom`, `Gloves`, `Shoes`)
  */
 import { sanitizeBrandText } from "../../branding/brandIdentity.ts";
 import type { CashShopProductSpec, CashShopRemasterManifest } from "../../cashshop/types.ts";
@@ -24,7 +25,7 @@ import type {
 } from "../types.ts";
 
 export const ICE_BURNER_SERIES_RE =
-  /Salvatore|Archangel|Archdevil|Royal Blood|El Search Party Officer|Velder Imperial|Evil Tracer|Nasod Battle|Nasod Lightsaber|Nasod Shining|Dragon Knight|Yaksha|Glacial|Henir|Hameling|Shadow Incubus|Holy Unicorn|Imperial Guard|Gold Falcon|Velder Academy|Thanatos|Grace Fairy|Dark Shadows|Hamel Navy|Monster Hunter|El Officer|Seraphim|Celestial Master/i;
+  /Salvatore|Archangel|Archdevil|Royal Blood|Royal Maid|Royal Servant|Royal Battle|El Search Party Officer|Velder Imperial|Evil Tracer|Nasod Battle|Nasod Lightsaber|Nasod Shining|Nasod Rail|Dragon Knight|Yaksha|Glacial|Henir|Hameling|Shadow Incubus|Holy Unicorn|Imperial Guard|Gold Falcon|Velder Academy|Thanatos|Grace Fairy|Dark Shadows?|Hamel Navy|Hamel Arctic|Monster Hunter|El Officer|Seraphim|Celestial Master|Miracle Alchemist|Millennium Fox|Archpriest|Elpheus|Solace|Denif|Ventus|Gaia|Ebalon|Rosso|Ice Burner/i;
 
 const IB_BODY_POSITIONS = new Set([
   "EP_DEFENCE_BODY",
@@ -58,6 +59,7 @@ const REGULAR_COSTUME_POSITIONS = new Set([
   "EP_AC_FACE3",
   "EP_AC_LEG",
   "EP_AC_ARM",
+  "EP_AC_WEAPON",
 ]);
 
 const EQUIP_POS_TO_COSTUME_SLOT: Readonly<Record<string, EquipSlotId>> = {
@@ -113,6 +115,13 @@ function resolveRemasteredIcon(
   return mapped ? `${baseUrl}/${mapped.replace(/^\/+/, "")}` : null;
 }
 
+function isPermanentSingleProduct(product: CashShopProductSpec, gear: GearManifestEntry | null): boolean {
+  if (!gear) return false;
+  if (product.packageItems && product.packageItems.length > 0) return false;
+  if (product.period > 0 || /\(14 Days\)/i.test(product.name)) return false;
+  return true;
+}
+
 /** 1. Super Rare (5★) — Animated 3D Riding Mounts (Dedicated Mounts Banner). */
 export class MountSuperRareHandler implements IGachaTierHandler {
   public readonly id = "mount_super_rare";
@@ -136,6 +145,7 @@ export class MountSuperRareHandler implements IGachaTierHandler {
       kind: "riding_mount",
       name: sanitizeBrandText(c.mount.name),
       subtitle: `Super Rare Riding Mount · All Heroes`,
+      slotTag: "3D Mount",
       icon,
       heroId: "all",
       companionId: c.mount.id,
@@ -171,6 +181,7 @@ export class PetSuperRareHandler implements IGachaTierHandler {
       kind: "spirit_pet",
       name: sanitizeBrandText(c.pet.name),
       subtitle: `Super Rare ${fam} Pet · All Heroes`,
+      slotTag: "3D Pet",
       icon,
       heroId: "all",
       companionId: c.pet.id,
@@ -183,8 +194,55 @@ export class PetSuperRareHandler implements IGachaTierHandler {
 }
 
 /**
- * 3. Super Rare (5★) — Ice Burner Crown Jewels: IB Hair, IB Wings, IB Crowns / Halos / Horns / Accessories
- *    (Plus universal prestige Angelic Wings & Angel Halo so all 8 heroes including Astrid share full parity).
+ * 3. Super Rare (5★) — Ice Burner Weapons (`EP_WEAPON_HAND`).
+ *    Covers every iconic Ice Burner weapon series (Salvatore, Archangel, Archdevil,
+ *    Royal Blood, Royal Maid/Servant, Nasod Battle/Lightsaber/Rail Gun, Evil Tracer,
+ *    Velder Imperial Guard, Diamond Yaksha, Glacial, Dragon Knight, Henir, etc.).
+ */
+export class IceBurnerWeaponSuperRareHandler implements IGachaTierHandler {
+  public readonly id = "ib_weapon_super_rare";
+  public readonly tierId: GachaTierId = "super_rare";
+  public readonly rarity: GachaRarity = 5;
+  public readonly priority = 25;
+
+  matches(c: GachaClassifiableCandidate): boolean {
+    if (c.kind !== "cashshop_product") return false;
+    if (!isPermanentSingleProduct(c.product, c.gear)) return false;
+    const pos = c.product.equipPos || c.gear?.equipPos || "";
+    return pos === "EP_WEAPON_HAND" && isIceBurnerProduct(c.product);
+  }
+
+  buildPrize(c: GachaClassifiableCandidate, ctx: GachaClassifierContext): GachaPrizeSpec | null {
+    if (c.kind !== "cashshop_product" || !c.gear) return null;
+    const p = c.product;
+    const icon = resolveRemasteredIcon(p.icon, ctx.remaster, ctx.baseUrl);
+    if (!icon) return null;
+    return {
+      id: `prod_${p.productNo}`,
+      tierId: this.tierId,
+      rarity: this.rarity,
+      kind: "ib_weapon",
+      name: sanitizeBrandText(p.name),
+      subtitle: `Super Rare · Ice Burner Weapon`,
+      slotTag: "IB Weapon",
+      icon,
+      heroId: p.heroId || "all",
+      equipSlot: "costume_weapon",
+      productNo: p.productNo,
+      gearKey: String(p.productId ?? p.productNo),
+      hasResonanceFx: true,
+      storyVignetteTitle: `Sovereign Armament: ${sanitizeBrandText(p.name)}`,
+      loreEpigraph: sanitizeBrandText(
+        p.description || "A radiant Ice Burner signature weapon forged in the Astralyn vaults."
+      ),
+    };
+  }
+}
+
+/**
+ * 4. Super Rare (5★) — Ice Burner Accessories & Hair (`EP_DEFENCE_HAIR`, `EP_AC_BODY`,
+ *    `EP_AC_FACE1/2/3`, `EP_AC_LEG`, `EP_AC_ARM`, `EP_AC_WEAPON`), plus universal
+ *    prestige animated wings/halos/crowns so all 8 heroes share full parity.
  */
 export class IceBurnerAccessorySuperRareHandler implements IGachaTierHandler {
   public readonly id = "ib_accessory_super_rare";
@@ -194,16 +252,14 @@ export class IceBurnerAccessorySuperRareHandler implements IGachaTierHandler {
 
   matches(c: GachaClassifiableCandidate): boolean {
     if (c.kind !== "cashshop_product") return false;
+    if (!isPermanentSingleProduct(c.product, c.gear)) return false;
     const { product, gear } = c;
-    if (!gear || (product.packageItems && product.packageItems.length > 0)) return false;
-    if (product.period > 0 || /\(14 Days\)/i.test(product.name)) return false;
-    const pos = product.equipPos || gear.equipPos || "";
+    const pos = product.equipPos || gear?.equipPos || "";
     if (!IB_ACCESSORY_POSITIONS.has(pos)) return false;
-    // Match authentic Ice Burner Hair/Wing/Crown/Accessory OR universal Prestige Animated Wings/Halo/Crown!
     if (isIceBurnerProduct(product)) return true;
     const isUniversalPrestigeWingCrown =
       product.heroId === "all" &&
-      Boolean(gear.selfSkinned || gear.hasAnimation) &&
+      Boolean(gear?.selfSkinned || gear?.hasAnimation) &&
       /Wing|Halo|Crown|Gloria|Cloak|Spectral/i.test(product.name);
     return isUniversalPrestigeWingCrown;
   }
@@ -216,19 +272,32 @@ export class IceBurnerAccessorySuperRareHandler implements IGachaTierHandler {
     const pos = p.equipPos || c.gear.equipPos || "";
     const slotTag =
       pos === "EP_DEFENCE_HAIR"
+        ? "IB Hair"
+        : pos === "EP_AC_BODY"
+          ? "IB Wings"
+          : pos === "EP_AC_FACE1" || pos === "EP_AC_FACE2"
+            ? "IB Crown"
+            : pos === "EP_AC_WEAPON"
+              ? "IB Weapon Acc"
+              : "IB Accessory";
+    const fullLabel =
+      pos === "EP_DEFENCE_HAIR"
         ? "Ice Burner Hair"
         : pos === "EP_AC_BODY"
           ? "Ice Burner Wings / Back"
           : pos === "EP_AC_FACE1" || pos === "EP_AC_FACE2"
             ? "Ice Burner Crown / Headpiece"
-            : "Ice Burner Accessory";
+            : pos === "EP_AC_WEAPON"
+              ? "Ice Burner Weapon Guard"
+              : "Ice Burner Accessory";
     return {
       id: `prod_${p.productNo}`,
       tierId: this.tierId,
       rarity: this.rarity,
       kind: "ib_accessory_hair",
       name: sanitizeBrandText(p.name),
-      subtitle: `Super Rare · ${slotTag}`,
+      subtitle: `Super Rare · ${fullLabel}`,
+      slotTag,
       icon,
       heroId: p.heroId || "all",
       equipSlot: EQUIP_POS_TO_COSTUME_SLOT[pos],
@@ -241,7 +310,7 @@ export class IceBurnerAccessorySuperRareHandler implements IGachaTierHandler {
   }
 }
 
-/** 4. IB Rare (4★) — Ice Burner Body Pieces (`Top`, `Bottom`, `Gloves`, `Shoes`). */
+/** 5. IB Rare (4★) — Ice Burner Body Pieces (`Top`, `Bottom`, `Gloves`, `Shoes`). */
 export class IceBurnerBodyRareHandler implements IGachaTierHandler {
   public readonly id = "ib_body_rare";
   public readonly tierId: GachaTierId = "ib_rare";
@@ -250,12 +319,9 @@ export class IceBurnerBodyRareHandler implements IGachaTierHandler {
 
   matches(c: GachaClassifiableCandidate): boolean {
     if (c.kind !== "cashshop_product") return false;
-    const { product, gear } = c;
-    if (!gear || (product.packageItems && product.packageItems.length > 0)) return false;
-    if (product.period > 0 || /\(14 Days\)/i.test(product.name)) return false;
-    const pos = product.equipPos || gear.equipPos || "";
-    if (!IB_BODY_POSITIONS.has(pos)) return false;
-    return isIceBurnerProduct(product);
+    if (!isPermanentSingleProduct(c.product, c.gear)) return false;
+    const pos = c.product.equipPos || c.gear?.equipPos || "";
+    return IB_BODY_POSITIONS.has(pos) && isIceBurnerProduct(c.product);
   }
 
   buildPrize(c: GachaClassifiableCandidate, ctx: GachaClassifierContext): GachaPrizeSpec | null {
@@ -279,6 +345,7 @@ export class IceBurnerBodyRareHandler implements IGachaTierHandler {
       kind: "ib_body_piece",
       name: sanitizeBrandText(p.name),
       subtitle: `Ice Burner ${pieceLabel}`,
+      slotTag: `IB ${pieceLabel}`,
       icon,
       heroId: p.heroId || "all",
       equipSlot: EQUIP_POS_TO_COSTUME_SLOT[pos],
@@ -290,7 +357,7 @@ export class IceBurnerBodyRareHandler implements IGachaTierHandler {
   }
 }
 
-/** 5. Rare (3★) — Non-Ice-Burner Regular Costumes (Boutique Fashion & Roleplay Suits). */
+/** 6. Rare (3★) — Non-Ice-Burner Regular Costumes (Boutique Fashion & Roleplay Suits). */
 export class RegularCostumeRareHandler implements IGachaTierHandler {
   public readonly id = "regular_costume_rare";
   public readonly tierId: GachaTierId = "rare";
@@ -299,11 +366,9 @@ export class RegularCostumeRareHandler implements IGachaTierHandler {
 
   matches(c: GachaClassifiableCandidate): boolean {
     if (c.kind !== "cashshop_product") return false;
-    const { product, gear } = c;
-    if (!gear || (product.packageItems && product.packageItems.length > 0)) return false;
-    if (product.period > 0 || /\(14 Days\)/i.test(product.name)) return false;
-    if (isIceBurnerProduct(product)) return false;
-    const pos = product.equipPos || gear.equipPos || "";
+    if (!isPermanentSingleProduct(c.product, c.gear)) return false;
+    if (isIceBurnerProduct(c.product)) return false;
+    const pos = c.product.equipPos || c.gear?.equipPos || "";
     return REGULAR_COSTUME_POSITIONS.has(pos);
   }
 
@@ -320,6 +385,7 @@ export class RegularCostumeRareHandler implements IGachaTierHandler {
       kind: "regular_costume",
       name: sanitizeBrandText(p.name),
       subtitle: `Boutique Costume · ${p.categoryLabel || "Fashion"}`,
+      slotTag: "Costume",
       icon,
       heroId: p.heroId || "all",
       equipSlot: EQUIP_POS_TO_COSTUME_SLOT[pos],
@@ -330,7 +396,7 @@ export class RegularCostumeRareHandler implements IGachaTierHandler {
   }
 }
 
-/** 6. Common (2★) — Original JoySwordCloud Dungeon & NPC Equipment (Weapon, Top, Bottom, Gloves, Shoes). */
+/** 7. Common (2★) — Original JoySwordCloud Dungeon & NPC Equipment (Weapon, Top, Bottom, Gloves, Shoes). */
 export class DungeonEquipmentCommonHandler implements IGachaTierHandler {
   public readonly id = "dungeon_equipment_common";
   public readonly tierId: GachaTierId = "common";
@@ -361,6 +427,7 @@ export class DungeonEquipmentCommonHandler implements IGachaTierHandler {
       kind: "dungeon_equipment",
       name: sanitizeBrandText(e.name),
       subtitle: `Dungeon / NPC Equipment · ${slotLabel}`,
+      slotTag: slotLabel,
       icon: `${ctx.baseUrl}/${e.icon.replace(/^\/+/, "")}`,
       heroId: e.heroId,
       equipSlot: e.equipSlot,
@@ -403,6 +470,7 @@ export function createDefaultGachaTierFactory(): GachaTierClassifierFactory {
   return new GachaTierClassifierFactory()
     .register(new MountSuperRareHandler())
     .register(new PetSuperRareHandler())
+    .register(new IceBurnerWeaponSuperRareHandler())
     .register(new IceBurnerAccessorySuperRareHandler())
     .register(new IceBurnerBodyRareHandler())
     .register(new RegularCostumeRareHandler())

@@ -1,15 +1,18 @@
 /**
- * Full-Bleed Narrative Social Roleplay Astral Wishes Banner Hall Renderer (`gacha/wishRenderer.ts`).
+ * Full-Bleed Triple-AAA Narrative Social Roleplay Astral Wishes Banner Hall Renderer (`gacha/wishRenderer.ts`).
  *
- * Designed after Genshin Impact, Blue Archive & Infinity Nikki for both Desktop & Mobile Landscape:
- *   - Clean Left Banner Rail (5 curated Narrative RP Banners with custom painted art thumbnails)
- *   - Luminous Center Stage with Hero Resonance Selector (all 8 heroes), Live 3D Try-On trigger,
- *     featured prize showcase strip, transparent Pity & Starlight Crest Spark gauges, and `×1` / `×10` CTA
- *   - Slide-over / Tabbed Drawers:
- *       * `rates`    — Exact base, soft-pity, and Markov consolidated probabilities + full prize pool
- *       * `history`  — 200-entry paginated Pull History ledger
- *       * `exchange` — Radiant Stardust & Monthly Lumen Shard Ticket Exchange + Blessing Pass / Giftable Bouquets
- *       * `diary`    — 7-Day Starlight Login Diary + 3 Pure-RP Daily Commissions + Realm/Story Discovery tracker
+ * Designed after Genshin Impact, Honkai: Star Rail, Blue Archive & Infinity Nikki for Desktop & Mobile:
+ *   - Luminous Left Banner Rail with animated accent indicator, hotkey numbers (1–5) & live badges
+ *   - Open Editorial Center Stage with staggered reveal transitions, Hero Resonance Selector (8 heroes),
+ *     Interactive 3D-Tilting Holographic Featured Prize Cards (IB Weapons, IB Wings, IB Crowns, IB Hair,
+ *     Dedicated Pets, Dedicated Mounts) with prestige slot badges & 1-click Live 3D Try-On
+ *   - Dynamic Soft-Pity Surge & Ready-to-Claim Spark beacons
+ *   - Backdrop-Dismissible Slide-Over Drawers:
+ *       * `rates`    — Interactive Tier Filter (`All`/`5★`/`4★`/`3★`/`2★`), exact Markov rates & 1-click 3D Try-On
+ *       * `history`  — 200-entry Pull History ledger
+ *       * `exchange` — Radiant Stardust & Lumen Shard Ticket Exchange + Blessing Pass
+ *       * `diary`    — 7-Day Starlight Login Diary + 3 Pure-RP Daily Commissions
+ *       * `spark`    — Starlight Crest Spark & 300-Pull Grand Selector
  */
 import { getHeroDisplayName, getHeroPortraitUrl } from "../branding/brandIdentity.ts";
 import { CASHSHOP_HERO_ORDER } from "../cashshop/cashShopState.ts";
@@ -24,6 +27,13 @@ import type {
 } from "./types.ts";
 
 export type WishDrawerMode = "none" | "rates" | "history" | "exchange" | "diary" | "spark";
+export type WishRatesFilter = "all" | "5" | "4" | "3" | "2";
+
+export interface WishRenderOptions {
+  readonly animateStage?: boolean;
+  readonly ratesFilter?: WishRatesFilter;
+  readonly focusedFeaturedIndex?: number;
+}
 
 export interface WishDomActions {
   onSelectBanner: (id: GachaBannerId) => void;
@@ -31,6 +41,7 @@ export interface WishDomActions {
   onWish: (count: 1 | 10) => void;
   onTryOnPrize: (prize: GachaPrizeSpec) => void;
   onOpenDrawer: (mode: WishDrawerMode) => void;
+  onChangeRatesFilter?: (filter: WishRatesFilter) => void;
   onClaimDiary: () => void;
   onClaimCommission: (id: DailyCommissionId) => void;
   onClaimDailyBonus: () => void;
@@ -60,6 +71,44 @@ function formatCountdown(iso: string | null): string {
   return `${days}d ${hrs}h left`;
 }
 
+function slotIconForPrize(p: GachaPrizeSpec): string {
+  if (p.kind === "ib_weapon") return "⚔";
+  if (p.kind === "riding_mount") return "🐎";
+  if (p.kind === "spirit_pet") return "🐾";
+  if (p.equipSlot === "back_acc") return "🪽";
+  if (p.equipSlot === "head_acc" || p.equipSlot === "face_mid") return "👑";
+  if (p.equipSlot === "costume_hair") return "✨";
+  if (p.kind === "ib_body_piece") return "💎";
+  if (p.kind === "dungeon_equipment") return "🛡";
+  return "✦";
+}
+
+/** Attaches smooth GPU-composited 3D perspective tilt + dynamic prismatic glare to AAA cards. */
+export function attachHoloTilt(el: HTMLElement, maxDeg = 10): void {
+  const onMove = (e: PointerEvent) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    const ry = (px - 0.5) * 2 * maxDeg;
+    const rx = (0.5 - py) * 2 * maxDeg;
+    el.style.setProperty("--rx", `${rx.toFixed(2)}deg`);
+    el.style.setProperty("--ry", `${ry.toFixed(2)}deg`);
+    el.style.setProperty("--gx", `${Math.round(px * 100)}%`);
+    el.style.setProperty("--gy", `${Math.round(py * 100)}%`);
+    el.classList.add("is-tilting");
+  };
+  const onLeave = () => {
+    el.style.setProperty("--rx", "0deg");
+    el.style.setProperty("--ry", "0deg");
+    el.style.setProperty("--gx", "50%");
+    el.style.setProperty("--gy", "50%");
+    el.classList.remove("is-tilting");
+  };
+  el.addEventListener("pointermove", onMove);
+  el.addEventListener("pointerleave", onLeave);
+}
+
 export function renderWishHallDom(
   container: HTMLElement,
   engine: GachaEngine,
@@ -68,7 +117,8 @@ export function renderWishHallDom(
   pool: GachaBannerPool,
   drawer: WishDrawerMode,
   toastMsg: string,
-  actions: WishDomActions
+  actions: WishDomActions,
+  opts: WishRenderOptions = {}
 ): void {
   const wallet = engine.economy.getWallet();
   const pity = engine.getLanePity(activeBanner.lane);
@@ -77,6 +127,8 @@ export function renderWishHallDom(
   const selector = engine.getStandardSelectorState();
   const unclaimedCount = engine.economy.getUnclaimedRewardBadgeCount();
   const isDepartureDone = activeBanner.id === "departure_skies" && engine.isDepartureCompleted();
+  const isSoftPityActive = pity.fiveStarPity >= activeBanner.rules.softPityStart;
+  const ratesFilter: WishRatesFilter = opts.ratesFilter ?? "all";
 
   const cost1 = engine.getPullCost(activeBanner.id, 1);
   const cost10 = engine.getPullCost(activeBanner.id, 10);
@@ -90,14 +142,17 @@ export function renderWishHallDom(
 
   const railHtml = engine
     .getAllBanners()
-    .map((b) => {
+    .map((b, idx) => {
       const active = b.id === activeBanner.id;
       const doneTag = b.id === "departure_skies" && engine.isDepartureCompleted() ? " · DONE" : "";
+      const bPity = engine.getLanePity(b.lane);
+      const bSoft = bPity.fiveStarPity >= b.rules.softPityStart;
       return `
         <button type="button" class="h3-wish-tab${active ? " is-active" : ""}" data-wish-banner="${b.id}" style="--b-accent:${b.accentHex};">
+          <span class="h3-wt-num">${idx + 1}</span>
           <img class="h3-wt-thumb" src="${escapeHtml(b.bannerArtUrl)}" alt="" loading="lazy" />
           <div class="h3-wt-copy">
-            <span class="h3-wt-tag">${escapeHtml(b.currencyKind === "limited" ? "LIMITED" : b.id === "departure_skies" ? "20% OFF" : "STANDARD")}${doneTag}</span>
+            <span class="h3-wt-tag">${escapeHtml(b.currencyKind === "limited" ? "LIMITED" : b.id === "departure_skies" ? "20% OFF" : "STANDARD")}${doneTag}${bSoft ? " · ⚡" : ""}</span>
             <b>${escapeHtml(b.title)}</b>
           </div>
         </button>
@@ -109,77 +164,134 @@ export function renderWishHallDom(
     const active = hid === activeHeroId;
     const name = getHeroDisplayName(hid, hid);
     return `
-      <button type="button" class="h3-res-hero${active ? " is-active" : ""}" data-res-hero="${hid}" title="Attune Couture & Prop drops to ${escapeHtml(name)}">
+      <button type="button" class="h3-res-hero${active ? " is-active" : ""}" data-res-hero="${hid}" title="Attune Couture, Weapons & Accessories to ${escapeHtml(name)}">
         <img src="${escapeHtml(getHeroPortraitUrl(hid))}" alt="${escapeHtml(name)}" />
         <span>${escapeHtml(name)}</span>
       </button>
     `;
   }).join("");
 
-  const featuredStripHtml = pool.featuredSuperRare
-    .slice(0, 4)
-    .map(
-      (p, idx) => `
-      <button type="button" class="h3-feat-chip" data-tryon-feat="${idx}" title="Click to preview ${escapeHtml(p.name)} live in 3D">
-        <img src="${escapeHtml(p.icon)}" alt="${escapeHtml(p.name)}" />
+  const featuredList = pool.featuredSuperRare.slice(0, 4);
+  const featuredStripHtml = featuredList
+    .map((p, idx) => {
+      const badge = p.slotTag || (p.kind === "ib_weapon" ? "IB Weapon" : "Super Rare");
+      return `
+      <button type="button" class="h3-feat-chip h3-holo-card" data-tryon-feat="${idx}" style="--stagger:${idx * 55}ms;" title="Click to preview ${escapeHtml(p.name)} live in 3D">
+        <span class="h3-holo-glare" aria-hidden="true"></span>
+        <div class="h3-fc-art-frame">
+          <img src="${escapeHtml(p.icon)}" alt="${escapeHtml(p.name)}" />
+        </div>
         <div class="h3-fc-meta">
-          <span class="h3-fc-stars">★★★★★ SUPER RARE</span>
+          <div class="h3-fc-top-row">
+            <span class="h3-fc-stars">★★★★★</span>
+            <span class="h3-fc-slot">${slotIconForPrize(p)} ${escapeHtml(badge)}</span>
+          </div>
           <b>${escapeHtml(p.name)}</b>
           <small>${escapeHtml(p.subtitle)}</small>
         </div>
         <span class="h3-fc-eye">👁 3D</span>
       </button>
-    `
-    )
+    `;
+    })
     .join("");
 
   const pityPct = Math.min(100, Math.round((pity.fiveStarPity / activeBanner.rules.hardPity) * 100));
   const sparkThreshold = activeBanner.rules.sparkThreshold;
   const sparkPct = sparkThreshold > 0 ? Math.min(100, Math.round((crests / sparkThreshold) * 100)) : 0;
+  const sparkReady = sparkThreshold > 0 && crests >= sparkThreshold;
+
+  // Lookup table so clicking ANY item in the Rates & Pool drawer can launch Live 3D Try-On!
+  const ratesTryOnLookup: GachaPrizeSpec[] = [];
+  const renderPoolSection = (
+    tierKey: "5" | "4" | "3" | "2",
+    heading: string,
+    items: readonly GachaPrizeSpec[],
+    chipCls: string,
+    cap = 28
+  ): string => {
+    if (ratesFilter !== "all" && ratesFilter !== tierKey) return "";
+    const sliced = items.slice(0, cap);
+    const chips = sliced
+      .map((p) => {
+        const refIdx = ratesTryOnLookup.push(p) - 1;
+        const canPreview = Boolean(p.productNo || p.companionKind);
+        return `<button type="button" class="h3-pp-chip ${chipCls}${canPreview ? " is-clickable" : ""}" data-pool-tryon="${refIdx}" title="${canPreview ? "Click to preview in 3D" : escapeHtml(p.subtitle)}">
+          <img src="${escapeHtml(p.icon)}" alt="" loading="lazy" />
+          <span>${escapeHtml(p.name)}</span>
+          ${p.slotTag ? `<em>${escapeHtml(p.slotTag)}</em>` : ""}
+        </button>`;
+      })
+      .join("");
+    const extra =
+      items.length > cap
+        ? `<span class="h3-pp-more">+${items.length - cap} more in vault</span>`
+        : "";
+    return `
+      <section class="h3-pool-sec">
+        <h5>${heading}</h5>
+        <div class="h3-pool-pills">${chips}${extra}</div>
+      </section>
+    `;
+  };
 
   let drawerHtml = "";
   if (drawer === "rates") {
+    const allSuperRare = [...pool.featuredSuperRare, ...pool.standardSuperRare];
+    const allIbRare = [...pool.featuredIbRare, ...pool.standardIbRare];
     drawerHtml = `
-      <div class="h3-wish-drawer">
+      <div class="h3-wish-drawer-backdrop" data-wish-drawer="none"></div>
+      <div class="h3-wish-drawer" role="dialog" aria-label="Transparent Rates and Prize Pool">
         <div class="h3-wd-head">
-          <h4>📊 Transparent Rates &amp; Attuned Pool — ${escapeHtml(activeBanner.title)}</h4>
-          <button type="button" class="h3-wd-close" data-wish-drawer="none">✕</button>
+          <h4>📊 Transparent Rates &amp; Vault — ${escapeHtml(activeBanner.title)}</h4>
+          <button type="button" class="h3-wd-close" data-wish-drawer="none" aria-label="Close drawer">✕</button>
         </div>
         <div class="h3-wd-body">
           <div class="h3-rate-grid">
             <div class="h3-rate-box gold"><b>${markov.consolidatedFiveStarPct}%</b><span>Super Rare 5★ (${escapeHtml(activeBanner.superRareLabel)})</span></div>
             <div class="h3-rate-box violet"><b>${markov.consolidatedFourStarPct}%</b><span>IB Rare 4★ (IB Top/Bot/Glove/Shoe)</span></div>
-            <div class="h3-rate-box"><b>${markov.baseThreeStarPct}%</b><span>Rare 3★ (Non-IB Costumes)</span></div>
+            <div class="h3-rate-box blue"><b>${markov.baseThreeStarPct}%</b><span>Rare 3★ (Non-IB Costumes)</span></div>
             <div class="h3-rate-box"><b>${markov.baseCommonPct}%</b><span>Common 2★ (Dungeon/NPC Equip)</span></div>
           </div>
           <p class="h3-wd-note">
             <b>4-Tier Factory Separation (${escapeHtml(getHeroDisplayName(activeHeroId, activeHeroId))}):</b>
-            Common = original Dungeon &amp; NPC Equipment (Weapon, Top, Bottom, Gloves, Shoes);
-            Rare = Non-Ice-Burner Costumes;
+            Common = Dungeon &amp; NPC Equipment (Weapon, Top, Bottom, Gloves, Shoes);
+            Rare = Non-IB Costumes;
             IB Rare = Ice Burner Body Pieces (Top, Bottom, Gloves, Shoes);
             Super Rare = ${escapeHtml(activeBanner.superRareLabel)}.
-            Soft pity starts at Pull ${activeBanner.rules.softPityStart}, hard pity at Pull ${activeBanner.rules.hardPity}.
-            ${activeBanner.rules.hasCarryOverGuarantee ? " Losing a 50/50 carries over permanently across this lane." : ""}
-            ${sparkThreshold > 0 ? ` Redeem ${sparkThreshold} Starlight Crests to Spark without resetting pity.` : ""}
+            Soft pity begins at Pull ${activeBanner.rules.softPityStart}, hard pity at Pull ${activeBanner.rules.hardPity}.
+            Click any costume, weapon, wing, pet, or mount chip below to preview in 3D!
           </p>
-          <h5>★★★★★ Super Rare — ${escapeHtml(activeBanner.superRareLabel)} (${pool.featuredSuperRare.length} Featured · ${pool.standardSuperRare.length} Pool)</h5>
-          <div class="h3-pool-pills">${pool.featuredSuperRare.map((p) => `<span class="h3-pp-chip t5">${escapeHtml(p.name)}</span>`).join("")}</div>
-          <h5>★★★★ IB Rare — Ice Burner Body Pieces (${pool.featuredIbRare.length} Featured · ${pool.standardIbRare.length} Pool)</h5>
-          <div class="h3-pool-pills">${pool.featuredIbRare.map((p) => `<span class="h3-pp-chip t4">${escapeHtml(p.name)}</span>`).join("")}</div>
-          <h5>★★★ Rare — Non-IB Costumes (${pool.rareCostumes.length})</h5>
-          <div class="h3-pool-pills">${pool.rareCostumes.slice(0, 12).map((p) => `<span class="h3-pp-chip t3">${escapeHtml(p.name)}</span>`).join("")}${pool.rareCostumes.length > 12 ? `<span class="h3-pp-chip t3">+${pool.rareCostumes.length - 12} more costumes</span>` : ""}</div>
-          <h5>★★ Common — Dungeon &amp; NPC Equipment (${pool.commonEquipment.length})</h5>
-          <div class="h3-pool-pills">${pool.commonEquipment.slice(0, 12).map((p) => `<span class="h3-pp-chip t2">${escapeHtml(p.name)}</span>`).join("")}${pool.commonEquipment.length > 12 ? `<span class="h3-pp-chip t2">+${pool.commonEquipment.length - 12} more equipment</span>` : ""}</div>
+          <div class="h3-tier-filters" role="tablist">
+            ${(
+              [
+                ["all", "All Tiers"],
+                ["5", `★★★★★ Super Rare (${allSuperRare.length})`],
+                ["4", `★★★★ IB Rare (${allIbRare.length})`],
+                ["3", `★★★ Rare (${pool.rareCostumes.length})`],
+                ["2", `★★ Common (${pool.commonEquipment.length})`],
+              ] as const
+            )
+              .map(
+                ([key, label]) =>
+                  `<button type="button" class="h3-tf-pill${ratesFilter === key ? " is-active" : ""}" data-rates-filter="${key}">${label}</button>`
+              )
+              .join("")}
+          </div>
+          ${renderPoolSection("5", `★★★★★ Super Rare — ${escapeHtml(activeBanner.superRareLabel)} (${pool.featuredSuperRare.length} Featured · ${pool.standardSuperRare.length} Vault)`, allSuperRare, "t5", ratesFilter === "5" ? 60 : 14)}
+          ${renderPoolSection("4", `★★★★ IB Rare — Ice Burner Body Pieces (${pool.featuredIbRare.length} Featured · ${pool.standardIbRare.length} Vault)`, allIbRare, "t4", ratesFilter === "4" ? 48 : 12)}
+          ${renderPoolSection("3", `★★★ Rare — Non-IB Boutique Costumes (${pool.rareCostumes.length})`, pool.rareCostumes, "t3", ratesFilter === "3" ? 48 : 10)}
+          ${renderPoolSection("2", `★★ Common — JoySwordCloud Dungeon & NPC Equipment (${pool.commonEquipment.length})`, pool.commonEquipment, "t2", ratesFilter === "2" ? 48 : 10)}
         </div>
       </div>
     `;
   } else if (drawer === "history") {
     const entries = engine.getLaneHistory(activeBanner.lane);
     drawerHtml = `
-      <div class="h3-wish-drawer">
+      <div class="h3-wish-drawer-backdrop" data-wish-drawer="none"></div>
+      <div class="h3-wish-drawer" role="dialog" aria-label="Wish History Ledger">
         <div class="h3-wd-head">
           <h4>📜 Wish History Ledger (${entries.length} / 200 · ${escapeHtml(activeBanner.title)})</h4>
-          <button type="button" class="h3-wd-close" data-wish-drawer="none">✕</button>
+          <button type="button" class="h3-wd-close" data-wish-drawer="none" aria-label="Close drawer">✕</button>
         </div>
         <div class="h3-wd-body">
           ${
@@ -212,10 +324,11 @@ export function renderWishHallDom(
       wallet.blessingDaysRemaining > 0 &&
       wallet.blessingClaimedTodayKey !== new Date().toISOString().slice(0, 10);
     drawerHtml = `
-      <div class="h3-wish-drawer">
+      <div class="h3-wish-drawer-backdrop" data-wish-drawer="none"></div>
+      <div class="h3-wish-drawer" role="dialog" aria-label="Starlight Exchange and Blessings">
         <div class="h3-wd-head">
           <h4>✨ Starlight Exchange &amp; Astral Blessings</h4>
-          <button type="button" class="h3-wd-close" data-wish-drawer="none">✕</button>
+          <button type="button" class="h3-wd-close" data-wish-drawer="none" aria-label="Close drawer">✕</button>
         </div>
         <div class="h3-wd-body">
           <div class="h3-ex-balances">
@@ -269,10 +382,11 @@ export function renderWishHallDom(
     const comms = engine.economy.getDailyCommissions();
     const disc = engine.economy.getDiscoverySummary();
     drawerHtml = `
-      <div class="h3-wish-drawer">
+      <div class="h3-wish-drawer-backdrop" data-wish-drawer="none"></div>
+      <div class="h3-wish-drawer" role="dialog" aria-label="Starlight Diary and RP Commissions">
         <div class="h3-wd-head">
           <h4>📖 Starlight Diary &amp; Narrative RP Commissions</h4>
-          <button type="button" class="h3-wd-close" data-wish-drawer="none">✕</button>
+          <button type="button" class="h3-wd-close" data-wish-drawer="none" aria-label="Close drawer">✕</button>
         </div>
         <div class="h3-wd-body">
           <div class="h3-diary-head-row">
@@ -328,16 +442,17 @@ export function renderWishHallDom(
     const picks = isStandardSel ? pool.standardSuperRare.slice(0, 8) : pool.featuredSuperRare;
     const canClaim = isStandardSel ? selector.canClaim : crests >= sparkThreshold;
     drawerHtml = `
-      <div class="h3-wish-drawer">
+      <div class="h3-wish-drawer-backdrop" data-wish-drawer="none"></div>
+      <div class="h3-wish-drawer" role="dialog" aria-label="Starlight Crest Spark">
         <div class="h3-wd-head">
           <h4>${isStandardSel ? "👑 300-Pull Grand Selector" : `🌟 Starlight Crest Spark (${crests}/${sparkThreshold})`}</h4>
-          <button type="button" class="h3-wd-close" data-wish-drawer="none">✕</button>
+          <button type="button" class="h3-wd-close" data-wish-drawer="none" aria-label="Close drawer">✕</button>
         </div>
         <div class="h3-wd-body">
           <p class="h3-wd-note">
             ${
               isStandardSel
-                ? `Choose ANY 5★ Riding Mount, Mythic Spirit, or Complete Couture Set once you reach 300 Standard Wishes (${selector.progress}/300).`
+                ? `Choose ANY 5★ Super Rare Ice Burner Weapon, Wing, Crown, or Hairpiece once you reach 300 Standard Wishes (${selector.progress}/300).`
                 : `Redeem ${sparkThreshold} Starlight Crests to hand-pick any Featured 5★ prize below — your pity counter is NEVER reset!`
             }
           </p>
@@ -345,8 +460,10 @@ export function renderWishHallDom(
             ${picks
               .map(
                 (p, idx) => `
-                <div class="h3-spark-card">
+                <div class="h3-spark-card h3-holo-card">
+                  <span class="h3-holo-glare" aria-hidden="true"></span>
                   <img src="${escapeHtml(p.icon)}" alt="${escapeHtml(p.name)}" />
+                  <span class="h3-fc-slot">${slotIconForPrize(p)} ${escapeHtml(p.slotTag || "Super Rare")}</span>
                   <b>${escapeHtml(p.name)}</b>
                   <small>${escapeHtml(p.subtitle)}</small>
                   <button type="button" class="h3-wish-btn gold" data-spark-pick="${idx}" ${canClaim ? "" : "disabled"}>
@@ -375,7 +492,7 @@ export function renderWishHallDom(
         <span class="h3-wal-pill limited" title="Starlight Vouchers (Limited Banners)">🎫 <b>${wallet.limitedVouchers}</b></span>
         <span class="h3-wal-pill standard" title="Wanderer's Tickets (Departure & Standard)">🎟️ <b>${wallet.standardTickets}</b></span>
         <span class="h3-wal-pill dust" title="Radiant Stardust">✨ <b>${wallet.radiantStardust}</b></span>
-        <button type="button" class="h3-wish-close" data-wish-close="1" aria-label="Close Astral Wishes">✕</button>
+        <button type="button" class="h3-wish-close" data-wish-close="1" aria-label="Close Astral Wishes" title="Close (Esc)">✕</button>
       </div>
     </header>
 
@@ -384,14 +501,16 @@ export function renderWishHallDom(
     <div class="h3-wish-layout">
       <aside class="h3-wish-rail" aria-label="Banner Selection">
         ${railHtml}
+        <div class="h3-rail-kbd-hint" aria-hidden="true">Keys <b>1–5</b> · <b>↑↓</b> Switch · <b>Esc</b> Close</div>
       </aside>
 
       <main class="h3-wish-stage" style="--b-accent:${activeBanner.accentHex};--b-accent2:${activeBanner.secondaryHex};">
-        <div class="h3-wish-editorial">
+        <div class="h3-wish-editorial${opts.animateStage ? " is-entering" : ""}">
           <div class="h3-wh-meta">
             <span class="h3-wh-tag">${escapeHtml(activeBanner.chapterTag)}</span>
             <span class="h3-wh-time">⏳ ${escapeHtml(formatCountdown(activeBanner.rotationEndsAtIso))}</span>
             ${pity.guaranteedFeaturedFiveStar ? `<span class="h3-wh-guar">✦ NEXT 5★ 100% FEATURED</span>` : ""}
+            ${isSoftPityActive ? `<span class="h3-wh-soft">⚡ SOFT PITY SURGE</span>` : ""}
           </div>
           <h2 class="h3-wh-title">${escapeHtml(activeBanner.title)}</h2>
           <div class="h3-wh-rule" aria-hidden="true"><span></span><i>✦</i><span></span></div>
@@ -410,26 +529,26 @@ export function renderWishHallDom(
 
         <footer class="h3-wish-dock">
           <div class="h3-wish-gauges">
-            <div class="h3-gauge">
+            <div class="h3-gauge${isSoftPityActive ? " is-soft-pity" : ""}">
               <div class="h3-g-top">
-                <span>5★ Pity</span>
+                <span>${isSoftPityActive ? "⚡ Soft Pity Active" : "5★ Super Rare Pity"}</span>
                 <b>${pity.fiveStarPity} / ${activeBanner.rules.hardPity}</b>
               </div>
               <div class="h3-g-track"><i style="width:${pityPct}%"></i></div>
             </div>
             ${
               sparkThreshold > 0
-                ? `<button type="button" class="h3-gauge spark" data-wish-drawer="spark">
+                ? `<button type="button" class="h3-gauge spark${sparkReady ? " is-ready" : ""}" data-wish-drawer="spark">
                     <div class="h3-g-top">
-                      <span>🌟 Spark Crests</span>
+                      <span>${sparkReady ? "🌟 Spark Ready!" : "🌟 Spark Crests"}</span>
                       <b>${crests} / ${sparkThreshold}</b>
                     </div>
                     <div class="h3-g-track"><i style="width:${sparkPct}%"></i></div>
                   </button>`
                 : activeBanner.id === "wanderers_atelier"
-                  ? `<button type="button" class="h3-gauge spark" data-wish-drawer="spark">
+                  ? `<button type="button" class="h3-gauge spark${selector.canClaim ? " is-ready" : ""}" data-wish-drawer="spark">
                       <div class="h3-g-top">
-                        <span>👑 300 Selector</span>
+                        <span>${selector.canClaim ? "👑 Selector Ready!" : "👑 300 Selector"}</span>
                         <b>${selector.progress} / ${selector.threshold}</b>
                       </div>
                       <div class="h3-g-track"><i style="width:${Math.min(100, Math.round((selector.progress / selector.threshold) * 100))}%"></i></div>
@@ -445,12 +564,12 @@ export function renderWishHallDom(
           </div>
 
           <div class="h3-wish-subnav">
-            <button type="button" class="h3-wsub-btn" data-wish-drawer="diary">
-              📖 Diary &amp; RP Tasks${unclaimedCount > 0 ? `<em class="h3-dot">${unclaimedCount}</em>` : ""}
+            <button type="button" class="h3-wsub-btn${drawer === "diary" ? " is-active" : ""}" data-wish-drawer="diary">
+              📖 Diary &amp; RP${unclaimedCount > 0 ? `<em class="h3-dot">${unclaimedCount}</em>` : ""}
             </button>
-            <button type="button" class="h3-wsub-btn" data-wish-drawer="exchange">✨ Exchange</button>
-            <button type="button" class="h3-wsub-btn" data-wish-drawer="rates">📊 Rates</button>
-            <button type="button" class="h3-wsub-btn" data-wish-drawer="history">📜 History</button>
+            <button type="button" class="h3-wsub-btn${drawer === "exchange" ? " is-active" : ""}" data-wish-drawer="exchange">✨ Exchange</button>
+            <button type="button" class="h3-wsub-btn${drawer === "rates" ? " is-active" : ""}" data-wish-drawer="rates">📊 Rates</button>
+            <button type="button" class="h3-wsub-btn${drawer === "history" ? " is-active" : ""}" data-wish-drawer="history">📜 History</button>
           </div>
 
           <div class="h3-wish-ctas">
@@ -478,6 +597,9 @@ export function renderWishHallDom(
     ${drawerHtml}
   `;
 
+  // Attach interactive 3D holographic tilt to every AAA featured & spark card
+  container.querySelectorAll<HTMLElement>(".h3-holo-card").forEach((card) => attachHoloTilt(card, 9));
+
   // Wire declarative DOM interactions cleanly
   container.querySelector<HTMLButtonElement>("[data-wish-close]")?.addEventListener("click", () => actions.onClose());
   container.querySelectorAll<HTMLButtonElement>("[data-wish-banner]").forEach((btn) => {
@@ -488,8 +610,19 @@ export function renderWishHallDom(
   });
   container.querySelectorAll<HTMLButtonElement>("[data-tryon-feat]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const p = pool.featuredSuperRare[Number(btn.dataset.tryonFeat ?? 0)];
+      const p = featuredList[Number(btn.dataset.tryonFeat ?? 0)];
       if (p) actions.onTryOnPrize(p);
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>("[data-pool-tryon]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = ratesTryOnLookup[Number(btn.dataset.poolTryon ?? -1)];
+      if (p && (p.productNo || p.companionKind)) actions.onTryOnPrize(p);
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>("[data-rates-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      actions.onChangeRatesFilter?.((btn.dataset.ratesFilter ?? "all") as WishRatesFilter);
     });
   });
   container.querySelectorAll<HTMLElement>("[data-wish-drawer]").forEach((el) => {

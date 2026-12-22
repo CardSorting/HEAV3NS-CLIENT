@@ -2,7 +2,7 @@
  * Curated Banner Registry & Factory Facade (`gacha/bannerCatalog.ts`).
  *
  * Exposes the 5 cleanly separated Narrative RP Banners:
- *   1. `ib_starlight_choir` — Ice Burner Banner (Super Rare = IB Hair/Wings/Crown, IB Rare = IB Top/Bottom/Gloves/Shoes)
+ *   1. `ib_starlight_choir` — Ice Burner Banner (Super Rare = IB Weapons, Hair, Wings, Crowns & Accessories; IB Rare = IB Body Pieces)
  *   2. `companion_pets`     — Dedicated Pets Banner (Super Rare = Animated 3D Pets ONLY)
  *   3. `companion_mounts`   — Dedicated Mounts Banner (Super Rare = Animated 3D Riding Mounts ONLY)
  *   4. `departure_skies`    — Newcomer Welcome 20%-Off Banner (50 Pulls Max)
@@ -26,15 +26,15 @@ export const GACHA_BANNERS: readonly GachaBannerSpec[] = Object.freeze([
     currencyKind: "limited",
     chapterTag: "ICE BURNER · LIMITED CHRONICLE",
     title: "Requiem of the Starlight Choir",
-    subtitle: "Super Rare IB Hair, Wings & Crowns · IB Rare Body Pieces",
+    subtitle: "Super Rare IB Weapons, Wings, Crowns & Hair · IB Rare Body Pieces",
     loreHook:
-      "Unseal sovereign Ice Burner crowns, wings, and hairpieces from the starlight spires of Astralyn.",
+      "Unseal sovereign Ice Burner weapons, wings, crowns, and hairpieces from the starlight spires of Astralyn.",
     accentHex: "#fbbf24",
     secondaryHex: "#38bdf8",
     bannerArtUrl: "/gacha/wish_ch1_starlight.webp",
     bannerVideoUrl: "/gacha/wish_ch1_starlight.mp4",
     atmosphereTheme: "feathers",
-    superRareLabel: "IB Hair, Wings & Crowns",
+    superRareLabel: "IB Weapons, Wings, Crowns & Hair",
     tribes: ["celestial", "royal"],
     storyScenarioTitle: "The Choir Above Cloudglass",
     rotationEndsAtIso: "2027-01-12T00:00:00Z",
@@ -86,7 +86,7 @@ export const GACHA_BANNERS: readonly GachaBannerSpec[] = Object.freeze([
     currencyKind: "standard",
     chapterTag: "NEWCOMER WELCOME · 20% OFF",
     title: "Departure of the Skies",
-    subtitle: "Guaranteed Super Rare IB Accessory or Hair Within 50 Wishes",
+    subtitle: "Guaranteed Super Rare IB Weapon or Accessory Within 50 Wishes",
     loreHook:
       "8 Wanderer's Tickets per 10-Pull until your 50-wish welcome chronicle concludes.",
     accentHex: "#38bdf8",
@@ -94,7 +94,7 @@ export const GACHA_BANNERS: readonly GachaBannerSpec[] = Object.freeze([
     bannerArtUrl: "/gacha/wish_ch4_atelier_standard.webp",
     bannerVideoUrl: "/gacha/wish_ch4_atelier_standard.mp4",
     atmosphereTheme: "sunbeams",
-    superRareLabel: "IB Hair, Wings & Crowns",
+    superRareLabel: "IB Weapons, Wings, Crowns & Hair",
     tribes: ["celestial", "whimsical"],
     storyScenarioTitle: "First Lantern at Sylphwood",
     rotationEndsAtIso: null,
@@ -106,15 +106,15 @@ export const GACHA_BANNERS: readonly GachaBannerSpec[] = Object.freeze([
     currencyKind: "standard",
     chapterTag: "PERMANENT STANDARD · 300-PULL SELECTOR",
     title: "Wanderer's Atelier",
-    subtitle: "Timeless Ice Burner Hair, Wings, Crowns & Boutique Costumes",
+    subtitle: "Timeless Ice Burner Weapons, Wings, Crowns & Boutique Costumes",
     loreHook:
-      "Always open for earned Wanderer's Tickets — reach 300 Wishes to hand-pick any Super Rare IB relic.",
+      "Always open for earned Wanderer's Tickets — reach 300 Wishes to hand-pick any Super Rare IB weapon or relic.",
     accentHex: "#818cf8",
     secondaryHex: "#fbbf24",
     bannerArtUrl: "/gacha/wish_ch4_atelier_standard.webp",
     bannerVideoUrl: "/gacha/wish_ch4_atelier_standard.mp4",
     atmosphereTheme: "sunbeams",
-    superRareLabel: "IB Hair, Wings & Crowns",
+    superRareLabel: "IB Weapons, Wings, Crowns & Hair",
     tribes: ["royal", "street", "celestial"],
     rotationEndsAtIso: null,
     rules: LANE_PITY_RULES.standard_atelier,

@@ -2,14 +2,15 @@
  * Procedural Celestial Wish Audio Synthesizer (`audio/wishAudioSynth.ts`).
  *
  * Zero external audio files required — uses native Web Audio API to synthesize
- * studio-grade anime gacha ritual cues inspired by Genshin Impact & Blue Archive:
- *   - `starfall`: Ascending pentatonic celesta shimmer + airy comet tail sweep
- *   - `signStroke`: Real-time pitch-tracking crystalline chime as the player signs the Astral Seal
- *   - `miracleCrack`: Breathless hush -> electric starlight fracture -> prismatic shatter!
- *   - `reveal5`: Resonant Major-9th golden harp & bell fanfare
- *   - `reveal4`: Luminous Amethyst bell triad
- *   - `reveal3`: Crisp sapphire chime
- *   - `cardFlip`: Tactile holographic card-snap tick
+ * studio-grade anime gacha ritual cues inspired by Genshin Impact, Honkai: Star Rail & Blue Archive:
+ *   - `playBannerSwitch`: Soft glass-harp harmonic sweep when switching banners
+ *   - `playDrawerToggle`: Subtle airy crystalline chime for drawer open/close
+ *   - `playStarfall`: Ascending pentatonic celesta shimmer + airy comet sweep
+ *   - `playSignStroke`: Real-time pitch-tracking crystalline ink chime while signing the wax seal
+ *   - `playMiracleUpgrade`: Sub-bass impact + electric fracture -> golden supernova shatter!
+ *   - `playStarStamp`: Escalating crystalline ping for each sequential ★ reveal in Act III
+ *   - `playReveal`: Resonant Major-9th golden harp & bell fanfare (5★) / Amethyst triad (4★)
+ *   - `playCardFlip`: Tactile holographic card-snap tick
  */
 
 export class WishAudioSynth {
@@ -58,13 +59,32 @@ export class WishAudioSynth {
     if (detuneCents) osc.detune.setValueAtTime(detuneCents, t0);
 
     gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, gainPeak * this.volume), t0 + 0.018);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, gainPeak * this.volume), t0 + 0.016);
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(t0);
     osc.stop(t0 + duration + 0.03);
+  }
+
+  /** Silky celesta triad when switching between Wish Banners. */
+  public playBannerSwitch(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    [587.33, 880.0, 1174.66].forEach((f, idx) => {
+      this.tone(ctx, f, idx * 0.032, 0.28, 0.065, "sine", idx * 3);
+    });
+  }
+
+  /** Airy chime when opening or dismissing a Wish Hall drawer. */
+  public playDrawerToggle(open: boolean): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const notes = open ? [523.25, 783.99] : [783.99, 523.25];
+    notes.forEach((f, idx) => {
+      this.tone(ctx, f, idx * 0.035, 0.2, 0.06, "triangle");
+    });
   }
 
   /** Act I: Comet launch & ascending cosmic harp sweep. */
@@ -78,15 +98,15 @@ export class WishAudioSynth {
           ? [440, 523.25, 659.25, 783.99, 1046.5]
           : [392, 493.88, 587.33, 783.99];
     scale.forEach((f, idx) => {
-      this.tone(ctx, f, idx * 0.09, 0.72, 0.14, "sine");
-      this.tone(ctx, f * 2, idx * 0.09 + 0.015, 0.45, 0.05, "triangle", 4);
+      this.tone(ctx, f, idx * 0.085, 0.78, 0.14, "sine");
+      this.tone(ctx, f * 2, idx * 0.085 + 0.015, 0.48, 0.05, "triangle", 4);
     });
   }
 
   /** Act II: Real-time pitch-tracked crystalline ink chime while swiping/signing the wax seal. */
   public playSignStroke(progress01: number): void {
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    if (now - this.lastStrokeAt < 65) return;
+    if (now - this.lastStrokeAt < 60) return;
     this.lastStrokeAt = now;
     const ctx = this.ensureCtx();
     if (!ctx) return;
@@ -97,18 +117,29 @@ export class WishAudioSynth {
     this.tone(ctx, freq * 1.5, 0.01, 0.16, 0.04, "triangle");
   }
 
-  /** Act II Miracle Fakeout: Electric starlight fracture -> golden supernova shatter! */
+  /** Act II Miracle Fakeout: Electric starlight fracture -> sub-bass boom -> golden supernova shatter! */
   public playMiracleUpgrade(): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
-    // Brief crackle spark then soaring golden arpeggio after 180ms hush
+    // Electric crackle spark + sub-bass drop
     this.tone(ctx, 1760, 0, 0.12, 0.16, "sawtooth");
     this.tone(ctx, 2349.32, 0.05, 0.14, 0.14, "sine");
+    this.tone(ctx, 98.0, 0.18, 0.75, 0.24, "sine");
     const burst = [523.25, 659.25, 783.99, 987.77, 1174.66, 1318.51, 1567.98, 2093.0];
     burst.forEach((f, i) => {
-      this.tone(ctx, f, 0.2 + i * 0.045, 1.15, 0.17, "triangle");
-      this.tone(ctx, f * 0.5, 0.2 + i * 0.045, 0.9, 0.08, "sine");
+      this.tone(ctx, f, 0.2 + i * 0.042, 1.25, 0.17, "triangle");
+      this.tone(ctx, f * 0.5, 0.2 + i * 0.042, 0.95, 0.08, "sine");
     });
+  }
+
+  /** Act III: Escalating crystalline ping for each sequential star stamp (★ ★ ★ ★ ★). */
+  public playStarStamp(index: number, rarity: 2 | 3 | 4 | 5): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const base = rarity === 5 ? 783.99 : rarity === 4 ? 659.25 : 523.25;
+    const ratio = [1, 1.122, 1.26, 1.498, 1.682][Math.min(4, Math.max(0, index))];
+    this.tone(ctx, base * ratio, 0, 0.26, 0.09, "sine", index * 3);
+    this.tone(ctx, base * ratio * 2, 0.01, 0.15, 0.035, "triangle");
   }
 
   /** Act III: Rarity reveal chord (5★ Super Rare / 4★ IB Rare / 3★ Rare Costume / 2★ Common Equip). */
@@ -116,22 +147,23 @@ export class WishAudioSynth {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     if (rarity === 5) {
+      this.tone(ctx, 130.81, 0, 0.9, 0.16, "sine");
       const chord = [261.63, 392.0, 493.88, 587.33, 659.25, 783.99, 1046.5, 1318.51];
       chord.forEach((f, i) => {
-        this.tone(ctx, f, i * 0.032, 1.45, 0.16, i % 2 === 0 ? "triangle" : "sine", i * 2);
+        this.tone(ctx, f, i * 0.03, 1.5, 0.16, i % 2 === 0 ? "triangle" : "sine", i * 2);
       });
     } else if (rarity === 4) {
       [440, 554.37, 659.25, 880].forEach((f, i) => {
-        this.tone(ctx, f, i * 0.04, 0.85, 0.14, "triangle");
+        this.tone(ctx, f, i * 0.038, 0.9, 0.14, "triangle");
       });
     } else {
       [523.25, 659.25, 783.99].forEach((f, i) => {
-        this.tone(ctx, f, i * 0.035, 0.45, 0.1, "sine");
+        this.tone(ctx, f, i * 0.032, 0.45, 0.1, "sine");
       });
     }
   }
 
-  /** Act IV: Crisp card snap on 10-pull spread reveal. */
+  /** Act IV: Crisp holographic card snap on 10-pull spread reveal. */
   public playCardFlip(rarity: 2 | 3 | 4 | 5): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;

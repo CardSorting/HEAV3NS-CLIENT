@@ -6,7 +6,7 @@
  *   - `rare`       (3★): Non-Ice-Burner Regular Costumes
  *   - `ib_rare`    (4★): Ice Burner Body Pieces (`top`, `bottom`, `gloves`, `shoes`)
  *   - `super_rare` (5★):
- *       * Ice Burner Banners -> Ice Burner Accessories & Hair (`hair`, `wings`, `crown` / face / back)
+ *       * Ice Burner Banners -> Ice Burner Weapons, Accessories & Hair (`weapon`, `hair`, `wings`, `crown`, face/arm/leg/weapon acc)
  *       * Pets Banner        -> Animated 3D Pets (dedicated banner, strictly Pets)
  *       * Mounts Banner      -> Animated 3D Riding Mounts (dedicated banner, strictly Mounts)
  */
@@ -39,6 +39,7 @@ export type GachaPrizeKind =
   | "dungeon_equipment"
   | "regular_costume"
   | "ib_body_piece"
+  | "ib_weapon"
   | "ib_accessory_hair"
   | "riding_mount"
   | "spirit_pet";
@@ -79,6 +80,8 @@ export interface GachaPrizeSpec {
   readonly kind: GachaPrizeKind;
   readonly name: string;
   readonly subtitle: string;
+  /** Compact prestige category badge (`IB Weapon`, `IB Wings`, `IB Crown`, `IB Hair`, `3D Pet`, `3D Mount`, etc.). */
+  readonly slotTag?: string;
   readonly icon: string;
   readonly heroId: string;
   /** Equipment or Costume slot (`weapon`/`top`/`bottom`/`gloves`/`shoes`/`costume_*`/`acc_*`). */

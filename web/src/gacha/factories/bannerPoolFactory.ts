@@ -4,7 +4,7 @@
  * Uses `GachaTierClassifierFactory` to partition verified on-disk items into strictly
  * separated 4-tier pools per banner:
  *   - `IceBurnerBannerBuilder` (`ib_starlight_choir`):
- *       Super Rare (5★) = Ice Burner Hair, Wings & Crowns
+ *       Super Rare (5★) = Ice Burner Weapons, Hair, Wings, Crowns & All IB Accessories
  *       IB Rare    (4★) = Ice Burner Body Pieces (Top, Bottom, Gloves, Shoes)
  *       Rare       (3★) = Non-Ice-Burner Costumes
  *       Common     (2★) = Dungeon & NPC Equipment (Weapon, Top, Bottom, Gloves, Shoes)
@@ -39,6 +39,7 @@ export interface BannerCatalogSources {
 
 export interface ClassifiedHeroInventory {
   readonly heroId: string;
+  readonly ibWeapons: readonly GachaPrizeSpec[];
   readonly ibAccessories: readonly GachaPrizeSpec[];
   readonly ibBodyPieces: readonly GachaPrizeSpec[];
   readonly regularCostumes: readonly GachaPrizeSpec[];
@@ -74,10 +75,84 @@ function prioritizeByRegex(list: readonly GachaPrizeSpec[], re: RegExp): GachaPr
   return [...hi, ...lo];
 }
 
+function interleave(a: readonly GachaPrizeSpec[], b: readonly GachaPrizeSpec[]): GachaPrizeSpec[] {
+  const out: GachaPrizeSpec[] = [];
+  const max = Math.max(a.length, b.length);
+  for (let i = 0; i < max; i++) {
+    if (i < a.length) out.push(a[i]);
+    if (i < b.length) out.push(b[i]);
+  }
+  return dedupe(out);
+}
+
+/** Ensures Astrid (`elesis`), who has no legacy Season-2 IB weapons, still showcases her signature prestige Claymores. */
+function resolveHeroSuperRareWeapons(inv: ClassifiedHeroInventory): GachaPrizeSpec[] {
+  if (inv.ibWeapons.length > 0) return [...inv.ibWeapons];
+  return inv.regularCostumes
+    .filter((c) => c.equipSlot === "costume_weapon")
+    .slice(0, 6)
+    .map((c) => ({
+      ...c,
+      tierId: "super_rare" as const,
+      rarity: 5 as const,
+      kind: "ib_weapon" as const,
+      subtitle: "Super Rare · Sovereign Armament",
+      slotTag: "IB Weapon",
+      hasResonanceFx: true,
+    }));
+}
+
+/**
+ * Curates a balanced 4-slot Featured Super Rare showcase for Ice Burner banners:
+ *   1. Featured IB Weapon (`ib_weapon`)
+ *   2. Featured IB Wings / Back (`back_acc`)
+ *   3. Featured IB Crown / Head / Weapon Guard (`head_acc` / `face_mid` / `weapon_acc`)
+ *   4. Featured IB Hair (`costume_hair`) or second iconic IB Weapon
+ */
+function composeIceBurnerSuperRareSplit(
+  inv: ClassifiedHeroInventory,
+  weaponPriorityRe: RegExp,
+  accPriorityRe: RegExp,
+  poolCap: number
+): { featured: GachaPrizeSpec[]; standard: GachaPrizeSpec[] } {
+  const orderedWeapons = prioritizeByRegex(resolveHeroSuperRareWeapons(inv), weaponPriorityRe);
+  const orderedAccs = prioritizeByRegex(inv.ibAccessories, accPriorityRe);
+
+  const featured: GachaPrizeSpec[] = [];
+  const used = new Set<string>();
+  const takeFirst = (list: readonly GachaPrizeSpec[], pred: (p: GachaPrizeSpec) => boolean) => {
+    const hit = list.find((p) => !used.has(p.id) && pred(p));
+    if (hit) {
+      used.add(hit.id);
+      featured.push(hit);
+    }
+  };
+
+  // Slot 1: Iconic IB Weapon
+  takeFirst(orderedWeapons, () => true);
+  // Slot 2: Iconic IB Wings / Back Accessory
+  takeFirst(orderedAccs, (p) => p.equipSlot === "back_acc");
+  // Slot 3: Iconic IB Crown / Mask / Weapon Accessory
+  takeFirst(
+    orderedAccs,
+    (p) => p.equipSlot === "head_acc" || p.equipSlot === "face_mid" || p.equipSlot === "weapon_acc"
+  );
+  // Slot 4: Iconic IB Hair (or second IB Weapon / Accessory)
+  takeFirst(orderedAccs, (p) => p.equipSlot === "costume_hair");
+  takeFirst(orderedWeapons, () => true);
+  takeFirst(orderedAccs, () => true);
+
+  const topFeatured = featured.slice(0, 4);
+  const combinedAll = interleave(orderedWeapons, orderedAccs);
+  const remaining = combinedAll.filter((p) => !topFeatured.some((f) => f.id === p.id));
+  const standard = dedupe(remaining.slice(0, poolCap).length >= 4 ? remaining.slice(0, poolCap) : combinedAll);
+
+  return { featured: topFeatured, standard };
+}
+
 /** Ensures 4★ IB Body pool has depth even on Astrid (`elesis`) whose legacy IB body pieces are sparse. */
 function buildIbBodyFallback(inv: ClassifiedHeroInventory): GachaPrizeSpec[] {
   if (inv.ibBodyPieces.length >= 10) return [...inv.ibBodyPieces];
-  // Promote premium non-IB costumes cleanly to IB Rare slot only when a hero lacks >= 10 IB body pieces
   const highGradeRegular = inv.regularCostumes.filter(
     (c) =>
       c.equipSlot === "costume_top" ||
@@ -95,24 +170,26 @@ function buildIbBodyFallback(inv: ClassifiedHeroInventory): GachaPrizeSpec[] {
   ]);
 }
 
-/** Banner 1: Ice Burner Chronicle (Super Rare = IB Hair/Wings/Crown, IB Rare = IB Top/Bottom/Gloves/Shoes). */
+/** Banner 1: Ice Burner Chronicle (Super Rare = IB Weapons, Hair, Wings, Crowns & Accessories; IB Rare = IB Body Pieces). */
 export class IceBurnerBannerBuilder implements IBannerPoolBuilder {
   public readonly bannerId: GachaBannerId = "ib_starlight_choir";
 
   buildPool(inv: ClassifiedHeroInventory): GachaBannerPool {
-    const orderedSr = prioritizeByRegex(
-      inv.ibAccessories,
-      /Archangel|Royal Blood|Salvatore|Wing|Halo|Crown|Gloria|Hair/i
+    const sr = composeIceBurnerSuperRareSplit(
+      inv,
+      /Archangel|Salvatore Solace|Royal Blood|Royal Maid|Royal Servant|Nasod Lightsaber|Velder Imperial/i,
+      /Archangel|Royal Blood|Salvatore|Wing|Halo|Crown|Gloria|Hair/i,
+      44
     );
     const orderedIb = prioritizeByRegex(
       buildIbBodyFallback(inv),
-      /Archangel|Royal Blood|Salvatore|Officer|Archdevil|Imperial/i
+      /Archangel|Royal Blood|Salvatore|Officer|Archdevil|Imperial|Royal Maid|Royal Servant/i
     );
     return {
-      featuredSuperRare: dedupe(orderedSr.slice(0, 4)),
-      standardSuperRare: dedupe(orderedSr.slice(4, 32).length >= 4 ? orderedSr.slice(4, 32) : orderedSr),
+      featuredSuperRare: sr.featured,
+      standardSuperRare: sr.standard,
       featuredIbRare: dedupe(orderedIb.slice(0, 4)),
-      standardIbRare: dedupe(orderedIb.slice(4, 40).length >= 10 ? orderedIb.slice(4, 40) : orderedIb),
+      standardIbRare: dedupe(orderedIb.slice(4, 44).length >= 10 ? orderedIb.slice(4, 44) : orderedIb),
       rareCostumes: dedupe(inv.regularCostumes.slice(0, 90)),
       commonEquipment: dedupe(inv.dungeonEquipment),
     };
@@ -161,18 +238,23 @@ export class MountsBannerBuilder implements IBannerPoolBuilder {
   }
 }
 
-/** Banner 4: Welcome Departure Banner (20% Off, 50 Pulls Max — Guaranteed Super Rare IB Accessory/Hair). */
+/** Banner 4: Welcome Departure Banner (20% Off, 50 Pulls Max — Guaranteed Super Rare IB Weapon or Accessory). */
 export class DepartureBannerBuilder implements IBannerPoolBuilder {
   public readonly bannerId: GachaBannerId = "departure_skies";
 
   buildPool(inv: ClassifiedHeroInventory): GachaBannerPool {
-    const orderedSr = prioritizeByRegex(inv.ibAccessories, /Angel|Halo|Wing|Crown|Hair|Gloria/i);
+    const sr = composeIceBurnerSuperRareSplit(
+      inv,
+      /Archangel|Royal|Salvatore|Holy Unicorn|Gold Falcon/i,
+      /Angel|Halo|Wing|Crown|Hair|Gloria/i,
+      36
+    );
     const orderedIb = buildIbBodyFallback(inv);
     return {
-      featuredSuperRare: dedupe(orderedSr.slice(0, 4)),
-      standardSuperRare: dedupe(orderedSr.slice(0, 24)),
+      featuredSuperRare: sr.featured,
+      standardSuperRare: sr.standard,
       featuredIbRare: dedupe(orderedIb.slice(0, 4)),
-      standardIbRare: dedupe(orderedIb.slice(0, 32)),
+      standardIbRare: dedupe(orderedIb.slice(4, 32).length >= 10 ? orderedIb.slice(4, 32) : orderedIb),
       rareCostumes: dedupe(inv.regularCostumes.slice(0, 70)),
       commonEquipment: dedupe(inv.dungeonEquipment),
     };
@@ -184,13 +266,18 @@ export class StandardAtelierBannerBuilder implements IBannerPoolBuilder {
   public readonly bannerId: GachaBannerId = "wanderers_atelier";
 
   buildPool(inv: ClassifiedHeroInventory): GachaBannerPool {
-    const orderedSr = prioritizeByRegex(inv.ibAccessories, /Archangel|Royal|Wing|Halo|Crown|Hair/i);
+    const sr = composeIceBurnerSuperRareSplit(
+      inv,
+      /Archdevil|Evil Tracer|Nasod|Dragon Knight|Yaksha|Glacial|Salvatore/i,
+      /Archangel|Royal|Wing|Halo|Crown|Hair|Mask/i,
+      48
+    );
     const orderedIb = buildIbBodyFallback(inv);
     return {
-      featuredSuperRare: dedupe(orderedSr.slice(0, 4)),
-      standardSuperRare: dedupe(orderedSr.slice(0, 36)),
+      featuredSuperRare: sr.featured,
+      standardSuperRare: sr.standard,
       featuredIbRare: dedupe(orderedIb.slice(0, 4)),
-      standardIbRare: dedupe(orderedIb.slice(0, 40)),
+      standardIbRare: dedupe(orderedIb.slice(4, 40).length >= 10 ? orderedIb.slice(4, 40) : orderedIb),
       rareCostumes: dedupe(inv.regularCostumes.slice(0, 90)),
       commonEquipment: dedupe(inv.dungeonEquipment),
     };
@@ -219,6 +306,7 @@ export class GachaBannerPoolFactory {
       gear: sources.gear,
     };
 
+    const ibWeapons: GachaPrizeSpec[] = [];
     const ibAccessories: GachaPrizeSpec[] = [];
     const ibBodyPieces: GachaPrizeSpec[] = [];
     const regularCostumes: GachaPrizeSpec[] = [];
@@ -240,7 +328,8 @@ export class GachaBannerPoolFactory {
       const gear = sources.gear.items[pidStr] ?? sources.gear.items[String(product.productNo)] ?? null;
       const prize = this.tierFactory.classify({ kind: "cashshop_product", product, gear }, ctx);
       if (!prize) continue;
-      if (prize.kind === "ib_accessory_hair") ibAccessories.push(prize);
+      if (prize.kind === "ib_weapon") ibWeapons.push(prize);
+      else if (prize.kind === "ib_accessory_hair") ibAccessories.push(prize);
       else if (prize.kind === "ib_body_piece") ibBodyPieces.push(prize);
       else if (prize.kind === "regular_costume") regularCostumes.push(prize);
     }
@@ -259,6 +348,7 @@ export class GachaBannerPoolFactory {
 
     return {
       heroId: normHero,
+      ibWeapons: dedupe(ibWeapons),
       ibAccessories: dedupe(ibAccessories),
       ibBodyPieces: dedupe(ibBodyPieces),
       regularCostumes: dedupe(regularCostumes),

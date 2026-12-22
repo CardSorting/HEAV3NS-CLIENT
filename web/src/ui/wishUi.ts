@@ -2,11 +2,12 @@
  * Celestial Astral Wishes Controller (`ui/wishUi.ts`).
  *
  * Bridges `GachaEngine`, `EconomyLedger`, `buildAttunedBannerPool`, `WishRitualStage`,
- * `WishAudioSynth`, and the main HEAV3NS client (`InventoryController`, `CompanionState`,
- * `CashShopController`, `ElswordRenderer` Live 3D Try-On & `PhotoModeController`).
+ * `WishAudioSynth`, `WishAtmosphereCanvas`, and the main HEAV3NS client (`InventoryController`,
+ * `CompanionState`, `CashShopController`, `ElswordRenderer` Live 3D Try-On & `PhotoModeController`).
  */
 import { WishAudioSynth } from "../audio/wishAudioSynth.ts";
 import {
+  GACHA_BANNERS,
   buildAttunedBannerPool,
   getBannerSpec,
   type BannerCatalogSources,
@@ -15,7 +16,11 @@ import { EconomyLedger } from "../gacha/economyLedger.ts";
 import { GachaEngine } from "../gacha/gachaEngine.ts";
 import type { GachaBannerId, GachaBannerPool, GachaPrizeSpec } from "../gacha/types.ts";
 import { WishAtmosphereCanvas } from "../gacha/wishAtmosphereCanvas.ts";
-import { renderWishHallDom, type WishDrawerMode } from "../gacha/wishRenderer.ts";
+import {
+  renderWishHallDom,
+  type WishDrawerMode,
+  type WishRatesFilter,
+} from "../gacha/wishRenderer.ts";
 import { WishRitualStage } from "../gacha/wishRitualCanvas.ts";
 
 export interface WishControllerCallbacks {
@@ -34,6 +39,7 @@ export class WishController {
   private readonly mediaStageEl: HTMLElement;
   private readonly posterEl: HTMLElement;
   private readonly videoEl: HTMLVideoElement;
+  private readonly flashEl: HTMLElement;
   private readonly atmosphere: WishAtmosphereCanvas;
   private readonly hallEl: HTMLElement;
   private readonly ritualEl: HTMLElement;
@@ -52,6 +58,8 @@ export class WishController {
   private mountedMediaBannerId: GachaBannerId | null = null;
   private resonanceHeroId = "elsword";
   private drawer: WishDrawerMode = "none";
+  private ratesFilter: WishRatesFilter = "all";
+  private animateStageNext = false;
   private toastMsg = "";
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -69,6 +77,7 @@ export class WishController {
         <div class="h3-wish-light-veil"></div>
         <canvas class="h3-wish-atmo-canvas"></canvas>
         <div class="h3-wish-scrim"></div>
+        <div class="h3-wish-banner-flash"></div>
       </div>
       <div class="h3-wish-hall"></div>
       <div class="h3-ritual-root" hidden></div>
@@ -76,6 +85,7 @@ export class WishController {
     this.mediaStageEl = this.rootEl.querySelector<HTMLElement>(".h3-wish-media-stage")!;
     this.posterEl = this.rootEl.querySelector<HTMLElement>(".h3-wish-poster")!;
     this.videoEl = this.rootEl.querySelector<HTMLVideoElement>(".h3-wish-video")!;
+    this.flashEl = this.rootEl.querySelector<HTMLElement>(".h3-wish-banner-flash")!;
     const atmoCanvas = this.rootEl.querySelector<HTMLCanvasElement>(".h3-wish-atmo-canvas")!;
     this.atmosphere = new WishAtmosphereCanvas(atmoCanvas);
     this.hallEl = this.rootEl.querySelector<HTMLElement>(".h3-wish-hall")!;
@@ -85,18 +95,19 @@ export class WishController {
       this.videoEl.classList.add("is-ready");
     });
 
-    // Subtle Honkai/Blue Archive pointer parallax on the living banner backdrop
+    // Honkai/Blue Archive pointer parallax + physical stardust wake on the living banner backdrop
     this.rootEl.addEventListener("pointermove", (e) => {
       if (!this.openState || this.ritual.isActive()) return;
       const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
       const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
-      this.mediaStageEl.style.setProperty("--px", `${(-nx * 8).toFixed(1)}px`);
-      this.mediaStageEl.style.setProperty("--py", `${(-ny * 5).toFixed(1)}px`);
-      this.atmosphere.setPointerNormalized(nx, ny);
+      this.mediaStageEl.style.setProperty("--px", `${(-nx * 9).toFixed(1)}px`);
+      this.mediaStageEl.style.setProperty("--py", `${(-ny * 5.5).toFixed(1)}px`);
+      this.atmosphere.setPointerNormalized(nx, ny, e.clientX, e.clientY);
     });
     window.addEventListener("resize", () => {
       if (this.openState) this.atmosphere.resize();
     });
+    window.addEventListener("keydown", (e) => this.handleKeyDown(e));
 
     this.ritual = new WishRitualStage(this.ritualEl, this.audio, {
       onEquipPrize: (prize) => {
@@ -125,6 +136,65 @@ export class WishController {
     this.engine.onChange(() => {
       if (this.openState && !this.ritual.isActive()) this.render();
     });
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (!this.openState) return;
+    if (this.ritual.isActive()) {
+      this.ritual.handleKeyDown(e);
+      return;
+    }
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (this.drawer !== "none") {
+        this.drawer = "none";
+        this.audio.playDrawerToggle(false);
+        this.render();
+      } else {
+        this.cb.onClickSfx?.();
+        this.close();
+      }
+      return;
+    }
+
+    if (this.drawer !== "none") return;
+
+    if (e.key >= "1" && e.key <= String(GACHA_BANNERS.length)) {
+      const target = GACHA_BANNERS[Number(e.key) - 1];
+      if (target && target.id !== this.activeBannerId) {
+        e.preventDefault();
+        this.switchBanner(target.id);
+      }
+      return;
+    }
+
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const idx = GACHA_BANNERS.findIndex((b) => b.id === this.activeBannerId);
+      const delta = e.key === "ArrowDown" ? 1 : -1;
+      const next = GACHA_BANNERS[(idx + delta + GACHA_BANNERS.length) % GACHA_BANNERS.length];
+      if (next) this.switchBanner(next.id);
+    }
+  }
+
+  private triggerBannerFlash(): void {
+    this.flashEl.classList.remove("is-flashing");
+    void this.flashEl.offsetWidth;
+    this.flashEl.classList.add("is-flashing");
+  }
+
+  private switchBanner(id: GachaBannerId): void {
+    if (id === this.activeBannerId) return;
+    this.activeBannerId = id;
+    this.drawer = "none";
+    this.ratesFilter = "all";
+    this.animateStageNext = true;
+    this.audio.playBannerSwitch();
+    this.triggerBannerFlash();
+    this.render();
   }
 
   private syncBannerMedia(bannerId: GachaBannerId): void {
@@ -170,6 +240,8 @@ export class WishController {
     if (bannerId) this.activeBannerId = bannerId;
     this.resonanceHeroId = this.cb.getActiveHeroId() || this.resonanceHeroId;
     this.drawer = "none";
+    this.ratesFilter = "all";
+    this.animateStageNext = true;
     this.openState = true;
     this.rootEl.hidden = false;
     this.rootEl.classList.add("is-open");
@@ -177,6 +249,7 @@ export class WishController {
     this.cb.onOpenChange?.(true);
     this.syncBannerMedia(this.activeBannerId);
     this.atmosphere.start();
+    this.audio.playBannerSwitch();
 
     if (!this.sources) {
       this.hallEl.innerHTML = `<div class="h3-wish-loading">✦ Aligning Celestial Resonance Starlight...</div>`;
@@ -236,7 +309,7 @@ export class WishController {
       return;
     }
 
-    // Atomic Commit-Before-Animation: grant every won 3D outfit / mount / pet immediately!
+    // Atomic Commit-Before-Animation: grant every won 3D outfit / weapon / mount / pet immediately!
     for (const r of outcome.results) {
       this.cb.onGrantPrize(r.prize, false);
     }
@@ -257,6 +330,8 @@ export class WishController {
     const pool = this.getPool(this.activeBannerId, this.resonanceHeroId);
     if (!pool) return;
     const banner = getBannerSpec(this.activeBannerId);
+    const animateStage = this.animateStageNext;
+    this.animateStageNext = false;
 
     renderWishHallDom(
       this.hallEl,
@@ -268,14 +343,12 @@ export class WishController {
       this.toastMsg,
       {
         onSelectBanner: (id) => {
-          this.cb.onClickSfx?.();
-          this.activeBannerId = id;
-          this.drawer = "none";
-          this.render();
+          this.switchBanner(id);
         },
         onSelectResonanceHero: (heroId) => {
           this.cb.onClickSfx?.();
           this.resonanceHeroId = heroId;
+          this.animateStageNext = true;
           this.render();
         },
         onWish: (count) => {
@@ -287,8 +360,14 @@ export class WishController {
           this.cb.onTryOnPrize3d(prize);
         },
         onOpenDrawer: (mode) => {
-          this.cb.onClickSfx?.();
           this.drawer = mode;
+          if (mode === "rates") this.ratesFilter = "all";
+          this.audio.playDrawerToggle(mode !== "none");
+          this.render();
+        },
+        onChangeRatesFilter: (filter) => {
+          this.cb.onClickSfx?.();
+          this.ratesFilter = filter;
           this.render();
         },
         onClaimDiary: () => {
@@ -345,7 +424,8 @@ export class WishController {
           this.cb.onClickSfx?.();
           this.close();
         },
-      }
+      },
+      { animateStage, ratesFilter: this.ratesFilter }
     );
   }
 }
