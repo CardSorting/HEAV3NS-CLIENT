@@ -51,6 +51,8 @@ import {
   evaluateSingleRoll,
 } from "../src/gacha/gachaMath.ts";
 import { WishAudioSynth } from "../src/audio/wishAudioSynth.ts";
+import { InventoryState } from "../src/inventory/inventoryState.ts";
+import { buildGearEntriesFromDungeonManifest } from "../src/scene/equipmentVisuals.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(__dirname, "..");
@@ -165,16 +167,78 @@ test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Common=Dungeon/NPC Equip, Rar
   assert.equal(fs.existsSync(ritualWebp), true);
   assert.equal(fs.readFileSync(ritualMp4).subarray(4, 8).toString("ascii"), "ftyp");
 
-  // 3. Verify extracted JoySwordCloud Dungeon/NPC Equipment manifest & GLBs on disk
+  // 3. Verify 100% 3D GLB custody on extracted JoySwordCloud Dungeon/NPC Equipment (ZERO meshless items!)
   const sources = loadLiveCatalogSources();
-  assert.ok(sources.dungeonEquip.item_count >= 200, "Must have >= 200 extracted JoySwordCloud dungeon/NPC items");
-  assert.ok(sources.dungeonEquip.with_3d_glb_count >= 200, "Must have >= 200 dungeon/NPC 3D GLBs");
+  assert.ok(sources.dungeonEquip.item_count >= 240, "Must have >= 240 extracted JoySwordCloud dungeon/NPC items");
+  assert.equal(
+    sources.dungeonEquip.with_3d_glb_count,
+    sources.dungeonEquip.item_count,
+    "100% of dungeon/NPC equipment MUST have real 3D GLBs (ZERO glbPath: null items!)"
+  );
+  const allEightHeroes = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];
+  let dualWeaponCount = 0;
+  let universal8HeroCount = 0;
   for (const eq of sources.dungeonEquip.items) {
     assert.equal(fs.existsSync(path.join(ASSETS_DIR, eq.icon)), true, `Missing dungeon equip icon ${eq.icon}`);
-    if (eq.glbPath) {
-      assert.equal(fs.existsSync(path.join(ASSETS_DIR, eq.glbPath)), true, `Missing dungeon equip GLB ${eq.glbPath}`);
+    assert.ok(eq.glbPath && eq.mode, `Dungeon equip ${eq.itemId} (${eq.name}) missing 3D GLB or mode!`);
+    const glbAbs = path.join(ASSETS_DIR, eq.glbPath);
+    assert.equal(fs.existsSync(glbAbs), true, `Missing dungeon equip GLB ${eq.glbPath}`);
+    assert.equal(fs.readFileSync(glbAbs).subarray(0, 4).toString("ascii"), "glTF", `Invalid GLB magic: ${eq.glbPath}`);
+    if (eq.heroId === "all") {
+      universal8HeroCount += 1;
+      assert.ok(eq.heroPaths, `Universal dungeon armor ${eq.itemId} MUST provide per-hero heroPaths`);
+      for (const hid of allEightHeroes) {
+        const hp = eq.heroPaths[hid];
+        assert.ok(hp, `Universal armor ${eq.itemId} missing heroPath for ${hid}`);
+        const hpAbs = path.join(ASSETS_DIR, hp);
+        assert.equal(fs.existsSync(hpAbs), true, `Missing tailored hero GLB ${hp}`);
+        assert.equal(fs.readFileSync(hpAbs).subarray(0, 4).toString("ascii"), "glTF");
+      }
+    }
+    if (eq.secondaryPath) {
+      dualWeaponCount += 1;
+      const secAbs = path.join(ASSETS_DIR, eq.secondaryPath);
+      assert.equal(fs.existsSync(secAbs), true, `Missing dual weapon secondary GLB ${eq.secondaryPath}`);
+      assert.equal(fs.readFileSync(secAbs).subarray(0, 4).toString("ascii"), "glTF");
+      assert.ok(eq.secondaryAttachBone, `Dual weapon ${eq.itemId} missing secondaryAttachBone`);
     }
   }
+  assert.ok(universal8HeroCount >= 24, `Expected >= 24 universal 8-hero 3D armor sets, got ${universal8HeroCount}`);
+  assert.ok(dualWeaponCount >= 6, `Expected >= 6 dual-weapon GLBs (Eve twin drones), got ${dualWeaponCount}`);
+
+  // Verify buildGearEntriesFromDungeonManifest preserves heroPaths & secondaryPath for live EquipmentVisualManager
+  const mergedMap = buildGearEntriesFromDungeonManifest(sources.dungeonEquip);
+  assert.equal(Object.keys(mergedMap).length, sources.dungeonEquip.item_count);
+  const sampleUniversal = sources.dungeonEquip.items.find((i) => i.heroId === "all");
+  assert.ok(sampleUniversal && mergedMap[String(sampleUniversal.itemId)].heroPaths?.elesis);
+  const sampleDual = sources.dungeonEquip.items.find((i) => Boolean(i.secondaryPath));
+  assert.ok(sampleDual && mergedMap[String(sampleDual.itemId)].secondaryPath === sampleDual.secondaryPath);
+
+  // Verify equipping dungeon armor with uncoverObscuringCostume=true visibly moves Starter Costume top back to Bag
+  const invTest = new InventoryState();
+  invTest.setActiveHero("elesis");
+  assert.ok(invTest.getEquipped("costume_top"), "Elesis starts wearing starter costume_top");
+  const universalTop = sources.dungeonEquip.items.find((i) => i.heroId === "all" && i.equipSlot === "top");
+  assert.ok(universalTop);
+  const delivered = invTest.addDeliveredItems([
+    {
+      id: `wish_deq_${universalTop.itemId}`,
+      productId: universalTop.itemId,
+      tab: "equip",
+      name: universalTop.name,
+      icon: `/staging/assets/${universalTop.icon}`,
+      qty: 1,
+      desc: universalTop.description,
+      equipSlot: "top",
+      isCashAvatar: false,
+      heroId: universalTop.heroId,
+    },
+  ]);
+  const eqRes = invTest.equipItem(delivered[0].id, { uncoverObscuringCostume: true });
+  assert.equal(eqRes.ok, true);
+  assert.equal(invTest.getEquipped("top")?.productId, universalTop.itemId);
+  assert.equal(invTest.getEquipped("costume_top"), null, "Obscuring costume_top must be uncovered back to Bag!");
+  assert.ok(eqRes.uncoveredCostumeNames && eqRes.uncoveredCostumeNames.length === 1);
 
   // 4. Strictly assert 4-tier purity & separate Pets vs Mounts banners across ALL 8 HEROES x ALL 5 BANNERS
   const poolFactory = createDefaultBannerPoolFactory();

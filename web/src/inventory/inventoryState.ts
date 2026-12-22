@@ -308,7 +308,10 @@ export class InventoryState {
   }
 
   /** Atomically equips a bag item into its resolved slot, returning any previously equipped item to Bag. */
-  equipItem(itemId: string): EquipMutationResult {
+  equipItem(
+    itemId: string,
+    options?: { uncoverObscuringCostume?: boolean }
+  ): EquipMutationResult {
     const idx = this.bagItems.findIndex((it) => it.id === itemId);
     if (idx === -1) return { ok: false, reason: "Item not found in Bag." };
     const bagItem = this.bagItems[idx];
@@ -348,6 +351,28 @@ export class InventoryState {
     }
 
     this.equipped[slot] = toEquip;
+
+    // When explicitly equipping a visible 3D combat armor/weapon piece from Bag or Wish,
+    // move any obscuring costume piece covering that exact body slot back into Bag so the
+    // newly equipped 3D gear is immediately visible on the hero!
+    const uncoveredCostumeNames: string[] = [];
+    if (options?.uncoverObscuringCostume) {
+      const coveringMap: Partial<Record<EquipSlotId, EquipSlotId[]>> = {
+        weapon: ["costume_weapon"],
+        top: ["costume_top", "costume_suit"],
+        bottom: ["costume_bottom", "costume_suit"],
+        gloves: ["costume_gloves", "costume_suit"],
+        shoes: ["costume_shoes", "costume_suit"],
+      };
+      for (const covSlot of coveringMap[slot] ?? []) {
+        const covItem = this.equipped[covSlot];
+        if (!covItem) continue;
+        delete this.equipped[covSlot];
+        this.insertIntoBag({ ...covItem, qty: 1 });
+        uncoveredCostumeNames.push(covItem.name);
+      }
+    }
+
     this.selectedSource = "equipped";
     this.selectedEquipSlot = slot;
     this.selectedBagItemId = null;
@@ -358,6 +383,7 @@ export class InventoryState {
       layer: getSlotLayer(slot),
       equippedItem: toEquip,
       swappedOutItem: prev,
+      uncoveredCostumeNames: uncoveredCostumeNames.length > 0 ? uncoveredCostumeNames : undefined,
       stats: this.computeStats(),
     };
   }

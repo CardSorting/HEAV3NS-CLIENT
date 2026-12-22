@@ -142,20 +142,28 @@ export class InventoryController {
     this.render();
   }
 
-  /** Delivers Cash Shop items to Bag and immediately equips every compatible wearable item onto the active hero. */
-  public addAndEquipDeliveredItems(delivered: CashShopDeliveredBagItem[]): {
+  /** Delivers Cash Shop or Wish items to Bag and immediately equips every compatible wearable item onto the active hero. */
+  public addAndEquipDeliveredItems(
+    delivered: CashShopDeliveredBagItem[],
+    options?: { uncoverObscuringCostume?: boolean }
+  ): {
     addedCount: number;
     equippedCount: number;
     skippedReasons: string[];
+    uncoveredCostumeNames: string[];
   } {
     const added = this.state.addDeliveredItems(delivered);
     let equippedCount = 0;
     const skippedReasons: string[] = [];
+    const uncoveredCostumeNames: string[] = [];
     for (const item of added) {
       if (!item.equipSlot) continue;
-      const res = this.state.equipItem(item.id);
+      const res = this.state.equipItem(item.id, options);
       if (res.ok) {
         equippedCount += 1;
+        if (res.uncoveredCostumeNames?.length) {
+          uncoveredCostumeNames.push(...res.uncoveredCostumeNames);
+        }
       } else if (res.reason) {
         skippedReasons.push(res.reason);
       }
@@ -163,15 +171,17 @@ export class InventoryController {
     if (equippedCount > 0) {
       this.cb.onStatsChanged(this.state.computeStats());
       this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
+      const uncovHint =
+        uncoveredCostumeNames.length > 0 ? ` (moved ${uncoveredCostumeNames[0]} to Bag)` : "";
       this.setToast(
         equippedCount === 1
-          ? `Equipped ${added[0]?.name ?? "item"}!`
-          : `Equipped ${equippedCount} costume piece(s)!`,
+          ? `Equipped ${added[0]?.name ?? "item"}!${uncovHint}`
+          : `Equipped ${equippedCount} piece(s)!${uncovHint}`,
         "ok"
       );
     }
     this.render();
-    return { addedCount: added.length, equippedCount, skippedReasons };
+    return { addedCount: added.length, equippedCount, skippedReasons, uncoveredCostumeNames };
   }
 
   public setEd(ed: number): void {
@@ -197,12 +207,16 @@ export class InventoryController {
   }
 
   private handleEquip(id: string): void {
-    const res = this.state.equipItem(id);
+    const res = this.state.equipItem(id, { uncoverObscuringCostume: true });
     if (res.ok && res.equippedItem && res.stats) {
       const swapMsg = res.swappedOutItem ? ` (swapped ${res.swappedOutItem.name})` : "";
+      const uncovMsg =
+        res.uncoveredCostumeNames && res.uncoveredCostumeNames.length > 0
+          ? ` · showed over ${res.uncoveredCostumeNames[0]}`
+          : "";
       const pdTag = res.slot ? getSlotPaperdollLayer(res.slot) : res.layer;
       const layerTag = pdTag === "costume" ? "Costume" : pdTag === "accessory" ? "Acc" : "Equip";
-      const msg = `Equipped ${res.equippedItem.name} (${layerTag})${swapMsg}`;
+      const msg = `Equipped ${res.equippedItem.name} (${layerTag})${swapMsg}${uncovMsg}`;
       this.setToast(msg, "ok");
       this.cb.onStatsChanged(res.stats);
       this.cb.onEquipmentChanged?.(this.state.getAllEquipped());

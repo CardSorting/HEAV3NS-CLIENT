@@ -158,6 +158,47 @@ export function resolveDefaultBodyPartName(obj: THREE.Object3D): string | null {
   return hasRealMesh ? canonical : null;
 }
 
+/** Converts extracted `dungeon_equip_manifest.json` items into canonical `GearManifestEntry` records (preserving `heroPaths` and dual-weapon `secondaryPath`). */
+export function buildGearEntriesFromDungeonManifest(
+  dungeonManifest: {
+    readonly items: ReadonlyArray<{
+      readonly itemId: number;
+      readonly heroId: string;
+      readonly equipPos: string;
+      readonly glbPath: string | null;
+      readonly heroPaths?: Record<string, string>;
+      readonly secondaryPath?: string;
+      readonly secondaryAttachBone?: string;
+      readonly secondarySourceMesh?: string;
+      readonly mode: "skinned" | "attached" | null;
+      readonly attachBone: string;
+      readonly sourceMesh: string | null;
+      readonly bytes: number;
+      readonly sha256: string | null;
+    }>;
+  }
+): Record<string, GearManifestEntry> {
+  const out: Record<string, GearManifestEntry> = {};
+  for (const item of dungeonManifest.items) {
+    if (!item.glbPath || !item.mode) continue;
+    out[String(item.itemId)] = {
+      path: item.glbPath,
+      mode: item.mode,
+      attachBone: item.attachBone,
+      sourceMesh: item.sourceMesh ?? item.glbPath,
+      heroId: item.heroId,
+      equipPos: item.equipPos,
+      bytes: item.bytes,
+      sha256: item.sha256 ?? "",
+      ...(item.heroPaths ? { heroPaths: item.heroPaths } : {}),
+      ...(item.secondaryPath ? { secondaryPath: item.secondaryPath } : {}),
+      ...(item.secondaryAttachBone ? { secondaryAttachBone: item.secondaryAttachBone } : {}),
+      ...(item.secondarySourceMesh ? { secondarySourceMesh: item.secondarySourceMesh } : {}),
+    };
+  }
+  return out;
+}
+
 export class EquipmentVisualManager {
   private readonly loader = new GLTFLoader();
   private readonly texLoader = new THREE.TextureLoader();
@@ -217,9 +258,7 @@ export class EquipmentVisualManager {
   public mergeManifestEntries(entries: Record<string, GearManifestEntry>): void {
     if (!this.manifest) return;
     for (const [key, entry] of Object.entries(entries)) {
-      if (!this.manifest.items[key]) {
-        this.manifest.items[key] = entry;
-      }
+      this.manifest.items[key] = entry;
     }
   }
 
@@ -231,12 +270,25 @@ export class EquipmentVisualManager {
     this.baseUrl = baseUrl;
     this.manifestLoadPromise = (async () => {
       try {
-        const resp = await fetch(`${baseUrl}/gear_manifest.json`);
-        if (!resp.ok) {
+        const [gearResp, dungeonResp] = await Promise.all([
+          fetch(`${baseUrl}/gear_manifest.json`),
+          fetch(`${baseUrl}/dungeon_equip_manifest.json`).catch(() => null),
+        ]);
+        if (!gearResp.ok) {
           this.manifestLoadPromise = null;
           return null;
         }
-        this.manifest = (await resp.json()) as GearManifest;
+        this.manifest = (await gearResp.json()) as GearManifest;
+        if (dungeonResp?.ok) {
+          try {
+            const dm = await dungeonResp.json();
+            if (dm && Array.isArray(dm.items)) {
+              this.mergeManifestEntries(buildGearEntriesFromDungeonManifest(dm));
+            }
+          } catch {
+            /* ignore malformed optional dungeon manifest */
+          }
+        }
         if (this.elswordRoot) {
           void this.syncEquipped(this.lastEquipped);
         }

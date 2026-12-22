@@ -190,6 +190,8 @@ export interface EquipMutationResult {
   equippedItem?: InventoryItem;
   swappedOutItem?: InventoryItem | null;
   unequippedItem?: InventoryItem;
+  /** Costume slot items automatically returned to Bag so newly equipped combat armor/weapon renders visibly. */
+  uncoveredCostumeNames?: string[];
   stats?: ComputedCharacterStats;
 }
 

@@ -5,6 +5,16 @@ Reads strictly read-only from `JoySwordCloud/Elsword/ClientScript/Major/Item.lua
 `EP_DEFENCE_LEG`, `EP_DEFENCE_HAND`, `EP_DEFENCE_FOOT`) to curate classic dungeon-drop and
 NPC-shop equipment for all 8 playable heroes.
 
+ZERO-FALLBACK 3D MESH GUARANTEE:
+  - Every single exported item MUST compile to real verified 3D `.glb` mesh(es) on disk
+    (`with_3d_glb_count === item_count`, ZERO `glbPath: null` items!).
+  - Universal (`heroId: "all"`) dungeon/NPC armor parses per-hero `<HERO>_MODEL_NAME` and
+    `<HERO>_XET_NAME` fields from `Item.lua` (`ELSWORD_MODEL_NAME` .. `ELESIS_MODEL_NAME`)
+    and compiles a real skinned `.glb` per hero (`heroPaths[heroId]`), giving all 8 heroes
+    (including Astrid/`elesis`) 100% authentic 3D dungeon armor meshes!
+  - Dual-handed weapons (e.g. Eve's twin Nasod Drones `m_ModelName1` + `m_AttachFrameName1`)
+    export both primary (`glbPath`, `attachBone`) and secondary (`secondaryPath`, `secondaryAttachBone`) GLBs!
+
 Writes exclusively to gitignored `staging/assets/dungeon_equip/` and
 `staging/assets/dungeon_equip_manifest.json`.
 """
@@ -43,7 +53,18 @@ EQUIP_SLOTS: dict[str, str] = {
     "EP_DEFENCE_FOOT": "shoes",
 }
 
-ALL_HEROES = ("elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis", "all")
+PLAYABLE_HEROES = ("elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis")
+ALL_HEROES = (*PLAYABLE_HEROES, "all")
+HERO_LUA_PREFIX: dict[str, str] = {
+    "elsword": "ELSWORD",
+    "aisha": "AISHA",
+    "rena": "RENA",
+    "raven": "RAVEN",
+    "eve": "EVE",
+    "chung": "CHUNG",
+    "ara": "ARA",
+    "elesis": "ELESIS",
+}
 SKIP_NAME_RE = re.compile(r"\(Old\)|Basic|Test|Dummy|Temp|Event|PC Bang|Cube|Trial|\(\d+\s*Day", re.I)
 
 
@@ -54,13 +75,53 @@ def _sha256(data: bytes) -> str:
 def _convert_dds_icon_to_webp(raw: bytes, size: int = 192) -> bytes | None:
     try:
         im = Image.open(io.BytesIO(raw)).convert("RGBA")
-        # Crop transparent border padding lightly and upscale crisply onto 192x192
         im = im.resize((size, size), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
         im.save(buf, format="WEBP", quality=88, method=5)
         return buf.getvalue()
     except Exception:
         return None
+
+
+def _compile_mesh_glb(
+    kom: KomIndex,
+    hero_ksms: dict[str, KsmFile],
+    mesh_name: str,
+    xet_name: str,
+    mode: str,
+    hero_id: str,
+    label: str,
+) -> tuple[bytes | None, str]:
+    raw_x = kom.read_bytes(mesh_name)
+    if not raw_x:
+        return None, mode
+    try:
+        xmeshes = parse_directx_x(raw_x)
+        if not xmeshes:
+            return None, mode
+        xet_map = _parse_xet_change_textures(kom, xet_name) if xet_name else {}
+        tex_loader = _make_xet_tex_loader(kom, xet_map)
+        alpha_blend = _has_semitransparent_texture(xmeshes, tex_loader)
+        if mode == "skinned" and hero_id in hero_ksms:
+            data = export_modular_skinned_gear_glb(
+                hero_ksms[hero_id],
+                label,
+                xmeshes,
+                tex_loader,
+                alpha_blend=alpha_blend,
+            )
+            return data, "skinned"
+        data = export_modular_attached_gear_glb(
+            label,
+            xmeshes,
+            tex_loader,
+            alpha_blend=alpha_blend,
+            opaque_abits0=True,
+            auto_alpha_mode=True,
+        )
+        return data, "attached"
+    except Exception:
+        return None, mode
 
 
 def extract_dungeon_equipment(
@@ -79,7 +140,7 @@ def extract_dungeon_equipment(
     text = item_lua.read_bytes().decode("utf-8", errors="ignore")
     blocks = text.split("g_pItemManager:AddItemTemplet")
 
-    # Preload hero KSM skeletons once for skinned dungeon armor binding
+    # Preload all 8 hero KSM skeletons once for skinned dungeon armor binding
     hero_ksms: dict[str, KsmFile] = {}
     for hero, ksm_name in HERO_KSM_FILES.items():
         raw_ksm = kom.read_bytes(ksm_name)
@@ -117,16 +178,42 @@ def extract_dungeon_equipment(
         mesh = m_mesh.group(1).strip() if m_mesh else ""
         has_mesh = bool(mesh and mesh != "0" and "basic" not in mesh.lower() and kom.get_entry(mesh) is not None)
 
-        # Require real 3D mesh for all hero-specific slots; allow universal (`all`) dungeon boss armor with real KOM icons!
-        if not has_mesh and hero != "all":
-            continue
+        # Parse secondary dual-weapon mesh (e.g. Eve's left-hand Nasod Drone m_ModelName1 + m_AttachFrameName1)
+        m_mesh1 = re.search(r'm_ModelName1\s*=\s*"([^"]+)"', b)
+        mesh1 = m_mesh1.group(1).strip() if m_mesh1 else ""
+        has_mesh1 = bool(mesh1 and mesh1 != "0" and kom.get_entry(mesh1) is not None)
+        m_bone1 = re.search(r'm_AttachFrameName1\s*=\s*"([^"]+)"', b)
+        bone1 = (m_bone1.group(1).strip() if m_bone1 else "") or "Dummy2_Lhand"
+        if bone1 == "0":
+            bone1 = "Dummy2_Lhand"
+
+        # Parse per-hero universal dungeon armor meshes (`ELSWORD_MODEL_NAME` .. `ELESIS_MODEL_NAME`)
+        hero_meshes: dict[str, tuple[str, str]] = {}
+        if hero == "all":
+            for hid, prefix in HERO_LUA_PREFIX.items():
+                mm = re.search(rf'{prefix}_MODEL_NAME\s*=\s*"([^"]+)"', b)
+                mx = re.search(rf'{prefix}_XET_NAME\s*=\s*"([^"]+)"', b)
+                if mm:
+                    mname = mm.group(1).strip()
+                    if mname and mname != "0" and kom.get_entry(mname) is not None:
+                        xname = mx.group(1).strip() if mx else ""
+                        hero_meshes[hid] = (mname, xname)
+            # STRICT ZERO-FALLBACK GATE: universal armor MUST have real KOM 3D meshes for ALL 8 heroes!
+            if len(hero_meshes) < len(PLAYABLE_HEROES):
+                continue
+        else:
+            if not has_mesh:
+                continue
 
         m_xet = re.search(r'm_TextureChangeXETName\s*=\s*"([^"]+)"', b)
-        m_use = re.search(r'm_UseType\s*=\s*USE_TYPE\["([^"]+)"\]', b)
         m_bone = re.search(r'm_AttachFrameName\s*=\s*"([^"]+)"', b)
         m_desc = re.search(r'm_Description\s*=\s*"([^"]*)"', b)
         m_grade = re.search(r'm_ItemGrade\s*=\s*ITEM_GRADE\["([^"]+)"\]', b)
         m_lvl = re.search(r"m_UseLevel\s*=\s*(\d+)", b)
+
+        raw_bone = m_bone.group(1).strip() if m_bone else ""
+        if not raw_bone or raw_bone == "0":
+            raw_bone = HERO_DEFAULT_WEAPON_BONE.get(hero, "Dummy1_Rhand")
 
         buckets.setdefault((hero, pos), []).append(
             {
@@ -139,10 +226,12 @@ def extract_dungeon_equipment(
                 "grade": m_grade.group(1) if m_grade else "IG_NORMAL",
                 "useLevel": int(m_lvl.group(1)) if m_lvl else 1,
                 "sourceMesh": mesh if has_mesh else "",
+                "secondaryMesh": mesh1 if has_mesh1 else "",
+                "secondaryAttachBone": bone1,
+                "heroMeshes": hero_meshes,
                 "sourceIcon": icon,
                 "xet": (m_xet.group(1).strip() if m_xet else ""),
-                "useType": m_use.group(1) if m_use else ("UT_ATTACH_NORMAL" if pos == "EP_WEAPON_HAND" else "UT_SKIN"),
-                "attachBone": (m_bone.group(1).strip() if m_bone else "") or HERO_DEFAULT_WEAPON_BONE.get(hero, "Dummy1_Rhand"),
+                "attachBone": raw_bone,
             }
         )
 
@@ -151,17 +240,18 @@ def extract_dungeon_equipment(
     for hero in ALL_HEROES:
         for pos in EQUIP_SLOTS:
             cands = buckets.get((hero, pos), [])
-            # Prefer distinct mesh/icon combinations and Iconic dungeon grades (IG_RARE / IG_ELITE / IG_NORMAL)
-            cands.sort(key=lambda c: (0 if c["sourceMesh"] else 1, c["useLevel"], c["itemId"]))
+            cands.sort(key=lambda c: (c["useLevel"], c["itemId"]))
             seen_meshes: set[str] = set()
             seen_names: set[str] = set()
             picked: list[dict[str, Any]] = []
-            # Spread across levels so players pull iconic gear from Ruben -> Sander dungeons!
             step = max(1, len(cands) // (per_slot_cap * 3)) if len(cands) > per_slot_cap * 3 else 1
             for c in cands[::step] + cands:
                 if len(picked) >= per_slot_cap:
                     break
-                mkey = c["sourceMesh"].lower() if c["sourceMesh"] else c["sourceIcon"].lower()
+                if c["heroMeshes"]:
+                    mkey = c["heroMeshes"]["elsword"][0].lower()
+                else:
+                    mkey = c["sourceMesh"].lower()
                 nkey = c["name"].lower()
                 if mkey in seen_meshes or nkey in seen_names:
                     continue
@@ -186,53 +276,92 @@ def extract_dungeon_equipment(
 
         iid = cand["itemId"]
         icon_rel = f"dungeon_equip/icons/deq_{iid}.webp"
-        (staging_root / icon_rel).write_bytes(webp_bytes)
 
-        glb_rel = ""
-        glb_bytes_len = 0
-        glb_sha = ""
-        mode = "attached" if cand["equipPos"] == "EP_WEAPON_HAND" else "skinned"
+        # Universal 8-Hero Skinned Dungeon Armor (`heroId === "all"` -> real tailored GLB for EVERY hero!)
+        if cand["heroId"] == "all" and cand["heroMeshes"]:
+            hero_paths: dict[str, str] = {}
+            total_bytes = 0
+            first_sha = ""
+            first_glb = ""
+            first_source = ""
+            for hid in PLAYABLE_HEROES:
+                mname, xname = cand["heroMeshes"][hid]
+                glb_data, _ = _compile_mesh_glb(
+                    kom,
+                    hero_ksms,
+                    mname,
+                    xname or cand["xet"],
+                    "skinned",
+                    hid,
+                    f"deq_{iid}_{hid}",
+                )
+                if not glb_data:
+                    return None
+                rel = f"dungeon_equip/glb/deq_{iid}_{hid}.glb"
+                (staging_root / rel).write_bytes(glb_data)
+                hero_paths[hid] = rel
+                total_bytes += len(glb_data)
+                if not first_glb:
+                    first_glb = rel
+                    first_sha = _sha256(glb_data)
+                    first_source = mname
 
-        if cand["sourceMesh"]:
-            raw_x = kom.read_bytes(cand["sourceMesh"])
-            if raw_x:
-                try:
-                    xmeshes = parse_directx_x(raw_x)
-                    xet_map = _parse_xet_change_textures(kom, cand["xet"])
-                    tex_loader = _make_xet_tex_loader(kom, xet_map)
-                    alpha_blend = _has_semitransparent_texture(xmeshes, tex_loader)
-                    glb_data: bytes | None = None
-                    if mode == "skinned" and cand["heroId"] in hero_ksms:
-                        glb_data = export_modular_skinned_gear_glb(
-                            hero_ksms[cand["heroId"]],
-                            f"deq_{iid}",
-                            xmeshes,
-                            tex_loader,
-                            alpha_blend=alpha_blend,
-                        )
-                    else:
-                        mode = "attached"
-                        glb_data = export_modular_attached_gear_glb(
-                            f"deq_{iid}",
-                            xmeshes,
-                            tex_loader,
-                            alpha_blend=alpha_blend,
-                            opaque_abits0=True,
-                            auto_alpha_mode=True,
-                        )
-                    if glb_data:
-                        glb_rel = f"dungeon_equip/glb/deq_{iid}.glb"
-                        (staging_root / glb_rel).write_bytes(glb_data)
-                        glb_bytes_len = len(glb_data)
-                        glb_sha = _sha256(glb_data)
-                except Exception:
-                    glb_rel = ""
+            (staging_root / icon_rel).write_bytes(webp_bytes)
+            return {
+                "itemId": iid,
+                "heroId": "all",
+                "equipPos": cand["equipPos"],
+                "equipSlot": cand["equipSlot"],
+                "name": cand["name"],
+                "description": cand["description"],
+                "grade": cand["grade"],
+                "useLevel": cand["useLevel"],
+                "icon": icon_rel,
+                "sourceIcon": cand["sourceIcon"],
+                "glbPath": first_glb,
+                "heroPaths": hero_paths,
+                "mode": "skinned",
+                "attachBone": "Elsword_Root",
+                "sourceMesh": first_source,
+                "bytes": total_bytes,
+                "sha256": first_sha,
+            }
 
-        # Enforce real 3D GLB for every hero-specific item; universal boss armor (`all`) uses real KOM icons
-        if not glb_rel and cand["heroId"] != "all":
+        # Hero-specific Weapon or Armor
+        want_mode = "attached" if cand["equipPos"] == "EP_WEAPON_HAND" else "skinned"
+        glb_data, actual_mode = _compile_mesh_glb(
+            kom,
+            hero_ksms,
+            cand["sourceMesh"],
+            cand["xet"],
+            want_mode,
+            cand["heroId"],
+            f"deq_{iid}",
+        )
+        if not glb_data:
             return None
 
-        return {
+        glb_rel = f"dungeon_equip/glb/deq_{iid}.glb"
+        (staging_root / glb_rel).write_bytes(glb_data)
+        (staging_root / icon_rel).write_bytes(webp_bytes)
+
+        # Optional Secondary Dual-Weapon GLB (e.g. Eve's twin Nasod Drones!)
+        sec_rel: str | None = None
+        if cand["secondaryMesh"] and want_mode == "attached":
+            sec_data, _ = _compile_mesh_glb(
+                kom,
+                hero_ksms,
+                cand["secondaryMesh"],
+                cand["xet"],
+                "attached",
+                cand["heroId"],
+                f"deq_{iid}_sec",
+            )
+            if sec_data:
+                sec_rel = f"dungeon_equip/glb/deq_{iid}_sec.glb"
+                (staging_root / sec_rel).write_bytes(sec_data)
+
+        entry: dict[str, Any] = {
             "itemId": iid,
             "heroId": cand["heroId"],
             "equipPos": cand["equipPos"],
@@ -243,13 +372,18 @@ def extract_dungeon_equipment(
             "useLevel": cand["useLevel"],
             "icon": icon_rel,
             "sourceIcon": cand["sourceIcon"],
-            "glbPath": glb_rel or None,
-            "mode": mode if glb_rel else None,
-            "attachBone": cand["attachBone"],
-            "sourceMesh": cand["sourceMesh"] or None,
-            "bytes": glb_bytes_len,
-            "sha256": glb_sha or None,
+            "glbPath": glb_rel,
+            "mode": actual_mode,
+            "attachBone": cand["attachBone"] if actual_mode == "attached" else "Elsword_Root",
+            "sourceMesh": cand["sourceMesh"],
+            "bytes": len(glb_data),
+            "sha256": _sha256(glb_data),
         }
+        if sec_rel:
+            entry["secondaryPath"] = sec_rel
+            entry["secondaryAttachBone"] = cand["secondaryAttachBone"]
+            entry["secondarySourceMesh"] = cand["secondaryMesh"]
+        return entry
 
     items: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=8) as ex:
@@ -262,17 +396,25 @@ def extract_dungeon_equipment(
     by_hero: dict[str, int] = {}
     by_slot: dict[str, int] = {}
     with_3d = 0
+    dual_weapons = 0
+    hero_path_items = 0
     for it in items:
         by_hero[it["heroId"]] = by_hero.get(it["heroId"], 0) + 1
         by_slot[it["equipSlot"]] = by_slot.get(it["equipSlot"], 0) + 1
         if it["glbPath"]:
             with_3d += 1
+        if it.get("secondaryPath"):
+            dual_weapons += 1
+        if it.get("heroPaths"):
+            hero_path_items += 1
 
     manifest = {
-        "schema_version": 1,
-        "source": "JoySwordCloud/Elsword/ClientScript/Major/Item.lua (m_bFashion=FALSE)",
+        "schema_version": 2,
+        "source": "JoySwordCloud/Elsword/ClientScript/Major/Item.lua (m_bFashion=FALSE, 100% 3D GLB)",
         "item_count": len(items),
         "with_3d_glb_count": with_3d,
+        "dual_weapon_count": dual_weapons,
+        "universal_8hero_armor_count": hero_path_items,
         "by_hero_counts": by_hero,
         "by_slot_counts": by_slot,
         "items": items,
@@ -288,5 +430,8 @@ if __name__ == "__main__":
     m = extract_dungeon_equipment(jsc, staging, per_slot_cap=6)
     print(
         f"Extracted {m['item_count']} dungeon/NPC equipment items "
-        f"({m['with_3d_glb_count']} with 3D GLBs): by_hero={m['by_hero_counts']} by_slot={m['by_slot_counts']}"
+        f"({m['with_3d_glb_count']}/{m['item_count']} with 3D GLBs, "
+        f"{m['universal_8hero_armor_count']} universal 8-hero armor sets, "
+        f"{m['dual_weapon_count']} dual weapons): "
+        f"by_hero={m['by_hero_counts']} by_slot={m['by_slot_counts']}"
     )

@@ -214,8 +214,8 @@ export function renderWishHallDom(
     const chips = sliced
       .map((p) => {
         const refIdx = ratesTryOnLookup.push(p) - 1;
-        const canPreview = Boolean(p.productNo || p.companionKind);
-        return `<button type="button" class="h3-pp-chip ${chipCls}${canPreview ? " is-clickable" : ""}" data-pool-tryon="${refIdx}" title="${canPreview ? "Click to preview in 3D" : escapeHtml(p.subtitle)}">
+        const canPreview = Boolean(p.productNo || p.companionKind || p.dungeonEquipItemId);
+        return `<button type="button" class="h3-pp-chip ${chipCls}${canPreview ? " is-clickable" : ""}" data-pool-tryon="${refIdx}" title="${canPreview ? "Click to preview live in 3D" : escapeHtml(p.subtitle)}">
           <img src="${escapeHtml(p.icon)}" alt="" loading="lazy" />
           <span>${escapeHtml(p.name)}</span>
           ${p.slotTag ? `<em>${escapeHtml(p.slotTag)}</em>` : ""}
@@ -488,10 +488,10 @@ export function renderWishHallDom(
         </div>
       </div>
       <div class="h3-wish-wallets">
-        <span class="h3-wal-pill astrals" title="Astrals (160 = 1 Wish)">✦ <b>${wallet.astrals.toLocaleString()}</b></span>
+        <button type="button" class="h3-wal-pill astrals is-action" data-wish-drawer="exchange" title="Astrals (160 = 1 Wish) — Click to open Exchange & Blessings">✦ <b>${wallet.astrals.toLocaleString()}</b><i class="h3-wal-plus">+</i></button>
         <span class="h3-wal-pill limited" title="Starlight Vouchers (Limited Banners)">🎫 <b>${wallet.limitedVouchers}</b></span>
         <span class="h3-wal-pill standard" title="Wanderer's Tickets (Departure & Standard)">🎟️ <b>${wallet.standardTickets}</b></span>
-        <span class="h3-wal-pill dust" title="Radiant Stardust">✨ <b>${wallet.radiantStardust}</b></span>
+        <button type="button" class="h3-wal-pill dust is-action" data-wish-drawer="exchange" title="Radiant Stardust — Click to exchange for Tickets">✨ <b>${wallet.radiantStardust}</b></button>
         <button type="button" class="h3-wish-close" data-wish-close="1" aria-label="Close Astral Wishes" title="Close (Esc)">✕</button>
       </div>
     </header>
@@ -521,6 +521,16 @@ export function renderWishHallDom(
             <span class="h3-res-lbl">RESONANCE HERO</span>
             <div class="h3-res-list">${heroPillsHtml}</div>
           </div>
+
+          ${
+            featuredList[0]
+              ? `<div class="h3-spot-bar" data-spot-bar="1">
+                  <span class="h3-spot-badge">${slotIconForPrize(featuredList[0])} ${escapeHtml(featuredList[0].slotTag || "Super Rare")}</span>
+                  <b class="h3-spot-name">${escapeHtml(featuredList[0].name)}</b>
+                  <span class="h3-spot-lore">${escapeHtml(featuredList[0].loreEpigraph || featuredList[0].subtitle)}</span>
+                </div>`
+              : ""
+          }
 
           <div class="h3-feat-strip">
             ${featuredStripHtml}
@@ -608,16 +618,28 @@ export function renderWishHallDom(
   container.querySelectorAll<HTMLButtonElement>("[data-res-hero]").forEach((btn) => {
     btn.addEventListener("click", () => actions.onSelectResonanceHero(btn.dataset.resHero ?? "elsword"));
   });
+  const spotBadgeEl = container.querySelector<HTMLElement>(".h3-spot-badge");
+  const spotNameEl = container.querySelector<HTMLElement>(".h3-spot-name");
+  const spotLoreEl = container.querySelector<HTMLElement>(".h3-spot-lore");
   container.querySelectorAll<HTMLButtonElement>("[data-tryon-feat]").forEach((btn) => {
+    const idx = Number(btn.dataset.tryonFeat ?? 0);
+    const p = featuredList[idx];
+    const focusSpotlight = () => {
+      if (!p) return;
+      if (spotBadgeEl) spotBadgeEl.textContent = `${slotIconForPrize(p)} ${p.slotTag || "Super Rare"}`;
+      if (spotNameEl) spotNameEl.textContent = p.name;
+      if (spotLoreEl) spotLoreEl.textContent = p.loreEpigraph || p.subtitle;
+    };
+    btn.addEventListener("pointerenter", focusSpotlight);
+    btn.addEventListener("focus", focusSpotlight);
     btn.addEventListener("click", () => {
-      const p = featuredList[Number(btn.dataset.tryonFeat ?? 0)];
       if (p) actions.onTryOnPrize(p);
     });
   });
   container.querySelectorAll<HTMLButtonElement>("[data-pool-tryon]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const p = ratesTryOnLookup[Number(btn.dataset.poolTryon ?? -1)];
-      if (p && (p.productNo || p.companionKind)) actions.onTryOnPrize(p);
+      if (p && (p.productNo || p.companionKind || p.dungeonEquipItemId)) actions.onTryOnPrize(p);
     });
   });
   container.querySelectorAll<HTMLButtonElement>("[data-rates-filter]").forEach((btn) => {

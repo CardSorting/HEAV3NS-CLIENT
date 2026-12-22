@@ -27,6 +27,17 @@ interface AmbientMote {
   shape: "feather" | "petal" | "spark" | "ember" | "bokeh";
 }
 
+interface CursorSpark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  tint: string;
+}
+
 const THEME_PALETTES: Record<BannerAtmosphereTheme, readonly string[]> = {
   feathers: ["#fffbeb", "#fde68a", "#fbbf24", "#bae6fd"],
   blossoms: ["#fbcfe8", "#f9a8d4", "#fde68a", "#5eead4"],
@@ -48,6 +59,8 @@ export class WishAtmosphereCanvas {
   private pointerPxY = -999;
   private pointerVelX = 0;
   private pointerVelY = 0;
+  private trailSparks: CursorSpark[] = [];
+  private lastTrailSpawnMs = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -67,6 +80,23 @@ export class WishAtmosphereCanvas {
       if (this.pointerPxX > -500) {
         this.pointerVelX = Math.max(-45, Math.min(45, (clientX - this.pointerPxX) * 0.45));
         this.pointerVelY = Math.max(-45, Math.min(45, (clientY - this.pointerPxY) * 0.45));
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (now - this.lastTrailSpawnMs > 36 && Math.hypot(this.pointerVelX, this.pointerVelY) > 2.2) {
+          this.lastTrailSpawnMs = now;
+          const pal = THEME_PALETTES[this.theme];
+          if (this.trailSparks.length < 22) {
+            this.trailSparks.push({
+              x: clientX,
+              y: clientY,
+              vx: (Math.random() - 0.5) * 26 - this.pointerVelX * 0.6,
+              vy: (Math.random() - 0.5) * 26 - this.pointerVelY * 0.6,
+              life: 0,
+              maxLife: 0.45 + Math.random() * 0.3,
+              size: 2.2 + Math.random() * 2.2,
+              tint: pal[Math.floor(Math.random() * pal.length)],
+            });
+          }
+        }
       }
       this.pointerPxX = clientX;
       this.pointerPxY = clientY;
@@ -225,6 +255,31 @@ export class WishAtmosphereCanvas {
 
     this.drawAstrolabe(ctx, w, h);
 
+    // Gossamer constellation filaments linking nearby star sparks
+    ctx.save();
+    ctx.lineWidth = 0.75;
+    for (let i = 0; i < this.motes.length; i++) {
+      const a = this.motes[i];
+      if (a.shape !== "spark") continue;
+      for (let j = i + 1; j < this.motes.length; j++) {
+        const b = this.motes[j];
+        if (b.shape !== "spark") continue;
+        const dx = a.x - b.x;
+        const dy = a.y - b.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 13_200) {
+          const al = (1 - Math.sqrt(d2) / 115) * 0.16;
+          ctx.strokeStyle = a.tint;
+          ctx.globalAlpha = al;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+
     // Decay pointer wake velocity smoothly
     this.pointerVelX *= 0.9;
     this.pointerVelY *= 0.9;
@@ -305,6 +360,38 @@ export class WishAtmosphereCanvas {
         ctx.arc(0, 0, m.size, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
+    }
+
+    // Subtle pointer stardust trail sparkles
+    for (let i = this.trailSparks.length - 1; i >= 0; i--) {
+      const sp = this.trailSparks[i];
+      sp.life += dt;
+      if (sp.life >= sp.maxLife) {
+        this.trailSparks.splice(i, 1);
+        continue;
+      }
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      const a = 1 - sp.life / sp.maxLife;
+      const s = sp.size * a * 1.4;
+      ctx.save();
+      ctx.translate(sp.x, sp.y);
+      ctx.globalAlpha = a * 0.78;
+      ctx.fillStyle = sp.tint;
+      ctx.shadowColor = sp.tint;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(0, -s);
+      ctx.lineTo(s * 0.25, -s * 0.25);
+      ctx.lineTo(s, 0);
+      ctx.lineTo(s * 0.25, s * 0.25);
+      ctx.lineTo(0, s);
+      ctx.lineTo(-s * 0.25, s * 0.25);
+      ctx.lineTo(-s, 0);
+      ctx.lineTo(-s * 0.25, -s * 0.25);
+      ctx.closePath();
+      ctx.fill();
       ctx.restore();
     }
   }

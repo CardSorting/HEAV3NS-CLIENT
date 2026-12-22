@@ -563,6 +563,19 @@ export class WishRitualStage {
       })
       .join("");
 
+    const cnt5 = this.outcome.results.filter((r) => r.rarity === 5).length;
+    const cnt4 = this.outcome.results.filter((r) => r.rarity === 4).length;
+    const cnt3 = this.outcome.results.filter((r) => r.rarity === 3).length;
+    const cnt2 = this.outcome.results.filter((r) => r.rarity === 2).length;
+    const tierSummaryHtml = [
+      cnt5 > 0 ? `<span class="h3-sp-sum t5">★★★★★ ${cnt5} Super Rare</span>` : "",
+      cnt4 > 0 ? `<span class="h3-sp-sum t4">★★★★ ${cnt4} IB Rare</span>` : "",
+      cnt3 > 0 ? `<span class="h3-sp-sum t3">★★★ ${cnt3} Rare</span>` : "",
+      cnt2 > 0 ? `<span class="h3-sp-sum t2">★★ ${cnt2} Common Equip</span>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+
     this.overlayEl.innerHTML = `
       <div class="h3-spread-wrap">
         <div class="h3-spread-head">
@@ -575,6 +588,10 @@ export class WishRitualStage {
             ${this.outcome.totalStardustAwarded > 0 ? `<span class="h3-pill dust">+${this.outcome.totalStardustAwarded} ✨ Stardust</span>` : ""}
             ${this.outcome.totalLumenShardsAwarded > 0 ? `<span class="h3-pill shard">+${this.outcome.totalLumenShardsAwarded} ✧ Shards</span>` : ""}
           </div>
+        </div>
+        <div class="h3-spread-tierbar">
+          <div class="h3-spread-tiers">${tierSummaryHtml}</div>
+          <span class="h3-spread-tip">✦ Click any card to equip live in 3D</span>
         </div>
         <div class="h3-spread-grid count-${this.outcome.count}">${cardsHtml}</div>
         <div class="h3-spread-actions">

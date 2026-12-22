@@ -55,12 +55,16 @@ export interface DungeonEquipEntry {
   readonly useLevel: number;
   readonly icon: string;
   readonly sourceIcon: string;
-  readonly glbPath: string | null;
-  readonly mode: "skinned" | "attached" | null;
+  readonly glbPath: string;
+  readonly heroPaths?: Record<string, string>;
+  readonly secondaryPath?: string;
+  readonly secondaryAttachBone?: string;
+  readonly secondarySourceMesh?: string;
+  readonly mode: "skinned" | "attached";
   readonly attachBone: string;
-  readonly sourceMesh: string | null;
+  readonly sourceMesh: string;
   readonly bytes: number;
-  readonly sha256: string | null;
+  readonly sha256: string;
 }
 
 export interface DungeonEquipManifest {

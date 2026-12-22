@@ -13,6 +13,7 @@ import { BIOME_AMBIENCE_SPECS, BiomeAmbiencePlayer } from "./audio/biomeAmbience
 import {
   BRAND,
   WORLD_DISPLAY_IDENTITY,
+  getHeroDisplayName,
   getWorldDisplayIdentity,
   getWorldDisplayName,
   sanitizeBrandText,
@@ -31,6 +32,7 @@ import { PhotoModeController } from "./ui/photoModeUi";
 import { NowPlayingToast } from "./ui/nowPlayingToast";
 import { EconomyLedger } from "./gacha/economyLedger";
 import type { DungeonEquipManifest } from "./gacha/types";
+import { buildGearEntriesFromDungeonManifest } from "./scene/equipmentVisuals";
 import { WishController } from "./ui/wishUi";
 import { createDefaultCharacterFactory } from "./characters/characterFactory";
 import { createDefaultClassFactory } from "./characters/classes/classFactory";
@@ -1410,22 +1412,8 @@ async function bootstrap(): Promise<void> {
       ]);
       if (!csManifest || !gearManifest || !compManifest || !dungeonManifest) return null;
       cachedDungeonEquipManifest = dungeonManifest;
-      // Register all 216 extracted JoySwordCloud Dungeon/NPC Equipment 3D GLBs into live EquipmentVisualManager!
-      const extraGear: Record<string, import("./scene/equipmentVisuals").GearManifestEntry> = {};
-      for (const item of dungeonManifest.items) {
-        if (!item.glbPath || !item.mode) continue;
-        extraGear[String(item.itemId)] = {
-          path: item.glbPath,
-          mode: item.mode,
-          attachBone: item.attachBone,
-          sourceMesh: item.sourceMesh ?? item.glbPath,
-          heroId: item.heroId,
-          equipPos: item.equipPos,
-          bytes: item.bytes,
-          sha256: item.sha256 ?? "",
-        };
-      }
-      renderer.mergeGearManifestEntries(extraGear);
+      // Ensure all 240 extracted JoySwordCloud Dungeon/NPC Equipment 3D GLBs (incl. heroPaths & dual weapons) are registered!
+      renderer.mergeGearManifestEntries(buildGearEntriesFromDungeonManifest(dungeonManifest));
       return {
         cashShop: csManifest,
         remaster: cashShop.getRemasterManifest(),
@@ -1461,8 +1449,19 @@ async function bootstrap(): Promise<void> {
           },
         ];
         if (equipImmediately) {
-          inventory.addAndEquipDeliveredItems(delivered);
-          hud.appendChat(`[WISH] Equipped ${prize.name}!`, "system");
+          const eqRes = inventory.addAndEquipDeliveredItems(delivered, { uncoverObscuringCostume: true });
+          if (eqRes.equippedCount > 0) {
+            const uncov =
+              eqRes.uncoveredCostumeNames.length > 0
+                ? ` (moved ${eqRes.uncoveredCostumeNames[0]} to Bag so it renders live!)`
+                : "";
+            hud.appendChat(`[WISH] Equipped ${prize.name}!${uncov}`, "system");
+          } else {
+            hud.appendChat(
+              `[WISH] Stored ${prize.name} in Bag (${eqRes.skippedReasons[0] ?? "switch hero in Lobby to equip"}).`,
+              "system"
+            );
+          }
         } else {
           inventory.addDeliveredItems(delivered);
         }
@@ -1472,8 +1471,15 @@ async function bootstrap(): Promise<void> {
         const delivered = cashShop.buildDeliveredItemsForProduct(prize.productNo);
         if (delivered.length > 0) {
           if (equipImmediately) {
-            inventory.addAndEquipDeliveredItems(delivered);
-            hud.appendChat(`[WISH] Equipped ${prize.name}!`, "system");
+            const eqRes = inventory.addAndEquipDeliveredItems(delivered, { uncoverObscuringCostume: true });
+            if (eqRes.equippedCount > 0) {
+              hud.appendChat(`[WISH] Equipped ${prize.name}!`, "system");
+            } else {
+              hud.appendChat(
+                `[WISH] Stored ${prize.name} in Bag (${eqRes.skippedReasons[0] ?? "switch hero in Lobby to equip"}).`,
+                "system"
+              );
+            }
           } else {
             inventory.addDeliveredItems(delivered);
           }
@@ -1493,6 +1499,50 @@ async function bootstrap(): Promise<void> {
             cashShop.previewProductInBoutique(prize.productNo!);
           });
         });
+        return;
+      }
+      if (prize.kind === "dungeon_equipment" && prize.dungeonEquipItemId && prize.equipSlot) {
+        const curHero = activeCharacterProfile?.id ?? "elsword";
+        if (prize.heroId !== "all" && prize.heroId !== curHero) {
+          hud.appendChat(
+            `[WISH] ${prize.name} is tailored for ${getHeroDisplayName(prize.heroId, prize.heroId)} — switch heroes in Lobby to preview in 3D.`,
+            "system"
+          );
+          return;
+        }
+        const previewSlot = prize.equipSlot;
+        const previewItem = {
+          id: `preview_deq_${prize.dungeonEquipItemId}`,
+          productId: prize.dungeonEquipItemId,
+          tab: "equip" as const,
+          name: prize.name,
+          icon: prize.icon,
+          qty: 1,
+          desc: prize.loreEpigraph ?? "Dungeon & NPC Equipment",
+          equipSlot: previewSlot,
+          isCashAvatar: false,
+          heroId: prize.heroId,
+        };
+        const previewMap: Partial<Record<import("./inventory/types").EquipSlotId, typeof previewItem>> = {
+          [previewSlot]: previewItem,
+        };
+        // Temporarily override any costume slot covering the previewed dungeon equipment so the 3D piece is immediately visible!
+        const coverSlotMap: Partial<Record<import("./inventory/types").EquipSlotId, import("./inventory/types").EquipSlotId>> = {
+          weapon: "costume_weapon",
+          top: "costume_top",
+          bottom: "costume_bottom",
+          gloves: "costume_gloves",
+          shoes: "costume_shoes",
+        };
+        const coverSlot = coverSlotMap[previewSlot];
+        if (coverSlot) {
+          previewMap[coverSlot] = previewItem;
+        }
+        void renderer.setEquipmentPreviewOverlay(previewMap);
+        hud.appendChat(`[WISH] Previewing ${prize.name} live in 3D for 6s!`, "system");
+        setTimeout(() => {
+          void renderer.clearEquipmentPreviewOverlay();
+        }, 6000);
       }
     },
     onOpenPhotoMode: () => photoMode.open(),
