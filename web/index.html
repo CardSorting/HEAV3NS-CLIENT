@@ -11,7 +11,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="theme-color" content="#0d1320" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <link rel="preload" as="image" type="image/webp" href="/splash/splash-keyart-sky.webp" fetchpriority="high" />
     <link rel="preload" as="image" type="image/webp" href="/splash/splash-crest.webp" fetchpriority="high" />
     <title>HEAV3NS</title>
@@ -168,6 +169,7 @@
     </div>
 
     <canvas id="viewport"></canvas>
+    <div id="el-atmo-grade" class="h3-atmo-grade" data-grade="daylight" aria-hidden="true"></div>
 
     <!-- CINEMATIC BUFFERED PAGE & REALM TRANSITION CURTAIN, ARRIVAL BANNER & EDGE PORTAL PROMPT -->
     <div id="el-zone-transition" class="zone-transition-curtain" aria-hidden="true">
@@ -177,13 +179,25 @@
         <div class="zone-transition-emblem" aria-hidden="true"></div>
         <div id="el-zt-kicker" class="zone-transition-kicker">TRAVELING TO</div>
         <div id="el-zt-title" class="zone-transition-title">Sylphwood Haven</div>
+        <div id="el-zt-lore" class="zone-transition-lore" hidden></div>
         <div class="zone-transition-bar" aria-hidden="true"><i></i></div>
       </div>
     </div>
     <div id="el-zone-banner" class="zone-arrival-banner" aria-live="polite" aria-hidden="true">
       <div id="el-zb-kicker" class="zone-arrival-kicker">VERDANT REACH</div>
       <div id="el-zb-title" class="zone-arrival-title">Sylphwood Haven</div>
+      <div id="el-zb-tagline" class="zone-arrival-tagline">Sunlit canopies and ancient wind chimes</div>
     </div>
+    <button id="el-now-playing" class="h3-now-playing" type="button" hidden aria-label="Open Astral Jukebox" title="Open Astral Jukebox">
+      <div class="h3-np-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div class="h3-np-copy">
+        <span class="h3-np-kicker">NOW PLAYING · JUKEBOX</span>
+        <span id="el-np-track" class="h3-np-track">Celestial Sanctuary</span>
+        <span id="el-np-amb" class="h3-np-amb">Forest Breeze &amp; Chimes</span>
+      </div>
+    </button>
+    <div id="el-jukebox-popover" class="h3-atmo-popover h3-jukebox-popover" hidden role="dialog" aria-label="Astral Jukebox"></div>
+    <div id="el-cmd-palette" class="h3-cmd-overlay" hidden role="dialog" aria-modal="true" aria-label="Celestial Command Palette"></div>
     <button id="el-portal-prompt" class="zone-portal-prompt" type="button" hidden>
       <span id="el-pp-dir" class="zone-pp-dir">▶</span>
       <span class="zone-pp-copy">
@@ -241,6 +255,8 @@
           <span id="boot-badge" class="el-status-pill warn">BOOT</span>
         </div>
         <div class="el-mm-head-actions">
+          <button id="btn-cmd-toggle" class="el-bgm-pill" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Command Palette">⌘</button>
+          <button id="btn-jukebox-toggle" class="el-bgm-pill" type="button" title="Astral Jukebox (11 Original Soundtracks)" aria-label="Astral Jukebox">🎵</button>
           <button id="btn-atmo-toggle" class="el-bgm-pill" type="button" title="Sky, Time of Day &amp; Weather" aria-label="Sky and Weather">🌌</button>
           <button id="btn-bgm-toggle" class="el-bgm-pill" type="button" title="Toggle Town &amp; Zone Music" aria-label="Toggle Background Music">🔊</button>
           <button id="net-badge" class="el-status-pill" title="Open Server Connection (O)">OFFLINE</button>
@@ -581,7 +597,7 @@
       <div class="el-win-body">
         <div class="el-combo-row"><span>Walk / Double-Tap Dash / Jump</span><b>← · → · ←←/→→ (or Shift) · ↑</b></div>
         <div class="el-combo-row"><span>Camera Field-of-View Zoom</span><b>Mouse Wheel · + / - · 0 Reset</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>N Map · T Rooms · G Guild · U Pets · V Ride · C Photo · J Card · F Talk · I Bag · M Atelier · B Pose · H Keys</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>N Map · T Rooms · G Guild · U Pets · V Ride · F9 Photo · J Card · F Talk · I Bag · M Atelier · B Pose · H Keys</b></div>
         <div class="el-bgm-opt-row">
           <span class="el-bgm-opt-label">♫ Music · <b id="el-bgm-now-playing">Celestial Sanctuary</b></span>
           <div class="el-bgm-opt-controls">

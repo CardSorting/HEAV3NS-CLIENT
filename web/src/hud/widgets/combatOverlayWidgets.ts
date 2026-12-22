@@ -4,7 +4,9 @@
  *   - `CutinWidget`: Left-side Special Active anime cut-in banner (HQ_CutIn_Elsword_1/2/3)
  *   - `MinimapWidget`: Top-right Ruben Village minimap live player marker
  */
+import { getHeroPortraitUrl } from "../../branding/brandIdentity.ts";
 import type { CharacterRuntimeProfile } from "../../characters/types.ts";
+import { createComboRankBadgeUri } from "../../icons/celestialStarterIcons.ts";
 import type { EquippedSlotInfo } from "../../ui/skillTreeUi.ts";
 import type { PlayerPose } from "../../wasm/coreBridge.ts";
 import type { HudContext, HudWidget } from "../types.ts";
@@ -13,17 +15,6 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const RUBEN_MIN_X = 488.0;
 const RUBEN_MAX_X = 5644.0;
-
-const CUTIN_BY_CLIP: Record<string, string> = {
-  SP1a_MegaSlash: "/staging/assets/ui/cutin_elsword_1.png",
-  SP1a_AssaultSlash: "/staging/assets/ui/cutin_elsword_1.png",
-  SP2a_FlameGeyser: "/staging/assets/ui/cutin_elsword_2.png",
-  SP2a_FatalFury: "/staging/assets/ui/cutin_elsword_2.png",
-  SP2a_RisingSlash: "/staging/assets/ui/cutin_elsword_2.png",
-  SP3a_UnlimitedBlade: "/staging/assets/ui/cutin_elsword_3.png",
-  SP3a_ArmageddonBlade: "/staging/assets/ui/cutin_elsword_3.png",
-  BoostPower: "/staging/assets/ui/cutin_elsword_3.png",
-};
 
 export class ComboCounterWidget implements HudWidget {
   public readonly id = "comboCounter" as const;
@@ -56,14 +47,15 @@ export class ComboCounterWidget implements HudWidget {
     const str = String(count);
     this.comboDigits.innerHTML = "";
     for (const ch of str) {
-      const img = document.createElement("img");
-      img.src = `/staging/assets/ui/num_red_${ch}.png`;
-      img.alt = ch;
-      this.comboDigits.appendChild(img);
+      const span = document.createElement("span");
+      span.className = "h3-combo-digit";
+      span.textContent = ch;
+      this.comboDigits.appendChild(span);
     }
-    const rank =
-      count >= 12 ? "combo_s" : count >= 7 ? "combo_a" : count >= 4 ? "combo_b" : "combo_c";
-    this.comboRank.src = `/staging/assets/ui/${rank}.png`;
+    const rank: "C" | "B" | "A" | "S" =
+      count >= 12 ? "S" : count >= 7 ? "A" : count >= 4 ? "B" : "C";
+    this.comboRank.src = createComboRankBadgeUri(rank);
+    this.comboRank.alt = `Rank ${rank}`;
   }
 
   public update(pose: PlayerPose, dt: number): void {
@@ -100,6 +92,7 @@ export class CutinWidget implements HudWidget {
   private hasCustomCutinByClip = true;
   private customCutinUrl = "";
   private clipToSkillName = new Map<string, string>();
+  private activeHeroId = "elsword";
   private mountedDom = false;
 
   public mount(ctx: HudContext): void {
@@ -115,6 +108,7 @@ export class CutinWidget implements HudWidget {
   }
 
   public applyCharacterProfile(profile: CharacterRuntimeProfile): void {
+    this.activeHeroId = profile.id;
     this.hasCustomCutinByClip = profile.capabilities.hasCustomCutinByClip;
     this.customCutinUrl = profile.meshes.cutinUrl;
     this.clipToSkillName = new Map(Object.entries(profile.skills.clipToDisplayName));
@@ -140,7 +134,7 @@ export class CutinWidget implements HudWidget {
       this.cutinArt.src =
         !this.hasCustomCutinByClip && this.customCutinUrl
           ? this.customCutinUrl
-          : CUTIN_BY_CLIP[pose.anim_clip] ?? this.customCutinUrl ?? "/staging/assets/ui/cutin_elsword_1.png";
+          : getHeroPortraitUrl(this.activeHeroId);
       this.cutinTitle.textContent = `${displayName}!`;
       this.cutinBox.classList.add("show");
       this.cutinTimer = 1.25;

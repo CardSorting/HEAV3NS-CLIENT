@@ -12,6 +12,7 @@ import type {
   TownNpcPlacement,
 } from "../npcs/types";
 import { getNpcPortraitUrl, sanitizeBrandText } from "../branding/brandIdentity.ts";
+import { getNpcRoleBadge } from "../icons/npcRoleEmblems.ts";
 
 export interface NpcDialogCallbacks {
   onOpenService: (service: NpcServiceId, npc: TownNpcPlacement) => void;
@@ -111,10 +112,11 @@ export class NpcDialogController {
     this.cb.onTalk(npc);
     this.promptBtn.hidden = true;
     const icon = ROLE_ICON[npc.role] ?? "💬";
+    const badge = getNpcRoleBadge(npc.role);
     const portraitUrl = getNpcPortraitUrl(npc.name);
     const avatarHtml = portraitUrl
-      ? `<div class="npc-dlg-portrait"><img src="${portraitUrl}" alt="${escapeHtml(npc.name)}" onerror="this.parentElement.innerHTML='${icon}'" /></div>`
-      : `<span class="npc-dlg-ico">${icon}</span>`;
+      ? `<div class="npc-dlg-portrait"><img src="${portraitUrl}" alt="${escapeHtml(npc.name)}" onerror="this.src='${badge.svgUri}'" /></div>`
+      : `<div class="npc-dlg-portrait npc-dlg-emblem"><img src="${badge.svgUri}" alt="${escapeHtml(npc.role)}" /></div>`;
 
     const actionsHtml = npc.services
       .map((svc) => {
@@ -126,7 +128,7 @@ export class NpcDialogController {
       .join("");
 
     this.dialogRoot.innerHTML = `
-      <div class="npc-dlg-card">
+      <div class="npc-dlg-card" data-npc-role="${escapeHtml(npc.role)}" style="--npc-accent:${badge.accentHex};">
         <div class="npc-dlg-head">
           <div class="npc-dlg-who">
             ${avatarHtml}
@@ -169,12 +171,12 @@ export class NpcDialogController {
       this.promptBtn.hidden = true;
     } else {
       this.promptBtn.hidden = false;
-      const icon = ROLE_ICON[nearestInRange.role] ?? "💬";
+      const badge = getNpcRoleBadge(nearestInRange.role);
       this.promptBtn.innerHTML = `<span class="npc-pr-key">F</span>
-        <span class="npc-pr-ico">${icon}</span>
+        <img class="npc-pr-emblem" src="${badge.svgUri}" alt="" aria-hidden="true" />
         <span class="npc-pr-copy">
           <b>${escapeHtml(nearestInRange.name)}</b>
-          <small>${escapeHtml(nearestInRange.title)}</small>
+          <small>${escapeHtml(sanitizeBrandText(nearestInRange.title))}</small>
         </span>`;
     }
 
@@ -188,7 +190,7 @@ export class NpcDialogController {
           el.type = "button";
           el.className = "npc-overhead-plate";
           const icon = ROLE_ICON[pl.role] ?? "💬";
-          el.innerHTML = `<span class="npc-op-title">${icon} ${escapeHtml(pl.title)}</span><span class="npc-op-name">${escapeHtml(pl.name)}</span>`;
+          el.innerHTML = `<span class="npc-op-title">${icon} ${escapeHtml(sanitizeBrandText(pl.title))}</span><span class="npc-op-name">${escapeHtml(pl.name)}</span>`;
           const hid = pl.houseId;
           el.addEventListener("click", () => {
             const found = npcLookup(hid);

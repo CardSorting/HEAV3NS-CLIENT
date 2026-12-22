@@ -38,6 +38,8 @@ export class LobbyStage3D {
   private readonly charHolder = new THREE.Group();
   private readonly contactShadow: THREE.Mesh;
   private readonly ringMesh: THREE.Mesh;
+  private readonly outerAstrolabe = new THREE.Group();
+  private readonly pedestalMotes: THREE.Points;
 
   private activeCharId = "";
   private activeGlbObj: THREE.Object3D | null = null;
@@ -94,25 +96,55 @@ export class LobbyStage3D {
     key.position.set(3, 5, 4);
     this.scene.add(key);
 
-    // Glowing El-Crystal Lobby Pedestal + Grounded Contact Shadow
-    const baseGeo = new THREE.CylinderGeometry(0.95, 1.15, 0.14, 36);
+    // Bespoke HEAV3NS Celestial Astrolabe Lobby Pedestal + Grounded Contact Shadow
+    const baseGeo = new THREE.CylinderGeometry(0.95, 1.18, 0.14, 48);
     const baseMat = new THREE.MeshStandardMaterial({
-      color: 0x151e34,
-      roughness: 0.85,
-      metalness: 0.15,
+      color: 0x101934,
+      roughness: 0.72,
+      metalness: 0.28,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.92,
     });
     const baseMesh = new THREE.Mesh(baseGeo, baseMat);
     baseMesh.position.y = -0.07;
     this.pedestalGroup.add(baseMesh);
 
-    const ringGeo = new THREE.RingGeometry(0.86, 0.98, 48);
+    const lipGeo = new THREE.TorusGeometry(1.06, 0.018, 10, 64);
+    lipGeo.rotateX(Math.PI / 2);
+    const lipMat = new THREE.MeshBasicMaterial({
+      color: 0xfde68a,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const lipMesh = new THREE.Mesh(lipGeo, lipMat);
+    lipMesh.position.y = 0.01;
+    this.outerAstrolabe.add(lipMesh);
+
+    const pipGeo = new THREE.OctahedronGeometry(0.042, 0);
+    const pipMat = new THREE.MeshBasicMaterial({
+      color: 0xfef9c3,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const pip = new THREE.Mesh(pipGeo, pipMat);
+      pip.position.set(Math.cos(a) * 1.14, 0.02, Math.sin(a) * 1.14);
+      pip.scale.set(0.7, 1.4, 0.7);
+      this.outerAstrolabe.add(pip);
+    }
+    this.pedestalGroup.add(this.outerAstrolabe);
+
+    const ringGeo = new THREE.RingGeometry(0.84, 0.98, 56);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0xfde047,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.68,
       side: THREE.DoubleSide,
       toneMapped: false,
       depthWrite: false,
@@ -120,6 +152,28 @@ export class LobbyStage3D {
     this.ringMesh = new THREE.Mesh(ringGeo, ringMat);
     this.ringMesh.position.y = 0.008;
     this.pedestalGroup.add(this.ringMesh);
+
+    const moteCount = 18;
+    const motePositions = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      const a = (i / moteCount) * Math.PI * 2;
+      const r = 0.88 + (i % 3) * 0.14;
+      motePositions[i * 3] = Math.cos(a) * r;
+      motePositions[i * 3 + 1] = 0.08 + (i % 5) * 0.24;
+      motePositions[i * 3 + 2] = Math.sin(a) * r;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute("position", new THREE.BufferAttribute(motePositions, 3));
+    const moteMat = new THREE.PointsMaterial({
+      color: 0xfde68a,
+      size: 0.048,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.pedestalMotes = new THREE.Points(moteGeo, moteMat);
+    this.pedestalGroup.add(this.pedestalMotes);
 
     this.contactShadow = createContactShadowMesh();
     this.contactShadow.position.y = 0.005;
@@ -140,6 +194,10 @@ export class LobbyStage3D {
     const mat = this.ringMesh.material as THREE.MeshBasicMaterial;
     if (mat && hex) {
       mat.color.set(hex);
+    }
+    const moteMat = this.pedestalMotes.material as THREE.PointsMaterial;
+    if (moteMat && hex) {
+      moteMat.color.set(hex);
     }
   }
 
@@ -415,6 +473,9 @@ export class LobbyStage3D {
 
     const pulse = 0.55 + 0.2 * Math.sin(this.shaderGlobals.uTime.value * 2.5);
     (this.ringMesh.material as THREE.MeshBasicMaterial).opacity = pulse;
+    this.outerAstrolabe.rotation.y += dt * 0.22;
+    this.pedestalMotes.rotation.y -= dt * 0.16;
+    this.pedestalMotes.position.y = Math.sin(this.shaderGlobals.uTime.value * 1.4) * 0.06;
 
     this.renderer.render(this.scene, this.camera);
   }

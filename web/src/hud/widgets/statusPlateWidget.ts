@@ -2,6 +2,7 @@
  * Top-Left Character Status Plate, Buff Bar & Way of the Sword Widget.
  */
 import type { CharacterRuntimeProfile } from "../../characters/types.ts";
+import { createAstralCoreGemUri } from "../../icons/celestialStarterIcons.ts";
 import type { ComputedCharacterStats, ConsumeMutationResult } from "../../inventory/types.ts";
 import type { PlayerPose, UnitSummary } from "../../wasm/coreBridge.ts";
 import type { HudContext, HudWidget } from "../types.ts";
@@ -186,13 +187,13 @@ export class StatusPlateWidget implements HudWidget {
       this.buffAwakeningSec.textContent = `${Math.ceil(pose.awakened_secs)}s`;
       const lit = Math.ceil((pose.awakened_secs / 30.0) * 3);
       this.beads.forEach((b, i) => {
-        b.src = i < lit ? `/staging/assets/ui/ell_${i + 1}.png` : "/staging/assets/ui/ell_gray.png";
+        b.src = createAstralCoreGemUri(i < lit, i);
       });
     } else {
       this.awakeBadge.style.display = "none";
       this.buffAwakening.classList.remove("active");
       this.beads.forEach((b, i) => {
-        b.src = `/staging/assets/ui/ell_${i + 1}.png`;
+        b.src = createAstralCoreGemUri(true, i);
       });
     }
 

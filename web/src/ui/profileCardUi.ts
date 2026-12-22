@@ -11,6 +11,9 @@ import {
   loadSavedLookbooks,
   type SavedLookbookEntry,
 } from "../cashshop/lookbookCodes.ts";
+import { getDailyStyleMuse } from "../cashshop/dailyStyleMuse.ts";
+import { ALL_PASSPORT_REALM_SLUGS, ExplorerPassport } from "../worlds/explorerPassport.ts";
+import { getWorldDisplayIdentity } from "../branding/brandIdentity.ts";
 import {
   PROFILE_BANNERS,
   PROFILE_MOOD_TAGS,
@@ -23,7 +26,8 @@ export interface ProfileCardCallbacks {
   getHeroId: () => string;
   getZoneDisplayName: () => string;
   getActiveCompanionName: () => string;
-  onExportCurrentLookbook?: () => string | null;
+  getPassport?: () => ExplorerPassport;
+  onExportCurrentLookbook?: (customTitle?: string) => string | null;
   onImportLookbookCode?: (code: string) => { ok: boolean; message: string };
   onClickSfx?: () => void;
 }
@@ -83,6 +87,9 @@ export class ProfileCardController {
     const portraitUrl = getHeroPortraitUrl(heroId);
     const compName = data.favoriteCompanionName || this.cb.getActiveCompanionName() || "None Selected";
     const savedLooks: SavedLookbookEntry[] = loadSavedLookbooks();
+    const muse = getDailyStyleMuse();
+    const passport = this.cb.getPassport?.() ?? new ExplorerPassport(false);
+    const pSum = passport.getSummary();
 
     this.winEl.innerHTML = `
       <div class="el-win-head">
@@ -134,6 +141,34 @@ export class ProfileCardController {
             ${PROFILE_BANNERS.map(
               (b) => `<button type="button" class="h3-pc-banner-btn ${b.id === data.bannerId ? "is-active" : ""}" data-pc-banner="${b.id}" title="${escapeHtml(b.label)}" style="background-image:url('${b.url}')"><span>${escapeHtml(b.label)}</span></button>`
             ).join("")}
+          </div>
+
+          <div class="h3-muse-card">
+            <div class="h3-muse-head">
+              <div>
+                <div class="h3-muse-kicker">✦ DAILY STYLE MUSE · ${escapeHtml(muse.dateKey)}</div>
+                <div class="h3-muse-title">${escapeHtml(muse.title)} <span class="h3-muse-tag">${escapeHtml(muse.accentTag)}</span></div>
+              </div>
+              <button type="button" class="wm-route-btn" data-pc-stamp-muse>✦ Stamp Look</button>
+            </div>
+            <div class="h3-muse-brief">${escapeHtml(muse.brief)}</div>
+            <div class="h3-muse-swatches" aria-hidden="true">
+              ${muse.palette.map((hex) => `<i style="background:${hex};"></i>`).join("")}
+            </div>
+          </div>
+
+          <div class="h3-passport-box">
+            <div class="h3-passport-head">
+              <span>🧭 Astralyn Realm Passport</span>
+              <b>${pSum.visited} / ${pSum.total} (${pSum.pct}%)</b>
+            </div>
+            <div class="h3-passport-grid">
+              ${ALL_PASSPORT_REALM_SLUGS.map((slug) => {
+                const info = getWorldDisplayIdentity(slug);
+                const seen = passport.hasVisited(slug);
+                return `<span class="h3-pp-stamp${seen ? " is-stamped" : ""}" title="${escapeHtml(info?.displayName ?? slug)}${seen ? " · Visited" : " · Undiscovered"}">${seen ? "✦" : "·"}</span>`;
+              }).join("")}
+            </div>
           </div>
 
           <div class="h3-pc-lookbook-box">
@@ -204,6 +239,18 @@ export class ProfileCardController {
         this.cb.onClickSfx?.();
         this.render();
       });
+    });
+    this.winEl.querySelector("[data-pc-stamp-muse]")?.addEventListener("click", () => {
+      const muse = getDailyStyleMuse();
+      const code = this.cb.onExportCurrentLookbook?.(`${muse.title} (${muse.dateKey.slice(5)})`);
+      if (!code) {
+        this.toast("Style an outfit in Celestial Atelier first to stamp today's Muse!");
+        return;
+      }
+      this.state.update({ pinnedLookCode: code });
+      this.cb.onClickSfx?.();
+      this.render();
+      this.toast(`✦ Stamped "${muse.title}" to your Lookbook!`);
     });
     this.winEl.querySelector("[data-pc-export-look]")?.addEventListener("click", () => {
       const code = this.cb.onExportCurrentLookbook?.();

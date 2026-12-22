@@ -23,6 +23,7 @@ import {
   getAtlasPlacement,
   getCategoryIcon,
 } from "../worlds/worldAtlasLayout";
+import { getWorldDisplayName } from "../branding/brandIdentity";
 import { WorldCatalogState } from "../worlds/worldCatalogState";
 import { getAdjacentWorldSlugs } from "../worlds/worldGraph";
 import type {
@@ -42,6 +43,10 @@ export type WorldMapViewMode = "atlas" | "gallery";
 
 const ATLAS_ZOOM_STEPS = [0.85, 1.0, 1.25, 1.5] as const;
 const FETCH_TIMEOUT_MS = 12_000;
+
+function worldLabel(world: Pick<WorldStageEntry, "slug" | "name" | "short_name">): string {
+  return getWorldDisplayName(world.slug, formatWorldDisplayName(world));
+}
 
 function escapeHtml(s: string): string {
   return s
@@ -201,10 +206,10 @@ export class WorldMapController {
       this.state.setActiveSlug(world.slug);
       this.cb.onClose?.();
     } catch (err) {
-      const displayName = formatWorldDisplayName(world);
+      const displayName = worldLabel(world);
       this.showToast(`Could not travel to ${displayName}. Tap to retry.`, true);
       this.cb.onLog(
-        `[WORLD] Travel to ${world.name} failed: ${err instanceof Error ? err.message : String(err)}`
+        `[WORLD] Travel to ${displayName} failed: ${err instanceof Error ? err.message : String(err)}`
       );
     } finally {
       this.state.setTravelingSlug(null);
@@ -298,8 +303,8 @@ export class WorldMapController {
       if (w) {
         this.showToast(
           nowFav
-            ? `★ Pinned ${formatWorldDisplayName(w)}`
-            : `Removed ${formatWorldDisplayName(w)}`,
+            ? `★ Pinned ${worldLabel(w)}`
+            : `Removed ${worldLabel(w)}`,
           false
         );
       }
@@ -614,7 +619,7 @@ export class WorldMapController {
     if (!world) return "";
 
     const placement = getAtlasPlacement(world.slug);
-    const displayName = formatWorldDisplayName(world);
+    const displayName = worldLabel(world);
     const catIcon = getCategoryIcon(world.category);
     const catLabel = WorldCatalogState.formatCategoryLabel(world.category);
     const isCurrent = world.slug === activeSlug;
@@ -661,7 +666,7 @@ export class WorldMapController {
                   type="button"
                   class="wma-hop-btn"
                   ${westWorld ? `data-focus-slug="${escapeHtml(westWorld.slug)}"` : "disabled"}
-                  aria-label="${westWorld ? `West: ${escapeHtml(formatWorldDisplayName(westWorld))}` : "Western edge"}">
+                  aria-label="${westWorld ? `West: ${escapeHtml(worldLabel(westWorld))}` : "Western edge"}">
                   <span class="wma-hop-arr" aria-hidden="true">◀</span>
                   <span class="wma-hop-name">${westWorld ? escapeHtml(getAtlasPlacement(westWorld.slug).pinLabel) : "—"}</span>
                 </button>
@@ -669,7 +674,7 @@ export class WorldMapController {
                   type="button"
                   class="wma-hop-btn"
                   ${eastWorld ? `data-focus-slug="${escapeHtml(eastWorld.slug)}"` : "disabled"}
-                  aria-label="${eastWorld ? `East: ${escapeHtml(formatWorldDisplayName(eastWorld))}` : "Eastern edge"}">
+                  aria-label="${eastWorld ? `East: ${escapeHtml(worldLabel(eastWorld))}` : "Eastern edge"}">
                   <span class="wma-hop-name">${eastWorld ? escapeHtml(getAtlasPlacement(eastWorld.slug).pinLabel) : "—"}</span>
                   <span class="wma-hop-arr" aria-hidden="true">▶</span>
                 </button>
@@ -713,7 +718,7 @@ export class WorldMapController {
         const icon = getCategoryIcon(w.category);
         const leftPct = ((p.x / ATLAS_CANVAS_WIDTH) * 100).toFixed(3);
         const topPct = ((p.y / ATLAS_CANVAS_HEIGHT) * 100).toFixed(3);
-        const displayName = formatWorldDisplayName(w);
+        const displayName = worldLabel(w);
 
         return `<button
           type="button"
@@ -777,7 +782,7 @@ export class WorldMapController {
     const cardsHtml = filteredWorlds
       .map((w) => {
         const p = getAtlasPlacement(w.slug);
-        const displayName = formatWorldDisplayName(w);
+        const displayName = worldLabel(w);
         const icon = getCategoryIcon(w.category);
         const isCurrent = w.slug === activeSlug;
         const isTraveling = w.slug === travelingSlug;
@@ -858,7 +863,7 @@ export class WorldMapController {
     const focusedSlug = this.state.getFocusedSlug();
     const travelingSlug = this.state.getTravelingSlug();
     const activeWorld = this.state.getActiveWorld();
-    const activeName = activeWorld ? formatWorldDisplayName(activeWorld) : "Sanctuary";
+    const activeName = activeWorld ? worldLabel(activeWorld) : "Sanctuary";
     const allWorlds = this.state.getWorlds();
     const filteredWorlds = this.state.getFilteredWorlds();
 

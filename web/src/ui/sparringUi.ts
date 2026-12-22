@@ -19,6 +19,7 @@
 import type { CharacterRuntimeProfile } from "../characters/types";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import type { PvpManifest } from "../pvp/types";
+import { downloadStoryInviteCardPng } from "../sparring/storyInviteCard";
 import {
   generateCastNpcReaction,
   QUICK_RP_ACTIONS,
@@ -569,6 +570,29 @@ export class SparringRoomController {
         return;
       }
 
+      // Export shareable PNG Story Room Invite Card
+      if (target.closest("[data-rp-export-invite]")) {
+        const room = this.state.getActiveRoom();
+        if (room) {
+          const theme = ROLEPLAY_THEMES[room.theme] ?? ROLEPLAY_THEMES.fantasy;
+          const mood = ROLEPLAY_MOODS[room.mood] ?? ROLEPLAY_MOODS.twilight;
+          const ok = downloadStoryInviteCardPng({
+            title: room.title,
+            roomCode: room.roomCode,
+            themeLabel: theme.shortLabel,
+            moodLabel: mood.label,
+            stageName: this.state.getStageBySlug(room.stageSlug)?.name ?? room.stageSlug,
+            castCount: room.participants.length,
+            maxCast: Math.max(room.participants.length, 4),
+          });
+          this.setFeedback(
+            ok ? `Saved PNG invite card for ${room.roomCode}!` : "Unable to export invite card.",
+            !ok
+          );
+        }
+        return;
+      }
+
       if (target.closest("[data-rp-toggle-actions]")) {
         this.actionsOpen = !this.actionsOpen;
         this.castMenuOpen = false;
@@ -1014,6 +1038,7 @@ export class SparringRoomController {
           <div class="rp-room-title-group">
             <span class="rp-badge-theme">${theme.icon} ${escapeHtml(theme.shortLabel)}</span>
             <button type="button" class="rp-code-chip" data-rp-copy-code title="Copy shareable room code">${room.password ? "🔒" : "🌐"} ${escapeHtml(room.roomCode)} 📋</button>
+            <button type="button" class="rp-code-chip" data-rp-export-invite title="Download PNG Story Room Invite Card">📸 Card</button>
             <span class="rp-room-title">${escapeHtml(room.title)}</span>
             <span class="rp-room-cast-cnt">${mood.icon} ${room.participants.length}/${openCap}</span>
           </div>

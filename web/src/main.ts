@@ -8,13 +8,18 @@
 import "./ui/elswordHud.css";
 import { SkillAudioPlayer } from "./audio/skillAudio";
 import { WorldBgmPlayer } from "./audio/worldBgm";
-import { UiSfxPlayer } from "./audio/uiSfx";
+import { UiSfxPlayer, getFootstepSurfaceForZone } from "./audio/uiSfx";
 import { BIOME_AMBIENCE_SPECS, BiomeAmbiencePlayer } from "./audio/biomeAmbience";
 import {
   BRAND,
+  WORLD_DISPLAY_IDENTITY,
   getWorldDisplayIdentity,
   getWorldDisplayName,
 } from "./branding/brandIdentity";
+import { getLoreForZone } from "./branding/astralLore";
+import { ExplorerPassport } from "./worlds/explorerPassport";
+import { JukeboxPopoverController, JUKEBOX_TRACKS, getJukeboxTrackTitle } from "./ui/jukeboxPopover";
+import { CommandPaletteController, type CommandPaletteItem } from "./ui/commandPalette";
 import {
   ATMOSPHERE_CHOICES,
   ATMOSPHERE_PRESETS,
@@ -24,6 +29,7 @@ import {
 } from "./scene/atmosphereEngine";
 import { PhotoModeController } from "./ui/photoModeUi";
 import { ProfileCardController } from "./ui/profileCardUi";
+import { NowPlayingToast } from "./ui/nowPlayingToast";
 import { decodeLookbookCode, saveLookbookEntry } from "./cashshop/lookbookCodes";
 import { createDefaultCharacterFactory } from "./characters/characterFactory";
 import { createDefaultClassFactory } from "./characters/classes/classFactory";
@@ -127,6 +133,7 @@ async function bootstrap(): Promise<void> {
   let uiSfxRef: UiSfxPlayer | null = null;
   let photoModeRef: PhotoModeController | null = null;
   let profileCardRef: ProfileCardController | null = null;
+  let cmdPaletteRef: CommandPaletteController | null = null;
   let coreRef: WasmCoreBridge | null = null;
   let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
   let activeCombatMeta: CombatMetaData | null = null;
@@ -137,6 +144,7 @@ async function bootstrap(): Promise<void> {
   const touchControls = new MobileTouchControls(input);
   const viewportEl = $<HTMLCanvasElement>("viewport");
   const renderer = new ElswordRenderer(viewportEl, 0.01);
+  renderer.atmosphere.attachGradeElement(document.getElementById("el-atmo-grade"));
   const poseController = new IdlePoseController();
   const companionState = new CompanionState();
   const lazyAssets = new LazyAssetManager();
@@ -320,6 +328,22 @@ async function bootstrap(): Promise<void> {
   uiSfx.attachAutoUnlock();
   const biomeAmbience = new BiomeAmbiencePlayer();
   biomeAmbience.attachVisibilityHandler();
+  const passport = new ExplorerPassport(true);
+  const nowPlaying = new NowPlayingToast();
+  const jukebox = new JukeboxPopoverController(
+    document.getElementById("el-jukebox-popover"),
+    worldBgm,
+    () => uiSfx.play("click")
+  );
+  document.getElementById("el-now-playing")?.addEventListener("click", () => {
+    uiSfx.play("open");
+    jukebox.toggle();
+  });
+  document.getElementById("btn-jukebox-toggle")?.addEventListener("click", () => {
+    uiSfx.play("open");
+    jukebox.toggle();
+  });
+  let lastBgmTitle = "";
 
   // Bind UI Foley (SFX) & Per-Biome Ambience controls in Options (`#win-help`)
   const sfxOptMuteBtn = document.getElementById("btn-opt-sfx-mute") as HTMLButtonElement | null;
@@ -386,8 +410,15 @@ async function bootstrap(): Promise<void> {
     if (bgmOptVolEl) {
       bgmOptVolEl.value = String(Math.round(snap.volume * 100));
     }
+    const displayTrack = getJukeboxTrackTitle(snap.trackId);
     if (bgmNowEl) {
-      bgmNowEl.textContent = snap.trackTitle;
+      bgmNowEl.textContent = displayTrack;
+    }
+    if (displayTrack && displayTrack !== lastBgmTitle) {
+      lastBgmTitle = displayTrack;
+      if (!inLobby && !snap.muted) {
+        nowPlaying.show(displayTrack, BIOME_AMBIENCE_SPECS[biomeAmbience.getActiveBiome()].label);
+      }
     }
   });
 
@@ -567,15 +598,19 @@ async function bootstrap(): Promise<void> {
         touchControls.setMenuDrawerOpen(false);
         worldBgm.playForZone("lobby_sanctuary");
         setAmbienceZone("lobby_sanctuary");
+      } else {
+        nowPlaying.resetDedup();
       }
       syncCombatBlock();
     },
     async onBufferedEnterWorld(char, performSwap) {
+      const targetZone = renderer.getActiveWorldKey() || "ruben_village";
       await pageTransitions.runBuffered(
         {
           kicker: `ENTERING ${BRAND.realm.toUpperCase()}`,
           title: char.nickname,
-          postcardUrl: getPostcardForZone(renderer.getActiveWorldKey() || "ruben_village"),
+          postcardUrl: getPostcardForZone(targetZone),
+          lore: getLoreForZone(targetZone),
         },
         async () => {
           await performSwap();
@@ -901,6 +936,11 @@ async function bootstrap(): Promise<void> {
 
   window.addEventListener("keydown", (e) => {
     if (inLobby) return;
+    if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
+      e.preventDefault();
+      cmdPaletteRef?.toggle();
+      return;
+    }
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.key === "Escape") {
@@ -915,6 +955,10 @@ async function bootstrap(): Promise<void> {
       const atmoPop = document.getElementById("el-atmo-popover");
       if (atmoPop && !atmoPop.hidden) {
         atmoPop.hidden = true;
+        return;
+      }
+      if (jukebox.isOpen()) {
+        jukebox.close();
         return;
       }
     }
@@ -1302,8 +1346,9 @@ async function bootstrap(): Promise<void> {
     getHeroId: () => activeCharacterProfile?.id ?? "elsword",
     getZoneDisplayName: () => getWorldDisplayName(renderer.getActiveWorldKey() || "ruben_village"),
     getActiveCompanionName: () => companionState.getActivePet()?.name ?? "",
-    onExportCurrentLookbook: () => {
-      const exported = cashShop.exportFittingLookbook();
+    getPassport: () => passport,
+    onExportCurrentLookbook: (customTitle) => {
+      const exported = cashShop.exportFittingLookbook(customTitle);
       if (!exported) return null;
       saveLookbookEntry({
         heroId: exported.recipe.heroId,
@@ -1330,6 +1375,104 @@ async function bootstrap(): Promise<void> {
     onClickSfx: () => uiSfx.play("click"),
   });
   profileCardRef = profileCard;
+
+  // --- Wave 6: Celestial Quick Command Palette (Ctrl+K / Cmd+K) ---
+  const buildCommandPaletteItems = (): CommandPaletteItem[] => {
+    const items: CommandPaletteItem[] = [
+      { id: "act-photo", group: "Actions", icon: "📸", label: "Celestial Camera Photo Mode", hint: "F9 / Shift+C", keywords: "screenshot snapshot png", run: () => photoMode.open() },
+      { id: "act-card", group: "Actions", icon: "🪪", label: "Astral Card, Muse & Passport", hint: "J", keywords: "profile lookbook daily", run: () => profileCard.toggle() },
+      { id: "act-jukebox", group: "Actions", icon: "🎵", label: "Open Astral Jukebox", hint: "11 Original Tracks", keywords: "music bgm radio", run: () => jukebox.toggle() },
+      { id: "act-atelier", group: "Actions", icon: "🛍️", label: "Celestial Atelier", hint: "M", keywords: "boutique outfits shop fashion", run: () => hud.toggleWindow("win-shop") },
+      { id: "act-bag", group: "Actions", icon: "🎒", label: "Wardrobe & Item Bag", hint: "I", keywords: "gear costume equip", run: () => hud.toggleWindow("win-bag") },
+      { id: "act-rooms", group: "Actions", icon: "🎭", label: "Story & Roleplay Rooms", hint: "T", keywords: "social chat dice", run: () => hud.toggleWindow("win-sparring") },
+      { id: "act-pets", group: "Actions", icon: "🐾", label: "Pets & Riding Mounts", hint: "U · V", keywords: "companions ride", run: () => hud.toggleWindow("win-companions") },
+      { id: "act-map", group: "Actions", icon: "🗺️", label: "World Travel Atlas", hint: "N", keywords: "teleport warp", run: () => hud.toggleWindow("win-worlds") },
+      { id: "act-guild", group: "Actions", icon: "🏰", label: "Celestial Vanguard Guild", hint: "G", keywords: "sanctuary hall", run: () => hud.toggleWindow("win-guild") },
+    ];
+    for (const [slug, info] of Object.entries(WORLD_DISPLAY_IDENTITY)) {
+      items.push({
+        id: `realm-${slug}`,
+        group: "Realms",
+        icon: "✦",
+        label: info.displayName,
+        hint: info.regionKicker,
+        keywords: `${slug} ${info.tagline}`,
+        run: () => {
+          void lazyAssets.ensure("worlds_manifest").then(() => {
+            const w = worldMapRef?.state.getWorldBySlug(slug);
+            if (w) void travelToWorldEntry(w);
+          });
+        },
+      });
+    }
+    items.push({
+      id: "jb-auto",
+      group: "Jukebox",
+      icon: "↺",
+      label: "Jukebox: Auto (Follow Zone)",
+      hint: "Release track lock",
+      keywords: "music reset",
+      run: () => {
+        worldBgm.clearTrackLock();
+        hud.appendChat("[JUKEBOX] Returned to Auto (Follow Zone).", "system");
+      },
+    });
+    for (const tr of JUKEBOX_TRACKS) {
+      items.push({
+        id: `jb-${tr.id}`,
+        group: "Jukebox",
+        icon: "♪",
+        label: `Play: ${tr.title}`,
+        hint: tr.region,
+        keywords: "bgm music song track",
+        run: () => {
+          worldBgm.playTrack(tr.id);
+          hud.appendChat(`[JUKEBOX] Playing "${tr.title}".`, "system");
+        },
+      });
+    }
+    for (const c of ATMOSPHERE_CHOICES) {
+      const label = c === "auto" ? "Sky: Auto (Biome Default)" : `Sky: ${ATMOSPHERE_PRESETS[c].label}`;
+      items.push({
+        id: `sky-${c}`,
+        group: "Atmosphere",
+        icon: c === "auto" ? "✦" : ATMOSPHERE_PRESETS[c].icon,
+        label,
+        hint: "Time of Day",
+        keywords: "lighting sky dome mood",
+        run: () => {
+          renderer.atmosphere.setTimeChoice(c);
+          renderAtmoPopover();
+        },
+      });
+    }
+    for (const w of WEATHER_CHOICES) {
+      const label = w === "auto" ? "Weather: Auto (Biome Default)" : `Weather: ${WEATHER_SPECS[w].label}`;
+      items.push({
+        id: `wx-${w}`,
+        group: "Atmosphere",
+        icon: w === "auto" ? "✦" : WEATHER_SPECS[w].icon,
+        label,
+        hint: "Particles",
+        keywords: "rain snow blossom embers mist",
+        run: () => {
+          renderer.atmosphere.setWeatherChoice(w);
+          renderAtmoPopover();
+        },
+      });
+    }
+    return items;
+  };
+  const cmdPalette = new CommandPaletteController(
+    document.getElementById("el-cmd-palette"),
+    buildCommandPaletteItems,
+    () => uiSfx.play("click")
+  );
+  cmdPaletteRef = cmdPalette;
+  document.getElementById("btn-cmd-toggle")?.addEventListener("click", () => {
+    uiSfx.play("open");
+    cmdPalette.toggle();
+  });
   document.getElementById("menu-profile")?.addEventListener("click", () => {
     uiSfx.play(profileCard.isOpen() ? "close" : "open");
     profileCard.toggle();
@@ -1367,8 +1510,11 @@ async function bootstrap(): Promise<void> {
     if (mobMapNameEl) mobMapNameEl.textContent = info?.displayName ?? shortName;
     const zbKicker = document.getElementById("el-zb-kicker");
     const zbTitle = document.getElementById("el-zb-title");
+    const zbTagline = document.getElementById("el-zb-tagline");
     if (info && zbKicker) zbKicker.textContent = info.regionKicker;
     if (zbTitle) zbTitle.textContent = displayFull;
+    if (info && zbTagline) zbTagline.textContent = info.tagline;
+    if (zoneSlug) passport.stampZone(zoneSlug);
   }
 
   // Register heavy world/FX/UI assets on LazyAssetManager (zero boot blocking!)
@@ -1737,7 +1883,7 @@ async function bootstrap(): Promise<void> {
       activeWorldPortals = buildWorldPortals(
         slug,
         linemap,
-        (targetSlug) => worldMapRef?.state.getWorldBySlug(targetSlug)?.name ?? targetSlug
+        (targetSlug) => getWorldDisplayName(targetSlug, worldMapRef?.state.getWorldBySlug(targetSlug)?.name ?? targetSlug)
       );
     }
     renderer.setWorldPortals(activeWorldPortals);
@@ -1778,6 +1924,7 @@ async function bootstrap(): Promise<void> {
           kicker: entryKicker,
           title: displayWorldName,
           postcardUrl: getPostcardForZone(world.slug),
+          lore: getLoreForZone(world.slug),
         },
         async (isCurrent) => {
           const lm = await fetchWorldLineMapCached(world);
@@ -2120,6 +2267,7 @@ async function bootstrap(): Promise<void> {
             kicker: `STORY ROOM #${room.roomNumber}`,
             title: stage.name,
             postcardUrl: getPostcardForZone(stage.slug),
+            lore: getLoreForZone(stage.slug, room.roomNumber),
           },
           async (isCurrent) => {
             const lmResp = await fetch(`/staging/assets/${stage.linemap_path}`);
@@ -2691,6 +2839,7 @@ async function bootstrap(): Promise<void> {
           });
           activePromptPortal = prox.nearby;
           renderer.setPortalApproachHighlight(prox.nearby?.side ?? null, prox.approachProgress);
+          uiSfx.setPortalProximity(prox.nearby ? prox.approachProgress : 0);
           if (portalPromptEl) {
             if (prox.nearby) {
               portalPromptEl.hidden = false;
@@ -2707,9 +2856,23 @@ async function bootstrap(): Promise<void> {
           }
         } else {
           renderer.setPortalApproachHighlight(null, 0);
+          uiSfx.setPortalProximity(0);
           if (portalPromptEl && !portalPromptEl.hidden) {
             portalPromptEl.hidden = true;
           }
+        }
+
+        // Gentle velocity-gated procedural surface footsteps in towns & sanctuaries
+        if (
+          !inLobby &&
+          !modalBlocked &&
+          !activeEpicBrain &&
+          pose.on_ground &&
+          Math.abs(pose.vel[0]) > 45 &&
+          !companionState.isMounted()
+        ) {
+          const isRunning = Math.abs(pose.vel[0]) > 240;
+          uiSfx.playFootstep(getFootstepSurfaceForZone(renderer.getActiveWorldKey() || "ruben_village"), isRunning);
         }
 
         // Project 3D Town / Rest Area / Guild Hall NPC overhead nameplates & [F] talk prompt

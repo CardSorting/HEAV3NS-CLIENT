@@ -326,6 +326,8 @@ export class AtmosphereEngine {
   private hemiLight: THREE.HemisphereLight | null = null;
   private dirLight: THREE.DirectionalLight | null = null;
   private rimLight: THREE.DirectionalLight | null = null;
+  private gradeEl: HTMLElement | null = null;
+  private enabledFlag = true;
 
   constructor(loadPrefs = true) {
     if (loadPrefs) this.hydratePrefs();
@@ -407,9 +409,25 @@ export class AtmosphereEngine {
     this.refreshActive();
   }
 
+  public attachGradeElement(el: HTMLElement | null): void {
+    this.gradeEl = el;
+    this.syncGradeElement();
+  }
+
+  private syncGradeElement(): void {
+    if (!this.gradeEl) return;
+    if (!this.enabledFlag) {
+      this.gradeEl.setAttribute("data-grade", "off");
+    } else {
+      this.gradeEl.setAttribute("data-grade", this.activePreset);
+    }
+  }
+
   public setEnabled(enabled: boolean): void {
+    this.enabledFlag = Boolean(enabled);
     if (this.skyMesh) this.skyMesh.visible = enabled && this.prefs.skyDomeEnabled;
     if (this.particlePoints) this.particlePoints.visible = enabled;
+    this.syncGradeElement();
   }
 
   public update(dt: number, anchor?: THREE.Vector3): void {
@@ -480,6 +498,7 @@ export class AtmosphereEngine {
     this.activeWeather = resolveWeatherForZone(this.activeZone, this.prefs.weatherChoice);
     this.applyPresetToScene(ATMOSPHERE_PRESETS[this.activePreset]);
     this.rebuildParticles(WEATHER_SPECS[this.activeWeather]);
+    this.syncGradeElement();
     return this.activePreset;
   }
 

@@ -136,7 +136,7 @@ test("filterBagItemsByQuery matches item names, slot labels, and descriptions ca
   assert.equal(ringMatches.length, 1);
   assert.equal(ringMatches[0].id, "backup_ring");
 
-  const descMatches = filterBagItemsByQuery(all, "elsword");
+  const descMatches = filterBagItemsByQuery(all, "sylphwood");
   assert.ok(descMatches.length >= 1);
 });
 

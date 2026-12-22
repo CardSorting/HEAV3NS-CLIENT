@@ -7,6 +7,7 @@
  *     hotbar key the player is customizing, with 1-tap equip or swap.
  *   - Persists independent 8-slot PvP loadouts per 2nd class.
  */
+import { SKILL_SIGIL_FALLBACK_ICON } from "../icons/celestialStarterIcons.ts";
 import type {
   EquippedSlotInfo,
   SkillCombatGroup,
@@ -234,7 +235,7 @@ export class SkillTreeState {
         // strictly 0 if unrecovered so activation is blocked.
         playableSlot: isRec ? idx + 1 : 0,
         name: sk?.name ?? `Slot ${HUD_SLOT_KEYS[idx]}`,
-        iconUrl: sk?.icon ? `${this.baseUrl}/${sk.icon}` : "/staging/assets/ui/icon_mega_slash.png",
+        iconUrl: sk?.icon ? `${this.baseUrl}/${sk.icon}` : SKILL_SIGIL_FALLBACK_ICON,
         mpCost: sk?.mp_cost ?? 0,
         cooldown: sk?.cooldown ?? 6,
         recovered: isRec,

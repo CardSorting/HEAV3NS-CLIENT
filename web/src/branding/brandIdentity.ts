@@ -223,6 +223,7 @@ export interface HeroDisplayIdentity {
   epithet: string;
   accentHex: string;
   portraitUrl: string;
+  lobbyBgUrl: string;
 }
 
 export const HERO_DISPLAY_IDENTITY: Readonly<Record<string, HeroDisplayIdentity>> = Object.freeze({
@@ -232,6 +233,7 @@ export const HERO_DISPLAY_IDENTITY: Readonly<Record<string, HeroDisplayIdentity>
     epithet: "Solar Vanguard",
     accentHex: "#ef4444",
     portraitUrl: "/portraits/hero_elsword.webp",
+    lobbyBgUrl: "/postcards/postcard_capital.webp",
   },
   aisha: {
     id: "aisha",
@@ -239,6 +241,7 @@ export const HERO_DISPLAY_IDENTITY: Readonly<Record<string, HeroDisplayIdentity>
     epithet: "Arcane Luminary",
     accentHex: "#a855f7",
     portraitUrl: "/portraits/hero_aisha.webp",
+    lobbyBgUrl: "/sky/sky_aurora.webp",
   },
   rena: {
     id: "rena",
@@ -246,6 +249,7 @@ export const HERO_DISPLAY_IDENTITY: Readonly<Record<string, HeroDisplayIdentity>
     epithet: "Gale Warden",
     accentHex: "#22c55e",
     portraitUrl: "/portraits/hero_rena.webp",
+    lobbyBgUrl: "/postcards/postcard_forest.webp",
   },
   raven: {
     id: "raven",
@@ -253,6 +257,7 @@ export const HERO_DISPLAY_IDENTITY: Readonly<Record<string, HeroDisplayIdentity>
     epithet: "Obsidian Duelist",
     accentHex: "#64748b",
     portraitUrl: "/portraits/hero_raven.webp",
+    lobbyBgUrl: "/sky/sky_starlight.webp",
   },
   eve: {
     id: "eve",
@@ -260,6 +265,7 @@ export const HERO_DISPLAY_IDENTITY: Readonly<Record<string, HeroDisplayIdentity>
     epithet: "Astral Sovereign",
     accentHex: "#38bdf8",
     portraitUrl: "/portraits/hero_eve.webp",
+    lobbyBgUrl: "/postcards/postcard_citadel.webp",
   },
   chung: {
     id: "chung",
@@ -267,6 +273,7 @@ export const HERO_DISPLAY_IDENTITY: Readonly<Record<string, HeroDisplayIdentity>
     epithet: "Azure Bastion",
     accentHex: "#60a5fa",
     portraitUrl: "/portraits/hero_chung.webp",
+    lobbyBgUrl: "/postcards/postcard_water.webp",
   },
   ara: {
     id: "ara",
@@ -274,6 +281,7 @@ export const HERO_DISPLAY_IDENTITY: Readonly<Record<string, HeroDisplayIdentity>
     epithet: "Foxfire Lancer",
     accentHex: "#f97316",
     portraitUrl: "/portraits/hero_ara.webp",
+    lobbyBgUrl: "/sky/sky_golden.webp",
   },
   elesis: {
     id: "elesis",
@@ -281,6 +289,7 @@ export const HERO_DISPLAY_IDENTITY: Readonly<Record<string, HeroDisplayIdentity>
     epithet: "Dawnbreaker",
     accentHex: "#dc2626",
     portraitUrl: "/portraits/hero_elesis.webp",
+    lobbyBgUrl: "/postcards/postcard_oasis.webp",
   },
 });
 
@@ -310,6 +319,11 @@ export function getHeroPortraitUrl(heroId: string): string {
   return HERO_DISPLAY_IDENTITY[norm]?.portraitUrl ?? "/portraits/hero_elsword.webp";
 }
 
+export function getHeroLobbyBackdropUrl(heroId: string): string {
+  const norm = String(heroId || "").toLowerCase().trim();
+  return HERO_DISPLAY_IDENTITY[norm]?.lobbyBgUrl ?? "/splash/splash-keyart-sky.webp";
+}
+
 export function getHeroDisplayIdentity(heroId: string): HeroDisplayIdentity | undefined {
   const norm = String(heroId || "").toLowerCase().trim();
   return HERO_DISPLAY_IDENTITY[norm];
@@ -336,20 +350,44 @@ export function formatLumen(amount: number): string {
 const BRAND_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bElsword\s+Cash\s+Shop\b/gi, BRAND.boutique],
   [/\bElrios\s+Guild\s+Hall\b/gi, BRAND.sanctuary],
+  [/\bElrios\s+Guild\s+Board\b/gi, "Sanctuary Board"],
   [/\bEl\s+Search\s+Party\b/gi, BRAND.guildOrder],
-  [/\bK-?Ching\b/gi, BRAND.currency],
-  [/\bElrios\b/gi, BRAND.realm],
-  [/\bCobo\b/gi, BRAND.courier],
-  [/\bCash\s+Shop\b/gi, BRAND.boutique],
+  [/\bGuild\s+Hall\b/gi, BRAND.sanctuary],
   [/\bVelder\s+Ship\s+to\s+Hamel\b/gi, "Celestia Galleon"],
+  [/\bVelder\s+Rest\s+Area\b/gi, "Amber Promenade"],
+  [/\bbattleship\s+to\s+Hamel\b/gi, "Celestia Galleon"],
+  [/\bship\s+to\s+Hamel\b/gi, "Celestia Galleon"],
   [/\bRuben\s+Village\b/gi, "Sylphwood Haven"],
   [/\bElder\s+Village\b/gi, "Oakhaven Crossing"],
   [/\bBethma\s+Village\b/gi, "Cinder Gorge"],
+  [/\bBethma\s+Canyon\b/gi, "Sunstone Canyon"],
   [/\bAltera\s+Village\b/gi, "Aetheria Citadel"],
+  [/\bAltera\s+Island\b/gi, "Aetheria Spires"],
   [/\bFeita\s+Village\b/gi, "Starfall Terrace"],
   [/\bVelder\s+Village\b/gi, "Solstice Capital"],
   [/\bHamel\s+Village\b/gi, "Azure Tidewater"],
   [/\bSander\s+Village\b/gi, "Mirage Oasis"],
+  [/\bBarren\s+Sander\b/gi, "Amber Dunes"],
+  [/\bWater\s+Temple\b/gi, "Tidal Spire"],
+  [/\bWally's\s+Castle\b/gi, "the Old Keep"],
+  [/\bEl\s+Tree\b/gi, "World Tree"],
+  [/\bEl\s+shards\b/gi, "Astral shards"],
+  [/\bK-?Ching\b/gi, BRAND.currency],
+  [/\bElrios\b/gi, BRAND.realm],
+  [/\bCobo\b/gi, BRAND.courier],
+  [/\bCash\s+Shop\b/gi, BRAND.boutique],
+  [/\bNasod\b/gi, "Automata"],
+  [/\bPonggos\b/gi, "Skyforgers"],
+  [/\bPonggo\b/gi, "Skyforger"],
+  [/\bRuben\b/g, "Sylphwood"],
+  [/\bElder\b/g, "Oakhaven"],
+  [/\bBethma\b/g, "Sunstone"],
+  [/\bBesma\b/g, "Sunstone"],
+  [/\bAltera\b/g, "Aetheria"],
+  [/\bFeita\b/g, "Starfall"],
+  [/\bVelder\b/g, "Solstice"],
+  [/\bHamel\b/g, "Tidewater"],
+  [/\bSander\b/g, "Mirage"],
 ];
 
 /**

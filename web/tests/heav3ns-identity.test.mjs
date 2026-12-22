@@ -11,12 +11,17 @@ import {
   WORLD_DISPLAY_IDENTITY,
   formatAstrals,
   formatLumen,
+  getHeroLobbyBackdropUrl,
   getHeroPortraitUrl,
   getNpcPortraitUrl,
   getWorldDisplayName,
   sanitizeBrandText,
 } from "../src/branding/brandIdentity.ts";
-import { UiSfxPlayer } from "../src/audio/uiSfx.ts";
+import { UiSfxPlayer, getFootstepSurfaceForZone } from "../src/audio/uiSfx.ts";
+import { getNpcRoleBadge, listNpcRoleBadges } from "../src/icons/npcRoleEmblems.ts";
+import { buildStoryInviteSummary, downloadStoryInviteCardPng } from "../src/sparring/storyInviteCard.ts";
+import { ALL_PASSPORT_REALM_SLUGS, ExplorerPassport } from "../src/worlds/explorerPassport.ts";
+import { filterCommandItems } from "../src/ui/commandPalette.ts";
 import {
   BIOME_AMBIENCE_SPECS,
   BiomeAmbiencePlayer,
@@ -41,6 +46,17 @@ import {
   decodeLookbookCode,
   encodeLookbookCode,
 } from "../src/cashshop/lookbookCodes.ts";
+import {
+  SKILL_SIGIL_FALLBACK_ICON,
+  STARTER_GEAR_ICONS,
+  createAstralCoreGemUri,
+  createComboRankBadgeUri,
+} from "../src/icons/celestialStarterIcons.ts";
+import { NowPlayingToast } from "../src/ui/nowPlayingToast.ts";
+import { GENERAL_ASTRAL_LORE, ZONE_MICRO_LORE, getLoreForZone } from "../src/branding/astralLore.ts";
+import { STYLE_MUSE_POOL, getDailyStyleMuse } from "../src/cashshop/dailyStyleMuse.ts";
+import { JUKEBOX_TRACKS, getJukeboxTrackTitle } from "../src/ui/jukeboxPopover.ts";
+import { WorldBgmPlayer } from "../src/audio/worldBgm.ts";
 import {
   PROFILE_BANNERS,
   PROFILE_MOOD_TAGS,
@@ -285,4 +301,187 @@ test("PhotoModeController triggers synchronous renderNow() hook before capture a
   assert.ok(ren.includes("public renderNow(): void"), "ElswordRenderer must expose renderNow() for non-blank WebGL snapshots");
   assert.ok(pmUi.includes("this.cb.onBeforeCapture?.()"), "PhotoModeController must call onBeforeCapture() before drawImage()");
   assert.ok(pmUi.includes('snap.frame === "postcard"'), "PhotoModeController captureSnapshot() must style the postcard frame");
+});
+
+test("Wave 2: PWA icons, manifest, hero lobby backdrops, zero legacy UI sprites, and NowPlayingToast invariants", () => {
+  for (const icon of ["favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png"]) {
+    const p = path.join(PUBLIC_DIR, "icons", icon);
+    assert.ok(fs.existsSync(p), `Missing app icon: ${icon}`);
+    assert.ok(fs.statSync(p).size > 1_000, `App icon too small: ${icon}`);
+  }
+  const manifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, "manifest.webmanifest"), "utf8"));
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2, "manifest.webmanifest must define icons");
+
+  for (const heroId of Object.keys(HERO_DISPLAY_IDENTITY)) {
+    const bgUrl = getHeroLobbyBackdropUrl(heroId);
+    const full = path.join(PUBLIC_DIR, bgUrl.replace(/^\//, ""));
+    assert.ok(fs.existsSync(full), `Missing lobby backdrop for ${heroId}: ${bgUrl}`);
+  }
+
+  for (const [k, uri] of Object.entries(STARTER_GEAR_ICONS)) {
+    assert.ok(uri.startsWith("data:image/svg+xml;"), `Starter icon ${k} must be SVG data URI`);
+  }
+  assert.ok(SKILL_SIGIL_FALLBACK_ICON.startsWith("data:image/svg+xml;"));
+  assert.ok(createAstralCoreGemUri(true, 0).startsWith("data:image/svg+xml;"));
+  assert.ok(createAstralCoreGemUri(false, 1).startsWith("data:image/svg+xml;"));
+  assert.ok(createComboRankBadgeUri("S").startsWith("data:image/svg+xml;"));
+
+  const srcFiles = [
+    "src/inventory/inventoryState.ts",
+    "src/skills/skillTreeState.ts",
+    "src/hud/widgets/statusPlateWidget.ts",
+    "src/hud/widgets/combatOverlayWidgets.ts",
+  ];
+  const webRoot = path.resolve(__dirname, "..");
+  for (const rel of srcFiles) {
+    const text = fs.readFileSync(path.join(webRoot, rel), "utf8");
+    assert.doesNotMatch(
+      text,
+      /\/staging\/assets\/ui\/(?:icon_eq_|ell_|num_red_|combo_|cutin_elsword_|icon_mega_slash)/,
+      `Legacy UI sprite still referenced in ${rel}`
+    );
+  }
+
+  const toast = new NowPlayingToast(null);
+  assert.doesNotThrow(() => toast.show("Celestial Sanctuary", "Forest Breeze & Chimes"));
+  assert.doesNotThrow(() => toast.resetDedup());
+  assert.doesNotThrow(() => toast.hide());
+  assert.doesNotThrow(() => toast.dispose());
+});
+
+test("Wave 3: Astralyn micro-lore, Daily Style Muse, and Astral Jukebox lock/auto mode invariants", () => {
+  assert.equal(Object.keys(ZONE_MICRO_LORE).length, 17);
+  assert.ok(GENERAL_ASTRAL_LORE.length >= 4);
+  for (const slug of Object.keys(WORLD_DISPLAY_IDENTITY)) {
+    const lore = getLoreForZone(slug);
+    assert.ok(lore.length > 20, `Missing lore for ${slug}`);
+    assert.doesNotMatch(lore, /Elsword|Elrios|Ruben|K-Ching|Cobo/i, `Legacy leak in lore for ${slug}`);
+  }
+
+  assert.equal(STYLE_MUSE_POOL.length, 14);
+  const d1 = getDailyStyleMuse(new Date("2026-12-21T12:00:00Z"));
+  const d1Repeat = getDailyStyleMuse(new Date("2026-12-21T23:59:00Z"));
+  const d2 = getDailyStyleMuse(new Date("2026-12-22T12:00:00Z"));
+  assert.equal(d1.dateKey, "2026-12-21");
+  assert.equal(d1.id, d1Repeat.id, "Daily Style Muse must be deterministic per UTC day");
+  assert.equal(d1.palette.length, 3);
+  assert.ok(d2.title.length > 0);
+
+  assert.equal(JUKEBOX_TRACKS.length, 11);
+  assert.equal(getJukeboxTrackTitle("ruben_village"), "Sylphwood Haven");
+  const bgm = new WorldBgmPlayer({ createDeck: () => null, persistPrefs: false });
+  bgm.playForZone("ruben_village");
+  assert.equal(bgm.isTrackLocked(), false);
+  bgm.playTrack("sander_village");
+  assert.equal(bgm.isTrackLocked(), true);
+  assert.equal(bgm.getLockedTrackId(), "sander_village");
+  // Zone warp must NOT override manual Jukebox lock
+  bgm.playForZone("hamel_village");
+  assert.equal(bgm.getSnapshot().trackId, "sander_village");
+  // Clearing lock snaps cleanly back to current zone (hamel_village)
+  bgm.clearTrackLock();
+  assert.equal(bgm.isTrackLocked(), false);
+  assert.equal(bgm.getSnapshot().trackId, "hamel_village");
+  bgm.dispose();
+});
+
+test("Wave 4: NPC role emblems, surface footsteps, portal hum, and Story Room invite cards", () => {
+  const badges = listNpcRoleBadges();
+  assert.ok(badges.length >= 12);
+  for (const b of badges) {
+    assert.ok(b.svgUri.startsWith("data:image/svg+xml;"), `Invalid SVG badge for ${b.role}`);
+    assert.match(b.accentHex, /^#[0-9a-f]{6}$/i);
+  }
+  assert.equal(getNpcRoleBadge("unknown_role").role, "default");
+
+  assert.equal(getFootstepSurfaceForZone("ruben_village"), "grass");
+  assert.equal(getFootstepSurfaceForZone("hamel_village"), "water");
+  assert.equal(getFootstepSurfaceForZone("sander_village"), "sand");
+  assert.equal(getFootstepSurfaceForZone("velder_ship_to_hamel"), "wood");
+  assert.equal(getFootstepSurfaceForZone("velder_village"), "stone");
+
+  const sfx = new UiSfxPlayer(false);
+  assert.doesNotThrow(() => sfx.playFootstep("grass", false));
+  assert.doesNotThrow(() => sfx.playFootstep("stone", true));
+  assert.doesNotThrow(() => sfx.setPortalProximity(0.75));
+  assert.doesNotThrow(() => sfx.setPortalProximity(0));
+  sfx.dispose();
+
+  const summary = buildStoryInviteSummary({
+    title: "Starlight Tea",
+    roomCode: "#H3-104",
+    themeLabel: "Chill Lounge",
+    moodLabel: "Twilight",
+    stageName: "Sylphwood Haven",
+    castCount: 2,
+    maxCast: 4,
+  });
+  assert.match(summary, /Starlight Tea/);
+  assert.match(summary, /#H3-104/);
+  assert.equal(
+    downloadStoryInviteCardPng({
+      title: "Starlight Tea",
+      roomCode: "#H3-104",
+      themeLabel: "Chill Lounge",
+      moodLabel: "Twilight",
+      stageName: "Sylphwood Haven",
+      castCount: 2,
+      maxCast: 4,
+    }),
+    false
+  );
+});
+
+test("Wave 5: ExplorerPassport tracks visited realms and WorldMapUi remaps display names", () => {
+  assert.equal(ALL_PASSPORT_REALM_SLUGS.length, 17);
+  const pp = new ExplorerPassport(false);
+  assert.deepEqual(pp.getSummary(), { visited: 0, total: 17, pct: 0 });
+  assert.equal(pp.stampZone("ruben_village"), true);
+  assert.equal(pp.stampZone("ruben_village"), false, "Duplicate stamp must return false");
+  assert.equal(pp.stampZone("nonexistent_realm"), false);
+  assert.equal(pp.stampZone("hamel_village"), true);
+  assert.equal(pp.hasVisited("ruben_village"), true);
+  assert.equal(pp.hasVisited("hamel_village"), true);
+  assert.equal(pp.getSummary().visited, 2);
+
+  const wm = fs.readFileSync(path.resolve(__dirname, "../src/ui/worldMapUi.ts"), "utf8");
+  assert.ok(wm.includes("getWorldDisplayName"), "WorldMapUi must route labels through getWorldDisplayName()");
+  const mainTs = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
+  assert.ok(mainTs.includes("passport.stampZone"), "main.ts must stamp visited realms in ExplorerPassport");
+});
+
+test("Wave 6: sanitizeBrandText scrubs ALL live town_npcs_manifest titles/greetings and Command Palette filters cleanly", () => {
+  const manifestPath = path.resolve(__dirname, "../../staging/assets/town_npcs_manifest.json");
+  if (fs.existsSync(manifestPath)) {
+    const raw = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    const legacyRe = /\b(Elsword|Elrios|El\s+Search|K-?Ching|Cobo|Ruben|Elder|Bethma|Besma|Altera|Feita|Velder|Hamel|Sander|Nasod|Ponggos?|Wally's\s+Castle|Water\s+Temple|El\s+Tree|El\s+shards|Guild\s+Hall)\b/;
+    const check = (obj) => {
+      if (!obj || typeof obj !== "object") return;
+      if (Array.isArray(obj)) {
+        for (const it of obj) check(it);
+        return;
+      }
+      for (const [k, v] of Object.entries(obj)) {
+        if ((k === "title" || k === "greeting") && typeof v === "string") {
+          const cleaned = sanitizeBrandText(v);
+          assert.ok(
+            !legacyRe.test(cleaned),
+            `Legacy noun leaked after sanitizeBrandText [${k}]: "${v}" -> "${cleaned}"`
+          );
+        } else {
+          check(v);
+        }
+      }
+    };
+    check(raw);
+  }
+
+  const sample = [
+    { id: "1", group: "Realms", icon: "✦", label: "Sylphwood Haven", hint: "VERDANT REACH", run: () => {} },
+    { id: "2", group: "Realms", icon: "✦", label: "Aetheria Citadel", hint: "SKY SPIRES", run: () => {} },
+    { id: "3", group: "Jukebox", icon: "♪", label: "Play: Mirage Oasis", hint: "Amber Dunes", run: () => {} },
+  ];
+  assert.equal(filterCommandItems(sample, "aetheria")[0].id, "2");
+  assert.equal(filterCommandItems(sample, "amber")[0].id, "3");
+  assert.equal(filterCommandItems(sample, "zzzz_nope").length, 0);
 });

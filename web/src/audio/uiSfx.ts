@@ -36,9 +36,24 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
+export type FootstepSurface = "grass" | "stone" | "wood" | "sand" | "water";
+
+export function getFootstepSurfaceForZone(zoneSlug: string): FootstepSurface {
+  const norm = String(zoneSlug || "").toLowerCase().trim();
+  if (norm.includes("ship") || (norm.includes("rest") && norm.startsWith("elder_"))) return "wood";
+  if (norm.includes("hamel")) return "water";
+  if (norm.includes("sander") || norm.includes("besma")) return "sand";
+  if (norm.includes("ruben") || norm.startsWith("elder_")) return "grass";
+  return "stone";
+}
+
 export class UiSfxPlayer {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private portalOsc: OscillatorNode | null = null;
+  private portalSubOsc: OscillatorNode | null = null;
+  private portalGain: GainNode | null = null;
+  private lastStepAt = 0;
   private muted = false;
   private volume = DEFAULT_VOLUME;
   private lastHoverAt = 0;
@@ -185,9 +200,96 @@ export class UiSfxPlayer {
     return true;
   }
 
+  /** Velocity-gated subtle procedural surface footstep cue (grass/stone/wood/sand/water). */
+  public playFootstep(surface: FootstepSurface, running = false): boolean {
+    if (this.disposed || this.muted || this.volume <= 0.001) return false;
+    const ctx = this.ensureContext();
+    const out = this.masterGain;
+    if (!ctx || !out || ctx.state !== "running") return false;
+    const cadence = running ? 0.24 : 0.38;
+    const now = ctx.currentTime;
+    if (now - this.lastStepAt < cadence) return false;
+    this.lastStepAt = now;
+
+    const jitter = 0.92 + Math.random() * 0.16;
+    const amp = (running ? 0.045 : 0.03) * jitter;
+    switch (surface) {
+      case "grass":
+        this.noiseSweep(ctx, out, now, 1800 * jitter, 900, 0.055, amp);
+        break;
+      case "sand":
+        this.noiseSweep(ctx, out, now, 1200 * jitter, 520, 0.075, amp * 1.15);
+        break;
+      case "wood":
+        this.tone(ctx, out, now, 165 * jitter, 88, 0.06, "triangle", amp * 1.6);
+        break;
+      case "water":
+        this.noiseSweep(ctx, out, now, 2400 * jitter, 760, 0.08, amp * 1.05);
+        this.tone(ctx, out, now + 0.01, 520 * jitter, 340, 0.05, "sine", amp * 0.45);
+        break;
+      case "stone":
+      default:
+        this.tone(ctx, out, now, 230 * jitter, 110, 0.045, "triangle", amp * 1.25);
+        this.noiseSweep(ctx, out, now, 2600, 1200, 0.03, amp * 0.55);
+        break;
+    }
+    return true;
+  }
+
+  /** Smoothly modulates a whisper-soft harmonic hum as the player approaches a Celestial Astrolabe gate. */
+  public setPortalProximity(progress01: number): void {
+    if (this.disposed || this.muted || this.volume <= 0.001 || !Number.isFinite(progress01)) {
+      if (this.portalGain && this.ctx) {
+        try {
+          this.portalGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.08);
+        } catch {
+          // Ignore ramp errors
+        }
+      }
+      return;
+    }
+    const clamped = Math.max(0, Math.min(1, progress01));
+    if (clamped <= 0.02 && !this.portalGain) return;
+    const ctx = this.ensureContext();
+    const out = this.masterGain;
+    if (!ctx || !out || ctx.state !== "running") return;
+
+    if (!this.portalGain || !this.portalOsc || !this.portalSubOsc) {
+      const gain = ctx.createGain();
+      gain.gain.value = 0.0001;
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = 432;
+      const sub = ctx.createOscillator();
+      sub.type = "triangle";
+      sub.frequency.value = 648;
+      osc.connect(gain);
+      sub.connect(gain);
+      gain.connect(out);
+      osc.start();
+      sub.start();
+      this.portalGain = gain;
+      this.portalOsc = osc;
+      this.portalSubOsc = sub;
+    }
+
+    const now = ctx.currentTime;
+    const targetGain = clamped > 0.02 ? 0.008 + clamped * 0.032 : 0.0001;
+    try {
+      this.portalGain.gain.setTargetAtTime(targetGain, now, 0.09);
+      this.portalOsc.frequency.setTargetAtTime(432 + clamped * 54, now, 0.12);
+      this.portalSubOsc.frequency.setTargetAtTime(648 + clamped * 81, now, 0.12);
+    } catch {
+      // Ignore ramp errors
+    }
+  }
+
   public dispose(): void {
     this.disposed = true;
     try {
+      this.portalOsc?.stop();
+      this.portalSubOsc?.stop();
+      this.portalGain?.disconnect();
       this.masterGain?.disconnect();
       if (this.ctx && this.ctx.state !== "closed") {
         void this.ctx.close().catch(() => {});
@@ -195,6 +297,9 @@ export class UiSfxPlayer {
     } catch {
       // Ignore teardown errors across browsers
     }
+    this.portalOsc = null;
+    this.portalSubOsc = null;
+    this.portalGain = null;
     this.masterGain = null;
     this.ctx = null;
   }

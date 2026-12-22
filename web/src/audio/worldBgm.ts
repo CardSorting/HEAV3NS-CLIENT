@@ -39,6 +39,7 @@ export interface BgmSnapshot {
   muted: boolean;
   volume: number;
   awaitingGesture: boolean;
+  locked?: boolean;
 }
 
 export interface BgmAudioDeck {
@@ -196,6 +197,7 @@ export class WorldBgmPlayer {
   private activeZoneKey = "";
   private muted = false;
   private volume = DEFAULT_VOLUME;
+  private lockedTrackId: BgmTrackId | null = null;
   private awaitingGesture = false;
   private hiddenPaused = false;
   private disposed = false;
@@ -257,7 +259,30 @@ export class WorldBgmPlayer {
       muted: this.muted,
       volume: this.volume,
       awaitingGesture: this.awaitingGesture,
+      locked: this.lockedTrackId !== null,
     };
+  }
+
+  public isTrackLocked(): boolean {
+    return this.lockedTrackId !== null;
+  }
+
+  public getLockedTrackId(): BgmTrackId | null {
+    return this.lockedTrackId;
+  }
+
+  /** Manually selects and locks a track in the Astral Jukebox so zone warps don't override it. */
+  public playTrack(trackId: BgmTrackId): BgmTrackSpec {
+    const nextTrack = WORLD_BGM_TRACKS[trackId] ?? WORLD_BGM_TRACKS.lobby_sanctuary;
+    this.lockedTrackId = nextTrack.id;
+    return this.transitionToTrack(nextTrack);
+  }
+
+  /** Releases any manual Jukebox lock and resumes following the current zone's soundtrack. */
+  public clearTrackLock(): BgmTrackSpec {
+    this.lockedTrackId = null;
+    const zoneTrack = resolveBgmTrackForZone(this.activeZoneKey || "lobby_sanctuary");
+    return this.transitionToTrack(zoneTrack);
   }
 
   public isMuted(): boolean {
@@ -312,9 +337,17 @@ export class WorldBgmPlayer {
    * playback continues uninterrupted with zero restart or fade dip.
    */
   public playForZone(zoneKey: string): BgmTrackSpec {
-    const nextTrack = resolveBgmTrackForZone(zoneKey);
     this.activeZoneKey = zoneKey;
+    if (this.lockedTrackId && WORLD_BGM_TRACKS[this.lockedTrackId]) {
+      const locked = WORLD_BGM_TRACKS[this.lockedTrackId];
+      this.emit();
+      return locked;
+    }
+    const nextTrack = resolveBgmTrackForZone(zoneKey);
+    return this.transitionToTrack(nextTrack);
+  }
 
+  private transitionToTrack(nextTrack: BgmTrackSpec): BgmTrackSpec {
     if (this.activeTrack?.id === nextTrack.id && this.activeDeck) {
       if (!this.muted && !this.hiddenPaused && this.activeDeck.paused) {
         this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(nextTrack));

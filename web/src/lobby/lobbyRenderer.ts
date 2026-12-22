@@ -15,7 +15,7 @@
  *       * Desktop: 3-column showcase with full Show-Don't-Tell PvP pedagogy deck.
  */
 import { isCharacterPvpEligible } from "../characters/heroes/index.ts";
-import { getHeroPortraitUrl } from "../branding/brandIdentity.ts";
+import { getHeroLobbyBackdropUrl, getHeroPortraitUrl } from "../branding/brandIdentity.ts";
 import { resolveEffectivePvpEligible } from "../releaseConfig.ts";
 import { bindDragScroll } from "../ui/touchDragScroll.ts";
 import { MAX_CHARACTER_SLOTS, PVP_START_LEVEL, type LobbyState } from "./lobbyState.ts";
@@ -196,7 +196,7 @@ export function renderLobbyChrome(
   createMobileTab: LobbyCreateMobileTab = "create"
 ): void {
   const activeTpl: LobbyCharacterTemplate = state.getActivePreviewTemplate();
-  const desiredBg = activeTpl.bgImage ? `${baseUrl}/${activeTpl.bgImage}` : "";
+  const desiredBg = getHeroLobbyBackdropUrl(activeTpl.id);
   if (desiredBg && bgImgEl.getAttribute("src") !== desiredBg) {
     bgImgEl.setAttribute("src", desiredBg);
   }

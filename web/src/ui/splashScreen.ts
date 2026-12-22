@@ -50,11 +50,14 @@ const SPLASH_SCENE_LABELS: Record<SplashSceneId, string> = {
 };
 
 const SPLASH_TIPS: ReadonlyArray<string> = [
+  "Beneath ancient sylphwood boughs, every breeze carries echoes of silver wind chimes",
   "Press N in town to travel across floating realms and villages",
-  "Press M to try on outfits and accessories in the Boutique",
-  "Press B to strike custom idle poses and expressive emotes",
-  "Press U to summon loyal companions or ride mounts with V",
-  "Press T to gather with friends in Story & Roleplay Rooms",
+  "The gilded lanterns of Oakhaven never extinguish; windkeepers relight them each dusk",
+  "Press M to try on outfits and accessories in the Celestial Atelier",
+  "Press F9 anytime to capture framed snapshots with Celestial Camera",
+  "Every Astrolabe Gate turns in harmony with the horizon chimes of Astralyn",
+  "Press J to customize your Astral Card and stamp the Daily Style Muse",
+  "Tap the Now Playing pill anytime to open the Astral Jukebox",
 ];
 
 const INTERNAL_ERROR_LEAK_RE =

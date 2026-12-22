@@ -13,6 +13,8 @@ export interface BufferedTransitionOptions {
   title?: string;
   /** Optional painted biome postcard WebP rendered softly behind the transition curtain. */
   postcardUrl?: string;
+  /** Optional 1-line poetic Astralyn micro-lore whisper shown under the title. */
+  lore?: string;
   /** Time to let the curtain fade to full cover before mutating the underlying scene (ms). */
   fadeInMs?: number;
   /** Minimum dwell at full cover so instant-cache swaps never flash abruptly (ms). */
@@ -61,6 +63,7 @@ export class PageTransitionController {
   private readonly bgEl: HTMLElement | null;
   private readonly kickerEl: HTMLElement | null;
   private readonly titleEl: HTMLElement | null;
+  private readonly loreEl: HTMLElement | null;
   private readonly defaults: PageTransitionTimings;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly nextFrame: () => Promise<void>;
@@ -86,6 +89,7 @@ export class PageTransitionController {
     this.bgEl = curtainEl?.querySelector<HTMLElement>("#el-zt-bg") ?? null;
     this.kickerEl = opts?.kickerEl ?? curtainEl?.querySelector<HTMLElement>("#el-zt-kicker") ?? null;
     this.titleEl = opts?.titleEl ?? curtainEl?.querySelector<HTMLElement>("#el-zt-title") ?? null;
+    this.loreEl = curtainEl?.querySelector<HTMLElement>("#el-zt-lore") ?? null;
     this.defaults = {
       fadeInMs: opts?.timings?.fadeInMs ?? DEFAULT_PAGE_TRANSITION_TIMINGS.fadeInMs,
       minHoldMs: opts?.timings?.minHoldMs ?? DEFAULT_PAGE_TRANSITION_TIMINGS.minHoldMs,
@@ -137,6 +141,10 @@ export class PageTransitionController {
 
     if (this.kickerEl) this.kickerEl.textContent = this.activeKicker;
     if (this.titleEl) this.titleEl.textContent = this.activeTitle;
+    if (this.loreEl) {
+      this.loreEl.textContent = opts.lore ?? "";
+      this.loreEl.hidden = !opts.lore;
+    }
     if (this.bgEl) {
       if (opts.postcardUrl) {
         this.bgEl.style.backgroundImage = `linear-gradient(180deg, rgba(5,9,20,0.48) 0%, rgba(5,9,20,0.72) 100%), url("${opts.postcardUrl}")`;
