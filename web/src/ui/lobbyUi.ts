@@ -7,7 +7,7 @@
  */
 import { getClassDisplayName, sanitizeBrandText } from "../branding/brandIdentity";
 import {
-  buildStarterEquipmentEquipped,
+  buildStarterCostumeEquipped,
   describeHeroOutfitLabel,
 } from "../inventory/starterCostumes";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
@@ -122,11 +122,11 @@ export class LobbyController {
     screen: LobbyScreenMode
   ): Partial<Record<EquipSlotId, InventoryItem>> {
     if (screen === "create") {
-      return buildStarterEquipmentEquipped(heroId);
+      return buildStarterCostumeEquipped(heroId);
     }
     return this.cb.getHeroEquipped
       ? this.cb.getHeroEquipped(heroId)
-      : buildStarterEquipmentEquipped(heroId);
+      : buildStarterCostumeEquipped(heroId);
   }
 
   private resolveStageEquipped(

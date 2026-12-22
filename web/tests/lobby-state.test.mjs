@@ -14,8 +14,9 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import { InventoryState } from "../src/inventory/inventoryState.ts";
 import {
-  CURATED_STARTER_EQUIPMENT,
-  buildStarterEquipmentEquipped,
+  CURATED_STARTER_COSTUMES,
+  STANDARD_STARTER_PACKAGE_NAME,
+  buildStarterCostumeEquipped,
   describeHeroOutfitLabel,
 } from "../src/inventory/starterCostumes.ts";
 import {
@@ -230,7 +231,7 @@ function stripEmbeddedTexturesForNodeGltf(buf) {
   return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
 }
 
-test("LIVE THREE.JS ALL-8-HEROES LOBBY & FIELD COMMON-TIER STARTER PROOF: 16 real GLBs x 40 common-tier pieces bind with zero missing bones and dual drones", async () => {
+test("LIVE THREE.JS ALL-8-HEROES LOBBY & FIELD ITEM MALL PACKAGE PROOF: 16 real GLBs x 48 unified Winter Atelier pieces bind with zero missing bones & dual Crystal Lamps", async () => {
   if (typeof globalThis.self === "undefined") globalThis.self = globalThis;
   const lobbyManifest = loadManifest();
   const loader = new GLTFLoader();
@@ -258,11 +259,11 @@ test("LIVE THREE.JS ALL-8-HEROES LOBBY & FIELD COMMON-TIER STARTER PROOF: 16 rea
     const mergedManifest = await mgr.loadManifest("/staging/assets");
     assert.ok(mergedManifest, "EquipmentVisualManager.loadManifest must load and merge gear + dungeon_equip manifests");
 
-    const expectedMountedSlots = ["UpBody", "LowBody", "Hand", "Foot", "weapon_visual"];
-    const armorSlots = ["UpBody", "LowBody", "Hand", "Foot"];
+    const expectedMountedSlots = ["Hair", "UpBody", "LowBody", "Hand", "Foot", "weapon_visual"];
+    const skinnedSlots = ["Hair", "UpBody", "LowBody", "Hand", "Foot"];
 
     for (const tpl of lobbyManifest.characters) {
-      const starterEquipped = buildStarterEquipmentEquipped(tpl.id);
+      const starterEquipped = buildStarterCostumeEquipped(tpl.id);
       const rigVariants = [
         { kind: "lobby", relPath: tpl.lobbyGlb },
         { kind: "field", relPath: `lobby/field_${tpl.id}.glb` },
@@ -288,7 +289,7 @@ test("LIVE THREE.JS ALL-8-HEROES LOBBY & FIELD COMMON-TIER STARTER PROOF: 16 rea
         });
         assert.ok(rigBones.size >= 60, `${tpl.id} ${variant.kind} rig must have >= 60 bones`);
 
-        // Pre-warm Common-Tier GLBs off-scene & attach with deferSync (mirrors LobbyStage3D exact protocol)
+        // Pre-warm all 6 package GLBs off-scene & attach with deferSync (mirrors LobbyStage3D exact protocol)
         await mgr.preloadEquippedGlbs(starterEquipped, tpl.id);
         mgr.attachCharacterRig(
           gltf.scene,
@@ -302,9 +303,9 @@ test("LIVE THREE.JS ALL-8-HEROES LOBBY & FIELD COMMON-TIER STARTER PROOF: 16 rea
         assert.deepEqual(
           Object.keys(summary.mountedSlots).sort(),
           [...expectedMountedSlots].sort(),
-          `${tpl.id} ${variant.kind} rig must mount all 4 Common-Tier armor slots + weapon_visual`
+          `${tpl.id} ${variant.kind} rig must mount all 6 Item Mall package slots (Hair..Foot + Weapon)`
         );
-        for (const slotKey of armorSlots) {
+        for (const slotKey of skinnedSlots) {
           const mv = summary.mountedSlots[slotKey];
           assert.equal(mv.mode, "skinned", `${tpl.id} ${variant.kind} ${slotKey} must mount as skinned`);
           assert.ok(mv.verts > 0, `${tpl.id} ${variant.kind} ${slotKey} must have > 0 vertices`);
@@ -314,14 +315,13 @@ test("LIVE THREE.JS ALL-8-HEROES LOBBY & FIELD COMMON-TIER STARTER PROOF: 16 rea
         assert.ok(wepMv.verts > 0, `${tpl.id} ${variant.kind} weapon must have > 0 vertices`);
         assert.notEqual(wepMv.bone, "Elsword_Root", `${tpl.id} ${variant.kind} weapon must bind to a real hand/weapon bone`);
         if (tpl.id === "eve") {
-          assert.equal(wepMv.isDualModel, true, `Eve ${variant.kind} starter weapon must mount BOTH dual drones!`);
+          assert.equal(wepMv.isDualModel, true, `Eve ${variant.kind} Crystal Lamps must mount BOTH dual drones!`);
         }
 
-        // Replaced default body & weapon meshes MUST be hidden (zero z-fighting or double weapons);
-        // Canonical Hair (including Ara's Hair_1!) & Face MUST stay visible!
+        // All 6 replaced default meshes (including Ara's Hair_1 & Eve's Weapon2) MUST be hidden; Face MUST stay visible!
         const hiddenParts = tpl.id === "eve"
-          ? ["UpBody", "LowBody", "Hand", "Foot", "Weapon", "Weapon2"]
-          : ["UpBody", "LowBody", "Hand", "Foot", "Weapon"];
+          ? ["Hair", "UpBody", "LowBody", "Hand", "Foot", "Weapon", "Weapon2"]
+          : ["Hair", "UpBody", "LowBody", "Hand", "Foot", "Weapon"];
         for (const hiddenPart of hiddenParts) {
           const parts = defaultParts.get(hiddenPart) ?? [];
           assert.ok(parts.length > 0, `${tpl.id} ${variant.kind} GLB missing default ${hiddenPart}`);
@@ -329,20 +329,12 @@ test("LIVE THREE.JS ALL-8-HEROES LOBBY & FIELD COMMON-TIER STARTER PROOF: 16 rea
             assert.equal(
               p.visible,
               false,
-              `${tpl.id} ${variant.kind} default ${hiddenPart} (${p.name}) must be hidden under Common-Tier starter gear`
+              `${tpl.id} ${variant.kind} default ${hiddenPart} (${p.name}) must be hidden under Item Mall package`
             );
           }
         }
-        for (const keepPart of ["Hair", "Face"]) {
-          const parts = defaultParts.get(keepPart) ?? [];
-          assert.ok(parts.length > 0, `${tpl.id} ${variant.kind} GLB missing ${keepPart}`);
-          for (const p of parts) {
-            assert.equal(
-              p.visible,
-              true,
-              `${tpl.id} ${variant.kind} canonical ${keepPart} must stay visible with empty costume layer`
-            );
-          }
+        for (const p of defaultParts.get("Face") ?? []) {
+          assert.equal(p.visible, true, `${tpl.id} ${variant.kind} Face must stay visible`);
         }
 
         // Verify 100% of mounted SkinnedMesh bones point to LIVE bones in this rig (zero unmapped bones!)
@@ -352,8 +344,8 @@ test("LIVE THREE.JS ALL-8-HEROES LOBBY & FIELD COMMON-TIER STARTER PROOF: 16 rea
           (c) => c.isSkinnedMesh && !c.userData?.isElswordOutline && !resolveDefaultBodyPartName(c)
         );
         assert.ok(
-          mountedSkinned.length >= 4,
-          `${tpl.id} ${variant.kind} must have >= 4 mounted starter SkinnedMeshes under Elsword_Root (got ${mountedSkinned.length})`
+          mountedSkinned.length >= 5,
+          `${tpl.id} ${variant.kind} must have >= 5 mounted package SkinnedMeshes under Elsword_Root (got ${mountedSkinned.length})`
         );
         for (const sm of mountedSkinned) {
           assert.ok(sm.skeleton && sm.skeleton.bones.length > 0, `${tpl.id} ${variant.kind} mounted ${sm.name} missing skeleton`);
@@ -362,11 +354,11 @@ test("LIVE THREE.JS ALL-8-HEROES LOBBY & FIELD COMMON-TIER STARTER PROOF: 16 rea
           }
         }
 
-        // Toggle Base Armor Look ({}): all 5 starter meshes unmount, default armor & default Weapon(s) restore!
+        // Toggle Base Armor Look ({}): all 6 package meshes unmount, default Hair/Armor/Weapon(s) restore!
         await mgr.syncEquipped({});
         const baseSummary = mgr.getActiveVisualSummary();
         assert.equal(Object.keys(baseSummary.mountedSlots).length, 0, `${tpl.id} ${variant.kind} Base Look must have 0 mounted slots`);
-        for (const restoredPart of [...armorSlots, "Hair", "Face", "Weapon"]) {
+        for (const restoredPart of [...skinnedSlots, "Face", "Weapon"]) {
           for (const p of defaultParts.get(restoredPart) ?? []) {
             assert.equal(p.visible, true, `${tpl.id} ${variant.kind} Base Look must restore ${restoredPart}`);
           }
@@ -385,38 +377,21 @@ test("Lobby wardrobe read-only queries, outfit labels, and zero-flash wiring con
   const inv = new InventoryState();
   assert.equal(inv.activeHeroId, "elsword");
 
-  // getEquippedForHero must read every hero's Common-Tier starter set WITHOUT mutating activeHeroId
-  for (const [heroId, set] of Object.entries(CURATED_STARTER_EQUIPMENT)) {
+  // getEquippedForHero must read every hero's unified Winter Atelier package WITHOUT mutating activeHeroId
+  for (const [heroId, set] of Object.entries(CURATED_STARTER_COSTUMES)) {
     const eq = inv.getEquippedForHero(heroId);
     assert.equal(inv.activeHeroId, "elsword", "getEquippedForHero must never mutate activeHeroId");
-    assert.equal(describeHeroOutfitLabel(heroId, eq, true), set.setName);
+    assert.equal(set.setName, STANDARD_STARTER_PACKAGE_NAME);
+    assert.equal(describeHeroOutfitLabel(heroId, eq, true), STANDARD_STARTER_PACKAGE_NAME);
     assert.equal(describeHeroOutfitLabel(heroId, eq, false), "Base Armor Look");
   }
 
-  // Customizing one hero's starter gear updates label & is reflected cleanly via getEquippedForHero
+  // Customizing one hero's package updates label & is reflected cleanly via getEquippedForHero
   inv.setActiveHero("ara");
-  inv.unequipSlot("top");
+  inv.unequipSlot("costume_hair");
   const customAra = inv.getEquippedForHero("ara");
-  assert.equal(customAra.top, undefined);
-  assert.equal(describeHeroOutfitLabel("ara", customAra, true), "Custom Gear (4 pcs)");
-
-  // Equipping a costume piece over starter equipment switches label to Custom Wardrobe
-  inv.addDeliveredItems([
-    {
-      id: "test_cos_hair_ara",
-      productId: 12345,
-      tab: "costume",
-      name: "Test Astral Hair",
-      icon: "/staging/assets/dungeon_equip/icons/deq_69785.webp",
-      qty: 1,
-      desc: "Test costume",
-      equipSlot: "costume_hair",
-      isCashAvatar: true,
-      heroId: "ara",
-    },
-  ]);
-  assert.equal(inv.equipItem("test_cos_hair_ara").ok, true);
-  assert.equal(describeHeroOutfitLabel("ara", inv.getEquippedForHero("ara"), true), "Custom Wardrobe (1 pc)");
+  assert.equal(customAra.costume_hair, undefined);
+  assert.equal(describeHeroOutfitLabel("ara", customAra, true), "Custom Wardrobe (5 pcs)");
 
   // Architectural wiring contracts (shared manifest, pre-warm, weapon preservation, live toggle, update tick)
   const stageSrc = fs.readFileSync(path.resolve(__dirname, "../src/lobby/lobbyStage3d.ts"), "utf8");
@@ -430,7 +405,7 @@ test("Lobby wardrobe read-only queries, outfit labels, and zero-flash wiring con
   assert.match(stageSrc, /equipmentVisuals\.update\(dt,\s*false\)/);
   assert.match(stageSrc, /attachedRigSeq/);
   assert.match(uiSrc, /onToggleOutfitPreview/);
-  assert.match(uiSrc, /buildStarterEquipmentEquipped/);
+  assert.match(uiSrc, /buildStarterCostumeEquipped/);
   assert.match(rendererSrc, /data-action="toggle-outfit"/);
   assert.match(mainSrc, /getHeroEquipped\(heroId\)/);
   assert.match(mainSrc, /lobby\.setGearManifest\(/);

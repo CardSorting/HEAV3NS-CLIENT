@@ -238,10 +238,10 @@ test("STRICT FACTORY TIER & SEPARATE BANNER PROOF: Crystal Relics (1★), Dungeo
   const sampleDual = sources.dungeonEquip.items.find((i) => Boolean(i.secondaryPath));
   assert.ok(sampleDual && mergedMap[String(sampleDual.itemId)].secondaryPath === sampleDual.secondaryPath);
 
-  // Verify equipping dungeon armor with uncoverObscuringCostume=true visibly moves Starter Costume top back to Bag
+  // Verify equipping dungeon armor with uncoverObscuringCostume=true visibly moves the Winter Atelier starter costume_top back to Bag
   const invTest = new InventoryState();
   invTest.setActiveHero("elesis");
-  assert.ok(invTest.getEquipped("costume_top"), "Elesis starts wearing starter costume_top");
+  assert.equal(invTest.getEquipped("costume_top")?.productId, 990111, "Elesis starts wearing Winter Atelier costume_top");
   const universalTop = sources.dungeonEquip.items.find((i) => i.heroId === "all" && i.equipSlot === "top");
   assert.ok(universalTop);
   const delivered = invTest.addDeliveredItems([

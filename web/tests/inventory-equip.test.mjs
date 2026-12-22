@@ -14,7 +14,11 @@ import { CashShopState } from "../src/cashshop/cashShopState.ts";
 import { BAG_CATEGORY_TABS, filterBagItemsByQuery } from "../src/inventory/inventoryRenderer.ts";
 import { InventoryState } from "../src/inventory/inventoryState.ts";
 import { sanitizeBrandText } from "../src/branding/brandIdentity.ts";
-import { CURATED_STARTER_EQUIPMENT } from "../src/inventory/starterCostumes.ts";
+import {
+  CURATED_STARTER_COSTUMES,
+  CURATED_STARTER_EQUIPMENT,
+  STANDARD_STARTER_PACKAGE_NAME,
+} from "../src/inventory/starterCostumes.ts";
 import {
   filterMobileBagItems,
   isMobileInventoryViewport,
@@ -67,9 +71,10 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   const baseStats = inv.computeStats();
   assert.equal(inv.getEquipped("weapon")?.id, "starter_weapon_elsword");
   assert.equal(inv.getEquipped("weapon")?.productId, 69659);
-  assert.equal(inv.getEquipped("costume_weapon"), null);
-  assert.equal(inv.getEquipped("costume_hair"), null, "Default costume layer must start completely empty!");
-  assert.equal(baseStats.costumeLayerCount, 0, "Costume layer count must be 0 on creation!");
+  assert.equal(inv.getEquipped("costume_weapon")?.id, "starter_costume_weapon_elsword");
+  assert.equal(inv.getEquipped("costume_weapon")?.productId, 217210);
+  assert.equal(inv.getEquipped("costume_hair")?.id, "starter_hair_elsword");
+  assert.equal(baseStats.costumeLayerCount, 6, "All 6 Item Mall package slots start equipped on creation!");
 
   // 1. Buy a real Cash Shop Fashion Weapon (cat 11) for Elsword and claim to Bag
   const cashWeapon = shop.items.find((i) => i.spec.categoryNo === 11 && shop.getItemHeroId(i) === "elsword");
@@ -85,16 +90,21 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   assert.equal(added[0].tab, "costume");
   assert.equal(added[0].heroId, "elsword");
 
-  // 2. Equip Cash Shop Costume Weapon -> goes into costume_weapon; starter combat weapon stays untouched!
+  // 2. Equip Cash Shop Costume Weapon -> swaps starter costume_weapon cleanly; starter combat weapon stays untouched!
   const eqCostume = inv.equipItem(added[0].id);
   assert.equal(eqCostume.ok, true);
   assert.equal(eqCostume.slot, "costume_weapon");
   assert.equal(eqCostume.layer, "costume");
-  assert.equal(eqCostume.swappedOutItem, null, "Must NOT swap out combat equipment weapon!");
+  assert.equal(
+    eqCostume.swappedOutItem?.id,
+    "starter_costume_weapon_elsword",
+    "Must swap ONLY costume_weapon and NEVER touch combat weapon!"
+  );
   assert.equal(inv.getEquipped("costume_weapon")?.id, added[0].id);
   assert.equal(inv.getEquipped("weapon")?.id, "starter_weapon_elsword", "Combat weapon must remain equipped!");
   assert.equal(inv.getBagItem("starter_weapon_elsword"), null);
-  assert.ok(eqCostume.stats.physAtk > baseStats.physAtk, "Costume weapon stacks bonus Phys Atk on top of combat weapon");
+  assert.ok(inv.getBagItem("starter_costume_weapon_elsword"), "Previous starter costume weapon returned to Bag");
+  assert.ok(eqCostume.stats.physAtk >= baseStats.physAtk, "Costume weapon stacks bonus Phys Atk on top of combat weapon");
 
   // 3. Equip Combat Equipment Weapon ("backup_sword") -> swaps ONLY combat weapon, leaving costume_weapon intact!
   const eqCombat = inv.equipItem("backup_sword");
@@ -108,7 +118,7 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   // 4. Per-hero wardrobe isolation & cross-hero equip guard!
   inv.setActiveHero("aisha");
   assert.equal(inv.getEquipped("weapon")?.id, "starter_weapon_aisha");
-  assert.equal(inv.getEquipped("costume_weapon"), null);
+  assert.equal(inv.getEquipped("costume_weapon")?.id, "starter_costume_weapon_aisha");
   const blockedCrossHero = inv.equipItem("starter_weapon_elsword");
   assert.equal(blockedCrossHero.ok, false, "Must block equipping Elsword weapon onto Aisha");
   assert.match(blockedCrossHero.reason ?? "", /Vael/i);
@@ -118,12 +128,13 @@ test("Cash Shop Costume Weapon equips to costume_weapon separately from combat w
   assert.equal(inv.getEquipped("weapon")?.id, "backup_sword");
   assert.equal(inv.getEquipped("costume_weapon")?.id, added[0].id);
 
-  // 5. Unequip Costume Weapon -> returns to Bag, combat weapon remains equipped!
+  // 5. Unequip Costume Weapon -> returns to Bag, combat weapon remains equipped and physAtk drops cleanly!
   const unCostume = inv.unequipSlot("costume_weapon");
   assert.equal(unCostume.ok, true);
   assert.equal(unCostume.layer, "costume");
   assert.equal(inv.getEquipped("costume_weapon"), null);
   assert.equal(inv.getEquipped("weapon")?.id, "backup_sword");
+  assert.ok(unCostume.stats.physAtk < eqCostume.stats.physAtk);
   assert.ok(inv.getBagItem(added[0].id));
 });
 
@@ -278,89 +289,117 @@ test("Authentic 8-Slot Multi-Accessory Management equips all 8 sub-slots simulta
   assert.ok(inv.getEquipped("top"), "unequipAllAccessories must preserve Common-Tier starter Top!");
 });
 
-test("all 8 heroes start with ZERO starter costumes and a verified 5-piece Common-Tier (2★) equipment set from dungeon_equip_manifest.json", () => {
+test("all 8 heroes start equipped with the unified 6-piece Winter Atelier Item Mall package (incl. Rare Hair & Weapon) over verified Common-Tier gear", () => {
   const assetsRoot = path.resolve(import.meta.dirname, "../../staging/assets");
+  const cashShopManifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  const gearManifest = JSON.parse(fs.readFileSync(path.join(assetsRoot, "gear_manifest.json"), "utf8"));
   const dungeonManifest = JSON.parse(
     fs.readFileSync(path.join(assetsRoot, "dungeon_equip_manifest.json"), "utf8")
   );
-  const byItemId = new Map(dungeonManifest.items.map((it) => [it.itemId, it]));
+  const byDungeonId = new Map(dungeonManifest.items.map((it) => [it.itemId, it]));
+  const byPkgNo = new Map(
+    cashShopManifest.products
+      .filter((p) => Array.isArray(p.packageItems) && p.packageItems.length >= 6)
+      .map((p) => [p.productNo, p])
+  );
   const expectedHeroes = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];
-  const expectedSlots = {
+  const expectedCostumeSlots = {
+    costume_hair: { equipPos: "EP_DEFENCE_HAIR", mode: "skinned" },
+    costume_top: { equipPos: "EP_DEFENCE_BODY", mode: "skinned" },
+    costume_bottom: { equipPos: "EP_DEFENCE_LEG", mode: "skinned" },
+    costume_gloves: { equipPos: "EP_DEFENCE_HAND", mode: "skinned" },
+    costume_shoes: { equipPos: "EP_DEFENCE_FOOT", mode: "skinned" },
+    costume_weapon: { equipPos: "EP_WEAPON_HAND", mode: "attached" },
+  };
+  const expectedEquipSlots = {
     top: { equipPos: "EP_DEFENCE_BODY", mode: "skinned" },
     bottom: { equipPos: "EP_DEFENCE_LEG", mode: "skinned" },
     gloves: { equipPos: "EP_DEFENCE_HAND", mode: "skinned" },
     shoes: { equipPos: "EP_DEFENCE_FOOT", mode: "skinned" },
     weapon: { equipPos: "EP_WEAPON_HAND", mode: "attached" },
   };
-  const emptyCostumeSlots = [
-    "costume_hair",
-    "costume_top",
-    "costume_bottom",
-    "costume_gloves",
-    "costume_shoes",
-    "costume_suit",
-    "costume_weapon",
-  ];
 
+  assert.deepEqual(Object.keys(CURATED_STARTER_COSTUMES).sort(), [...expectedHeroes].sort());
   assert.deepEqual(Object.keys(CURATED_STARTER_EQUIPMENT).sort(), [...expectedHeroes].sort());
   const inv = new InventoryState();
 
   for (const heroId of expectedHeroes) {
     const equipped = inv.setActiveHero(heroId);
-    const set = CURATED_STARTER_EQUIPMENT[heroId];
-    assert.equal(set.pieces.length, 5, `${heroId} must define 5 starter Common-Tier equipment pieces`);
-    assert.equal(inv.computeStats().costumeLayerCount, 0, `${heroId} must start with 0 starter costumes`);
+    const cosSet = CURATED_STARTER_COSTUMES[heroId];
+    const eqSet = CURATED_STARTER_EQUIPMENT[heroId];
+
+    assert.equal(cosSet.setName, STANDARD_STARTER_PACKAGE_NAME, `${heroId} must use the standard unified starter set name`);
+    assert.equal(cosSet.pieces.length, 6, `${heroId} must define all 6 Item Mall package pieces (Hair..Weapon)`);
+    assert.equal(eqSet.pieces.length, 5, `${heroId} must define 5 underlying Common-Tier equipment pieces`);
+    assert.equal(inv.computeStats().costumeLayerCount, 6, `${heroId} must start with all 6 package pieces equipped`);
 
     // Brand hygiene: zero legacy IP leakage in player-facing starter set text
-    assert.equal(sanitizeBrandText(set.setName), set.setName, `${heroId} setName must be brand-clean`);
-    assert.equal(sanitizeBrandText(set.themeDesc), set.themeDesc, `${heroId} themeDesc must be brand-clean`);
+    assert.equal(sanitizeBrandText(cosSet.setName), cosSet.setName, `${heroId} costume setName must be brand-clean`);
+    assert.equal(sanitizeBrandText(cosSet.themeDesc), cosSet.themeDesc, `${heroId} costume themeDesc must be brand-clean`);
 
-    // Every costume_* slot must start empty (default costumes replaced in their entirety!)
-    for (const cosSlot of emptyCostumeSlots) {
-      assert.equal(equipped[cosSlot], undefined, `${heroId} must NOT have starter costume in ${cosSlot}`);
+    // Verify packageProductNo custody in cashshop_manifest.json when linked to a packaged SKU
+    if (cosSet.packageProductNo !== null) {
+      const pkg = byPkgNo.get(cosSet.packageProductNo);
+      assert.ok(pkg, `${heroId} packageProductNo ${cosSet.packageProductNo} missing from cashshop_manifest.json`);
+      const pkgItemIds = new Set(pkg.packageItems.map((pi) => pi.item_id));
+      for (const piece of cosSet.pieces) {
+        assert.equal(
+          pkgItemIds.has(piece.itemId),
+          true,
+          `${heroId} ${piece.slot} (${piece.itemId}) must belong to Item Mall package ${cosSet.packageProductNo}`
+        );
+      }
     }
 
-    for (const [slot, spec] of Object.entries(expectedSlots)) {
+    // Verify all 6 Item Mall package pieces (Hair + Top + Bottom + Gloves + Shoes + Weapon)
+    for (const [slot, spec] of Object.entries(expectedCostumeSlots)) {
       const item = equipped[slot];
-      assert.ok(item, `${heroId} missing starter Common-Tier ${slot}`);
-      assert.equal(item.id, `starter_${slot}_${heroId}`);
-      assert.equal(item.tab, "equip");
-      assert.equal(item.isCashAvatar, false);
+      assert.ok(item, `${heroId} missing starter package ${slot}`);
+      assert.equal(item.tab, "costume");
+      assert.equal(item.isCashAvatar, true);
       assert.equal(item.heroId, heroId);
       assert.ok(typeof item.productId === "number" && item.productId > 0, `${heroId} ${slot} must have real productId`);
 
-      const drop = byItemId.get(item.productId);
-      assert.ok(drop, `${heroId} ${slot} itemId ${item.productId} missing from dungeon_equip_manifest.json`);
-      assert.ok(
-        drop.heroId === heroId || drop.heroId === "all",
-        `${heroId} ${slot} drop heroId '${drop.heroId}' incompatible`
-      );
-      assert.equal(drop.equipPos, spec.equipPos, `${heroId} ${slot} equipPos mismatch`);
-      assert.equal(drop.equipSlot, slot, `${heroId} ${slot} equipSlot mismatch`);
-      assert.equal(drop.mode, spec.mode, `${heroId} ${slot} mode mismatch`);
-
-      const primaryGlb = drop.heroPaths?.[heroId] ?? drop.glbPath;
-      assert.ok(primaryGlb && fs.existsSync(path.join(assetsRoot, primaryGlb)), `Missing GLB: ${primaryGlb}`);
-      if (heroId === "eve" && slot === "weapon") {
+      const gear = gearManifest.items[String(item.productId)];
+      assert.ok(gear, `${heroId} ${slot} productId ${item.productId} missing from gear_manifest.json`);
+      assert.equal(gear.heroId, heroId, `${heroId} ${slot} gear heroId mismatch`);
+      assert.equal(gear.equipPos, spec.equipPos, `${heroId} ${slot} gear equipPos mismatch`);
+      assert.equal(gear.mode, spec.mode, `${heroId} ${slot} gear mode mismatch`);
+      assert.ok(fs.existsSync(path.join(assetsRoot, gear.path)), `Missing GLB: ${gear.path}`);
+      if (heroId === "eve" && slot === "costume_weapon") {
         assert.ok(
-          drop.secondaryPath && fs.existsSync(path.join(assetsRoot, drop.secondaryPath)),
-          `Eve starter weapon ${item.productId} missing dual-drone secondaryPath`
+          gear.secondaryPath && fs.existsSync(path.join(assetsRoot, gear.secondaryPath)),
+          `Eve starter package weapon ${item.productId} missing dual-drone secondaryPath`
         );
       }
 
       const iconRel = item.icon.replace(/^\/staging\/assets\//, "");
-      assert.ok(iconRel.endsWith(".webp"), `${heroId} ${slot} icon must be extracted WebP`);
+      assert.ok(iconRel.endsWith(".webp"), `${heroId} ${slot} icon must be recreated studio WebP`);
       assert.ok(fs.existsSync(path.join(assetsRoot, iconRel)), `Missing icon: ${iconRel}`);
+    }
+
+    // Verify underlying 5-piece Common-Tier equipment layer
+    for (const [slot, spec] of Object.entries(expectedEquipSlots)) {
+      const item = equipped[slot];
+      assert.ok(item, `${heroId} missing underlying Common-Tier ${slot}`);
+      assert.equal(item.id, `starter_${slot}_${heroId}`);
+      assert.equal(item.tab, "equip");
+      assert.equal(item.isCashAvatar, false);
+      const drop = byDungeonId.get(item.productId);
+      assert.ok(drop, `${heroId} ${slot} itemId ${item.productId} missing from dungeon_equip_manifest.json`);
+      assert.equal(drop.equipPos, spec.equipPos);
+      assert.equal(drop.mode, spec.mode);
     }
   }
 
-  // Starter Common-Tier pieces remain freely unequippable & re-equippable (verified on Astrid / elesis universal armor)
+  // Starter package pieces remain freely unequippable & re-equippable (zero ID collision with combat armor)
   inv.setActiveHero("elesis");
-  const unTop = inv.unequipSlot("top");
+  const unTop = inv.unequipSlot("costume_top");
   assert.equal(unTop.ok, true);
-  assert.equal(inv.getEquipped("top"), null);
-  assert.ok(inv.getBagItem("starter_top_elesis"));
-  const reTop = inv.equipItem("starter_top_elesis");
+  assert.equal(inv.getEquipped("costume_top"), null);
+  assert.ok(inv.getBagItem("starter_costume_top_elesis"));
+  assert.equal(inv.getEquipped("top")?.id, "starter_top_elesis");
+  const reTop = inv.equipItem("starter_costume_top_elesis");
   assert.equal(reTop.ok, true);
-  assert.equal(inv.getEquipped("top")?.productId, 90002460);
+  assert.equal(inv.getEquipped("costume_top")?.productId, 990111);
 });

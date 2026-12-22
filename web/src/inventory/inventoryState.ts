@@ -11,7 +11,7 @@
 import type { CashShopDeliveredBagItem } from "../cashshop/types";
 import { STARTER_GEAR_ICONS } from "../icons/celestialStarterIcons.ts";
 import { defaultStatsForSlot, resolveEquipSlot } from "./slotResolver.ts";
-import { buildStarterEquipmentEquipped } from "./starterCostumes.ts";
+import { buildStarterCostumeEquipped, buildStarterEquipmentEquipped } from "./starterCostumes.ts";
 import {
   ACCESSORY_SLOT_IDS,
   getSlotLayer,
@@ -47,8 +47,9 @@ const HERO_DISPLAY_LABELS: Record<string, { name: string; weapon: string }> = {
 
 function createStarterEquipped(heroId = "elsword"): Partial<Record<EquipSlotId, InventoryItem>> {
   return {
-    // Common-Tier (2★) 5-piece 3D Starter Equipment Set (Top + Bottom + Gloves + Shoes + Weapon).
-    // Costume slots start completely empty so every hero displays canonical Hair + Common-Tier Equipment.
+    // Unified 6-piece Item Mall Costume Package (Rare Hair + Top + Bottom + Gloves + Shoes + Matching Weapon)
+    ...buildStarterCostumeEquipped(heroId),
+    // Verified Common-Tier (2★) Combat Equipment layer underneath (Top + Bottom + Gloves + Shoes + Weapon)
     ...buildStarterEquipmentEquipped(heroId),
     ring: {
       id: `starter_ring_${heroId}`,
