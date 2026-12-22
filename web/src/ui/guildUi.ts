@@ -90,7 +90,7 @@ export class GuildController {
           this.setFeedback(res.error ?? "Failed to create guild.", true);
         } else {
           this.cb.onLog(`[GUILD] Founded guild <${this.state.guild?.name}>!`);
-          this.setFeedback(`Founded <${this.state.guild?.name}>! You can now enter the 3D Guild Hall.`);
+          this.setFeedback(`Founded <${this.state.guild?.name}>! You can now enter the Astral Sanctuary.`);
         }
         return;
       }
@@ -221,7 +221,7 @@ export class GuildController {
       if (target.closest("[data-guild-post-ad]")) {
         const inp = this.mount.querySelector<HTMLInputElement>("#g-ad-tagline");
         const res = this.state.postBoardAd(inp?.value ?? "");
-        this.setFeedback(res.ok ? "Posted recruitment ad on Elrios Guild Board!" : res.error ?? "Failed.", !res.ok);
+        this.setFeedback(res.ok ? "Posted recruitment ad on Sanctuary Board!" : res.error ?? "Failed.", !res.ok);
         return;
       }
 
@@ -317,8 +317,8 @@ export class GuildController {
       bodyHtml = `
         <div class="g-create-panel">
           <div class="g-create-hero">
-            <h3>Found Your Own Elrios Guild</h3>
-            <p>Unlock the 3D <b>Elrios Guild Hall</b>, 6 passive Guild Skills, rank management, and private guild sparring.</p>
+            <h3>Found Your Celestial Vanguard</h3>
+            <p>Unlock the 3D <b>Astral Sanctuary</b>, 6 passive Guild Skills, rank management, and private story gatherings.</p>
           </div>
           <div class="g-emblem-row">${emblemsHtml}</div>
           <div class="g-form-stack">
@@ -328,7 +328,7 @@ export class GuildController {
               <button type="button" class="wm-travel-btn g-btn" data-guild-create="1">🏰 Found Guild</button>
               <button type="button" class="wm-route-btn" data-guild-tab="board">Browse Guild Board →</button>
               <button type="button" class="wm-route-btn" data-guild-hall-enter="1" ${this.travelingHall ? "disabled" : ""}>
-                ${this.travelingHall ? "Warping..." : "🚪 Visit Guild Hall (3D)"}
+                ${this.travelingHall ? "Warping..." : "🚪 Visit Astral Sanctuary"}
               </button>
             </div>
           </div>
@@ -351,13 +351,13 @@ export class GuildController {
         </div>
         <div class="g-hall-banner">
           <div>
-            <div class="g-hall-title">Elrios Guild Hall (3D Gathering Square)</div>
-            <div class="g-hall-sub">Walkable 3D guild plaza with Ariel, Camilla, Luriel &amp; Guild Bulletin Board.</div>
+            <div class="g-hall-title">Astral Sanctuary (3D Gathering Square)</div>
+            <div class="g-hall-sub">Walkable 3D plaza with Ariel, Camilla, Luriel &amp; Sanctuary Bulletin Board.</div>
           </div>
           ${
             this.state.inGuildHall
               ? `<button type="button" class="wm-route-btn" data-guild-hall-leave="1" ${this.travelingHall ? "disabled" : ""}>${this.travelingHall ? "Returning..." : "← Return to Town"}</button>`
-              : `<button type="button" class="wm-travel-btn g-btn" data-guild-hall-enter="1" ${this.travelingHall ? "disabled" : ""}>${this.travelingHall ? "Warping..." : "🏰 Enter Guild Hall"}</button>`
+              : `<button type="button" class="wm-travel-btn g-btn" data-guild-hall-enter="1" ${this.travelingHall ? "disabled" : ""}>${this.travelingHall ? "Warping..." : "🏰 Enter Sanctuary"}</button>`
           }
         </div>
         <div class="g-notice-box">

@@ -350,7 +350,7 @@ export function renderCashShopDom(
             ${historyBtnsHtml}
             <button type="button" class="cs-btn-ghost sm" data-action="clear-fitting">↺ ${fitting.slots.length}</button>
             <button type="button" class="cs-btn-gacha-gold" data-action="buy-look" ${canAffordLook ? "" : "disabled"}>
-              ⚡ Buy Look · ${fitting.totalCost.toLocaleString()} KC
+              ⚡ Buy Look · ${fitting.totalCost.toLocaleString()} AST
             </button>
           </div>
         </div>`
@@ -647,7 +647,7 @@ export function renderCashShopDom(
                       ${bWorn ? "✓ Wearing Set" : "👁 Try Full Set"}
                     </button>
                     <button type="button" class="cs-btn-gacha-gold sm" data-buy-equip="${bs.productNo}" ${state.balance >= bs.salePrice ? "" : "disabled"}>
-                      ⚡ ${bs.salePrice.toLocaleString()} KC
+                      ⚡ ${bs.salePrice.toLocaleString()} AST
                     </button>`
                   : `<span class="cs-banner-switch-hint">Switch to ${escapeHtml(effHeroName)} in Lobby to try on</span>`
               }
@@ -674,7 +674,7 @@ export function renderCashShopDom(
         : `<div class="cs-list-wrap">
             <div class="cs-list-head">
               <span>Shopping Cart (${cartCount})</span>
-              <span class="cs-list-total">Total: <b>${total.toLocaleString()} KC</b></span>
+              <span class="cs-list-total">Total: <b>${total.toLocaleString()} AST</b></span>
             </div>
             ${rows
               .map(
@@ -682,7 +682,7 @@ export function renderCashShopDom(
                   <img class="cs-row-ico" src="${item.iconUrl}" alt="${escapeHtml(item.spec.name)}" />
                   <div class="cs-row-info">
                     <div class="cs-row-name">${escapeHtml(item.spec.name)}</div>
-                    <div class="cs-row-meta">${escapeHtml(item.spec.categoryLabel)} · ${item.spec.salePrice.toLocaleString()} KC</div>
+                    <div class="cs-row-meta">${escapeHtml(item.spec.categoryLabel)} · ${item.spec.salePrice.toLocaleString()} AST</div>
                   </div>
                   <div class="cs-row-qty">
                     <button type="button" class="cs-mini-step" data-cart-dec="${entry.productNo}">−</button>
@@ -697,7 +697,7 @@ export function renderCashShopDom(
             <div class="cs-cart-footer">
               <button type="button" class="cs-btn-ghost" data-cs-view="browse">← Boutique</button>
               <button type="button" class="cs-btn-gacha-gold" data-action="checkout" ${canAfford ? "" : "disabled"}>
-                Checkout (${total.toLocaleString()} KC)
+                Checkout (${total.toLocaleString()} AST)
               </button>
             </div>
           </div>`;
@@ -729,7 +729,7 @@ export function renderCashShopDom(
                   <img class="cs-row-ico" src="${e.iconUrl}" alt="${escapeHtml(e.name)}" />
                   <div class="cs-row-info">
                     <div class="cs-row-name">${escapeHtml(e.name)} <span class="cs-qty-tag">×${e.quantity}</span></div>
-                    <div class="cs-row-meta">#${e.transNo} · ${escapeHtml(e.categoryLabel)} · ${e.paidPrice.toLocaleString()} KC</div>
+                    <div class="cs-row-meta">#${e.transNo} · ${escapeHtml(e.categoryLabel)} · ${e.paidPrice.toLocaleString()} AST</div>
                   </div>
                   ${
                     e.claimed
@@ -847,7 +847,7 @@ export function renderCashShopDom(
         <div class="cs-dock-meta">
           <div class="cs-dock-name">${escapeHtml(s.name)}</div>
           <div class="cs-dock-sub">
-            ${escapeHtml(isCompanion ? (s.companionKind === "mount" ? "Riding Mount" : "Pet Companion") : itemHeroName)} · ${escapeHtml(s.companionCategory ?? s.categoryLabel)} · <b>${s.salePrice.toLocaleString()} KC</b>
+            ${escapeHtml(isCompanion ? (s.companionKind === "mount" ? "Riding Mount" : "Pet Companion") : itemHeroName)} · ${escapeHtml(s.companionCategory ?? s.categoryLabel)} · <b>${s.salePrice.toLocaleString()} AST</b>
           </div>
         </div>
       </div>
@@ -868,7 +868,7 @@ export function renderCashShopDom(
                     ⚡ Buy &amp; Equip
                   </button>`
                 : `<button type="button" class="cs-btn-gacha-gold" data-buy-now="${s.productNo}" ${canAfford ? "" : "disabled"}>
-                    Buy (${s.salePrice.toLocaleString()} KC)
+                    Buy (${s.salePrice.toLocaleString()} AST)
                   </button>`
         }
       </div>
@@ -958,7 +958,7 @@ export function renderCashShopDom(
           <div class="cs-price-banner">
             <div>
               <span class="cs-price-lbl">Cash Locker Purchase</span>
-              <div class="cs-price-val">${totalPrice.toLocaleString()} <em>K-Ching</em></div>
+              <div class="cs-price-val">${totalPrice.toLocaleString()} <em>Astrals</em></div>
             </div>
             <div class="cs-qty-stepper">
               <button type="button" class="cs-mini-step" data-qty-delta="-1" ${qty <= 1 ? "disabled" : ""}>−</button>
@@ -968,7 +968,7 @@ export function renderCashShopDom(
           </div>
           <div class="cs-buy-actions">
             <button type="button" class="cs-btn-gacha-gold" data-buy-now="${s.productNo}" ${canBuy ? "" : "disabled"}>
-              Buy to Cash Locker (${totalPrice.toLocaleString()} KC)
+              Buy to Vault (${totalPrice.toLocaleString()} AST)
             </button>
           </div>
           ${
@@ -1048,20 +1048,20 @@ export function renderCashShopDom(
 
   mountEl.innerHTML = `<div class="cs-boutique-stage">
     ${runwayHtml}
-    <aside class="cs-drawer" aria-label="Elrios Gacha Fashion Boutique">
+    <aside class="cs-drawer" aria-label="HEAV3NS Celestial Atelier">
       <header class="cs-header">
         <div class="cs-brand">
           ${heroFilterBtnHtml}
           <div class="cs-brand-text">
-            <div class="cs-brand-title">ELRIOS BOUTIQUE</div>
+            <div class="cs-brand-title">CELESTIAL ATELIER</div>
             <div class="cs-brand-sub">${pageData.total.toLocaleString()} items · ${state.items.length.toLocaleString()} total</div>
           </div>
         </div>
         <div class="cs-head-right">
-          <div class="cs-wallet-pill" title="K-Ching Balance">
+          <div class="cs-wallet-pill" title="Astrals Balance">
             <span class="cs-kc-ico">◆</span>
             <b id="cs-balance-val">${state.balance.toLocaleString()}</b>
-            <button type="button" class="cs-topup-btn" data-action="topup" title="Recharge +10,000 KC">+</button>
+            <button type="button" class="cs-topup-btn" data-action="topup" title="Recharge +10,000 Astrals">+</button>
           </div>
           <button type="button" class="cs-head-pill cs-mob-tools-btn${ui.mobileToolsOpen || state.searchQuery.trim() || state.quickFilter !== "all" ? " active" : ""}" data-action="open-mobile-tools" title="Search, Filter, Cart & Locker">
             🔍${activeToolsBadge > 0 ? ` <span>${activeToolsBadge}</span>` : ""}

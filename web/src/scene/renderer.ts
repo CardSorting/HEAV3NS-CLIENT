@@ -24,6 +24,7 @@ import { EpicNpcVisualController } from "../pvp/epicNpc/epicNpcRenderer";
 import { FieldZoomController, type FieldZoomSnapshot } from "./cameraZoom";
 import { compute25DCharacterYaw } from "./orientation";
 import { buildGraphicNovelEnvironment } from "./rendering/environmentBuilder";
+import { AtmosphereEngine } from "./atmosphereEngine";
 import {
   computeBoutiqueFallbackSafeRect,
   computeShowcaseCameraFraming,
@@ -89,6 +90,7 @@ export class ElswordRenderer {
   private readonly lifeRig = new AnimeCharacterLifeRig();
   private readonly springRig = new SecondarySpringPhysicsRig();
   public readonly lightingRig: GraphicNovelLightingRig;
+  public readonly atmosphere = new AtmosphereEngine(true);
   public readonly shaderGlobals: ElswordShaderGlobals;
   public readonly telemetry = new RenderTelemetryTracker();
   public readonly deviceCaps: WebGLDeviceCaps;
@@ -198,6 +200,11 @@ export class ElswordRenderer {
 
     // Centralized graphic-novel lighting rig with light-space texel-snapped directional shadow camera
     this.lightingRig = new GraphicNovelLightingRig(this.scene, this.qualityProfile);
+    this.atmosphere.attachScene(this.scene, {
+      hemi: this.lightingRig.hemiLight,
+      dir: this.lightingRig.sunLight,
+      rim: this.lightingRig.fillLight,
+    });
     this.shaderGlobals = this.lightingRig.shaderGlobals;
     this.skillFx = new SkillFxManager(
       this.scene,
@@ -423,12 +430,18 @@ export class ElswordRenderer {
   }
 
   public applyAtmosphere(atmosphere?: WorldAtmosphereOptions): void {
-    const sky = atmosphere?.skyColor ?? "#9be2e8";
-    const fog = atmosphere?.fogColor ?? "#c1f2e6";
-    const near = atmosphere?.fogNear ?? 58.0;
-    const far = atmosphere?.fogFar ?? 265.0;
-    this.scene.background = new THREE.Color(sky);
-    this.scene.fog = new THREE.Fog(fog, near, far);
+    if (this.activeWorldIsArena) {
+      this.atmosphere.setEnabled(false);
+      const sky = atmosphere?.skyColor ?? "#9be2e8";
+      const fog = atmosphere?.fogColor ?? "#c1f2e6";
+      const near = atmosphere?.fogNear ?? 58.0;
+      const far = atmosphere?.fogFar ?? 265.0;
+      this.scene.background = new THREE.Color(sky);
+      this.scene.fog = new THREE.Fog(fog, near, far);
+      return;
+    }
+    this.atmosphere.setEnabled(true);
+    this.atmosphere.setZone(this.activeWorldKey || "ruben_village");
   }
 
   public getActiveWorldKey(): string {
@@ -1466,7 +1479,13 @@ export class ElswordRenderer {
 
     this.camera.position.set(this.camPos.x + shakeX, this.camPos.y + shakeY, this.camPos.z);
     this.camera.lookAt(this.camLook.x + shakeX * 0.4, this.camLook.y + shakeY * 0.4, this.camLook.z);
+    this.atmosphere.update(dt, this.camera.position);
     this.renderer.render(this.scene, this.camera);
     this.telemetry.recordFrameDeltaMs(dt * 1000);
+  }
+
+  /** Synchronously renders the current WebGL2 frame (used by Photo Mode to guarantee non-blank PNG capture without `preserveDrawingBuffer` overhead). */
+  public renderNow(): void {
+    this.renderer.render(this.scene, this.camera);
   }
 }

@@ -7,6 +7,7 @@
  * and delivering purchased outfits straight into the live Bag & 3D rig.
  */
 import { createDefaultCashShopFactory } from "../cashshop/cashShopFactory";
+import { encodeLookbookCode, type LookbookRecipe } from "../cashshop/lookbookCodes";
 import { renderCashShopDom, type CashShopUiState } from "../cashshop/cashShopRenderer";
 import { CashShopState } from "../cashshop/cashShopState";
 import type {
@@ -97,7 +98,7 @@ export class CashShopController {
     }
     if (!this.state) {
       this.mountEl.innerHTML =
-        `<div class="el-lazy-loading"><span class="el-lazy-spinner" aria-hidden="true"></span><span>Loading Cash Shop catalog…</span></div>`;
+        `<div class="el-lazy-loading"><span class="el-lazy-spinner" aria-hidden="true"></span><span>Loading Celestial Atelier…</span></div>`;
     }
     this.loadPromise = (async () => {
       try {
@@ -736,7 +737,7 @@ export class CashShopController {
       },
       onTopUp: () => {
         const next = st.topUpKChing(10_000);
-        this.flashToast(`Recharged +10,000 K-Ching (Balance: ${next.toLocaleString()} KC).`, "ok");
+        this.flashToast(`Recharged +10,000 Astrals (Balance: ${next.toLocaleString()} AST).`, "ok");
         this.render();
       },
       onOpenBag: () => {
@@ -754,5 +755,49 @@ export class CashShopController {
         this.cb.onClose();
       },
     });
+  }
+
+  public exportFittingLookbook(title?: string): { code: string; recipe: LookbookRecipe } | null {
+    if (!this.state) return null;
+    const summary = this.state.getFittingRoomSummary();
+    if (summary.slots.length === 0) return null;
+    const slots: Record<string, number> = {};
+    for (const s of summary.slots) {
+      slots[s.slot] = s.productNo;
+    }
+    const cleanTitle = (title || this.state.lastStyledLook?.lookTitle || "Celestial Ensemble").slice(0, 36);
+    const recipe: LookbookRecipe = {
+      version: 1,
+      heroId: this.state.activeHeroId,
+      title: cleanTitle,
+      slots,
+    };
+    return { code: encodeLookbookCode(recipe), recipe };
+  }
+
+  public applyLookbookRecipe(recipe: LookbookRecipe): { ok: boolean; applied: number; message: string } {
+    if (!this.state) {
+      return { ok: false, applied: 0, message: "Open Celestial Atelier first to load outfits." };
+    }
+    this.state.clearFittingRoom();
+    const seen = new Set<number>();
+    let applied = 0;
+    for (const productNo of Object.values(recipe.slots)) {
+      if (!Number.isInteger(productNo) || productNo <= 0 || seen.has(productNo)) continue;
+      seen.add(productNo);
+      const res = this.state.toggleFittingRoomProduct(productNo);
+      if (res.ok && res.action === "added") applied += 1;
+    }
+    if (applied === 0) {
+      return { ok: false, applied: 0, message: "No compatible items from that lookbook for this hero." };
+    }
+    const overlay = this.state.getFittingRoomSummary().overlay;
+    this.cb.onPreview3d?.(overlay);
+    this.render();
+    return {
+      ok: true,
+      applied,
+      message: `Applied "${recipe.title}" (${applied} piece${applied === 1 ? "" : "s"}) to Fitting Room!`,
+    };
   }
 }

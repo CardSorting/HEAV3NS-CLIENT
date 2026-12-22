@@ -409,7 +409,11 @@ test("index.html embeds zero-FOUC #el-splash shell, bespoke WebP splash art, and
   }
 
   const imgTags = html.match(/<img\b[^>]*>/g) ?? [];
-  assert.ok(imgTags.length >= 10, `expected >= 10 HUD/drawer images in index.html, got ${imgTags.length}`);
+  assert.ok(imgTags.length >= 1, `expected >= 1 HUD/drawer image in index.html, got ${imgTags.length}`);
+  assert.ok(
+    !html.includes("/staging/assets/ui/menu_"),
+    "legacy /staging/assets/ui/menu_*.png icons must stay replaced by celestial HUD icons"
+  );
   assert.ok(
     imgTags.every((tag) => tag.includes('loading="lazy"')),
     "every <img> in index.html must use loading=\"lazy\""

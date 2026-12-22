@@ -11,6 +11,8 @@
 export interface BufferedTransitionOptions {
   kicker?: string;
   title?: string;
+  /** Optional painted biome postcard WebP rendered softly behind the transition curtain. */
+  postcardUrl?: string;
   /** Time to let the curtain fade to full cover before mutating the underlying scene (ms). */
   fadeInMs?: number;
   /** Minimum dwell at full cover so instant-cache swaps never flash abruptly (ms). */
@@ -56,6 +58,7 @@ function defaultNextFrame(): Promise<void> {
 
 export class PageTransitionController {
   private readonly curtainEl: HTMLElement | null;
+  private readonly bgEl: HTMLElement | null;
   private readonly kickerEl: HTMLElement | null;
   private readonly titleEl: HTMLElement | null;
   private readonly defaults: PageTransitionTimings;
@@ -80,6 +83,7 @@ export class PageTransitionController {
     }
   ) {
     this.curtainEl = curtainEl;
+    this.bgEl = curtainEl?.querySelector<HTMLElement>("#el-zt-bg") ?? null;
     this.kickerEl = opts?.kickerEl ?? curtainEl?.querySelector<HTMLElement>("#el-zt-kicker") ?? null;
     this.titleEl = opts?.titleEl ?? curtainEl?.querySelector<HTMLElement>("#el-zt-title") ?? null;
     this.defaults = {
@@ -133,6 +137,15 @@ export class PageTransitionController {
 
     if (this.kickerEl) this.kickerEl.textContent = this.activeKicker;
     if (this.titleEl) this.titleEl.textContent = this.activeTitle;
+    if (this.bgEl) {
+      if (opts.postcardUrl) {
+        this.bgEl.style.backgroundImage = `linear-gradient(180deg, rgba(5,9,20,0.48) 0%, rgba(5,9,20,0.72) 100%), url("${opts.postcardUrl}")`;
+        this.bgEl.classList.add("has-postcard");
+      } else {
+        this.bgEl.style.backgroundImage = "";
+        this.bgEl.classList.remove("has-postcard");
+      }
+    }
     if (this.curtainEl) {
       this.curtainEl.setAttribute("aria-hidden", "false");
       this.curtainEl.classList.add("is-active");

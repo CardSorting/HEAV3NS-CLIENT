@@ -271,7 +271,7 @@ export class CompanionController {
           const spec = this.state.getPet(pid);
           if (spec) {
             this.setToast(
-              `${spec.name} is an Item Mall exclusive (${getPetMallPriceKc(spec).toLocaleString()} KC).`
+              `${spec.name} is an Atelier exclusive (${getPetMallPriceKc(spec).toLocaleString()} AST).`
             );
           } else {
             this.render();
@@ -353,7 +353,7 @@ export class CompanionController {
           const spec = this.state.getMount(mid);
           if (spec) {
             this.setToast(
-              `${spec.name} is an Item Mall exclusive (${MOUNT_MALL_PRICE_KC.toLocaleString()} KC).`
+              `${spec.name} is an Atelier exclusive (${MOUNT_MALL_PRICE_KC.toLocaleString()} AST).`
             );
           } else {
             this.render();
@@ -545,7 +545,7 @@ export class CompanionController {
       const isActive = isOwned && activePet?.id === focused.id;
       const priceKc = getPetMallPriceKc(focused);
       const emotePadHtml = !isOwned
-        ? `<div class="cg-tip-card">Premium Item Mall companion — unlock permanently with K-Ching in the Item Mall (<b>M</b>).</div>`
+        ? `<div class="cg-tip-card">Premium companion — unlock permanently with Astrals in the Celestial Atelier (<b>M</b>).</div>`
         : isActive
           ? `
             <div class="cg-section-lbl">QUICK EMOTES</div>
@@ -584,7 +584,7 @@ export class CompanionController {
           <div class="cg-cta-wrap">
             ${
               !isOwned
-                ? `<button type="button" class="cg-cta is-summon" data-unlock-mall-kind="pet" data-unlock-mall-id="${escapeHtml(focused.id)}">🛍️ Unlock in Item Mall · ${priceKc.toLocaleString()} KC</button>`
+                ? `<button type="button" class="cg-cta is-summon" data-unlock-mall-kind="pet" data-unlock-mall-id="${escapeHtml(focused.id)}">🛍️ Unlock in Item Mall · ${priceKc.toLocaleString()} AST</button>`
                 : isActive
                   ? `<button type="button" class="cg-cta is-dismiss" data-pet-dismiss="1">Dismiss Companion</button>`
                   : `<button type="button" class="cg-cta is-summon" data-pet-summon-focused="${escapeHtml(focused.id)}">✦ Summon Companion</button>`
@@ -705,7 +705,7 @@ export class CompanionController {
           <div class="cg-cta-wrap">
             ${
               !isOwned
-                ? `<button type="button" class="cg-cta is-summon" data-unlock-mall-kind="mount" data-unlock-mall-id="${escapeHtml(focused.id)}">🛍️ Unlock in Item Mall · ${MOUNT_MALL_PRICE_KC.toLocaleString()} KC</button>`
+                ? `<button type="button" class="cg-cta is-summon" data-unlock-mall-kind="mount" data-unlock-mall-id="${escapeHtml(focused.id)}">🛍️ Unlock in Item Mall · ${MOUNT_MALL_PRICE_KC.toLocaleString()} AST</button>`
                 : `<button type="button" class="cg-cta ${isRidingThis ? "is-dismiss" : "is-summon"}" data-mount-toggle-active="1" ${snap.pvpLocked ? "disabled" : ""}>
                     ${isRidingThis ? "⬇ Dismount (V)" : "🐎 Ride Mount (V)"}
                   </button>`

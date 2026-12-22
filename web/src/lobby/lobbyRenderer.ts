@@ -15,6 +15,7 @@
  *       * Desktop: 3-column showcase with full Show-Don't-Tell PvP pedagogy deck.
  */
 import { isCharacterPvpEligible } from "../characters/heroes/index.ts";
+import { getHeroPortraitUrl } from "../branding/brandIdentity.ts";
 import { resolveEffectivePvpEligible } from "../releaseConfig.ts";
 import { bindDragScroll } from "../ui/touchDragScroll.ts";
 import { MAX_CHARACTER_SLOTS, PVP_START_LEVEL, type LobbyState } from "./lobbyState.ts";
@@ -227,6 +228,7 @@ export function renderLobbyChrome(
         const active = c.id === activeTpl.id;
         const cSc = c.secondClasses?.[0];
         const portrait = cSc?.cutinImage ?? (active && c.buttonOverImage ? c.buttonOverImage : c.buttonImage);
+        const bespokePortrait = getHeroPortraitUrl(c.id);
         return `<button
           type="button"
           class="lob-char-pick${active ? " active" : ""}"
@@ -235,7 +237,7 @@ export function renderLobbyChrome(
           aria-pressed="${active}"
         >
           <div class="lob-pick-art">
-            <img src="${baseUrl}/${portrait}" alt="${escapeHtml(c.name)}" />
+            <img src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portrait}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(c.name)}" />
           </div>
           <div class="lob-pick-meta">
             <span class="lob-pick-name">${escapeHtml(c.name)}</span>
@@ -451,6 +453,7 @@ export function renderLobbyChrome(
         ch.cutinImage ??
         chSc?.cutinImage ??
         (isSel && tpl.buttonOverImage ? tpl.buttonOverImage : tpl.buttonImage);
+      const bespokePortrait = getHeroPortraitUrl(ch.characterId);
       const cardAccent = chSc?.accent ?? tpl.accent;
 
       gachaCards.push(`<div
@@ -461,7 +464,7 @@ export function renderLobbyChrome(
         aria-pressed="${isSel}"
         style="--char-accent:${cardAccent};"
       >
-        <img class="lob-gc-art" src="${baseUrl}/${portraitPath}" alt="${escapeHtml(ch.nickname)}" />
+        <img class="lob-gc-art" src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portraitPath}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(ch.nickname)}" />
         <div class="lob-gc-scrim"></div>
         <span class="lob-gc-lv">Lv.${ch.level}</span>
         ${
@@ -522,7 +525,7 @@ export function renderLobbyChrome(
                     <div class="lob-id-name">${escapeHtml(sel.nickname)}</div>
                     <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
                   </div>
-                  <div class="lob-id-sub">${escapeHtml(activeTpl.name)} · ${selEligible ? "⚔ PvP Arena &amp; Elrios Worlds" : "🏘 Elrios Worlds"}</div>
+                  <div class="lob-id-sub">${escapeHtml(activeTpl.name)} · ${selEligible ? "⚔ PvP Arena &amp; Astralyn Realms" : "🏘 Astralyn Realms"}</div>
                 </div>`
               : ""
           }

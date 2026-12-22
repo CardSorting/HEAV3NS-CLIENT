@@ -11,6 +11,7 @@ import type {
   ProjectedNpcPlate,
   TownNpcPlacement,
 } from "../npcs/types";
+import { getNpcPortraitUrl, sanitizeBrandText } from "../branding/brandIdentity.ts";
 
 export interface NpcDialogCallbacks {
   onOpenService: (service: NpcServiceId, npc: TownNpcPlacement) => void;
@@ -110,6 +111,10 @@ export class NpcDialogController {
     this.cb.onTalk(npc);
     this.promptBtn.hidden = true;
     const icon = ROLE_ICON[npc.role] ?? "💬";
+    const portraitUrl = getNpcPortraitUrl(npc.name);
+    const avatarHtml = portraitUrl
+      ? `<div class="npc-dlg-portrait"><img src="${portraitUrl}" alt="${escapeHtml(npc.name)}" onerror="this.parentElement.innerHTML='${icon}'" /></div>`
+      : `<span class="npc-dlg-ico">${icon}</span>`;
 
     const actionsHtml = npc.services
       .map((svc) => {
@@ -124,15 +129,15 @@ export class NpcDialogController {
       <div class="npc-dlg-card">
         <div class="npc-dlg-head">
           <div class="npc-dlg-who">
-            <span class="npc-dlg-ico">${icon}</span>
+            ${avatarHtml}
             <div>
               <div class="npc-dlg-name">${escapeHtml(npc.name)}</div>
-              <div class="npc-dlg-title">${escapeHtml(npc.title)}</div>
+              <div class="npc-dlg-title">${escapeHtml(sanitizeBrandText(npc.title))}</div>
             </div>
           </div>
           <button type="button" class="npc-dlg-close" data-npc-close="1" aria-label="Close NPC Dialog">×</button>
         </div>
-        <p class="npc-dlg-text">${escapeHtml(npc.greeting)}</p>
+        <p class="npc-dlg-text">${escapeHtml(sanitizeBrandText(npc.greeting))}</p>
         <div class="npc-dlg-actions">
           ${actionsHtml}
           <button type="button" class="npc-svc-btn svc-bye" data-npc-close="1">Farewell</button>

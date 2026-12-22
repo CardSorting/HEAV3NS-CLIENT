@@ -171,23 +171,24 @@
 
     <!-- CINEMATIC BUFFERED PAGE & REALM TRANSITION CURTAIN, ARRIVAL BANNER & EDGE PORTAL PROMPT -->
     <div id="el-zone-transition" class="zone-transition-curtain" aria-hidden="true">
+      <div id="el-zt-bg" class="zone-transition-postcard" aria-hidden="true"></div>
       <div class="zone-transition-aura" aria-hidden="true"></div>
       <div class="zone-transition-inner">
         <div class="zone-transition-emblem" aria-hidden="true"></div>
         <div id="el-zt-kicker" class="zone-transition-kicker">TRAVELING TO</div>
-        <div id="el-zt-title" class="zone-transition-title">Ruben Village</div>
+        <div id="el-zt-title" class="zone-transition-title">Sylphwood Haven</div>
         <div class="zone-transition-bar" aria-hidden="true"><i></i></div>
       </div>
     </div>
     <div id="el-zone-banner" class="zone-arrival-banner" aria-live="polite" aria-hidden="true">
-      <div id="el-zb-kicker" class="zone-arrival-kicker">REALM · TOWN</div>
-      <div id="el-zb-title" class="zone-arrival-title">Ruben Village</div>
+      <div id="el-zb-kicker" class="zone-arrival-kicker">VERDANT REACH</div>
+      <div id="el-zb-title" class="zone-arrival-title">Sylphwood Haven</div>
     </div>
     <button id="el-portal-prompt" class="zone-portal-prompt" type="button" hidden>
       <span id="el-pp-dir" class="zone-pp-dir">▶</span>
       <span class="zone-pp-copy">
         <span class="zone-pp-kicker">ZONE WARP</span>
-        <span id="el-pp-dest" class="zone-pp-dest">Elder Village</span>
+        <span id="el-pp-dest" class="zone-pp-dest">Oakhaven Crossing</span>
       </span>
       <span class="zone-pp-hint">↑ / Walk / Click</span>
       <span class="zone-pp-bar" aria-hidden="true"><i id="el-pp-fill"></i></span>
@@ -212,28 +213,41 @@
       <button id="btn-spar-hud-leave" class="wm-route-btn g-btn-danger" type="button">← Town</button>
     </div>
     <div id="el-guild-hall-banner" class="sparring-hud-bar guild-hall-hud-bar" hidden>
-      <span id="el-gh-hud-title" class="spar-hud-title">🏰 Elrios Guild Hall</span>
+      <span id="el-gh-hud-title" class="spar-hud-title">🏰 Astral Sanctuary</span>
       <button id="btn-gh-hud-open" class="wm-route-btn" type="button">Guild (G)</button>
       <button id="btn-gh-hud-leave" class="wm-route-btn g-btn-danger" type="button">← Return to Town</button>
+    </div>
+
+    <!-- ATMOSPHERE, SKY & WEATHER POPOVER -->
+    <div id="el-atmo-popover" class="h3-atmo-popover" hidden role="dialog" aria-label="Sky and Weather">
+      <div class="h3-atmo-head">
+        <span>🌌 Sky &amp; Weather</span>
+        <button type="button" class="h3-atmo-close" id="btn-atmo-close" aria-label="Close">×</button>
+      </div>
+      <div class="h3-atmo-lbl">Time of Day</div>
+      <div id="el-atmo-times" class="h3-atmo-grid"></div>
+      <div class="h3-atmo-lbl">Weather &amp; Particles</div>
+      <div id="el-atmo-weathers" class="h3-atmo-grid"></div>
     </div>
 
     <!-- TOP-CENTER: PvP Queue Pill, Match Found Ready Modal & In-Arena Match Scoreboard -->
     <div id="pvp-overlays"></div>
 
-    <!-- TOP-RIGHT: Authentic Ruben Village Minimap & Server Status -->
+    <!-- TOP-RIGHT: Sylphwood Haven Minimap & Server Status -->
     <div id="el-minimap">
       <div class="el-mm-header">
         <div class="el-mm-title">
-          <span id="el-mm-title-text">Ruben Village</span>
+          <span id="el-mm-title-text">Sylphwood Haven</span>
           <span id="boot-badge" class="el-status-pill warn">BOOT</span>
         </div>
         <div class="el-mm-head-actions">
+          <button id="btn-atmo-toggle" class="el-bgm-pill" type="button" title="Sky, Time of Day &amp; Weather" aria-label="Sky and Weather">🌌</button>
           <button id="btn-bgm-toggle" class="el-bgm-pill" type="button" title="Toggle Town &amp; Zone Music" aria-label="Toggle Background Music">🔊</button>
-          <button id="net-badge" class="el-status-pill" title="Open Production Server Connection (O)">OFFLINE</button>
+          <button id="net-badge" class="el-status-pill" title="Open Server Connection (O)">OFFLINE</button>
         </div>
       </div>
       <div class="el-mm-canvas">
-        <img class="el-mm-img" src="/staging/assets/ui/minimap_ruben.png" alt="Ruben Village Minimap" loading="lazy" decoding="async" />
+        <img class="el-mm-img" src="/staging/assets/ui/minimap_ruben.png" alt="Sylphwood Haven Minimap" loading="lazy" decoding="async" />
         <div id="el-mm-marker" class="el-mm-marker"></div>
       </div>
       <div class="el-mm-footer">
@@ -277,7 +291,7 @@
 
     <!-- BOTTOM-RIGHT: Authentic Elsword System Menu Bar (DLG_Menu_Button_New1) -->
     <div id="el-menu-bar">
-      <button class="el-menu-btn" id="menu-worlds" data-win="win-worlds" title="World Map: Towns, Rest Areas &amp; Velder Ship to Hamel (N)">
+      <button class="el-menu-btn" id="menu-worlds" data-win="win-worlds" title="Astralyn Atlas: Realms, Rest Havens &amp; Celestia Galleon (N)">
         <span class="el-touch-ico">🗺️</span>
         <span class="k">N Map</span>
       </button>
@@ -285,7 +299,7 @@
         <span class="el-touch-ico">🎭</span>
         <span class="k">T Rooms</span>
       </button>
-      <button class="el-menu-btn" id="menu-guild" data-win="win-guild" title="Guild &amp; 3D Guild Hall (G)">
+      <button class="el-menu-btn" id="menu-guild" data-win="win-guild" title="Celestial Vanguard &amp; Astral Sanctuary (G)">
         <span class="el-touch-ico">🏰</span>
         <span class="k">G Guild</span>
       </button>
@@ -297,32 +311,40 @@
         <img src="/staging/assets/pvp/ui/minimap_arena.png" alt="PvP" loading="lazy" decoding="async" />
         <span class="k">P Arena</span>
       </button>
-      <button class="el-menu-btn" id="menu-bag" data-win="win-bag" title="Item Bag / Inventory (I)">
-        <img src="/staging/assets/ui/icon_eq_weapon.png" alt="Bag" loading="lazy" decoding="async" />
+      <button class="el-menu-btn" id="menu-photo" title="Celestial Camera Photo Mode (F9 / Shift+C)">
+        <span class="el-touch-ico">📸</span>
+        <span class="k">F9 Photo</span>
+      </button>
+      <button class="el-menu-btn" id="menu-profile" title="Astral Profile Card &amp; Lookbooks (J)">
+        <span class="el-touch-ico">🪪</span>
+        <span class="k">J Card</span>
+      </button>
+      <button class="el-menu-btn" id="menu-bag" data-win="win-bag" title="Item Bag / Wardrobe (I)">
+        <span class="el-touch-ico">🎒</span>
         <span class="k">I Bag</span>
       </button>
-      <button class="el-menu-btn" id="menu-skill" data-win="win-skill" title="Skill Tree & Combos (K)">
-        <img src="/staging/assets/ui/icon_mega_slash.png" alt="Skills" loading="lazy" decoding="async" />
+      <button class="el-menu-btn" id="menu-skill" data-win="win-skill" title="Skill Tree &amp; Combos (K)">
+        <span class="el-touch-ico">⚔️</span>
         <span class="k">K Skill</span>
       </button>
-      <button class="el-menu-btn" id="menu-shop" data-win="win-shop" title="Elsword Cash Shop (M)">
-        <img src="/staging/assets/ui/menu_shop.png" alt="Shop" loading="lazy" decoding="async" />
+      <button class="el-menu-btn" id="menu-shop" data-win="win-shop" title="Celestial Atelier Boutique (M)">
+        <span class="el-touch-ico">💎</span>
         <span class="k">M Shop</span>
       </button>
       <button class="el-menu-btn" id="menu-pose" title="Hero &amp; Class Idle Poses &amp; Emotes (B)">
-        <span class="el-touch-ico">🎭</span>
+        <span class="el-touch-ico">✨</span>
         <span class="k">B Pose</span>
       </button>
-      <button class="el-menu-btn" id="menu-server" data-win="win-server" title="Community / Production Server (O)">
-        <img src="/staging/assets/ui/menu_community.png" alt="Server" loading="lazy" decoding="async" />
+      <button class="el-menu-btn" id="menu-server" data-win="win-server" title="Community / Server (O)">
+        <span class="el-touch-ico">🌐</span>
         <span class="k">O Net</span>
       </button>
-      <button class="el-menu-btn" id="menu-help" data-win="win-help" title="Key Config & Options (H / F1)">
-        <img src="/staging/assets/ui/menu_option.png" alt="Keys" loading="lazy" decoding="async" />
+      <button class="el-menu-btn" id="menu-help" data-win="win-help" title="Key Config &amp; Options (H / F1)">
+        <span class="el-touch-ico">⚙️</span>
         <span class="k">H Keys</span>
       </button>
-      <button class="el-menu-btn" id="menu-lobby" title="Character Select & Create Lobby">
-        <img src="/staging/assets/ui/menu_myinfo.png" alt="Lobby" loading="lazy" decoding="async" />
+      <button class="el-menu-btn" id="menu-lobby" title="Character Sanctuary Lobby">
+        <span class="el-touch-ico">🌟</span>
         <span class="k">Lobby</span>
       </button>
       <button class="el-menu-btn el-touch-toggle-btn" id="btn-toggle-touch" title="Toggle Mobile Touch Controls">
@@ -335,13 +357,16 @@
     <div id="mob-top-actions" aria-label="Mobile Quick Utilities">
       <button id="mob-btn-map" class="mob-top-pill" type="button" title="Toggle Stage Minimap">
         <span id="mob-net-dot" class="mob-net-dot"></span>
-        <span id="mob-map-name" class="mob-map-name">Ruben</span>
+        <span id="mob-map-name" class="mob-map-name">Sylphwood</span>
       </button>
       <button id="mob-btn-pvp" class="mob-top-pill mob-pvp-pill" type="button" data-mob-win="win-pvp" title="Official PvP Queue & Arena Stages (P)" hidden>
         ⚔ PvP
       </button>
       <button id="btn-mobile-chat" class="mob-top-ico" type="button" title="Toggle Chat Log (Enter)" aria-label="Chat">
         💬
+      </button>
+      <button id="mob-btn-atmo" class="mob-top-ico" type="button" title="Sky &amp; Weather" aria-label="Sky and Weather">
+        🌌
       </button>
       <button id="mob-btn-bgm" class="mob-top-ico" type="button" title="Toggle Background Music" aria-label="Toggle Background Music">
         🔊
@@ -360,7 +385,7 @@
       <div class="mob-drawer-head">
         <div>
           <div class="mob-drawer-title">HEAV3NS MENU</div>
-          <div id="mob-drawer-sub" class="mob-drawer-sub">Ruben Village · Desktop Keymap Parity</div>
+          <div id="mob-drawer-sub" class="mob-drawer-sub">Sylphwood Haven · Astralyn Realms</div>
         </div>
         <button id="mob-menu-close" class="mob-drawer-close" type="button" aria-label="Close Menu">✕</button>
       </div>
@@ -390,39 +415,49 @@
           <span class="mdc-name">PvP Arena</span>
           <span class="mdc-key">P</span>
         </button>
+        <button class="mob-drawer-card" type="button" id="mob-btn-photo">
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">📸</span>
+          <span class="mdc-name">Photo Mode</span>
+          <span class="mdc-key">C</span>
+        </button>
+        <button class="mob-drawer-card" type="button" id="mob-btn-profile">
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🪪</span>
+          <span class="mdc-name">Astral Card</span>
+          <span class="mdc-key">J</span>
+        </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-bag">
-          <img src="/staging/assets/ui/icon_eq_weapon.png" alt="Item Bag" loading="lazy" decoding="async" />
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🎒</span>
           <span class="mdc-name">Item Bag</span>
           <span class="mdc-key">I</span>
         </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-skill">
-          <img src="/staging/assets/ui/icon_mega_slash.png" alt="Skill Tree" loading="lazy" decoding="async" />
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">⚔️</span>
           <span class="mdc-name">Skill Tree</span>
           <span class="mdc-key">K</span>
         </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-shop">
-          <img src="/staging/assets/ui/menu_shop.png" alt="Cash Shop" loading="lazy" decoding="async" />
-          <span class="mdc-name">Cash Shop</span>
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">💎</span>
+          <span class="mdc-name">Atelier</span>
           <span class="mdc-key">M</span>
         </button>
         <button class="mob-drawer-card" type="button" id="mob-btn-pose">
-          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🎭</span>
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">✨</span>
           <span class="mdc-name">Poses</span>
           <span class="mdc-key">B</span>
         </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-server">
-          <img src="/staging/assets/ui/menu_community.png" alt="Server" loading="lazy" decoding="async" />
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🌐</span>
           <span class="mdc-name">Server / Net</span>
           <span class="mdc-key">O</span>
         </button>
         <button class="mob-drawer-card" type="button" data-mob-win="win-help">
-          <img src="/staging/assets/ui/menu_option.png" alt="Settings" loading="lazy" decoding="async" />
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">⚙️</span>
           <span class="mdc-name">Keys &amp; Opts</span>
           <span class="mdc-key">H</span>
         </button>
         <button class="mob-drawer-card" id="mob-btn-lobby" type="button">
-          <img src="/staging/assets/ui/menu_myinfo.png" alt="Char Select" loading="lazy" decoding="async" />
-          <span class="mdc-name">Char Select</span>
+          <span class="mdc-emoji" style="font-size:24px;line-height:1;">🌟</span>
+          <span class="mdc-name">Sanctuary</span>
           <span class="mdc-key">LOBBY</span>
         </button>
       </div>
@@ -475,10 +510,10 @@
       <div id="sparring-mount" class="spar-fullscreen-mount"></div>
     </div>
 
-    <!-- FLOATING WINDOW: Elrios Guild & 3D Guild Hall (G) -->
-    <div id="win-guild" class="el-window wm-window" role="dialog" aria-modal="true" aria-label="Guild and Guild Hall">
+    <!-- FLOATING WINDOW: Astral Sanctuary Guild & 3D Hall (G) -->
+    <div id="win-guild" class="el-window wm-window" role="dialog" aria-modal="true" aria-label="Astral Sanctuary Guild">
       <div class="el-win-head">
-        <span>Elrios Guild &amp; 3D Guild Hall (G)</span>
+        <span>Astral Sanctuary &amp; Guild (G)</span>
         <button class="el-win-close" data-close="win-guild" aria-label="Close Guild Window">×</button>
       </div>
       <div id="guild-mount" class="wm-mount"></div>
@@ -502,14 +537,14 @@
     <!-- FLOATING WINDOW: Authentic KOG Season-2 New Skill Tree (DLG_UI_Skill_Tree_New + DLG_UI_Skill_Desc) (K) -->
     <div id="win-skill" class="el-window kst-window" role="dialog" aria-modal="true" aria-label="Skill Tree">
       <div class="el-win-head">
-        <span id="skill-tree-title">Skill Tree — Elsword (K)</span>
+        <span id="skill-tree-title">Skill Tree (K)</span>
         <button class="el-win-close" data-close="win-skill" aria-label="Close Skill Tree">×</button>
       </div>
       <div id="skill-tree-mount" class="kst-mount"></div>
     </div>
 
-    <!-- FLOATING WINDOW: Factory-Pattern Elsword Cash Shop (M) -->
-    <div id="win-shop" class="el-window cs-window" role="dialog" aria-modal="true" aria-label="Cash Shop">
+    <!-- FLOATING WINDOW: HEAV3NS Celestial Atelier (M) -->
+    <div id="win-shop" class="el-window cs-window" role="dialog" aria-modal="true" aria-label="Celestial Atelier">
       <div id="cashshop-mount" class="cs-mount"></div>
     </div>
 
@@ -540,18 +575,32 @@
     <!-- FLOATING WINDOW: Authentic Key Config & Options (H / F1) -->
     <div id="win-help" class="el-window el-win-help" role="dialog" aria-modal="true" aria-label="Key Config and Options">
       <div class="el-win-head">
-        <span>Elsword Key Config &amp; Options (H / F1)</span>
+        <span>HEAV3NS Key Config &amp; Options (H / F1)</span>
         <button class="el-win-close" data-close="win-help" aria-label="Close Key Config">×</button>
       </div>
       <div class="el-win-body">
         <div class="el-combo-row"><span>Walk / Double-Tap Dash / Jump</span><b>← · → · ←←/→→ (or Shift) · ↑</b></div>
         <div class="el-combo-row"><span>Camera Field-of-View Zoom</span><b>Mouse Wheel · + / - · 0 Reset</b></div>
-        <div class="el-combo-row"><span>Interfaces</span><b>N Map · T Spar · G Guild · U Pets/Mounts · V Ride · F Talk NPC · I Bag · M Shop · B Pose · O Net · H Keys · Esc</b></div>
+        <div class="el-combo-row"><span>Interfaces</span><b>N Map · T Rooms · G Guild · U Pets · V Ride · C Photo · J Card · F Talk · I Bag · M Atelier · B Pose · H Keys</b></div>
         <div class="el-bgm-opt-row">
           <span class="el-bgm-opt-label">♫ Music · <b id="el-bgm-now-playing">Celestial Sanctuary</b></span>
           <div class="el-bgm-opt-controls">
             <button id="btn-opt-bgm-mute" class="el-btn sec" type="button">🔊 On</button>
             <input id="inp-bgm-vol" type="range" min="0" max="100" value="42" aria-label="Background Music Volume" />
+          </div>
+        </div>
+        <div class="el-bgm-opt-row">
+          <span class="el-bgm-opt-label">🔔 UI Foley · <b>Celestial Chimes</b></span>
+          <div class="el-bgm-opt-controls">
+            <button id="btn-opt-sfx-mute" class="el-btn sec" type="button">🔊 On</button>
+            <input id="inp-sfx-vol" type="range" min="0" max="100" value="55" aria-label="UI Sound Effects Volume" />
+          </div>
+        </div>
+        <div class="el-bgm-opt-row">
+          <span class="el-bgm-opt-label">🍃 Ambience · <b id="el-amb-now-playing">Sanctuary Air</b></span>
+          <div class="el-bgm-opt-controls">
+            <button id="btn-opt-amb-mute" class="el-btn sec" type="button">🔊 On</button>
+            <input id="inp-amb-vol" type="range" min="0" max="100" value="55" aria-label="Biome Ambience Volume" />
           </div>
         </div>
         <div class="el-win-row" style="margin-top:12px;">

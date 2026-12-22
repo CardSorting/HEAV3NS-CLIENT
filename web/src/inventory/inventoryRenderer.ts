@@ -189,8 +189,8 @@ export function renderInventoryDom(
       </div>
       <nav class="hoyo-tabs" role="tablist" aria-label="Item Bag Categories">${tabsHtml}</nav>
       <div class="hoyo-head-right">
-        <button type="button" class="hoyo-icon-btn shop" data-action="open-shop" title="Open Cash Shop">
-          <span aria-hidden="true">🛒</span><span class="hoyo-btn-txt">Shop</span>
+        <button type="button" class="hoyo-icon-btn shop" data-action="open-shop" title="Open Celestial Atelier">
+          <span aria-hidden="true">🛍️</span><span class="hoyo-btn-txt">Atelier</span>
         </button>
         <button type="button" class="hoyo-icon-btn close" data-action="close-modal" aria-label="Close Item Bag">✕</button>
       </div>
@@ -379,8 +379,8 @@ export function renderInventoryDom(
       ? `<div class="hoyo-empty">
           <div class="hoyo-empty-emblem" aria-hidden="true">${cat === "costume" ? "✨" : cat === "accessory" ? "💎" : "⚔"}</div>
           <div class="hoyo-empty-title">No ${cat === "accessory" ? "Accessories" : cat === "costume" ? "Costumes" : "Equipment"} Found</div>
-          <div class="hoyo-empty-sub">${ui.searchQuery || ui.slotFilter !== "all" ? "Reset your filter to view all items." : "Acquire new styles & gear in the Cash Shop."}</div>
-          <button type="button" class="hoyo-gold-btn" data-action="open-shop">🛒 Browse Cash Shop</button>
+          <div class="hoyo-empty-sub">${ui.searchQuery || ui.slotFilter !== "all" ? "Reset your filter to view all items." : "Acquire new styles &amp; gear in the Celestial Atelier."}</div>
+          <button type="button" class="hoyo-gold-btn" data-action="open-shop">🛍️ Browse Celestial Atelier</button>
         </div>`
       : `<div class="hoyo-tile-grid" role="listbox" aria-label="Bag items">
           ${visibleItems
