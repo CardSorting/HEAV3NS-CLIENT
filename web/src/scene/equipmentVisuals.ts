@@ -278,17 +278,19 @@ export class EquipmentVisualManager {
           this.manifestLoadPromise = null;
           return null;
         }
-        this.manifest = (await gearResp.json()) as GearManifest;
+        const loadedManifest = (await gearResp.json()) as GearManifest;
         if (dungeonResp?.ok) {
           try {
             const dm = await dungeonResp.json();
             if (dm && Array.isArray(dm.items)) {
-              this.mergeManifestEntries(buildGearEntriesFromDungeonManifest(dm));
+              Object.assign(loadedManifest.items, buildGearEntriesFromDungeonManifest(dm));
             }
           } catch {
             /* ignore malformed optional dungeon manifest */
           }
         }
+        // Publish merged manifest atomically ONLY after both gear_manifest & dungeon_equip_manifest are combined!
+        this.manifest = loadedManifest;
         if (this.elswordRoot) {
           void this.syncEquipped(this.lastEquipped);
         }

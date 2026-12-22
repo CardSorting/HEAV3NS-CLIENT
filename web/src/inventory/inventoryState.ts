@@ -11,7 +11,7 @@
 import type { CashShopDeliveredBagItem } from "../cashshop/types";
 import { STARTER_GEAR_ICONS } from "../icons/celestialStarterIcons.ts";
 import { defaultStatsForSlot, resolveEquipSlot } from "./slotResolver.ts";
-import { buildStarterCostumeEquipped } from "./starterCostumes.ts";
+import { buildStarterEquipmentEquipped } from "./starterCostumes.ts";
 import {
   ACCESSORY_SLOT_IDS,
   getSlotLayer,
@@ -46,66 +46,10 @@ const HERO_DISPLAY_LABELS: Record<string, { name: string; weapon: string }> = {
 };
 
 function createStarterEquipped(heroId = "elsword"): Partial<Record<EquipSlotId, InventoryItem>> {
-  const meta = HERO_DISPLAY_LABELS[heroId] ?? HERO_DISPLAY_LABELS.elsword;
   return {
-    // Curated 5-piece HEAV3NS 3D Starter Fashion Set (Hair + Top + Bottom + Gloves + Shoes)
-    ...buildStarterCostumeEquipped(heroId),
-    // Equipment Layer starters (Combat Armor, Weapon, Accessories)
-    top: {
-      id: `starter_top_${heroId}`,
-      tab: "equip",
-      name: "Sylphwood Squire Top Piece",
-      icon: STARTER_GEAR_ICONS.top,
-      qty: 1,
-      desc: "Standard Sylphwood Haven squire tunic.",
-      equipSlot: "top",
-      heroId,
-      stats: { physDef: 140, magDef: 110, maxHp: 800 },
-    },
-    bottom: {
-      id: `starter_bottom_${heroId}`,
-      tab: "equip",
-      name: "Sylphwood Squire Bottom Piece",
-      icon: STARTER_GEAR_ICONS.bottom,
-      qty: 1,
-      desc: "Durable Sylphwood Haven training greaves.",
-      equipSlot: "bottom",
-      heroId,
-      stats: { physDef: 125, magDef: 90, maxHp: 650 },
-    },
-    gloves: {
-      id: `starter_gloves_${heroId}`,
-      tab: "equip",
-      name: "Sylphwood Squire Gloves",
-      icon: STARTER_GEAR_ICONS.gloves,
-      qty: 1,
-      desc: "Light leather training gauntlets.",
-      equipSlot: "gloves",
-      heroId,
-      stats: { speedPct: 2, critPct: 1 },
-    },
-    shoes: {
-      id: `starter_shoes_${heroId}`,
-      tab: "equip",
-      name: "Sylphwood Squire Shoes",
-      icon: STARTER_GEAR_ICONS.shoes,
-      qty: 1,
-      desc: "Agile haven boots built for dashing.",
-      equipSlot: "shoes",
-      heroId,
-      stats: { physDef: 60, speedPct: 3 },
-    },
-    weapon: {
-      id: `starter_weapon_${heroId}`,
-      tab: "equip",
-      name: meta.weapon,
-      icon: STARTER_GEAR_ICONS.weapon,
-      qty: 1,
-      desc: `Well-balanced starter weapon for ${meta.name}.`,
-      equipSlot: "weapon",
-      heroId,
-      stats: { physAtk: 840, magAtk: 510 },
-    },
+    // Common-Tier (2★) 5-piece 3D Starter Equipment Set (Top + Bottom + Gloves + Shoes + Weapon).
+    // Costume slots start completely empty so every hero displays canonical Hair + Common-Tier Equipment.
+    ...buildStarterEquipmentEquipped(heroId),
     ring: {
       id: `starter_ring_${heroId}`,
       tab: "equip",

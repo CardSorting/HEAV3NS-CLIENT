@@ -8,7 +8,7 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { buildStarterCostumeEquipped } from "../inventory/starterCostumes";
+import { buildStarterEquipmentEquipped } from "../inventory/starterCostumes";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import type { IdlePoseController } from "../poses/idlePoseController";
 import {
@@ -334,7 +334,7 @@ export class LobbyStage3D {
     // Accent ring color matches selected character's signature palette
     (this.ringMesh.material as THREE.MeshBasicMaterial).color.set(tpl.accent);
 
-    const desiredEquipped = equipped ?? buildStarterCostumeEquipped(tpl.id);
+    const desiredEquipped = equipped ?? buildStarterEquipmentEquipped(tpl.id);
     const seq = ++this.loadSeq;
 
     // Fast path: same hero is already mounted on stage -> atomically sync updated outfit without reloading GLB

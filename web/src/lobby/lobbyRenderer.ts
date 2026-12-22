@@ -420,7 +420,7 @@ export function renderLobbyChrome(
             <div class="lob-id-row">
               <div class="lob-id-name">${escapeHtml(activeScDisplayName)}</div>
               <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
-              <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Curated Starter Fashion"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Curated Starter Fashion"}">👗</button>
+              <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Starter Equipment Set"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Starter Equipment Set"}">👗</button>
             </div>
             <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">✦ ${escapeHtml(outfitLabel)}</span>` : ""} · Instant All-Skills Unlocked</div>
           </div>
