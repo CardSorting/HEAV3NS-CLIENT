@@ -3,6 +3,7 @@
 pub mod client_session;
 pub mod combat;
 pub mod domain;
+pub mod dungeon;
 pub mod knc_security;
 pub mod udp_relay;
 

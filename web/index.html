@@ -380,6 +380,7 @@
 
     <!-- TOP-CENTER: PvP Queue Pill, Match Found Ready Modal & In-Arena Match Scoreboard -->
     <div id="pvp-overlays"></div>
+    <div id="dungeon-overlays"></div>
 
     <!-- TOP-RIGHT: Sylphwood Haven Minimap & Server Status -->
     <div id="el-minimap">
@@ -730,6 +731,19 @@
               <span class="hub-sec-line" aria-hidden="true"></span>
             </div>
             <div class="hub-grid">
+              <button class="hub-tile" data-dock-theme="dungeons" data-mob-win="win-dungeons" type="button" title="Singular-Difficulty Dungeons &amp; Queue (F)" aria-label="Dungeons">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M5.5 22.5L19.5 8.5L22.5 5.5L20 11.5L9.5 22.5H5.5Z" fill="url(#hubDgA)" stroke="#fde68a" stroke-width="1.4" stroke-linejoin="round"/>
+                    <path d="M10.5 13.5L14.5 17.5" stroke="#fef08a" stroke-width="2" stroke-linecap="round"/>
+                    <defs><linearGradient id="hubDgA" x1="5" y1="6" x2="22" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#f97316"/><stop offset="1" stop-color="#dc2626"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Dungeons</span>
+                <span class="hub-tile-desc">49 Singular Runs</span>
+                <kbd class="hub-tile-kbd">F</kbd>
+              </button>
+
               <button class="hub-tile" data-dock-theme="rooms" data-mob-win="win-sparring" type="button" title="Story Rooms &amp; Roleplay Lounge (T)" aria-label="Story Rooms">
                 <span class="hub-tile-medallion" aria-hidden="true">
                   <svg viewBox="0 0 28 28" fill="none">
@@ -876,6 +890,15 @@
     <!-- FULL-BLEED ANIME GACHA WORLD TRAVEL ATLAS (N) -->
     <div id="win-worlds" class="el-window wm-window" role="dialog" aria-modal="true" aria-label="World Travel Atlas">
       <div id="worlds-mount" class="wm-mount"></div>
+    </div>
+
+    <!-- SINGULAR-DIFFICULTY DUNGEONS & PARTY QUEUE (F) -->
+    <div id="win-dungeons" class="el-window dg-window" role="dialog" aria-modal="true" aria-label="Dungeons and Party Queue">
+      <div class="el-win-head">
+        <span>⚔️ Elrios Dungeons · Singular Difficulty &amp; Queue (F)</span>
+        <button class="el-win-close" data-close="win-dungeons" aria-label="Close Dungeons Window">×</button>
+      </div>
+      <div id="dungeons-mount" class="dg-mount"></div>
     </div>
 
     <!-- FULL-SCREEN MOBILE-FIRST INTERACTIVE ROLEPLAY & STORY ROOMS (T) -->

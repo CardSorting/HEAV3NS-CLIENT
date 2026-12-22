@@ -257,16 +257,17 @@ test("Unified HUD consolidates desktop & mobile onto bottom-center chat, large j
   assert.ok(dockHtml.includes('data-mob-win="win-sparring"'), "Quick dock must include Story Rooms");
   assert.ok(dockHtml.includes('id="mob-btn-hub"') && dockHtml.includes('data-mob-win="win-hub"'), "Quick dock must include #mob-btn-hub launching #win-hub");
 
-  // 3b. Full-Window Neopets-Style Illustrated Icon Showcase (#win-hub) houses all 14 unique feature tiles
+  // 3b. Full-Window Neopets-Style Illustrated Icon Showcase (#win-hub) houses all 15 unique feature tiles (incl. Singular Dungeons)
   const hubStart = html.indexOf('id="win-hub"');
   const hubEnd = html.indexOf('id="win-worlds"', hubStart);
   assert.ok(hubStart > 0 && hubEnd > hubStart, "#win-hub showcase modal must exist in index.html");
   const hubHtml = html.slice(hubStart, hubEnd);
 
   const hubThemes = [...hubHtml.matchAll(/data-dock-theme="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(hubThemes.length, 14, `Expected 14 illustrated tiles in #win-hub showcase, got ${hubThemes.length}`);
-  assert.equal(new Set(hubThemes).size, 14, "Every #win-hub tile must have a unique data-dock-theme");
-  assert.equal((hubHtml.match(/<svg\b/g) ?? []).length, 14, "Every #win-hub tile must include a unique inline SVG illustration");
+  assert.equal(hubThemes.length, 15, `Expected 15 illustrated tiles in #win-hub showcase, got ${hubThemes.length}`);
+  assert.equal(new Set(hubThemes).size, 15, "Every #win-hub tile must have a unique data-dock-theme");
+  assert.equal((hubHtml.match(/<svg\b/g) ?? []).length, 15, "Every #win-hub tile must include a unique inline SVG illustration");
+  assert.ok(hubHtml.includes('data-mob-win="win-dungeons"'), "#win-hub must include Singular Dungeons tile");
 
   // Required feature hooks and PvP/Skill-Tree isolation attributes remain intact across dock + #win-hub
   const combinedNavHtml = `${dockHtml}\n${hubHtml}`;

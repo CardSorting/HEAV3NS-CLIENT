@@ -1,0 +1,947 @@
+/**
+ * Authoritative Singular-Difficulty Dungeon Run Controller (`dungeonRuntime.ts`).
+ *
+ * Orchestrates full live gameplay across any of the 49 extracted Elsword dungeons:
+ *   - Stage & Sub-stage progression (`STAGE0..N`, `SUB_STAGE0..M`, `DUNGEON_MAP` graph)
+ *   - Sub-stage curtains (`CURTAIN_GROUP`, `MAIN_LINE_SET`, `END_LINE_SET`) & `GO ->` arrows
+ *   - Authentic KOG clear conditions (`CC_KILL_ALL_ACTIVE_NPC`, `CC_KILL_NPC_TYPE`,
+ *     `CC_KILL_KEYCODE_NPC*`, `CC_PORTAL_LINE_SET`, `CC_TIME`)
+ *   - Two-way 3D/2.5D combat collision (Player active hitbox vs Mob `COLLISION_SPHERE*` hurtboxes,
+ *     Mob `ATTACK_SPHERE*` / weapon `ATTACK_LINE_*` & projectiles vs Player hurtbox)
+ *   - Floor drops (ED, HP/MP orbs, loot items) with auto-magnet pickup
+ *   - Boss multi-bar HP telemetry & Elsword SS–F Rank + 4-Chest Reward Box settlement
+ *   - Zero DOM / Three.js dependencies (100% unit-testable in Node!)
+ */
+import type { HitReactionInput, PlayerPose } from "../wasm/coreBridge.ts";
+import {
+  buildFighterHurtbox,
+  buildPlayerActiveHitbox,
+  type BoxVolume25D,
+} from "../pvp/combatHitbox.ts";
+import {
+  testHitboxVsMobHurtSpheres,
+  testMobAttackVsPlayerHurtbox,
+  testObb25DVsSphere,
+} from "./dungeonHitbox.ts";
+import { DungeonMobEntity } from "./dungeonMobBrain.ts";
+import type {
+  DungeonClearCondDef,
+  DungeonClearScorecard,
+  DungeonDef,
+  DungeonFloorDrop,
+  DungeonGoDirection,
+  DungeonLineSegment,
+  DungeonMobTemplate,
+  DungeonNextStageDef,
+  DungeonProjectile,
+  DungeonRankGrade,
+  DungeonRewardChest,
+  DungeonStageDef,
+  DungeonSubStageDef,
+  DungeonWorldLineMap,
+  LiveDungeonMobPose,
+  LiveMobBoneOverrides,
+} from "./types.ts";
+
+export interface DungeonTickImpactEvent {
+  target: "mob" | "player";
+  mobUid?: number;
+  damage: number;
+  isCrit: boolean;
+  isSpecial: boolean;
+  pos: [number, number, number];
+  label: string;
+  killed?: boolean;
+}
+
+export interface DungeonTickResult {
+  mobs: LiveDungeonMobPose[];
+  projectiles: DungeonProjectile[];
+  drops: DungeonFloorDrop[];
+  bossMob: LiveDungeonMobPose | null;
+  playerHp: number;
+  playerMaxHp: number;
+  playerHitReaction: HitReactionInput | null;
+  playerHitFlash: boolean;
+  playerCombo: number;
+  impacts: DungeonTickImpactEvent[];
+  pickedUpDrops: DungeonFloorDrop[];
+  subStageCleared: boolean;
+  goDirection: DungeonGoDirection;
+  activeCurtainLineIndices: number[];
+  exitPortalPos: [number, number, number] | null;
+  pendingTransition:
+    | { kind: "sub_stage"; nextSubStageIdx: number }
+    | { kind: "stage"; nextStageIdx: number; nextSubStageIdx: number }
+    | { kind: "dungeon_clear"; scorecard: DungeonClearScorecard }
+    | null;
+  elapsedSecs: number;
+  stageIdx: number;
+  subStageIdx: number;
+  totalStages: number;
+  clearedNodes: string[];
+  playerHitboxDebug: BoxVolume25D | null;
+  playerHurtboxDebug: BoxVolume25D;
+}
+
+const RANK_POINTS: Record<DungeonRankGrade, number> = {
+  F: 0,
+  E: 1,
+  D: 2,
+  C: 3,
+  B: 4,
+  A: 5,
+  S: 6,
+  SS: 7,
+};
+
+const POINTS_TO_RANK: DungeonRankGrade[] = ["F", "E", "D", "C", "B", "A", "S", "SS"];
+
+const CHEST_LOOT_POOL: ReadonlyArray<{ name: string; rarity: DungeonRewardChest["rarity"] }> = [
+  { name: "Refined Magic Stone", rarity: "common" },
+  { name: "Blessed Enhancement Stone", rarity: "rare" },
+  { name: "El Shard (Mystery)", rarity: "rare" },
+  { name: "Dual Magic Stone of Pursuit", rarity: "elite" },
+  { name: "Heroic Dungeon Boss Cube", rarity: "unique" },
+];
+
+export function evaluateDungeonClearCond(
+  cond: DungeonClearCondDef,
+  mobs: readonly DungeonMobEntity[],
+  subStageElapsedSecs: number,
+  playerLineIndex: number
+): boolean {
+  switch (cond.condition_code) {
+    case 0: // CC_KILL_ALL_ACTIVE_NPC
+    case 4: // CC_KILL_ALL_ACTIVE_NPC_STAGE
+      return !mobs.some((m) => m.alive && m.active && m.tpl.is_combat_npc && !m.isGate && !m.isBox);
+    case 3: // CC_KILL_NPC_TYPE
+    case 8: // CC_KILL_NPC_TYPE_COUNT
+      if (cond.target_npc_ids.length === 0) {
+        return !mobs.some((m) => m.alive && m.active && m.tpl.is_combat_npc);
+      }
+      return !mobs.some((m) => m.alive && cond.target_npc_ids.includes(m.tpl.npc_id));
+    case 1: // CC_KILL_KEYCODE_NPC
+    case 7: // CC_KILL_KEYCODE_NPC_COUNT
+      if (cond.key_codes.length === 0) {
+        return !mobs.some((m) => m.alive && m.spawn.key_code > 0);
+      }
+      return !mobs.some((m) => m.alive && cond.key_codes.includes(m.spawn.key_code));
+    case 2: // CC_KILL_KEYCODE_NPC_ANY
+      if (cond.key_codes.length === 0) {
+        return mobs.some((m) => !m.alive && m.spawn.key_code > 0);
+      }
+      return cond.key_codes.some((kc) => {
+        const group = mobs.filter((m) => m.spawn.key_code === kc);
+        return group.length > 0 && group.every((m) => !m.alive);
+      });
+    case 5: // CC_PORTAL_LINE_SET
+      return cond.portal_line_index >= 0 && playerLineIndex === cond.portal_line_index;
+    case 6: // CC_TIME
+      return subStageElapsedSecs >= Math.max(0, cond.clear_time_secs);
+    default:
+      return !mobs.some((m) => m.alive && m.active && m.tpl.is_combat_npc);
+  }
+}
+
+export function selectNextStageWeighted(
+  options: readonly DungeonNextStageDef[],
+  currentStageIdx: number,
+  seed: number
+): DungeonNextStageDef | null {
+  const valid = options.filter(
+    (o) => o.next_stage_idx >= 0 || o.clear_type === 4 || o.clear_type === 5
+  );
+  if (valid.length === 0) return null;
+  let picked = valid[0];
+  if (valid.length > 1 && seed !== 0) {
+    const total = valid.reduce((acc, o) => acc + Math.max(1, o.rate), 0);
+    let roll = Math.abs(Math.floor(seed)) % Math.max(1, total);
+    for (const o of valid) {
+      roll -= Math.max(1, o.rate);
+      if (roll < 0) {
+        picked = o;
+        break;
+      }
+    }
+  }
+  if (picked.clear_type === 0) {
+    return { ...picked, next_stage_idx: currentStageIdx };
+  }
+  return picked;
+}
+
+export function computeDungeonRankSummary(opts: {
+  clearTimeSecs: number;
+  maxCombo: number;
+  skillKills: number;
+  totalKills: number;
+  damageTaken: number;
+  playerMaxHp: number;
+  stagesCleared: number;
+}): {
+  comboGrade: DungeonRankGrade;
+  technicalGrade: DungeonRankGrade;
+  timeGrade: DungeonRankGrade;
+  damagedGrade: DungeonRankGrade;
+  overallGrade: DungeonRankGrade;
+  bonusExpPct: number;
+  bonusEdPct: number;
+} {
+  const comboGrade: DungeonRankGrade =
+    opts.maxCombo >= 45
+      ? "SS"
+      : opts.maxCombo >= 28
+        ? "S"
+        : opts.maxCombo >= 18
+          ? "A"
+          : opts.maxCombo >= 12
+            ? "B"
+            : opts.maxCombo >= 7
+              ? "C"
+              : opts.maxCombo >= 3
+                ? "D"
+                : opts.maxCombo >= 1
+                  ? "E"
+                  : "F";
+
+  const techRatio = opts.totalKills === 0 ? 0.5 : opts.skillKills / opts.totalKills;
+  const technicalGrade: DungeonRankGrade =
+    techRatio >= 0.7
+      ? "SS"
+      : techRatio >= 0.5
+        ? "S"
+        : techRatio >= 0.35
+          ? "A"
+          : techRatio >= 0.22
+            ? "B"
+            : techRatio >= 0.12
+              ? "C"
+              : "D";
+
+  const secsPerStage = Math.max(1, opts.clearTimeSecs) / Math.max(1, opts.stagesCleared);
+  const timeGrade: DungeonRankGrade =
+    secsPerStage <= 38
+      ? "SS"
+      : secsPerStage <= 55
+        ? "S"
+        : secsPerStage <= 80
+          ? "A"
+          : secsPerStage <= 110
+            ? "B"
+            : secsPerStage <= 150
+              ? "C"
+              : "D";
+
+  const dmgRatio = opts.damageTaken / Math.max(1, opts.playerMaxHp);
+  const damagedGrade: DungeonRankGrade =
+    dmgRatio <= 0.05
+      ? "SS"
+      : dmgRatio <= 0.2
+        ? "S"
+        : dmgRatio <= 0.45
+          ? "A"
+          : dmgRatio <= 0.75
+            ? "B"
+            : dmgRatio <= 1.15
+              ? "C"
+              : "D";
+
+  const totalPts =
+    RANK_POINTS[comboGrade] +
+    RANK_POINTS[technicalGrade] +
+    RANK_POINTS[timeGrade] +
+    RANK_POINTS[damagedGrade];
+  const avgIdx = Math.min(7, Math.floor((totalPts + 2) / 4));
+  const overallGrade = POINTS_TO_RANK[avgIdx] ?? "B";
+
+  const bonusMap: Record<DungeonRankGrade, [number, number]> = {
+    SS: [35, 30],
+    S: [25, 22],
+    A: [18, 15],
+    B: [12, 10],
+    C: [6, 5],
+    D: [0, 0],
+    E: [0, 0],
+    F: [0, 0],
+  };
+  const [bonusExpPct, bonusEdPct] = bonusMap[overallGrade];
+  return {
+    comboGrade,
+    technicalGrade,
+    timeGrade,
+    damagedGrade,
+    overallGrade,
+    bonusExpPct,
+    bonusEdPct,
+  };
+}
+
+export class DungeonRuntimeController {
+  public readonly dungeon: DungeonDef;
+  private readonly mobTemplates: Record<string, DungeonMobTemplate>;
+  private readonly runSeed: number;
+
+  public stageIdx = 0;
+  public subStageIdx = 0;
+  private stageLineMap: DungeonWorldLineMap | null = null;
+  private mobs: DungeonMobEntity[] = [];
+  private projectiles: DungeonProjectile[] = [];
+  private drops: DungeonFloorDrop[] = [];
+  private clearedNodes = new Set<string>();
+
+  private nextMobUid = 1;
+  private nextProjId = 1;
+  private nextDropId = 1;
+
+  public playerHp: number;
+  public playerMaxHp: number;
+  public playerAtk: number;
+  private playerInvulnSecs = 0;
+  private playerCombo = 0;
+  private playerComboDecaySecs = 0;
+  private maxCombo = 0;
+  private totalKills = 0;
+  private skillKills = 0;
+  private damageTaken = 0;
+  private accumulatedExp = 0;
+  private accumulatedEd = 0;
+  private itemsLooted: string[] = [];
+
+  private elapsedSecs = 0;
+  private subStageElapsedSecs = 0;
+  private subStageCleared = false;
+  private matchedNextTarget: DungeonNextStageDef | null = null;
+  private transitionArmedSecs = 0;
+  private dungeonCleared = false;
+  public scorecard: DungeonClearScorecard | null = null;
+
+  constructor(opts: {
+    dungeon: DungeonDef;
+    mobTemplates: Record<string, DungeonMobTemplate>;
+    playerMaxHp?: number;
+    playerAtk?: number;
+    seed?: number;
+  }) {
+    this.dungeon = opts.dungeon;
+    this.mobTemplates = opts.mobTemplates;
+    this.playerMaxHp = Math.max(2500, opts.playerMaxHp ?? 12500);
+    this.playerHp = this.playerMaxHp;
+    this.playerAtk = Math.max(450, opts.playerAtk ?? 1450);
+    this.runSeed = opts.seed ?? Date.now();
+  }
+
+  public getCurrentStage(): DungeonStageDef {
+    return (
+      this.dungeon.stages.find((s) => s.stage_idx === this.stageIdx) ??
+      this.dungeon.stages[0]
+    );
+  }
+
+  public getCurrentSubStage(): DungeonSubStageDef {
+    const st = this.getCurrentStage();
+    return (
+      st.sub_stages.find((sub) => sub.sub_stage_idx === this.subStageIdx) ??
+      st.sub_stages[0]
+    );
+  }
+
+  /** Loads a stage's LineMap and spawns the active sub-stage's authentic KOG NPCs. */
+  public enterStage(
+    stageIdx: number,
+    subStageIdx: number,
+    linemap: DungeonWorldLineMap
+  ): { spawnPos: [number, number, number]; mobs: LiveDungeonMobPose[] } {
+    this.stageIdx = stageIdx;
+    this.subStageIdx = subStageIdx;
+    this.stageLineMap = linemap;
+    this.projectiles = [];
+    this.drops = [];
+    this.spawnSubStageMobs();
+
+    // Compute player entry spawn on this sub-stage's START_LINE_SET / MAIN_LINE_SET
+    const spawnPos = this.resolveSubStagePlayerSpawn(linemap);
+    return {
+      spawnPos,
+      mobs: this.mobs.map((m) => m.getPose()),
+    };
+  }
+
+  /** Transitions cleanly to another sub-stage inside the SAME world stage without reloading GLB. */
+  public enterSubStageInSameWorld(subStageIdx: number): { mobs: LiveDungeonMobPose[] } {
+    this.clearedNodes.add(`${this.stageIdx}:${this.subStageIdx}`);
+    this.subStageIdx = subStageIdx;
+    this.projectiles = [];
+    this.spawnSubStageMobs();
+    return { mobs: this.mobs.map((m) => m.getPose()) };
+  }
+
+  private resolveSubStagePlayerSpawn(linemap: DungeonWorldLineMap): [number, number, number] {
+    const sub = this.getCurrentSubStage();
+    if (sub && sub.main_line_set >= 0) {
+      const segs = linemap.segments.filter(
+        (s) => s.line_type === 0 && (s.line_set ?? 0) === sub.main_line_set
+      );
+      if (segs.length > 0) {
+        const leftmost = segs.reduce((a, b) =>
+          Math.min(a.start[0], a.end[0]) <= Math.min(b.start[0], b.end[0]) ? a : b
+        );
+        return [
+          (leftmost.start[0] + leftmost.end[0]) * 0.5,
+          Math.max(leftmost.start[1], leftmost.end[1]) + 10,
+          (leftmost.start[2] + leftmost.end[2]) * 0.5,
+        ];
+      }
+    }
+    return [linemap.spawn[0], linemap.spawn[1], linemap.spawn[2]];
+  }
+
+  private spawnSubStageMobs(): void {
+    this.mobs = [];
+    this.subStageCleared = false;
+    this.subStageElapsedSecs = 0;
+    this.matchedNextTarget = null;
+    this.transitionArmedSecs = 0;
+
+    const sub = this.getCurrentSubStage();
+    if (!sub) return;
+
+    for (const sp of sub.npcs) {
+      const tpl = this.mobTemplates[String(sp.npc_id)];
+      if (!tpl) continue;
+      // Skip non-interactive decorative gate posts (`*_POST` with 0 attacks and not a clear target)
+      const isGatePost =
+        tpl.enum_name.includes("GATE_POST") || tpl.enum_name.includes("POST_");
+      const isClearTarget = sub.clear_conds.some((c) => c.target_npc_ids.includes(sp.npc_id));
+      if (isGatePost && !isClearTarget) continue;
+
+      const entity = new DungeonMobEntity(this.nextMobUid++, sp, tpl);
+      this.mobs.push(entity);
+    }
+  }
+
+  /** Returns active world bounds clamping mobs & player inside the current sub-stage's curtains. */
+  public getActiveLineSetBounds(): { minX: number; maxX: number; landHeight: number } {
+    const lm = this.stageLineMap;
+    if (!lm) return { minX: -2000, maxX: 4000, landHeight: -400 };
+    const sub = this.getCurrentSubStage();
+    const walkable = lm.segments.filter((s) => s.line_type === 0);
+    const pool =
+      !this.subStageCleared && sub && sub.main_line_set >= 0
+        ? walkable.filter(
+            (s) =>
+              (s.line_set ?? 0) === sub.main_line_set ||
+              (sub.start_line_set >= 0 && (s.line_set ?? 0) === sub.start_line_set)
+          )
+        : walkable;
+    const usePool = pool.length > 0 ? pool : walkable;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const s of usePool) {
+      minX = Math.min(minX, s.start[0], s.end[0]);
+      maxX = Math.max(maxX, s.start[0], s.end[0]);
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX)) {
+      return { minX: lm.metrics.min_x, maxX: lm.metrics.max_x, landHeight: lm.land_height };
+    }
+    return { minX, maxX, landHeight: lm.land_height };
+  }
+
+  /** Computes the exit portal 3D position on `END_LINE_SET` (or rightmost/leftmost edge by `GO_TYPE`). */
+  public getExitPortalPosition(): [number, number, number] | null {
+    const lm = this.stageLineMap;
+    const sub = this.getCurrentSubStage();
+    if (!lm || !sub) return null;
+
+    if (sub.end_line_set >= 0) {
+      const endSegs = lm.segments.filter(
+        (s) => s.line_type === 0 && (s.line_set ?? 0) === sub.end_line_set
+      );
+      if (endSegs.length > 0) {
+        const seg = endSegs[0];
+        return [
+          (seg.start[0] + seg.end[0]) * 0.5,
+          (seg.start[1] + seg.end[1]) * 0.5,
+          (seg.start[2] + seg.end[2]) * 0.5,
+        ];
+      }
+    }
+
+    const walkable = lm.segments.filter((s) => s.line_type === 0);
+    if (walkable.length === 0) return null;
+    if (sub.go_type === "left") {
+      const seg = walkable.reduce((a, b) =>
+        Math.min(a.start[0], a.end[0]) <= Math.min(b.start[0], b.end[0]) ? a : b
+      );
+      const useStart = seg.start[0] <= seg.end[0];
+      return useStart ? [...seg.start] : [...seg.end];
+    }
+    const seg = walkable.reduce((a, b) =>
+      Math.max(a.start[0], a.end[0]) >= Math.max(b.start[0], b.end[0]) ? a : b
+    );
+    const useEnd = seg.end[0] >= seg.start[0];
+    return useEnd ? [...seg.end] : [...seg.start];
+  }
+
+  /** Selects one of the 4 Dungeon Clear Reward Chests after clear settlement. */
+  public selectRewardChest(index: number): DungeonRewardChest | null {
+    if (!this.scorecard || this.scorecard.selectedChestIndex !== null) return null;
+    const chest = this.scorecard.chests[index];
+    if (!chest) return null;
+    chest.opened = true;
+    this.scorecard.selectedChestIndex = index;
+    this.scorecard.totalEd += chest.edBonus;
+    this.scorecard.totalExp += chest.expBonus;
+    this.scorecard.itemsLooted.push(chest.itemName);
+    return chest;
+  }
+
+  private buildScorecard(): DungeonClearScorecard {
+    const stagesCleared = Math.max(1, this.clearedNodes.size + 1);
+    const summary = computeDungeonRankSummary({
+      clearTimeSecs: this.elapsedSecs,
+      maxCombo: this.maxCombo,
+      skillKills: this.skillKills,
+      totalKills: this.totalKills,
+      damageTaken: this.damageTaken,
+      playerMaxHp: this.playerMaxHp,
+      stagesCleared,
+    });
+    const baseExp = Math.max(1200, this.accumulatedExp + this.dungeon.npc_level * 480);
+    const bonusExp = Math.round((baseExp * summary.bonusExpPct) / 100);
+    const baseEd = Math.max(1500, this.accumulatedEd + this.dungeon.npc_level * 320);
+    const bonusEd = Math.round((baseEd * summary.bonusEdPct) / 100);
+
+    const chests: DungeonRewardChest[] = [0, 1, 2, 3].map((idx) => {
+      const loot = CHEST_LOOT_POOL[(Math.abs(this.runSeed) + idx * 7) % CHEST_LOOT_POOL.length];
+      return {
+        index: idx,
+        opened: false,
+        edBonus: Math.round(baseEd * (0.25 + idx * 0.08)),
+        expBonus: Math.round(baseExp * (0.15 + idx * 0.05)),
+        itemName: loot.name,
+        rarity: loot.rarity,
+      };
+    });
+
+    return {
+      dungeonId: this.dungeon.dungeon_id,
+      dungeonSlug: this.dungeon.slug,
+      dungeonName: this.dungeon.name,
+      clearTimeSecs: Math.round(this.elapsedSecs * 10) / 10,
+      maxCombo: this.maxCombo,
+      totalKills: this.totalKills,
+      skillKills: this.skillKills,
+      damageTaken: this.damageTaken,
+      stagesCleared,
+      comboGrade: summary.comboGrade,
+      technicalGrade: summary.technicalGrade,
+      timeGrade: summary.timeGrade,
+      damagedGrade: summary.damagedGrade,
+      overallGrade: summary.overallGrade,
+      baseExp,
+      bonusExp,
+      totalExp: baseExp + bonusExp,
+      baseEd,
+      bonusEd,
+      totalEd: baseEd + bonusEd,
+      itemsLooted: [...this.itemsLooted],
+      chests,
+      selectedChestIndex: null,
+    };
+  }
+
+  private spawnMobDrops(mob: DungeonMobEntity): void {
+    if (mob.spawn.no_drop || mob.isGate) return;
+    const baseEd = Math.max(120, mob.spawn.level * 45 * (mob.isBoss ? 8 : 1));
+    this.drops.push({
+      id: this.nextDropId++,
+      kind: "ed",
+      pos: [mob.pos[0], mob.pos[1] + 55, mob.pos[2]],
+      velY: 420,
+      amount: baseEd,
+      label: `${baseEd} ED`,
+      collected: false,
+      ageSecs: 0,
+    });
+    if (mob.isBox || mob.isBoss || (this.nextDropId % 3 === 0)) {
+      const isHp = mob.isBoss || this.playerHp < this.playerMaxHp * 0.72;
+      this.drops.push({
+        id: this.nextDropId++,
+        kind: isHp ? "hp_orb" : "mp_orb",
+        pos: [mob.pos[0] + 45, mob.pos[1] + 65, mob.pos[2]],
+        velY: 480,
+        amount: isHp ? Math.round(this.playerMaxHp * 0.16) : 55,
+        label: isHp ? "+HP Orb" : "+MP Orb",
+        collected: false,
+        ageSecs: 0,
+      });
+    }
+    if ((mob.isBoss || mob.tpl.drops.length > 0) && (mob.isBoss || this.nextDropId % 4 === 0)) {
+      const dropRef = mob.tpl.drops[0];
+      this.drops.push({
+        id: this.nextDropId++,
+        kind: "item",
+        pos: [mob.pos[0] - 42, mob.pos[1] + 70, mob.pos[2]],
+        velY: 510,
+        amount: 1,
+        itemId: dropRef?.item_id ?? 10001,
+        label: mob.isBoss ? `${mob.tpl.name}'s Trophy` : "Dungeon Relic Shard",
+        collected: false,
+        ageSecs: 0,
+      });
+    }
+  }
+
+  /**
+   * Advances the entire dungeon simulation by `dt` seconds, resolving:
+   *   1. Player active hitbox vs ALL mob binary KSM `COLLISION_SPHERE*` hurtboxes
+   *   2. All mob AI ticks, `ATTACK_SPHERE*` / weapon `ATTACK_LINE_*` vs Player hurtbox
+   *   3. Ranged mob projectiles vs Player hurtbox
+   *   4. Floor drop physics & magnetic pickup
+   *   5. Authentic KOG `CLEAR_COND*` evaluation & curtain / stage / clear transitions
+   */
+  public tick(
+    dt: number,
+    playerPose: PlayerPose,
+    opts?: {
+      heroId?: string;
+      weaponTipWorldPosCm?: readonly [number, number, number] | null;
+      mobBoneOverrides?: ReadonlyMap<number, LiveMobBoneOverrides>;
+    }
+  ): DungeonTickResult {
+    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    if (!this.dungeonCleared) {
+      this.elapsedSecs += safeDt;
+      this.subStageElapsedSecs += safeDt;
+    }
+    if (this.playerInvulnSecs > 0) {
+      this.playerInvulnSecs = Math.max(0, this.playerInvulnSecs - safeDt);
+    }
+    if (this.playerCombo > 0) {
+      this.playerComboDecaySecs -= safeDt;
+      if (this.playerComboDecaySecs <= 0) this.playerCombo = 0;
+    }
+
+    const segments: DungeonLineSegment[] = this.stageLineMap?.segments ?? [];
+    const bounds = this.getActiveLineSetBounds();
+    const playerHurtbox = buildFighterHurtbox(playerPose.pos, playerPose.tangent);
+    const playerHitbox = buildPlayerActiveHitbox(playerPose, {
+      heroId: opts?.heroId,
+      weaponTipWorldPosCm: opts?.weaponTipWorldPosCm,
+    });
+
+    const impacts: DungeonTickImpactEvent[] = [];
+    let playerHitReaction: HitReactionInput | null = null;
+    let playerHitFlash = false;
+
+    // 1. Tick all mobs + spawn ranged projectiles
+    for (const mob of this.mobs) {
+      const liveBones = opts?.mobBoneOverrides?.get(mob.uid) ?? null;
+      const proj = mob.tick(safeDt, playerPose.pos, segments, bounds, liveBones);
+      if (proj) {
+        this.projectiles.push({ id: this.nextProjId++, ...proj });
+      }
+    }
+
+    // 2. Player Attack Hitbox -> Every Alive Mob's KSM `COLLISION_SPHERE*` Hurtboxes
+    if (playerHitbox && !this.dungeonCleared) {
+      const hitWindowBucket = Math.floor(playerPose.anim_time / 0.14);
+      const hitKey = `${playerPose.action_seq}:${playerHitbox.isSpecial ? hitWindowBucket : 0}`;
+      const skillMult = Math.max(0.65, playerHitbox.damage / 420);
+
+      for (const mob of this.mobs) {
+        if (!mob.alive) continue;
+        if (mob.lastPlayerHitKey === hitKey || mob.playerHitCooldown > 0) continue;
+
+        const mobPose = mob.getPose();
+        const contact = testHitboxVsMobHurtSpheres(playerHitbox, mobPose.hurtSpheres);
+        if (!contact.hit) continue;
+
+        const hitRes = mob.applyPlayerHit({
+          attackerAtk: this.playerAtk,
+          skillMult,
+          awakened: playerPose.awakened_secs > 0,
+          comboCount: this.playerCombo,
+          attackKdValue: playerHitbox.kdValue,
+          reactionType: playerHitbox.reactionType,
+          knockbackX: playerHitbox.knockbackX,
+          knockbackY: playerHitbox.knockbackY,
+          attackerIsRight: playerPose.is_right,
+        });
+
+        if (hitRes.applied) {
+          mob.lastPlayerHitKey = hitKey;
+          mob.playerHitCooldown = playerHitbox.isSpecial ? 0.11 : 0.16;
+          this.playerCombo += 1;
+          this.playerComboDecaySecs = 3.2;
+          if (this.playerCombo > this.maxCombo) this.maxCombo = this.playerCombo;
+
+          if (hitRes.killed) {
+            this.totalKills += 1;
+            if (playerHitbox.isSpecial) this.skillKills += 1;
+            this.accumulatedExp += Math.max(85, mob.tpl.stats.exp_weight * mob.spawn.level * 18);
+            this.spawnMobDrops(mob);
+          }
+
+          impacts.push({
+            target: "mob",
+            mobUid: mob.uid,
+            damage: hitRes.damage,
+            isCrit: playerHitbox.isSpecial || this.playerCombo % 5 === 0,
+            isSpecial: playerHitbox.isSpecial,
+            pos: contact.impactPos,
+            label: `${playerHitbox.label} [${contact.matchedTag}]`,
+            killed: hitRes.killed,
+          });
+        }
+      }
+    }
+
+    // 3. Mob Active Melee Hitboxes (`ATTACK_SPHERE*` + weapon `ATTACK_LINE_*`) -> Player Hurtbox
+    if (this.playerInvulnSecs <= 0 && !this.dungeonCleared) {
+      for (const mob of this.mobs) {
+        if (!mob.alive) continue;
+        const winIdx = mob.getActiveAttackWindowIndex();
+        const atk = mob.getCurrentAttackState();
+        if (winIdx < 0 || !atk || atk.is_ranged) continue;
+        if (!mob.canAttackWindowHitPlayer(winIdx)) continue;
+
+        const mobPose = mob.getPose();
+        const contact = testMobAttackVsPlayerHurtbox(
+          playerHurtbox,
+          mobPose.activeAttackSpheres,
+          mobPose.activeAttackLines
+        );
+        if (!contact.hit) continue;
+
+        mob.markAttackWindowHitPlayer(winIdx);
+        const baseAtk =
+          atk.damage_type === "DT_MAGIC" ? mob.tpl.stats.atk_mag : mob.tpl.stats.atk_phys;
+        const dmg = Math.max(80, Math.round(baseAtk * atk.damage_mult * 0.58));
+        this.playerHp = Math.max(1, this.playerHp - dmg);
+        this.damageTaken += dmg;
+        this.playerInvulnSecs = 0.72;
+        playerHitFlash = true;
+        playerHitReaction = {
+          kind: atk.reaction_type,
+          dir_x: mob.isRight ? 1 : -1,
+          vx: atk.back_speed_x,
+          vy: atk.back_speed_y,
+          stun_secs: atk.reaction_type === "knockdown" ? 0.55 : 0.32,
+          kd_add: atk.force_down,
+        };
+        impacts.push({
+          target: "player",
+          mobUid: mob.uid,
+          damage: dmg,
+          isCrit: mob.isBoss,
+          isSpecial: mob.isBoss,
+          pos: contact.impactPos,
+          label: `${mob.tpl.name} (${contact.matchedTag})`,
+        });
+        break;
+      }
+    }
+
+    // 4. Ranged Mob Projectiles -> Player Hurtbox
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.ttlSecs -= safeDt;
+      p.pos[0] += p.vel[0] * safeDt;
+      p.pos[1] += p.vel[1] * safeDt;
+      p.pos[2] += p.vel[2] * safeDt;
+      if (p.ttlSecs <= 0) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+      if (this.playerInvulnSecs <= 0 && !this.dungeonCleared) {
+        const contact = testObb25DVsSphere(playerHurtbox, {
+          tag: "Projectile",
+          center: p.pos,
+          radius: p.radius,
+        });
+        if (contact.hit) {
+          this.playerHp = Math.max(1, this.playerHp - p.damage);
+          this.damageTaken += p.damage;
+          this.playerInvulnSecs = 0.7;
+          playerHitFlash = true;
+          playerHitReaction = {
+            kind: p.reactionType,
+            dir_x: p.vel[0] >= 0 ? 1 : -1,
+            vx: p.knockbackX,
+            vy: p.knockbackY,
+            stun_secs: 0.34,
+            kd_add: 15,
+          };
+          impacts.push({
+            target: "player",
+            mobUid: p.sourceMobUid,
+            damage: p.damage,
+            isCrit: false,
+            isSpecial: false,
+            pos: contact.impactPos,
+            label: "Projectile",
+          });
+          this.projectiles.splice(i, 1);
+        }
+      }
+    }
+
+    // 5. Floor Drops Physics & Magnetic Pickup
+    const pickedUpDrops: DungeonFloorDrop[] = [];
+    for (const drop of this.drops) {
+      if (drop.collected) continue;
+      drop.ageSecs += safeDt;
+      drop.velY = Math.max(-1200, drop.velY - 2200 * safeDt);
+      drop.pos[1] = Math.max(playerPose.pos[1] + 24, drop.pos[1] + drop.velY * safeDt);
+      const dist = Math.hypot(
+        playerPose.pos[0] - drop.pos[0],
+        playerPose.pos[1] + 60 - drop.pos[1],
+        playerPose.pos[2] - drop.pos[2]
+      );
+      if (dist <= 240 && drop.ageSecs >= 0.25) {
+        drop.collected = true;
+        pickedUpDrops.push(drop);
+        if (drop.kind === "ed") this.accumulatedEd += drop.amount;
+        else if (drop.kind === "hp_orb") {
+          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + drop.amount);
+        } else if (drop.kind === "item") {
+          this.itemsLooted.push(drop.label);
+        }
+      }
+    }
+
+    // 6. Evaluate Sub-Stage Clear Conditions (`CLEAR_COND0..N`)
+    const sub = this.getCurrentSubStage();
+    let pendingTransition: DungeonTickResult["pendingTransition"] = null;
+
+    if (!this.subStageCleared && sub && !this.dungeonCleared) {
+      const conds = sub.clear_conds;
+      if (conds.length === 0) {
+        if (!this.mobs.some((m) => m.alive && m.active && m.tpl.is_combat_npc)) {
+          this.subStageCleared = true;
+        }
+      } else {
+        for (const c of conds) {
+          if (evaluateDungeonClearCond(c, this.mobs, this.subStageElapsedSecs, playerPose.line_index)) {
+            this.subStageCleared = true;
+            this.matchedNextTarget = selectNextStageWeighted(
+              c.next_stages,
+              this.stageIdx,
+              this.runSeed + this.stageIdx * 31 + this.subStageIdx
+            );
+            break;
+          }
+        }
+      }
+    }
+
+    // Resolve cleared stage/sub-stage transition
+    const exitPortalPos = this.subStageCleared && !this.dungeonCleared ? this.getExitPortalPosition() : null;
+    if (this.subStageCleared && !this.dungeonCleared) {
+      this.transitionArmedSecs += safeDt;
+      const nextTarget = this.resolveEffectiveNextTarget();
+
+      if (nextTarget.clear_type === 4) {
+        // CT_GAME: Dungeon Cleared! (Brief 0.9s dramatic finish pause before scorecard)
+        if (this.transitionArmedSecs >= 0.9) {
+          this.dungeonCleared = true;
+          this.clearedNodes.add(`${this.stageIdx}:${this.subStageIdx}`);
+          this.scorecard = this.buildScorecard();
+          pendingTransition = { kind: "dungeon_clear", scorecard: this.scorecard };
+        }
+      } else if (exitPortalPos) {
+        const portalDist = Math.hypot(
+          playerPose.pos[0] - exitPortalPos[0],
+          playerPose.pos[2] - exitPortalPos[2]
+        );
+        // Trigger transition when player walks into the exit portal (or crosses the cleared gate!)
+        const gateWasTarget = Boolean(
+          sub?.clear_conds.some((c) => c.condition_code === 3) && this.transitionArmedSecs >= 0.65
+        );
+        if (portalDist <= 220 || gateWasTarget) {
+          if (nextTarget.clear_type === 0 && nextTarget.next_stage_idx === this.stageIdx) {
+            pendingTransition = {
+              kind: "sub_stage",
+              nextSubStageIdx: nextTarget.next_sub_stage_idx,
+            };
+          } else {
+            this.clearedNodes.add(`${this.stageIdx}:${this.subStageIdx}`);
+            pendingTransition = {
+              kind: "stage",
+              nextStageIdx: nextTarget.next_stage_idx,
+              nextSubStageIdx: nextTarget.next_sub_stage_idx,
+            };
+          }
+        }
+      }
+    }
+
+    const mobPoses = this.mobs.map((m) => m.getPose());
+    const bossMob =
+      mobPoses.find((m) => m.alive && m.isBoss) ??
+      mobPoses.find((m) => m.alive && m.isSubBoss) ??
+      null;
+
+    return {
+      mobs: mobPoses,
+      projectiles: [...this.projectiles],
+      drops: this.drops.filter((d) => !d.collected),
+      bossMob,
+      playerHp: this.playerHp,
+      playerMaxHp: this.playerMaxHp,
+      playerHitReaction,
+      playerHitFlash,
+      playerCombo: this.playerCombo,
+      impacts,
+      pickedUpDrops,
+      subStageCleared: this.subStageCleared,
+      goDirection: this.subStageCleared ? sub?.go_type ?? "right" : "none",
+      activeCurtainLineIndices: this.subStageCleared
+        ? []
+        : (sub?.curtains ?? []).map((c) => c.line_index),
+      exitPortalPos,
+      pendingTransition,
+      elapsedSecs: this.elapsedSecs,
+      stageIdx: this.stageIdx,
+      subStageIdx: this.subStageIdx,
+      totalStages: this.dungeon.stages.length,
+      clearedNodes: Array.from(this.clearedNodes),
+      playerHitboxDebug: playerHitbox,
+      playerHurtboxDebug: playerHurtbox,
+    };
+  }
+
+  private resolveEffectiveNextTarget(): DungeonNextStageDef {
+    if (this.matchedNextTarget) return this.matchedNextTarget;
+    const st = this.getCurrentStage();
+    const nextSub = st.sub_stages.find((s) => s.sub_stage_idx > this.subStageIdx);
+    if (nextSub) {
+      return {
+        clear_type: 0,
+        clear_type_name: "CT_SUB_STAGE",
+        next_stage_idx: this.stageIdx,
+        next_sub_stage_idx: nextSub.sub_stage_idx,
+        rate: 100,
+      };
+    }
+    const nextSt = this.dungeon.stages.find((s) => s.stage_idx > this.stageIdx);
+    if (nextSt) {
+      return {
+        clear_type: 1,
+        clear_type_name: "CT_STAGE",
+        next_stage_idx: nextSt.stage_idx,
+        next_sub_stage_idx: nextSt.sub_stages[0]?.sub_stage_idx ?? 0,
+        rate: 100,
+      };
+    }
+    return {
+      clear_type: 4,
+      clear_type_name: "CT_GAME",
+      next_stage_idx: 0,
+      next_sub_stage_idx: 0,
+      rate: 100,
+    };
+  }
+}

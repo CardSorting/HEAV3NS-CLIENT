@@ -643,6 +643,7 @@ export class WindowManagerWidget implements HudWidget {
   private readonly windowIds = [
     "win-hub",
     "win-worlds",
+    "win-dungeons",
     "win-sparring",
     "win-guild",
     "win-companions",
@@ -744,6 +745,7 @@ export class WindowManagerWidget implements HudWidget {
         "skill-tree-open",
         top === "win-hub" ||
           top === "win-worlds" ||
+          top === "win-dungeons" ||
           top === "win-sparring" ||
           top === "win-guild" ||
           top === "win-companions" ||

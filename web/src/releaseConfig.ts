@@ -44,6 +44,15 @@ export function resolveSparringStageCombatEnabled(heroCombatEnabled: boolean): b
   return heroCombatEnabled;
 }
 
+/**
+ * Resolves live PvE combat enablement inside restored Singular-Difficulty Dungeons.
+ * Enables Z/X attacks, Awakening, and Skills for combat-parity heroes inside Dungeon
+ * instances while preserving Town ADR-0009 locks and Aisha/Chung/Eve PvP isolation.
+ */
+export function resolveDungeonCombatEnabled(heroCombatEnabled: boolean): boolean {
+  return heroCombatEnabled;
+}
+
 export function resolveEffectivePvpEligible(
   heroPvpEligible: boolean,
   policy: ReleasePolicy = INITIAL_RELEASE_POLICY

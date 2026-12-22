@@ -25,6 +25,11 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `core/src/combat/skills.rs` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `core/src/combat/hit_reaction.rs` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `core/src/combat/types.rs` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
+| `core/src/dungeon/mod.rs` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
+| `core/src/dungeon/types.rs` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
+| `core/src/dungeon/hitbox.rs` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
+| `core/src/dungeon/queue.rs` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
+| `core/src/dungeon/progression.rs` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
 
 ## 2. Offline Asset Pipeline (`tools/asset-pipeline/`)
 
@@ -51,6 +56,8 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `tools/asset-pipeline/epic_npc_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `tools/asset-pipeline/gear_mesh_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) · [`PM-001`](post-mortems/PM-001-kom-idle-stubs-and-mesh-winding-alpha-defects.md) |
 | `tools/asset-pipeline/dungeon_equip_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
+| `tools/asset-pipeline/dungeon_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
+| `tools/asset-pipeline/test_dungeon_pipeline.py` | [`TEST_MATRIX.md`](TEST_MATRIX.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
 | `tools/asset-pipeline/crystal_filler_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `tools/asset-pipeline/cashshop_extractor.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
 | `tools/asset-pipeline/cashshop_icon_batches.py` | [`KB-02`](knowledgebase/02-offline-asset-pipeline-and-formats.md) | [`ADR-0004`](adr/ADR-0004-atomic-equipment-swaps-and-zenith-v6-fashion-stylist.md) |
@@ -96,6 +103,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/scene/worldPortals.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/scene/worldEffects.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0002`](adr/ADR-0002-graphic-novel-cel-rendering-and-anisotropic-secondary-physics.md) |
 | `web/src/scene/townNpcManager.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0002`](adr/ADR-0002-graphic-novel-cel-rendering-and-anisotropic-secondary-physics.md) |
+| `web/src/scene/dungeonMobRenderer.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
 | `web/src/scene/cameraZoom.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/scene/showcaseFraming.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/scene/orientation.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
@@ -157,6 +165,12 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/pvp/epicNpc/epicNpcBrain.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/pvp/epicNpc/epicNpcRenderer.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/pvp/epicNpc/types.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
+| `web/src/dungeons/types.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
+| `web/src/dungeons/dungeonHitbox.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
+| `web/src/dungeons/dungeonMobBrain.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
+| `web/src/dungeons/dungeonRuntime.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
+| `web/src/dungeons/dungeonQueueState.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
+| `web/src/dungeons/dungeonQueueClient.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
 
 ## 5. Cash Shop, Inventory, Lobby, Poses, HUD & Input (`web/src/{cashshop,inventory,lobby,poses,hud,input,ui}/`)
 
@@ -214,6 +228,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/ui/titleMenu.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/touchDragScroll.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/worldMapUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
+| `web/src/ui/dungeonUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
 | `web/src/ui/npcDialogUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/guildUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/companionUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |

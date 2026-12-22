@@ -21,6 +21,7 @@ import { SecondarySpringPhysicsRig } from "./secondarySpringPhysics";
 import { EquipmentVisualManager, type GearManifest } from "./equipmentVisuals";
 import type { BoxVolume25D } from "../pvp/combatHitbox";
 import { EpicNpcVisualController } from "../pvp/epicNpc/epicNpcRenderer";
+import { DungeonMobVisualManager } from "./dungeonMobRenderer";
 import { FieldZoomController, type FieldZoomSnapshot } from "./cameraZoom";
 import { compute25DCharacterYaw } from "./orientation";
 import { buildGraphicNovelEnvironment } from "./rendering/environmentBuilder";
@@ -85,6 +86,7 @@ export class ElswordRenderer {
   public readonly camera: THREE.PerspectiveCamera;
   public readonly skillFx: SkillFxManager;
   public readonly epicNpc: EpicNpcVisualController;
+  public readonly dungeonMobs: DungeonMobVisualManager;
   public readonly townNpcs: TownNpcManager;
   public readonly companions: CompanionManager;
   public readonly equipmentVisuals: EquipmentVisualManager;
@@ -229,6 +231,12 @@ export class ElswordRenderer {
       this.worldScale
     );
     this.epicNpc = new EpicNpcVisualController(
+      this.scene,
+      this.shaderGlobals,
+      this.maxAnisotropy,
+      this.worldScale
+    );
+    this.dungeonMobs = new DungeonMobVisualManager(
       this.scene,
       this.shaderGlobals,
       this.maxAnisotropy,

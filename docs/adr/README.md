@@ -16,5 +16,6 @@ Durable architectural decisions (`ADR-*`) curated from the engineering history o
 | [`ADR-0007`](ADR-0007-lv65-lobby-unified-skill-deck-and-frustum-framing.md) | 2026-12-17 | Lv.65 2nd-Class Show-Don't-Tell Lobby, Unified SP-Free Skill Deck & 5-Viewport 3D Frustum Framing | Accepted |
 | [`ADR-0008`](ADR-0008-25d-orientation-optical-camera-zoom-and-showcase-framing.md) | 2026-12-17 | 2.5D Rail Forward Orientation, Gesture-First Optical FOV Zoom & 5-Viewport 3D Frustum Containment | Accepted |
 | [`ADR-0009`](ADR-0009-initial-release-pvp-and-combat-disabled.md) | 2026-12-19 | Initial-Release PvP & Combat Disabled Policy (Zero Z/X, Skill Activation & PvP Queue) | Accepted |
+| [`ADR-0010`](ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) | 2026-12-22 | Singular-Difficulty Dungeons, KSM Binary Hitboxes & Dungeon Queue Parity | Accepted |
 
 Use [`0000-adr-template.md`](0000-adr-template.md) when proposing new ADRs.
