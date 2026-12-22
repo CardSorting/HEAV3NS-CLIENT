@@ -125,6 +125,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/characters/heroes/ravenHero.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/characters/heroes/renaHero.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/skills/classSkillFactory.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
+| `web/src/skills/dynamicSkillRotator.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/skills/kogCurves.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |
 | `web/src/skills/persistentBuffs.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/skills/skillRegistry.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |

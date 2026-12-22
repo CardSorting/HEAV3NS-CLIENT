@@ -34,6 +34,16 @@ export function resolveEffectiveCombatEnabled(
   return policy.combatActionsEnabled && heroCombatEnabled;
 }
 
+/**
+ * Resolves live combat enablement inside 3D Sparring / Roleplay Room stages.
+ * Enables Z/X attacks, Awakening, and Dynamic Auto-Rotating Skills ONLY for
+ * combat-parity heroes while keeping Town ADR-0009 locks and Aisha/Chung/Eve
+ * showcase isolation strictly intact.
+ */
+export function resolveSparringStageCombatEnabled(heroCombatEnabled: boolean): boolean {
+  return heroCombatEnabled;
+}
+
 export function resolveEffectivePvpEligible(
   heroPvpEligible: boolean,
   policy: ReleasePolicy = INITIAL_RELEASE_POLICY

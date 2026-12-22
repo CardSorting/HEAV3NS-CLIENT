@@ -861,4 +861,15 @@ test("Interactive Roleplay & Story Rooms Engine: 5 3D moods, 8 story templates, 
     assert.equal(indexHtmlSrc.includes(forbidden), false, `index.html must not contain legacy label '${forbidden}'`);
     assert.equal(npcDialogSrc.includes(forbidden), false, `npcDialogUi.ts must not contain legacy label '${forbidden}'`);
   }
+
+  // 8. RP Room Header layout resilience & safe-area invariants (zero crushed titles, zero notch/popover clipping)
+  const css = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
+  assert.ok(sparringUiSrc.includes('class="rp-hdr-ico-btn" data-spar-leave'), "RP Room header must include compact Back button");
+  assert.ok(sparringUiSrc.includes('class="rp-close-btn rp-room-close" data-spar-close-all'), "RP Room header must include Close button");
+  assert.ok(sparringUiSrc.includes('data-rp-export-invite'), "RP Room header must preserve compact PNG invite card export");
+  assert.match(css, /\.rp-room-header\s*\{[^}]*border-radius:\s*12px[\s\S]*?background:/, "RP Room header must render inside a styled obsidian-gold glass bar");
+  assert.match(css, /\.rp-room-title\s*\{[^}]*min-width:\s*64px[\s\S]*?text-overflow:\s*ellipsis/, "RP Room title must reserve readable min-width and cleanly truncate");
+  assert.match(css, /\.els-spar-room\s*\{[^}]*env\(safe-area-inset-left/, "RP Room container must respect safe-area insets");
+  assert.match(css, /\.rp-room-header\s+\.rp-theme-lbl[\s\S]*?display:\s*none/, "Compact mobile RP Room header must collapse verbose badge labels to preserve title width");
+  assert.match(css, /\.rp-actions-popover\s*\{[^}]*max-height:[\s\S]*?overflow-y:\s*auto/, "RP Actions popover must stay scrollable within short mobile landscape viewports");
 });

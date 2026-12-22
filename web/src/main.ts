@@ -67,9 +67,11 @@ import {
   resolveEffectiveCombatEnabled,
   resolveEffectivePvpEligible,
   resolveEffectivePvpRestrictionReason,
+  resolveSparringStageCombatEnabled,
 } from "./releaseConfig";
 import { ElswordRenderer } from "./scene/renderer";
 import { createDefaultClassSkillFactory } from "./skills/classSkillFactory";
+import { DynamicSkillRotator } from "./skills/dynamicSkillRotator";
 import { CashShopController } from "./ui/cashShopUi";
 import { expandEmojiShortcodes } from "./hud/emojiCatalog";
 import { inferAvatarReactionFromChat } from "./hud/replikaChatFeatures";
@@ -203,6 +205,7 @@ async function bootstrap(): Promise<void> {
       const sparringVisible = hud.isWindowOpen("win-sparring");
       modalBlocked =
         sparringVisible ||
+        openWinId === "win-hub" ||
         openWinId === "win-worlds" ||
         openWinId === "win-sparring" ||
         openWinId === "win-guild" ||
@@ -295,6 +298,88 @@ async function bootstrap(): Promise<void> {
   hud.attachInventory(inventory);
 
   touchControls.setWindowOpener((winId) => hud.toggleWindow(winId));
+
+  let sparringStageActive = false;
+  let lastSparringHitActionSeq = -1;
+  let activeEquippedSlots: EquippedSlotInfo[] = [];
+  const dynamicSkillRotator = new DynamicSkillRotator();
+  const sparringBannerEl = document.getElementById("el-sparring-banner");
+  const sparHudTitleEl = document.getElementById("el-spar-hud-title");
+  const guildHallBannerEl = document.getElementById("el-guild-hall-banner");
+  const guildHallTitleEl = document.getElementById("el-gh-hud-title");
+
+  const isHeroCombatCapable = (profile: CharacterRuntimeProfile | null, secondClassId?: string): boolean => {
+    if (!profile) return false;
+    return profile.capabilities.combatEnabled && isCharacterCombatEnabled(profile.id, secondClassId);
+  };
+
+  const resolveCurrentEffectiveCombat = (): boolean => {
+    const heroCapable = isHeroCombatCapable(activeCharacterProfile, activeSecondClassId);
+    if (sparringStageActive) {
+      return resolveSparringStageCombatEnabled(heroCapable);
+    }
+    return resolveEffectiveCombatEnabled(heroCapable);
+  };
+
+  const triggerDynamicSkillLane = (laneIndex: 0 | 1 | 2): boolean => {
+    if (!sparringStageActive && !activeEpicBrain) return false;
+    if (!resolveCurrentEffectiveCombat()) {
+      input.onCombatActionBlocked?.("skill");
+      return true;
+    }
+    const trig = dynamicSkillRotator.resolveLaneTrigger(laneIndex);
+    if (!trig) return false;
+    input.queueSkill(trig.playableSlot);
+    return true;
+  };
+
+  const syncActiveHeroCombatPolicy = (): void => {
+    const effectiveCombat = resolveCurrentEffectiveCombat();
+    input.setAttacksAndSkillsDisabled(!effectiveCombat);
+    hud.setCombatActionsEnabled(
+      effectiveCombat,
+      activeCharacterProfile ? activeCharacterProfile.name : "Initial Release"
+    );
+    touchControls.setCombatActionsEnabled(effectiveCombat);
+    if (activeEquippedSlots.length === 8) {
+      dynamicSkillRotator.setDeck(activeEquippedSlots);
+      input.setSlotBindings(
+        effectiveCombat
+          ? activeEquippedSlots.map((s, idx) => (s.recovered && s.recoveredClip ? idx + 1 : 0))
+          : [0, 0, 0, 0, 0, 0, 0, 0]
+      );
+      if (sparringStageActive && pose) {
+        dynamicSkillRotator.syncPose(pose, 0);
+        touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
+      }
+    } else if (!effectiveCombat) {
+      input.setSlotBindings([0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+  };
+
+  const syncSparringStageMode = (active: boolean): void => {
+    sparringStageActive = active;
+    lastSparringHitActionSeq = -1;
+    document.body.classList.toggle("sparring-stage-active", active);
+    if (sparringBannerEl) {
+      sparringBannerEl.hidden = !active;
+    }
+    if (sparringRef) {
+      sparringRef.state.inActiveStage = active;
+    }
+    syncActiveHeroCombatPolicy();
+    if (active && resolveCurrentEffectiveCombat() && activeCharacterProfile) {
+      const heroId = activeCharacterProfile.id;
+      void lazyAssets.ensure("fx_catalog").then(() => renderer.preloadHeroSkillEffects(heroId));
+      void lazyAssets.ensure("skill_tree");
+    }
+    touchControls.syncLayoutMode();
+  };
+
+  touchControls.setDynamicSkillHandler((laneIndex) => {
+    void triggerDynamicSkillLane(laneIndex);
+  });
+  input.onDynamicSkillLane = (laneIndex) => triggerDynamicSkillLane(laneIndex);
 
   // Initial-Release PvP & Combat Lock (ADR-0009): enforce at boot before any hero enters world
   if (!INITIAL_RELEASE_POLICY.combatActionsEnabled) {
@@ -544,11 +629,15 @@ async function bootstrap(): Promise<void> {
 
   function applyLiveEquippedSlots(slots: EquippedSlotInfo[]): void {
     if (slots.length !== 8) return;
-    const combatEnabled = resolveEffectiveCombatEnabled(
-      activeCharacterProfile ? activeCharacterProfile.capabilities.combatEnabled : true
-    );
+    activeEquippedSlots = [...slots];
+    const combatEnabled = resolveCurrentEffectiveCombat();
     hud.applyEquippedSlots(slots);
     touchControls.applyEquippedSlots(slots);
+    dynamicSkillRotator.setDeck(slots);
+    if (sparringStageActive && pose) {
+      dynamicSkillRotator.syncPose(pose, 0);
+      touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
+    }
     // Strict zero-fallback binding: disabled on initial release & visual-only heroes; playable heroes bind only recovered skills!
     input.setSlotBindings(
       combatEnabled
@@ -615,10 +704,7 @@ async function bootstrap(): Promise<void> {
       const profile = characterFactory.create(char.characterId);
       activeCharacterProfile = profile;
       activeSecondClassId = char.secondClassId;
-      const combatEnabled = resolveEffectiveCombatEnabled(
-        profile.capabilities.combatEnabled &&
-          isCharacterCombatEnabled(char.characterId, char.secondClassId)
-      );
+      const combatEnabled = resolveCurrentEffectiveCombat();
       const pvpEligible = resolveEffectivePvpEligible(
         profile.capabilities.pvpEligible &&
           isCharacterPvpEligible(char.characterId, char.secondClassId)
@@ -852,6 +938,7 @@ async function bootstrap(): Promise<void> {
   posePickerRef = posePicker;
   document.getElementById("mob-btn-pose")?.addEventListener("click", () => {
     if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+    if (hud.isWindowOpen("win-hub")) hud.closeWindows();
     const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
     posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
   });
@@ -1368,6 +1455,7 @@ async function bootstrap(): Promise<void> {
   });
   photoModeRef = photoMode;
   document.getElementById("mob-btn-photo")?.addEventListener("click", () => {
+    if (hud.isWindowOpen("win-hub")) hud.closeWindows();
     photoMode.toggle();
   });
 
@@ -1555,6 +1643,11 @@ async function bootstrap(): Promise<void> {
   document.getElementById("mob-btn-wish")?.addEventListener("click", () => {
     uiSfx.play(wishCtrl.isOpen() ? "close" : "open");
     void wishCtrl.toggle();
+  });
+  document.querySelector<HTMLButtonElement>('[data-hub-action="wish"]')?.addEventListener("click", () => {
+    if (hud.isWindowOpen("win-hub")) hud.closeWindows();
+    uiSfx.play("open");
+    void wishCtrl.open();
   });
 
   // --- Wave 6: Celestial Quick Command Palette (Ctrl+K / Cmd+K) ---
@@ -1778,6 +1871,7 @@ async function bootstrap(): Promise<void> {
     {
       async onEnterArenaStage(stage, stageLineMap, match) {
         // Immediately lock PvP competitive FOV & hide non-PvP field zoom UI before loading stage
+        syncSparringStageMode(false);
         document.body.classList.add("pvp-active");
         posePicker.close();
         renderer.setPvpCombatMode(true);
@@ -2000,10 +2094,6 @@ async function bootstrap(): Promise<void> {
 
   // Track last visited town so leaving Guild Hall or Sparring Room returns right where you came from
   let lastTownSlugBeforeSpecial = "ruben_village";
-  const sparringBannerEl = document.getElementById("el-sparring-banner");
-  const sparHudTitleEl = document.getElementById("el-spar-hud-title");
-  const guildHallBannerEl = document.getElementById("el-guild-hall-banner");
-  const guildHallTitleEl = document.getElementById("el-gh-hud-title");
 
   const syncActiveWorldPortals = (
     slug: string,
@@ -2141,10 +2231,7 @@ async function bootstrap(): Promise<void> {
               ? `${g.emblem} ${g.name} · Astral Sanctuary (Lv.${g.level})`
               : "🏰 Astral Sanctuary";
           }
-          if (sparringRef) {
-            sparringRef.state.inActiveStage = false;
-          }
-          if (sparringBannerEl) sparringBannerEl.hidden = true;
+          syncSparringStageMode(false);
           syncActiveWorldPortals(world.slug, lm);
           void renderer.loadWorldTownNpcs(world.slug);
           hud.appendChat(
@@ -2465,7 +2552,7 @@ async function bootstrap(): Promise<void> {
             if (sparHudTitleEl) {
               sparHudTitleEl.textContent = `🎭 ${room.title} · ${stage.name}`;
             }
-            if (sparringBannerEl) sparringBannerEl.hidden = false;
+            syncSparringStageMode(true);
             worldBgm.playForZone(`sparring_${stage.slug}`);
             setAmbienceZone(`sparring_${stage.slug}`);
             uiSfx.play("warp");
@@ -2499,7 +2586,7 @@ async function bootstrap(): Promise<void> {
       }
     },
     async onReturnToTown() {
-      if (sparringBannerEl) sparringBannerEl.hidden = true;
+      syncSparringStageMode(false);
       sparringEpicPose = null;
       renderer.epicNpc.despawn();
       await lazyAssets.ensure("worlds_manifest");
@@ -2560,7 +2647,7 @@ async function bootstrap(): Promise<void> {
   });
   document.getElementById("btn-spar-hud-leave")?.addEventListener("click", () => {
     sparringCtrl.state.leaveActiveRoom();
-    if (sparringBannerEl) sparringBannerEl.hidden = true;
+    syncSparringStageMode(false);
     sparringEpicPose = null;
     renderer.epicNpc.despawn();
     void lazyAssets.ensure("worlds_manifest").then(() => {
@@ -2909,11 +2996,8 @@ async function bootstrap(): Promise<void> {
           : 0;
 
       const sampled = input.sample(dt, rmDx);
-      // Defense-in-depth WASM sanitizer: initial-release lock & visual-only heroes can never dispatch Z/X, skills, or awakening.
-      if (
-        !INITIAL_RELEASE_POLICY.combatActionsEnabled ||
-        (activeCharacterProfile && !activeCharacterProfile.capabilities.combatEnabled)
-      ) {
+      // Defense-in-depth WASM sanitizer: peaceful Town (ADR-0009) & visual-only showcase heroes can never dispatch combat actions.
+      if (!resolveCurrentEffectiveCombat() && !activeEpicBrain) {
         sampled.attack_z = false;
         sampled.attack_x = false;
         sampled.skill_slot = 0;
@@ -3197,10 +3281,60 @@ async function bootstrap(): Promise<void> {
         );
       }
     } else if (sparringEpicPose && pose) {
-      // Keep sparring partner facing the player and breathing smoothly on the Blue spawn pad
+      // Keep sparring partner facing the player, breathing smoothly, and reacting to live 3D Sparring hits!
       sparringEpicPose.isRight = pose.pos[0] >= sparringEpicPose.pos[0];
       sparringEpicPose.animTime += dt;
+      if (sparringEpicPose.hitFlashSecs > 0) {
+        sparringEpicPose.hitFlashSecs = Math.max(0, sparringEpicPose.hitFlashSecs - dt);
+      }
+      if (
+        sparringStageActive &&
+        resolveCurrentEffectiveCombat() &&
+        pose.attack_active &&
+        pose.hit_triggered &&
+        pose.action_seq !== lastSparringHitActionSeq
+      ) {
+        const dx = sparringEpicPose.pos[0] - pose.pos[0];
+        const dy = Math.abs(sparringEpicPose.pos[1] - pose.pos[1]);
+        const facingTarget = pose.is_right ? dx >= -65 : dx <= 65;
+        const reach = pose.is_special_active ? 320 : 210;
+        if (facingTarget && Math.abs(dx) <= reach && dy <= 160) {
+          lastSparringHitActionSeq = pose.action_seq;
+          const isBig = Boolean(pose.is_special_active);
+          const dmg = isBig ? 1480 : 420;
+          sparringEpicPose.hitFlashSecs = 0.22;
+          const hitPos: [number, number, number] = [
+            sparringEpicPose.pos[0],
+            sparringEpicPose.pos[1] + 92,
+            sparringEpicPose.pos[2],
+          ];
+          renderer.skillFx.spawnCombatImpactFx(
+            hitPos,
+            isBig ? "heavy" : "hit",
+            "HT_SWORD_SLASH",
+            pose.is_right
+          );
+          damageOverlay.spawnAtWorld(
+            hitPos,
+            `${dmg.toLocaleString()}${isBig ? "!" : ""}`,
+            isBig ? "player-crit" : "player-hit",
+            renderer.camera
+          );
+          renderer.triggerImpactFeedback(isBig ? 0.12 : 0.05, false);
+          if (!isBig) {
+            input.queueMpDelta(14);
+          }
+        }
+      }
       renderer.epicNpc.update(sparringEpicPose, dt);
+    }
+
+    if (sparringStageActive && pose && resolveCurrentEffectiveCombat()) {
+      if (pose.mp < pose.max_mp && !pose.is_special_active) {
+        input.queueMpDelta(16 * dt);
+      }
+      dynamicSkillRotator.syncPose(pose, dt);
+      touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
     }
 
     renderer.update(pose, dt, inHitstop);

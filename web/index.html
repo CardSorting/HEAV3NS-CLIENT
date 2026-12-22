@@ -281,19 +281,21 @@
     <div id="el-npc-plates" class="npc-plates-layer" aria-hidden="true"></div>
     <button id="el-npc-prompt" class="npc-talk-prompt" type="button" hidden></button>
     <div id="el-npc-dialog" class="npc-dialog-overlay" role="dialog" aria-modal="false" aria-label="NPC Dialogue"></div>
-    <div id="el-sparring-banner" class="sparring-hud-bar" hidden>
+    <div id="el-sparring-banner" class="sparring-hud-bar" hidden role="region" aria-label="Story Scene Controls">
       <span id="el-spar-hud-title" class="spar-hud-title">🎭 Story Scene</span>
-      <select id="spar-hud-partner-sel" class="spar-hud-sel" aria-label="Scene Cast">
-        <option value="wooden_mushroom">🍄 Wooden Mushroom</option>
-        <option value="low">🎭 Low (Solar Paladin)</option>
-        <option value="edan">🎭 Edan (Ashblade)</option>
-        <option value="lime">🎭 Lime (Gale Runner)</option>
-        <option value="penensio">🎭 Penensio (Rune Arcanist)</option>
-        <option value="none">Solo Scene</option>
-      </select>
-      <button id="btn-spar-hud-reset" class="wm-route-btn" type="button" title="Reset Scene Positions">↻ Reset</button>
-      <button id="btn-spar-hud-lobby" class="wm-route-btn" type="button">Rooms (T)</button>
-      <button id="btn-spar-hud-leave" class="wm-route-btn g-btn-danger" type="button">← Town</button>
+      <div class="spar-hud-controls">
+        <select id="spar-hud-partner-sel" class="spar-hud-sel" aria-label="Scene Cast">
+          <option value="wooden_mushroom">🍄 Dummy</option>
+          <option value="low">🎭 Low</option>
+          <option value="edan">🎭 Edan</option>
+          <option value="lime">🎭 Lime</option>
+          <option value="penensio">🎭 Penensio</option>
+          <option value="none">Solo</option>
+        </select>
+        <button id="btn-spar-hud-reset" class="wm-route-btn spar-hud-btn" type="button" title="Reset Scene Positions, HP & MP">↻</button>
+        <button id="btn-spar-hud-lobby" class="wm-route-btn spar-hud-btn" type="button" title="Open Story Rooms (T)">Rooms</button>
+        <button id="btn-spar-hud-leave" class="wm-route-btn spar-hud-btn g-btn-danger" type="button" title="Return to Town">← Town</button>
+      </div>
     </div>
     <div id="el-guild-hall-banner" class="sparring-hud-bar guild-hall-hud-bar" hidden>
       <span id="el-gh-hud-title" class="spar-hud-title">🏰 Astral Sanctuary</span>
@@ -311,6 +313,69 @@
       <div id="el-atmo-times" class="h3-atmo-grid"></div>
       <div class="h3-atmo-lbl">Weather &amp; Particles</div>
       <div id="el-atmo-weathers" class="h3-atmo-grid"></div>
+    </div>
+
+    <!-- TOP-LEFT: Combat Hero Avatar, HP/MP, Awakening & Combat Gauges (Visible in 3D Sparring / Roleplay Scenes & Arena) -->
+    <section id="el-status" class="h3-combat-status" aria-label="Fighter Status">
+      <div class="el-portrait-wrap">
+        <img class="el-portrait-img" src="/portraits/hero_elsword.webp" alt="Vael" loading="lazy" decoding="async" />
+        <span id="el-lv-tag" class="el-lv-tag">Lv.65</span>
+        <span id="awake-badge" class="el-awake-badge">AWAKENED</span>
+      </div>
+      <div class="el-bars-col">
+        <div class="el-name-row">
+          <span id="el-char-name" class="el-char-name">Vael</span>
+          <span class="el-class-tag">Solar Paladin</span>
+        </div>
+        <div class="el-gage-frame h3-gage-glass">
+          <div class="el-rage-clip" title="Awakening Charge (Ctrl)">
+            <img id="el-rage-fill" class="el-rage-fill" src="/staging/assets/ui/rage_fill.png" alt="" loading="lazy" decoding="async" />
+          </div>
+          <div class="el-hp-track">
+            <div id="el-hp-fill" class="el-hp-fill"></div>
+            <div id="el-hp-text" class="el-bar-text">11,250 / 11,250</div>
+          </div>
+          <div class="el-mp-track">
+            <div id="mp-fill" class="el-mp-fill"></div>
+            <span class="el-mp-tick" style="left: 33.3%;" aria-hidden="true"></span>
+            <span class="el-mp-tick" style="left: 66.6%;" aria-hidden="true"></span>
+            <div id="mp-text" class="el-bar-text">300 / 300</div>
+          </div>
+        </div>
+        <div class="el-sub-row">
+          <div id="el-beads" class="el-beads" role="button" tabindex="0" title="Trigger Awakening (Ctrl)">
+            <img id="el-bead-1" class="el-bead" src="/staging/assets/ui/ell_1.png" alt="Awakening Bead 1" loading="lazy" decoding="async" />
+            <img id="el-bead-2" class="el-bead" src="/staging/assets/ui/ell_2.png" alt="Awakening Bead 2" loading="lazy" decoding="async" />
+            <img id="el-bead-3" class="el-bead" src="/staging/assets/ui/ell_3.png" alt="Awakening Bead 3" loading="lazy" decoding="async" />
+          </div>
+          <div class="el-wos-wrap h3-wos-glass">
+            <div class="el-wos-fill-wrap">
+              <div id="el-wos-fill" class="el-wos-fill"></div>
+            </div>
+            <div id="el-wos-label" class="el-wos-label">VITALITY</div>
+          </div>
+          <div id="buff-awakening" class="el-buff-chip" title="Awakening Active">
+            <span>⚡</span><span id="buff-awakening-sec">30s</span>
+          </div>
+          <div id="buff-armageddon" class="el-buff-chip" title="Armageddon Blade Active">
+            <span>⚔</span><span id="buff-armageddon-sec">15s</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- COMBAT OVERLAYS: Live Combo Counter & Special Active Cut-In Banner -->
+    <div id="el-combo" class="el-combo-box" aria-live="polite" aria-hidden="true">
+      <div class="el-combo-top">
+        <div id="el-combo-digits" class="el-combo-digits"></div>
+        <img id="el-combo-rank" class="el-combo-rank" src="" alt="" loading="lazy" decoding="async" />
+      </div>
+      <div class="el-combo-lbl">COMBO</div>
+      <div class="el-combo-bar"><div id="el-combo-bar-fill" class="el-combo-bar-fill"></div></div>
+    </div>
+    <div id="el-cutin" class="el-cutin-box" aria-hidden="true">
+      <img id="el-cutin-art" class="el-cutin-art" src="" alt="" loading="lazy" decoding="async" />
+      <div id="el-cutin-title" class="el-cutin-title"></div>
     </div>
 
     <!-- TOP-CENTER: PvP Queue Pill, Match Found Ready Modal & In-Arena Match Scoreboard -->
@@ -399,8 +464,8 @@
     <!-- EPHEMERAL NON-INTERACTIVE FOV ZOOM WHISPER (Zero Visible Buttons; Auto-Fades in 850ms; Hidden in PvP) -->
     <div id="el-fov-whisper" aria-hidden="true" data-fov="45.0" data-zoom="1.00"></div>
 
-    <!-- MOBILE-FIRST BOTTOM-RIGHT LARGE UNIQUE ACTION DOCK (Right of Bottom-Center Chat) -->
-    <nav id="mob-action-dock" class="mob-action-dock" aria-label="Mobile Quick Actions">
+    <!-- COMPACT BOTTOM-RIGHT QUICK DOCK (Only 3 Most Useful Icons + 1 Full-Window Hub Showcase Launcher — Zero Saturation!) -->
+    <nav id="mob-action-dock" class="mob-action-dock" aria-label="Quick Actions">
       <div id="mob-dock-rail" class="mob-dock-rail">
         <button id="mob-btn-wish" class="mob-dock-btn" data-dock-theme="wish" type="button" title="Astral Wishes — Celestial Banner Hall (W)" aria-label="Astral Wishes">
           <span class="mdb-ico" aria-hidden="true">
@@ -414,7 +479,7 @@
           <span class="mdb-label">Wish</span>
         </button>
 
-        <button class="mob-dock-btn" data-dock-theme="bag" data-mob-win="win-bag" type="button" title="Item Bag / Wardrobe (I)" aria-label="Item Bag">
+        <button class="mob-dock-btn" data-dock-theme="bag" data-mob-win="win-bag" type="button" title="Wardrobe &amp; Item Bag (I)" aria-label="Item Bag">
           <span class="mdb-ico" aria-hidden="true">
             <svg viewBox="0 0 28 28" fill="none">
               <path d="M9.5 9V7.5C9.5 5 11.5 3.5 14 3.5C16.5 3.5 18.5 5 18.5 7.5V9" stroke="#fde68a" stroke-width="2" stroke-linecap="round"/>
@@ -425,56 +490,6 @@
             </svg>
           </span>
           <span class="mdb-label">Bag</span>
-        </button>
-
-        <button class="mob-dock-btn" data-dock-theme="atelier" data-mob-win="win-shop" type="button" title="Celestial Atelier Boutique (M)" aria-label="Atelier">
-          <span class="mdb-ico" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <path d="M8 5.5H20L24.5 11.5L14 23.5L3.5 11.5L8 5.5Z" fill="url(#mdbGemG)" stroke="#fce7f3" stroke-width="1.4" stroke-linejoin="round"/>
-              <path d="M3.5 11.5H24.5M8 5.5L10.5 11.5L14 23.5L17.5 11.5L20 5.5" stroke="#fdf2f8" stroke-width="1.1" stroke-opacity="0.72" stroke-linejoin="round"/>
-              <defs><linearGradient id="mdbGemG" x1="4" y1="5" x2="24" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#fbcfe8"/><stop offset="0.5" stop-color="#ec4899"/><stop offset="1" stop-color="#9d174d"/></linearGradient></defs>
-            </svg>
-          </span>
-          <span class="mdb-label">Atelier</span>
-        </button>
-
-        <button id="mob-btn-pose" class="mob-dock-btn" data-dock-theme="pose" type="button" title="Hero &amp; Class Idle Poses &amp; Emotes (B)" aria-label="Poses">
-          <span class="mdb-ico" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <circle cx="14" cy="6.2" r="2.7" fill="#f3e8ff" stroke="#e9d5ff" stroke-width="1.2"/>
-              <path d="M7 12.2C9.5 10.8 11.8 10.6 14 10.6C16.2 10.6 18.5 10.8 21 9.2" stroke="#e9d5ff" stroke-width="2.1" stroke-linecap="round"/>
-              <path d="M14 11V17.2L10 23.5M14 17.2L18.5 23.5" stroke="#d8b4fe" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M22.2 14.5L23.1 16.7L25.3 17.6L23.1 18.5L22.2 20.7L21.3 18.5L19.1 17.6L21.3 16.7L22.2 14.5Z" fill="#fde047"/>
-            </svg>
-          </span>
-          <span class="mdb-label">Poses</span>
-        </button>
-
-        <button class="mob-dock-btn" data-dock-theme="map" data-mob-win="win-worlds" type="button" title="Astralyn Atlas: World Map (N)" aria-label="World Map">
-          <span class="mdb-ico" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <circle cx="14" cy="14" r="10" fill="url(#mdbMapG)" stroke="#a7f3d0" stroke-width="1.5"/>
-              <path d="M14 5.5L16.3 11.7L22.5 14L16.3 16.3L14 22.5L11.7 16.3L5.5 14L11.7 11.7L14 5.5Z" fill="#ecfdf5" fill-opacity="0.92"/>
-              <path d="M14 5.5L16.3 11.7L14 14V5.5Z" fill="#fde047"/>
-              <circle cx="14" cy="14" r="2" fill="#065f46"/>
-              <defs><linearGradient id="mdbMapG" x1="4" y1="4" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#34d399"/><stop offset="1" stop-color="#065f46"/></linearGradient></defs>
-            </svg>
-          </span>
-          <span class="mdb-label">Map</span>
-        </button>
-
-        <button class="mob-dock-btn" data-dock-theme="pets" data-mob-win="win-companions" type="button" title="Pets &amp; Riding Mounts (U)" aria-label="Pets and Mounts">
-          <span class="mdb-ico" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <circle cx="7.4" cy="11.8" r="2.3" fill="#99f6e4"/>
-              <circle cx="11.6" cy="8.2" r="2.5" fill="#ccfbf1"/>
-              <circle cx="16.4" cy="8.2" r="2.5" fill="#ccfbf1"/>
-              <circle cx="20.6" cy="11.8" r="2.3" fill="#99f6e4"/>
-              <path d="M14 12.2C17.4 12.2 20.2 15.2 19.6 18.6C19.2 21.1 16.8 22.2 14 21.6C11.2 22.2 8.8 21.1 8.4 18.6C7.8 15.2 10.6 12.2 14 12.2Z" fill="url(#mdbPetG)" stroke="#ecfeff" stroke-width="1.3"/>
-              <defs><linearGradient id="mdbPetG" x1="8" y1="12" x2="20" y2="22" gradientUnits="userSpaceOnUse"><stop stop-color="#5eead4"/><stop offset="1" stop-color="#0d9488"/></linearGradient></defs>
-            </svg>
-          </span>
-          <span class="mdb-label">Pets</span>
         </button>
 
         <button class="mob-dock-btn" data-dock-theme="rooms" data-mob-win="win-sparring" type="button" title="Story Rooms &amp; Roleplay Lounge (T)" aria-label="Story Rooms">
@@ -493,90 +508,23 @@
           <span class="mdb-label">Rooms</span>
         </button>
 
-        <button id="mob-btn-photo" class="mob-dock-btn" data-dock-theme="photo" type="button" title="Celestial Camera Photo Mode (C)" aria-label="Photo Mode">
+        <button id="mob-btn-hub" class="mob-dock-btn mob-dock-hub-btn" data-dock-theme="hub" data-mob-win="win-hub" type="button" title="Open Full Astralyn Hub Showcase" aria-label="Open All Menu Hub">
           <span class="mdb-ico" aria-hidden="true">
             <svg viewBox="0 0 28 28" fill="none">
-              <path d="M9.5 6.5L11 4.5H17L18.5 6.5H22.2C23.5 6.5 24.5 7.5 24.5 8.8V20.2C24.5 21.5 23.5 22.5 22.2 22.5H5.8C4.5 22.5 3.5 21.5 3.5 20.2V8.8C3.5 7.5 4.5 6.5 5.8 6.5H9.5Z" fill="url(#mdbCamG)" stroke="#e0f2fe" stroke-width="1.4" stroke-linejoin="round"/>
-              <circle cx="14" cy="14.5" r="4.6" fill="#0c4a6e" stroke="#bae6fd" stroke-width="1.6"/>
-              <circle cx="14" cy="14.5" r="2.1" fill="#38bdf8"/>
-              <circle cx="20.4" cy="10.2" r="1.2" fill="#fde047"/>
-              <defs><linearGradient id="mdbCamG" x1="4" y1="6" x2="24" y2="22" gradientUnits="userSpaceOnUse"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#0369a1"/></linearGradient></defs>
+              <rect x="4" y="4" width="8.5" height="8.5" rx="2.6" fill="url(#mdbHubA)" stroke="#fef08a" stroke-width="1.3"/>
+              <rect x="15.5" y="4" width="8.5" height="8.5" rx="2.6" fill="url(#mdbHubB)" stroke="#bae6fd" stroke-width="1.3"/>
+              <rect x="4" y="15.5" width="8.5" height="8.5" rx="2.6" fill="url(#mdbHubC)" stroke="#f9a8d4" stroke-width="1.3"/>
+              <rect x="15.5" y="15.5" width="8.5" height="8.5" rx="2.6" fill="url(#mdbHubD)" stroke="#a7f3d0" stroke-width="1.3"/>
+              <defs>
+                <linearGradient id="mdbHubA" x1="4" y1="4" x2="12" y2="12" gradientUnits="userSpaceOnUse"><stop stop-color="#fde047"/><stop offset="1" stop-color="#d97706"/></linearGradient>
+                <linearGradient id="mdbHubB" x1="15" y1="4" x2="24" y2="12" gradientUnits="userSpaceOnUse"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#0284c7"/></linearGradient>
+                <linearGradient id="mdbHubC" x1="4" y1="15" x2="12" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#f472b6"/><stop offset="1" stop-color="#be185d"/></linearGradient>
+                <linearGradient id="mdbHubD" x1="15" y1="15" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#34d399"/><stop offset="1" stop-color="#047857"/></linearGradient>
+              </defs>
             </svg>
           </span>
-          <span class="mdb-label">Photo</span>
+          <span class="mdb-label">Hub</span>
         </button>
-
-        <button class="mob-dock-btn" data-dock-theme="guild" data-mob-win="win-guild" type="button" title="Astral Sanctuary Guild &amp; Hall (G)" aria-label="Guild and Hall">
-          <span class="mdb-ico" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <path d="M14 3.5L22.5 6.8V13.8C22.5 18.8 18.8 22.7 14 24.5C9.2 22.7 5.5 18.8 5.5 13.8V6.8L14 3.5Z" fill="url(#mdbGuildG)" stroke="#dbeafe" stroke-width="1.4" stroke-linejoin="round"/>
-              <path d="M14 8.2L15.6 12.2L19.6 13.2L15.6 14.8L14 19L12.4 14.8L8.4 13.2L12.4 12.2L14 8.2Z" fill="#fde047"/>
-              <defs><linearGradient id="mdbGuildG" x1="6" y1="4" x2="22" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#60a5fa"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient></defs>
-            </svg>
-          </span>
-          <span class="mdb-label">Guild</span>
-        </button>
-
-        <button class="mob-dock-btn" data-dock-theme="skill" data-mob-win="win-skill" type="button" title="Skill Tree &amp; Combos (K)" aria-label="Skill Tree">
-          <span class="mdb-ico" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <path d="M6.5 21.5L19.5 6.5L22.5 5.5L21.5 8.5L8.5 21.5" stroke="#ffedd5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M21.5 21.5L8.5 6.5L5.5 5.5L6.5 8.5L19.5 21.5" stroke="#fed7aa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M14 10.5L15.4 13.6L18.5 14.5L15.4 15.8L14 19L12.6 15.8L9.5 14.5L12.6 13.6L14 10.5Z" fill="#fb923c" stroke="#fef08a" stroke-width="1"/>
-            </svg>
-          </span>
-          <span class="mdb-label">Skills</span>
-        </button>
-
-        <button class="mob-dock-btn mob-dock-pvp" data-dock-theme="pvp" data-mob-win="win-pvp" type="button" title="Official PvP Queue &amp; Arena Stages (P)" aria-label="PvP Arena" hidden>
-          <span class="mdb-ico" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <path d="M14 3L23 8.5V19.5L14 25L5 19.5V8.5L14 3Z" fill="url(#mdbPvpG)" stroke="#fecaca" stroke-width="1.4" stroke-linejoin="round"/>
-              <path d="M9.5 18.5L18.5 9.5M18.5 18.5L9.5 9.5" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round"/>
-              <circle cx="14" cy="14" r="2.2" fill="#ffffff"/>
-              <defs><linearGradient id="mdbPvpG" x1="5" y1="3" x2="23" y2="25" gradientUnits="userSpaceOnUse"><stop stop-color="#ef4444"/><stop offset="1" stop-color="#7f1d1d"/></linearGradient></defs>
-            </svg>
-          </span>
-          <span class="mdb-label">Arena</span>
-        </button>
-
-        <button class="mob-dock-btn" data-dock-theme="net" data-mob-win="win-server" type="button" title="Server / Community Network (O)" aria-label="Server Network">
-          <span class="mdb-ico" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <circle cx="14" cy="14" r="9.5" fill="url(#mdbNetG)" stroke="#cffafe" stroke-width="1.4"/>
-              <ellipse cx="14" cy="14" rx="4.4" ry="9.3" stroke="#ecfeff" stroke-width="1.2" stroke-opacity="0.82"/>
-              <path d="M5 11.2H23M5 16.8H23" stroke="#ecfeff" stroke-width="1.2" stroke-opacity="0.82"/>
-              <defs><linearGradient id="mdbNetG" x1="5" y1="5" x2="23" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#0e7490"/></linearGradient></defs>
-            </svg>
-          </span>
-          <span class="mdb-label">Net</span>
-        </button>
-
-        <button class="mob-dock-btn" data-dock-theme="opts" data-mob-win="win-help" type="button" title="Key Config &amp; Options (H)" aria-label="Options">
-          <span class="mdb-ico" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <path d="M12.3 4.2H15.7L16.4 6.9C17.2 7.2 17.9 7.6 18.6 8.1L21.2 7.2L22.9 10.1L20.8 12C21 12.7 21 13.3 21 14C21 14.7 21 15.3 20.8 16L22.9 17.9L21.2 20.8L18.6 19.9C17.9 20.4 17.2 20.8 16.4 21.1L15.7 23.8H12.3L11.6 21.1C10.8 20.8 10.1 20.4 9.4 19.9L6.8 20.8L5.1 17.9L7.2 16C7 15.3 7 14.7 7 14C7 13.3 7 12.7 7.2 12L5.1 10.1L6.8 7.2L9.4 8.1C10.1 7.6 10.8 7.2 11.6 6.9L12.3 4.2Z" fill="url(#mdbOptG)" stroke="#f1f5f9" stroke-width="1.3" stroke-linejoin="round"/>
-              <circle cx="14" cy="14" r="3.4" fill="#0f172a" stroke="#e2e8f0" stroke-width="1.4"/>
-              <defs><linearGradient id="mdbOptG" x1="5" y1="4" x2="23" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#cbd5e1"/><stop offset="1" stop-color="#475569"/></linearGradient></defs>
-            </svg>
-          </span>
-          <span class="mdb-label">Opts</span>
-        </button>
-
-        <button id="mob-btn-lobby" class="mob-dock-btn" data-dock-theme="lobby" type="button" title="Character Sanctuary Lobby" aria-label="Sanctuary Lobby">
-          <span class="mdb-ico" aria-hidden="true">
-            <svg viewBox="0 0 28 28" fill="none">
-              <path d="M6.5 23V12.2C6.5 7.7 9.9 4.5 14 4.5C18.1 4.5 21.5 7.7 21.5 12.2V23H6.5Z" fill="url(#mdbLobG)" stroke="#fef9c3" stroke-width="1.4" stroke-linejoin="round"/>
-              <path d="M14 9L15.4 12.6L19 14L15.4 15.4L14 19L12.6 15.4L9 14L12.6 12.6L14 9Z" fill="#ffffff"/>
-              <path d="M4.5 23H23.5" stroke="#fde68a" stroke-width="1.8" stroke-linecap="round"/>
-              <defs><linearGradient id="mdbLobG" x1="7" y1="5" x2="21" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#fde68a"/><stop offset="1" stop-color="#d97706"/></linearGradient></defs>
-            </svg>
-          </span>
-          <span class="mdb-label">Lobby</span>
-        </button>
-      </div>
-      <div class="mob-dock-track" aria-hidden="true">
-        <div id="mob-dock-thumb" class="mob-dock-thumb"></div>
       </div>
     </nav>
 
@@ -598,6 +546,72 @@
           <div id="touch-joy-knob" class="mob-joy-knob" aria-hidden="true"></div>
         </div>
       </div>
+
+      <!-- RIGHT THUMB COMBAT ARC (Active in 3D Sparring / Roleplay Scenes & Arena: Z/X Basic Attacks + 3 Dynamic Auto-Rotating Skills + Awakening) -->
+      <div class="mob-right-cluster" aria-label="Combat Controls and Auto-Rotating Skills">
+        <div id="mob-combat-lock-pill" class="mob-combat-lock-pill" hidden>
+          🔒 Showcase Hero · Switch hero in Lobby for combat
+        </div>
+
+        <!-- 3 Dynamic Auto-Rotating Skill Orbs (No Skill Tree Needed!) -->
+        <button id="touch-dyn-1" class="mob-skill-btn mob-dyn-skill pos-dyn-1" data-dyn-lane="0" type="button" aria-label="Dynamic Skill 1 (A)">
+          <svg class="dyn-ring-svg" viewBox="0 0 56 56" aria-hidden="true">
+            <circle class="dyn-ring-track" cx="28" cy="28" r="25" />
+            <circle class="dyn-ring-fill" cx="28" cy="28" r="25" stroke-dasharray="157.08" stroke-dashoffset="0" />
+          </svg>
+          <img class="dyn-ico" src="/staging/assets/ui/icon_mega_slash.png" alt="Skill 1" loading="lazy" decoding="async" />
+          <span class="tk-key">A</span>
+          <span class="dyn-role">FLOW</span>
+          <span class="tk-mp">100</span>
+          <span class="tk-cd"></span>
+          <span class="dyn-name">Skill I</span>
+          <span class="dyn-pips" aria-hidden="true"></span>
+        </button>
+
+        <button id="touch-dyn-2" class="mob-skill-btn mob-dyn-skill pos-dyn-2" data-dyn-lane="1" type="button" aria-label="Dynamic Skill 2 (S)">
+          <svg class="dyn-ring-svg" viewBox="0 0 56 56" aria-hidden="true">
+            <circle class="dyn-ring-track" cx="28" cy="28" r="25" />
+            <circle class="dyn-ring-fill" cx="28" cy="28" r="25" stroke-dasharray="157.08" stroke-dashoffset="0" />
+          </svg>
+          <img class="dyn-ico" src="/staging/assets/ui/icon_flame_geyser.png" alt="Skill 2" loading="lazy" decoding="async" />
+          <span class="tk-key">S</span>
+          <span class="dyn-role">BURST</span>
+          <span class="tk-mp">200</span>
+          <span class="tk-cd"></span>
+          <span class="dyn-name">Skill II</span>
+          <span class="dyn-pips" aria-hidden="true"></span>
+        </button>
+
+        <button id="touch-dyn-3" class="mob-skill-btn mob-dyn-skill pos-dyn-3" data-dyn-lane="2" type="button" aria-label="Dynamic Ultimate Skill (D)">
+          <svg class="dyn-ring-svg" viewBox="0 0 56 56" aria-hidden="true">
+            <circle class="dyn-ring-track" cx="28" cy="28" r="25" />
+            <circle class="dyn-ring-fill" cx="28" cy="28" r="25" stroke-dasharray="157.08" stroke-dashoffset="0" />
+          </svg>
+          <img class="dyn-ico" src="/staging/assets/ui/icon_armageddon_blade.png" alt="Ultimate Skill" loading="lazy" decoding="async" />
+          <span class="tk-key">D</span>
+          <span class="dyn-role">ULT</span>
+          <span class="tk-mp">300</span>
+          <span class="tk-cd"></span>
+          <span class="dyn-name">Ultimate</span>
+          <span class="dyn-pips" aria-hidden="true"></span>
+        </button>
+
+        <!-- Awakening Orb (CTRL) -->
+        <button id="touch-awake" class="mob-util-btn mob-awake-btn" type="button" title="Awaken (Ctrl)" aria-label="Awaken (Ctrl)">
+          <span class="mu-bar">⚡</span>
+          <span class="mu-key">CTRL</span>
+        </button>
+
+        <!-- Basic Attack X (Heavy) & Z (Slash) -->
+        <button id="touch-x" class="mob-atk-btn mob-atk-x" type="button" title="Heavy Attack (X)" aria-label="Heavy Attack (X)">
+          <img src="/staging/assets/ui/icon_x.png" alt="" loading="lazy" decoding="async" />
+          <span class="ma-lbl">HEAVY</span>
+        </button>
+        <button id="touch-z" class="mob-atk-btn mob-atk-z" type="button" title="Basic Slash Combo (Z)" aria-label="Basic Attack (Z)">
+          <img src="/staging/assets/ui/icon_z.png" alt="" loading="lazy" decoding="async" />
+          <span class="ma-lbl">SLASH</span>
+        </button>
+      </div>
     </div>
 
     <!-- CELESTIAL ASTRAL WISHES BANNER HALL & TWO-ACT SUMMON RITUAL (W) -->
@@ -615,6 +629,249 @@
 
     <!-- FULLSCREEN OVERLAY: Original Elsword Character Select & Create Character Lobby -->
     <div id="el-lobby-root" class="lobby-overlay" role="region" aria-label="Character Select and Create Lobby"></div>
+
+    <!-- FULL-WINDOW ILLUSTRATED ICON SHOWCASE HUB (Neopets-Style Celestial Directory) -->
+    <div id="win-hub" class="el-window hub-window" role="dialog" aria-modal="true" aria-label="Astralyn Hub Directory">
+      <div class="hub-shell">
+        <header class="hub-topbar">
+          <div class="hub-brand">
+            <span class="hub-brand-star" aria-hidden="true">✦</span>
+            <div class="hub-brand-copy">
+              <h2 class="hub-brand-title">ASTRALYN HUB</h2>
+              <span class="hub-brand-sub">Explore Worlds, Fashion, Companions &amp; Sanctuary</span>
+            </div>
+          </div>
+          <button type="button" class="el-win-close hub-close-btn" data-close="win-hub" aria-label="Close Astralyn Hub">✕</button>
+        </header>
+
+        <div class="hub-scroll">
+          <section class="hub-section" aria-label="Style and Wishes">
+            <div class="hub-sec-head">
+              <span class="hub-sec-kicker">★ STYLE &amp; WISHES</span>
+              <span class="hub-sec-line" aria-hidden="true"></span>
+            </div>
+            <div class="hub-grid">
+              <button class="hub-tile" data-dock-theme="wish" data-hub-action="wish" type="button" title="Astral Wishes — Celestial Banner Hall (W)" aria-label="Astral Wishes">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M14 2.5L16.7 10.6L25 13.5L16.7 16.4L14 24.5L11.3 16.4L3 13.5L11.3 10.6L14 2.5Z" fill="url(#hubWishG)" stroke="#fef9c3" stroke-width="1.3" stroke-linejoin="round"/>
+                    <circle cx="22" cy="6.2" r="1.7" fill="#fde047"/>
+                    <circle cx="6.2" cy="21.2" r="1.2" fill="#bae6fd"/>
+                    <defs><linearGradient id="hubWishG" x1="4" y1="3" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#fef08a"/><stop offset="0.55" stop-color="#f59e0b"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Astral Wishes</span>
+                <span class="hub-tile-desc">Celestial Banners</span>
+                <kbd class="hub-tile-kbd">W</kbd>
+              </button>
+
+              <button class="hub-tile" data-dock-theme="atelier" data-mob-win="win-shop" type="button" title="Celestial Atelier Boutique (M)" aria-label="Atelier">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M8 5.5H20L24.5 11.5L14 23.5L3.5 11.5L8 5.5Z" fill="url(#hubGemG)" stroke="#fce7f3" stroke-width="1.4" stroke-linejoin="round"/>
+                    <path d="M3.5 11.5H24.5M8 5.5L10.5 11.5L14 23.5L17.5 11.5L20 5.5" stroke="#fdf2f8" stroke-width="1.1" stroke-opacity="0.72" stroke-linejoin="round"/>
+                    <defs><linearGradient id="hubGemG" x1="4" y1="5" x2="24" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#fbcfe8"/><stop offset="0.5" stop-color="#ec4899"/><stop offset="1" stop-color="#9d174d"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Celestial Atelier</span>
+                <span class="hub-tile-desc">Boutique &amp; Stylist</span>
+                <kbd class="hub-tile-kbd">M</kbd>
+              </button>
+
+              <button class="hub-tile" data-dock-theme="bag" data-mob-win="win-bag" type="button" title="Wardrobe &amp; Item Bag (I)" aria-label="Item Bag">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M9.5 9V7.5C9.5 5 11.5 3.5 14 3.5C16.5 3.5 18.5 5 18.5 7.5V9" stroke="#fde68a" stroke-width="2" stroke-linecap="round"/>
+                    <rect x="4.5" y="9" width="19" height="15" rx="4.5" fill="url(#hubBagG)" stroke="#fef3c7" stroke-width="1.4"/>
+                    <path d="M4.5 14.5H23.5" stroke="#fef3c7" stroke-width="1.3" stroke-opacity="0.7"/>
+                    <rect x="11.8" y="12.5" width="4.4" height="4.4" rx="1.4" fill="#fef08a" stroke="#78350f" stroke-width="1.1"/>
+                    <defs><linearGradient id="hubBagG" x1="5" y1="9" x2="23" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#fbbf24"/><stop offset="1" stop-color="#b45309"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Wardrobe &amp; Bag</span>
+                <span class="hub-tile-desc">Outfits &amp; Gear</span>
+                <kbd class="hub-tile-kbd">I</kbd>
+              </button>
+
+              <button id="mob-btn-pose" class="hub-tile" data-dock-theme="pose" type="button" title="Hero &amp; Class Idle Poses &amp; Emotes (B)" aria-label="Poses">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <circle cx="14" cy="6.2" r="2.7" fill="#f3e8ff" stroke="#e9d5ff" stroke-width="1.2"/>
+                    <path d="M7 12.2C9.5 10.8 11.8 10.6 14 10.6C16.2 10.6 18.5 10.8 21 9.2" stroke="#e9d5ff" stroke-width="2.1" stroke-linecap="round"/>
+                    <path d="M14 11V17.2L10 23.5M14 17.2L18.5 23.5" stroke="#d8b4fe" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M22.2 14.5L23.1 16.7L25.3 17.6L23.1 18.5L22.2 20.7L21.3 18.5L19.1 17.6L21.3 16.7L22.2 14.5Z" fill="#fde047"/>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Hero Poses</span>
+                <span class="hub-tile-desc">Idles &amp; Emotes</span>
+                <kbd class="hub-tile-kbd">B</kbd>
+              </button>
+
+              <button id="mob-btn-photo" class="hub-tile" data-dock-theme="photo" type="button" title="Celestial Camera Photo Mode (F9)" aria-label="Photo Mode">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M9.5 6.5L11 4.5H17L18.5 6.5H22.2C23.5 6.5 24.5 7.5 24.5 8.8V20.2C24.5 21.5 23.5 22.5 22.2 22.5H5.8C4.5 22.5 3.5 21.5 3.5 20.2V8.8C3.5 7.5 4.5 6.5 5.8 6.5H9.5Z" fill="url(#hubCamG)" stroke="#e0f2fe" stroke-width="1.4" stroke-linejoin="round"/>
+                    <circle cx="14" cy="14.5" r="4.6" fill="#0c4a6e" stroke="#bae6fd" stroke-width="1.6"/>
+                    <circle cx="14" cy="14.5" r="2.1" fill="#38bdf8"/>
+                    <circle cx="20.4" cy="10.2" r="1.2" fill="#fde047"/>
+                    <defs><linearGradient id="hubCamG" x1="4" y1="6" x2="24" y2="22" gradientUnits="userSpaceOnUse"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#0369a1"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Photo Studio</span>
+                <span class="hub-tile-desc">Frames &amp; Shots</span>
+                <kbd class="hub-tile-kbd">F9</kbd>
+              </button>
+            </div>
+          </section>
+
+          <section class="hub-section" aria-label="Worlds and Social">
+            <div class="hub-sec-head">
+              <span class="hub-sec-kicker">✦ WORLDS &amp; SOCIAL</span>
+              <span class="hub-sec-line" aria-hidden="true"></span>
+            </div>
+            <div class="hub-grid">
+              <button class="hub-tile" data-dock-theme="rooms" data-mob-win="win-sparring" type="button" title="Story Rooms &amp; Roleplay Lounge (T)" aria-label="Story Rooms">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M4.5 7.5C4.5 6.4 5.4 5.5 6.5 5.5H15.5C16.6 5.5 17.5 6.4 17.5 7.5V13.8C17.5 17.4 14.6 20 11 20C7.4 20 4.5 17.4 4.5 13.8V7.5Z" fill="url(#hubRoomA)" stroke="#fae8ff" stroke-width="1.3"/>
+                    <path d="M11.5 10.5C11.5 9.4 12.4 8.5 13.5 8.5H21.5C22.6 8.5 23.5 9.4 23.5 10.5V16.2C23.5 19.8 20.8 22.5 17.5 22.5C14.2 22.5 11.5 19.8 11.5 16.2V10.5Z" fill="url(#hubRoomB)" stroke="#fef08a" stroke-width="1.3"/>
+                    <circle cx="15.2" cy="14" r="1.2" fill="#fef9c3"/><circle cx="19.8" cy="14" r="1.2" fill="#fef9c3"/>
+                    <path d="M14.8 17.4C15.8 18.8 19.2 18.8 20.2 17.4" stroke="#fef9c3" stroke-width="1.4" stroke-linecap="round"/>
+                    <defs>
+                      <linearGradient id="hubRoomA" x1="5" y1="6" x2="17" y2="20" gradientUnits="userSpaceOnUse"><stop stop-color="#c084fc"/><stop offset="1" stop-color="#6b21a8"/></linearGradient>
+                      <linearGradient id="hubRoomB" x1="12" y1="9" x2="23" y2="22" gradientUnits="userSpaceOnUse"><stop stop-color="#f472b6"/><stop offset="1" stop-color="#9333ea"/></linearGradient>
+                    </defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Story Rooms</span>
+                <span class="hub-tile-desc">3D RP Lounges</span>
+                <kbd class="hub-tile-kbd">T</kbd>
+              </button>
+
+              <button class="hub-tile" data-dock-theme="map" data-mob-win="win-worlds" type="button" title="Astralyn Atlas: World Map (N)" aria-label="World Map">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <circle cx="14" cy="14" r="10" fill="url(#hubMapG)" stroke="#a7f3d0" stroke-width="1.5"/>
+                    <path d="M14 5.5L16.3 11.7L22.5 14L16.3 16.3L14 22.5L11.7 16.3L5.5 14L11.7 11.7L14 5.5Z" fill="#ecfdf5" fill-opacity="0.92"/>
+                    <path d="M14 5.5L16.3 11.7L14 14V5.5Z" fill="#fde047"/>
+                    <circle cx="14" cy="14" r="2" fill="#065f46"/>
+                    <defs><linearGradient id="hubMapG" x1="4" y1="4" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#34d399"/><stop offset="1" stop-color="#065f46"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">World Atlas</span>
+                <span class="hub-tile-desc">16 Floating Realms</span>
+                <kbd class="hub-tile-kbd">N</kbd>
+              </button>
+
+              <button class="hub-tile" data-dock-theme="pets" data-mob-win="win-companions" type="button" title="Pets &amp; Riding Mounts (U)" aria-label="Pets and Mounts">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <circle cx="7.4" cy="11.8" r="2.3" fill="#99f6e4"/>
+                    <circle cx="11.6" cy="8.2" r="2.5" fill="#ccfbf1"/>
+                    <circle cx="16.4" cy="8.2" r="2.5" fill="#ccfbf1"/>
+                    <circle cx="20.6" cy="11.8" r="2.3" fill="#99f6e4"/>
+                    <path d="M14 12.2C17.4 12.2 20.2 15.2 19.6 18.6C19.2 21.1 16.8 22.2 14 21.6C11.2 22.2 8.8 21.1 8.4 18.6C7.8 15.2 10.6 12.2 14 12.2Z" fill="url(#hubPetG)" stroke="#ecfeff" stroke-width="1.3"/>
+                    <defs><linearGradient id="hubPetG" x1="8" y1="12" x2="20" y2="22" gradientUnits="userSpaceOnUse"><stop stop-color="#5eead4"/><stop offset="1" stop-color="#0d9488"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Pets &amp; Mounts</span>
+                <span class="hub-tile-desc">54 Pets · 5 Mounts</span>
+                <kbd class="hub-tile-kbd">U</kbd>
+              </button>
+
+              <button class="hub-tile" data-dock-theme="guild" data-mob-win="win-guild" type="button" title="Astral Sanctuary Guild &amp; Hall (G)" aria-label="Guild and Hall">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M14 3.5L22.5 6.8V13.8C22.5 18.8 18.8 22.7 14 24.5C9.2 22.7 5.5 18.8 5.5 13.8V6.8L14 3.5Z" fill="url(#hubGuildG)" stroke="#dbeafe" stroke-width="1.4" stroke-linejoin="round"/>
+                    <path d="M14 8.2L15.6 12.2L19.6 13.2L15.6 14.8L14 19L12.4 14.8L8.4 13.2L12.4 12.2L14 8.2Z" fill="#fde047"/>
+                    <defs><linearGradient id="hubGuildG" x1="6" y1="4" x2="22" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#60a5fa"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Guild Sanctuary</span>
+                <span class="hub-tile-desc">Guild &amp; 3D Hall</span>
+                <kbd class="hub-tile-kbd">G</kbd>
+              </button>
+            </div>
+          </section>
+
+          <section class="hub-section" aria-label="Sanctuary and System">
+            <div class="hub-sec-head">
+              <span class="hub-sec-kicker">⚙ SANCTUARY &amp; SYSTEM</span>
+              <span class="hub-sec-line" aria-hidden="true"></span>
+            </div>
+            <div class="hub-grid">
+              <button class="hub-tile" data-dock-theme="skill" data-mob-win="win-skill" type="button" title="Skill Tree &amp; Combos (K)" aria-label="Skill Tree">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M6.5 21.5L19.5 6.5L22.5 5.5L21.5 8.5L8.5 21.5" stroke="#ffedd5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M21.5 21.5L8.5 6.5L5.5 5.5L6.5 8.5L19.5 21.5" stroke="#fed7aa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M14 10.5L15.4 13.6L18.5 14.5L15.4 15.8L14 19L12.6 15.8L9.5 14.5L12.6 13.6L14 10.5Z" fill="#fb923c" stroke="#fef08a" stroke-width="1"/>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Skill Tree</span>
+                <span class="hub-tile-desc">Combos &amp; Arts</span>
+                <kbd class="hub-tile-kbd">K</kbd>
+              </button>
+
+              <button class="hub-tile mob-dock-pvp" data-dock-theme="pvp" data-mob-win="win-pvp" type="button" title="Official PvP Queue &amp; Arena Stages (P)" aria-label="PvP Arena" hidden>
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M14 3L23 8.5V19.5L14 25L5 19.5V8.5L14 3Z" fill="url(#hubPvpG)" stroke="#fecaca" stroke-width="1.4" stroke-linejoin="round"/>
+                    <path d="M9.5 18.5L18.5 9.5M18.5 18.5L9.5 9.5" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round"/>
+                    <circle cx="14" cy="14" r="2.2" fill="#ffffff"/>
+                    <defs><linearGradient id="hubPvpG" x1="5" y1="3" x2="23" y2="25" gradientUnits="userSpaceOnUse"><stop stop-color="#ef4444"/><stop offset="1" stop-color="#7f1d1d"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">PvP Arena</span>
+                <span class="hub-tile-desc">Ranked Stages</span>
+                <kbd class="hub-tile-kbd">P</kbd>
+              </button>
+
+              <button class="hub-tile" data-dock-theme="net" data-mob-win="win-server" type="button" title="Server / Community Network (O)" aria-label="Server Network">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <circle cx="14" cy="14" r="9.5" fill="url(#hubNetG)" stroke="#cffafe" stroke-width="1.4"/>
+                    <ellipse cx="14" cy="14" rx="4.4" ry="9.3" stroke="#ecfeff" stroke-width="1.2" stroke-opacity="0.82"/>
+                    <path d="M5 11.2H23M5 16.8H23" stroke="#ecfeff" stroke-width="1.2" stroke-opacity="0.82"/>
+                    <defs><linearGradient id="hubNetG" x1="5" y1="5" x2="23" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#0e7490"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Server Network</span>
+                <span class="hub-tile-desc">Live Bridge</span>
+                <kbd class="hub-tile-kbd">O</kbd>
+              </button>
+
+              <button class="hub-tile" data-dock-theme="opts" data-mob-win="win-help" type="button" title="Key Config &amp; Options (H)" aria-label="Options">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M12.3 4.2H15.7L16.4 6.9C17.2 7.2 17.9 7.6 18.6 8.1L21.2 7.2L22.9 10.1L20.8 12C21 12.7 21 13.3 21 14C21 14.7 21 15.3 20.8 16L22.9 17.9L21.2 20.8L18.6 19.9C17.9 20.4 17.2 20.8 16.4 21.1L15.7 23.8H12.3L11.6 21.1C10.8 20.8 10.1 20.4 9.4 19.9L6.8 20.8L5.1 17.9L7.2 16C7 15.3 7 14.7 7 14C7 13.3 7 12.7 7.2 12L5.1 10.1L6.8 7.2L9.4 8.1C10.1 7.6 10.8 7.2 11.6 6.9L12.3 4.2Z" fill="url(#hubOptG)" stroke="#f1f5f9" stroke-width="1.3" stroke-linejoin="round"/>
+                    <circle cx="14" cy="14" r="3.4" fill="#0f172a" stroke="#e2e8f0" stroke-width="1.4"/>
+                    <defs><linearGradient id="hubOptG" x1="5" y1="4" x2="23" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#cbd5e1"/><stop offset="1" stop-color="#475569"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Options &amp; Keys</span>
+                <span class="hub-tile-desc">Audio &amp; Controls</span>
+                <kbd class="hub-tile-kbd">H</kbd>
+              </button>
+
+              <button id="mob-btn-lobby" class="hub-tile" data-dock-theme="lobby" type="button" title="Character Sanctuary Lobby" aria-label="Sanctuary Lobby">
+                <span class="hub-tile-medallion" aria-hidden="true">
+                  <svg viewBox="0 0 28 28" fill="none">
+                    <path d="M6.5 23V12.2C6.5 7.7 9.9 4.5 14 4.5C18.1 4.5 21.5 7.7 21.5 12.2V23H6.5Z" fill="url(#hubLobG)" stroke="#fef9c3" stroke-width="1.4" stroke-linejoin="round"/>
+                    <path d="M14 9L15.4 12.6L19 14L15.4 15.4L14 19L12.6 15.4L9 14L12.6 12.6L14 9Z" fill="#ffffff"/>
+                    <path d="M4.5 23H23.5" stroke="#fde68a" stroke-width="1.8" stroke-linecap="round"/>
+                    <defs><linearGradient id="hubLobG" x1="7" y1="5" x2="21" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#fde68a"/><stop offset="1" stop-color="#d97706"/></linearGradient></defs>
+                  </svg>
+                </span>
+                <span class="hub-tile-name">Hero Sanctuary</span>
+                <span class="hub-tile-desc">Switch Heroes</span>
+                <kbd class="hub-tile-kbd">Lobby</kbd>
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
 
     <!-- FULL-BLEED ANIME GACHA WORLD TRAVEL ATLAS (N) -->
     <div id="win-worlds" class="el-window wm-window" role="dialog" aria-modal="true" aria-label="World Travel Atlas">

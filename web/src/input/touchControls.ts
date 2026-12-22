@@ -9,6 +9,10 @@
  *     and `CTRL` Awakening orb.
  *   - Syncs live with `SkillTreeController` re-equips, cooldowns, MP availability, and `Space` swaps.
  */
+import {
+  formatCompactSkillLabel,
+  type DynamicLaneSnapshot,
+} from "../skills/dynamicSkillRotator.ts";
 import type { EquippedSlotInfo } from "../skills/types";
 import { bindDragScroll } from "../ui/touchDragScroll.ts";
 import type { PlayerPose } from "../wasm/coreBridge";
@@ -16,6 +20,63 @@ import type { InputController } from "./inputController";
 
 const SLOT_A_KEYS = ["A", "S", "D", "C"] as const;
 const SLOT_B_KEYS = ["Q", "W", "E", "R"] as const;
+const DYN_RING_CIRCUMFERENCE = 2 * Math.PI * 25;
+
+export interface DockPageMetrics {
+  readonly scrollable: boolean;
+  readonly canScrollLeft: boolean;
+  readonly canScrollRight: boolean;
+  readonly currentPage: number;
+  readonly totalPages: number;
+  readonly thumbWidthPct: number;
+  readonly thumbTravelPct: number;
+}
+
+/**
+ * Pure deterministic dock carousel pager math (Node-testable, zero DOM dependencies):
+ * Computes page count, active page index, arrow enablement, and progress-thumb geometry
+ * for the single-row budgeted mobile action dock.
+ */
+export function computeDockPageMetrics(
+  scrollLeft: number,
+  clientWidth: number,
+  scrollWidth: number
+): DockPageMetrics {
+  const safeClient = Math.max(0, clientWidth);
+  const safeScroll = Math.max(safeClient, scrollWidth);
+  const maxScroll = Math.max(0, safeScroll - safeClient);
+  const scrollable = maxScroll > 4 && safeClient > 0;
+  if (!scrollable) {
+    return {
+      scrollable: false,
+      canScrollLeft: false,
+      canScrollRight: false,
+      currentPage: 1,
+      totalPages: 1,
+      thumbWidthPct: 100,
+      thumbTravelPct: 0,
+    };
+  }
+  const clampedLeft = Math.max(0, Math.min(maxScroll, scrollLeft));
+  const totalPages = Math.max(2, Math.ceil(safeScroll / Math.max(1, safeClient - 8)));
+  const progress = maxScroll > 0 ? clampedLeft / maxScroll : 0;
+  const currentPage = Math.min(
+    totalPages,
+    Math.max(1, Math.round(progress * (totalPages - 1)) + 1)
+  );
+  const ratio = Math.max(0.2, Math.min(1, safeClient / safeScroll));
+  const thumbWidthPct = ratio * 100;
+  const thumbTravelPct = ((100 - thumbWidthPct) / thumbWidthPct) * 100 * progress;
+  return {
+    scrollable: true,
+    canScrollLeft: clampedLeft > 4,
+    canScrollRight: clampedLeft < maxScroll - 4,
+    currentPage,
+    totalPages,
+    thumbWidthPct,
+    thumbTravelPct,
+  };
+}
 
 export interface JoystickSample {
   /** Clamped visual knob offset in CSS pixels. */
@@ -96,6 +157,10 @@ export class MobileTouchControls {
   private readonly btnAwake: HTMLElement | null;
   private readonly swapBadge: HTMLElement | null;
   private readonly skillBtns: HTMLButtonElement[] = [];
+  private readonly dynSkillBtns: HTMLButtonElement[] = [];
+  private readonly lastDynRotSeq: number[] = [-1, -1, -1];
+  private readonly lastDynSkillId: number[] = [-1, -1, -1];
+  private readonly lastDynQueueSig: string[] = ["", "", ""];
 
   private activeJoyPointer: number | null = null;
   private jumpLatched = false;
@@ -106,9 +171,13 @@ export class MobileTouchControls {
   private portraitLocked = false;
   private onOpenWindow?: (winId: string) => void;
   private onPortraitLockChanged?: (locked: boolean) => void;
+  private onDynamicSkillLane?: (laneIndex: 0 | 1 | 2) => void;
   private dockEl: HTMLElement | null = null;
   private dockRail: HTMLElement | null = null;
   private dockThumb: HTMLElement | null = null;
+  private dockPrevBtn: HTMLButtonElement | null = null;
+  private dockNextBtn: HTMLButtonElement | null = null;
+  private dockPageEl: HTMLElement | null = null;
 
   constructor(input: InputController, opts?: { onOpenWindow?: (winId: string) => void }) {
     this.input = input;
@@ -129,6 +198,10 @@ export class MobileTouchControls {
       const el = document.getElementById(`touch-sk-${i}`) as HTMLButtonElement | null;
       if (el) this.skillBtns.push(el);
     }
+    for (let i = 1; i <= 3; i++) {
+      const el = document.getElementById(`touch-dyn-${i}`) as HTMLButtonElement | null;
+      if (el) this.dynSkillBtns.push(el);
+    }
 
     this.bindJoystick();
     this.bindActionButtons();
@@ -141,6 +214,10 @@ export class MobileTouchControls {
 
   setWindowOpener(fn: (winId: string) => void): void {
     this.onOpenWindow = fn;
+  }
+
+  setDynamicSkillHandler(fn: (laneIndex: 0 | 1 | 2) => void): void {
+    this.onDynamicSkillLane = fn;
   }
 
   setPortraitLockHandler(fn: (locked: boolean) => void): void {
@@ -171,29 +248,49 @@ export class MobileTouchControls {
     const dock = this.dockEl;
     const rail = this.dockRail;
     if (!dock || !rail) return;
-    const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
-    const scrollable = maxScroll > 4;
-    dock.dataset.scrollable = String(scrollable);
-    dock.dataset.scrollLeft = String(scrollable && rail.scrollLeft > 4);
-    dock.dataset.scrollRight = String(scrollable && rail.scrollLeft < maxScroll - 4);
-    if (this.dockThumb && scrollable && rail.scrollWidth > 0) {
-      const ratio = Math.max(0.22, Math.min(1, rail.clientWidth / rail.scrollWidth));
-      const pctWidth = ratio * 100;
-      const progress = maxScroll > 0 ? rail.scrollLeft / maxScroll : 0;
-      const travelPct = ((100 - pctWidth) / pctWidth) * 100 * progress;
-      this.dockThumb.style.width = `${pctWidth.toFixed(1)}%`;
-      this.dockThumb.style.transform = `translateX(${travelPct.toFixed(1)}%)`;
+    const metrics = computeDockPageMetrics(rail.scrollLeft, rail.clientWidth, rail.scrollWidth);
+    dock.dataset.scrollable = String(metrics.scrollable);
+    dock.dataset.scrollLeft = String(metrics.canScrollLeft);
+    dock.dataset.scrollRight = String(metrics.canScrollRight);
+    dock.dataset.page = String(metrics.currentPage);
+    dock.dataset.totalPages = String(metrics.totalPages);
+    if (this.dockThumb) {
+      this.dockThumb.style.width = `${metrics.thumbWidthPct.toFixed(1)}%`;
+      this.dockThumb.style.transform = `translateX(${metrics.thumbTravelPct.toFixed(1)}%)`;
     }
+    if (this.dockPageEl) {
+      this.dockPageEl.textContent = `${metrics.currentPage}/${metrics.totalPages}`;
+    }
+    if (this.dockPrevBtn) {
+      this.dockPrevBtn.disabled = !metrics.canScrollLeft;
+    }
+    if (this.dockNextBtn) {
+      this.dockNextBtn.disabled = !metrics.canScrollRight;
+    }
+  }
+
+  private stepDockPage(dir: -1 | 1): void {
+    const rail = this.dockRail;
+    if (!rail) return;
+    const step = Math.max(54, rail.clientWidth - 10);
+    rail.scrollBy({ left: dir * step, behavior: "smooth" });
+    vibrateTap(6);
   }
 
   private bindMobileActionDockAndPopovers(): void {
     this.dockEl = document.getElementById("mob-action-dock");
     this.dockRail = document.getElementById("mob-dock-rail");
     this.dockThumb = document.getElementById("mob-dock-thumb");
+    this.dockPrevBtn = document.getElementById("mob-dock-prev") as HTMLButtonElement | null;
+    this.dockNextBtn = document.getElementById("mob-dock-next") as HTMLButtonElement | null;
+    this.dockPageEl = document.getElementById("mob-dock-page");
 
     document.getElementById("mob-btn-map")?.addEventListener("click", () => {
       this.toggleMapPopover();
     });
+
+    this.dockPrevBtn?.addEventListener("click", () => this.stepDockPage(-1));
+    this.dockNextBtn?.addEventListener("click", () => this.stepDockPage(1));
 
     if (this.dockRail) {
       bindDragScroll(this.dockRail, "x");
@@ -204,15 +301,17 @@ export class MobileTouchControls {
       }
     }
 
-    document.querySelectorAll<HTMLButtonElement>(".mob-dock-btn[data-mob-win]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const winId = btn.dataset.mobWin;
-        vibrateTap(8);
-        if (winId) {
-          this.onOpenWindow?.(winId);
-        }
+    document
+      .querySelectorAll<HTMLButtonElement>(".mob-dock-btn[data-mob-win], .hub-tile[data-mob-win]")
+      .forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const winId = btn.dataset.mobWin;
+          vibrateTap(8);
+          if (winId) {
+            this.onOpenWindow?.(winId);
+          }
+        });
       });
-    });
   }
 
   /** Keeps the unified HUD active across all viewports while enforcing portrait lock strictly on touch/compact mobile devices. */
@@ -368,6 +467,21 @@ export class MobileTouchControls {
     this.skillBtns.forEach((btn, idx) => {
       bindTap(btn, () => this.input.triggerPrimarySlot(idx + 1), 14);
     });
+
+    this.dynSkillBtns.forEach((btn, idx) => {
+      const laneIdx = (Number(btn.dataset.dynLane ?? idx) as 0 | 1 | 2);
+      bindTap(
+        btn,
+        () => {
+          if (this.onDynamicSkillLane) {
+            this.onDynamicSkillLane(laneIdx);
+          } else {
+            this.input.triggerPrimarySlot(laneIdx + 1);
+          }
+        },
+        14
+      );
+    });
   }
 
   /** Enables or disables the right-thumb Z/X/Skill/Awaken combat arc while preserving the left movement joystick. */
@@ -375,18 +489,92 @@ export class MobileTouchControls {
     this.combatActionsEnabled = enabled;
     const combatCluster = document.querySelector("#el-mobile-controls .mob-right-cluster");
     combatCluster?.classList.toggle("is-visual-only", !enabled);
+    const lockPill = document.getElementById("mob-combat-lock-pill");
+    if (lockPill) {
+      lockPill.hidden = enabled;
+    }
     const allActionEls: Array<HTMLElement | null> = [
       this.btnZ,
       this.btnX,
       this.btnSwap,
       this.btnAwake,
       ...this.skillBtns,
+      ...this.dynSkillBtns,
     ];
     for (const el of allActionEls) {
       if (!el) continue;
       el.classList.toggle("visual-only-locked", !enabled);
       if ("disabled" in el) {
         (el as HTMLButtonElement).disabled = !enabled;
+      }
+    }
+    this.syncDockScrollState();
+  }
+
+  /** Updates the 3 Dynamic Auto-Rotating Skill Orbs with circular MP charge rings, queue pips & rotation animations. */
+  updateDynamicSkills(snapshots: readonly DynamicLaneSnapshot[]): void {
+    for (let i = 0; i < this.dynSkillBtns.length; i++) {
+      const btn = this.dynSkillBtns[i]!;
+      const snap = snapshots[i];
+      if (!snap || !snap.active) {
+        btn.classList.add("oom");
+        btn.classList.remove("is-ready", "on-cd");
+        continue;
+      }
+
+      const active = snap.active;
+      const skillChanged = this.lastDynSkillId[i] !== active.skillId;
+      if (skillChanged) {
+        this.lastDynSkillId[i] = active.skillId;
+        btn.title = `[${snap.keyLabel}] ${active.name} (${Math.round(active.mpCost)} MP)`;
+        const img = btn.querySelector<HTMLImageElement>(".dyn-ico");
+        if (img && img.src !== active.iconUrl) {
+          img.src = active.iconUrl;
+          img.alt = active.name;
+        }
+        const mpEl = btn.querySelector<HTMLElement>(".tk-mp");
+        if (mpEl) mpEl.textContent = String(Math.round(active.mpCost));
+        const nameEl = btn.querySelector<HTMLElement>(".dyn-name");
+        if (nameEl) nameEl.textContent = formatCompactSkillLabel(active.name);
+      }
+
+      const queueSig = `${snap.queueLength}:${snap.queueIndex}`;
+      if (this.lastDynQueueSig[i] !== queueSig) {
+        this.lastDynQueueSig[i] = queueSig;
+        const pipsEl = btn.querySelector<HTMLElement>(".dyn-pips");
+        if (pipsEl) {
+          pipsEl.innerHTML =
+            snap.queueLength > 1
+              ? Array.from({ length: snap.queueLength }, (_, p) =>
+                  `<i${p === snap.queueIndex ? ' class="is-cur"' : ""}></i>`
+                ).join("")
+              : "";
+        }
+      }
+
+      if (this.lastDynRotSeq[i] !== -1 && this.lastDynRotSeq[i] !== snap.rotationSeq) {
+        btn.classList.remove("is-rotating");
+        // Force reflow only on actual skill rotation event (never per frame!)
+        void btn.offsetWidth;
+        btn.classList.add("is-rotating");
+      }
+      this.lastDynRotSeq[i] = snap.rotationSeq;
+
+      const onCd = snap.cooldownSecs > 0.08;
+      btn.classList.toggle("on-cd", onCd);
+      btn.classList.toggle("is-ready", snap.canCast && !onCd);
+      btn.classList.toggle("oom", !onCd && !snap.canCast);
+
+      const cdEl = btn.querySelector<HTMLElement>(".tk-cd");
+      if (cdEl) {
+        cdEl.textContent = onCd ? snap.cooldownSecs.toFixed(1) : "";
+      }
+
+      const ringFill = btn.querySelector<SVGCircleElement>(".dyn-ring-fill");
+      if (ringFill) {
+        const frac = Math.max(0, Math.min(1, snap.mpChargePct / 100));
+        const offset = DYN_RING_CIRCUMFERENCE * (1 - frac);
+        ringFill.setAttribute("stroke-dashoffset", offset.toFixed(1));
       }
     }
   }

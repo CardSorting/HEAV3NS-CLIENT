@@ -57,6 +57,7 @@ export class InputController {
   private hudToPlayableSlot: number[] = [1, 2, 3, 4, 5, 6, 7, 8];
 
   public onSwapSkillBar: ((bar: "A" | "B") => void) | null = null;
+  public onDynamicSkillLane: ((laneIndex: 0 | 1 | 2) => boolean) | null = null;
   public onUnboundSkillKey: ((hudSlotIdx: number) => void) | null = null;
   public onCombatActionBlocked: ((kind: "attack" | "skill" | "awake") => void) | null = null;
   public onToggleLineMap: (() => void) | null = null;
@@ -198,8 +199,17 @@ export class InputController {
           }
         } else if (PRIMARY_SKILL_KEYS[e.code]) {
           const base = PRIMARY_SKILL_KEYS[e.code];
-          const hudSlot = this.activeSkillBar === "A" ? base : base + 4;
-          this.triggerHudSlot(hudSlot);
+          if (
+            !this.attacksAndSkillsDisabled &&
+            base >= 1 &&
+            base <= 3 &&
+            this.onDynamicSkillLane?.((base - 1) as 0 | 1 | 2)
+          ) {
+            // Dispatched via Dynamic Auto-Rotating Skill Lane (A / S / D)
+          } else {
+            const hudSlot = this.activeSkillBar === "A" ? base : base + 4;
+            this.triggerHudSlot(hudSlot);
+          }
         } else if (SECONDARY_SKILL_KEYS[e.code]) {
           const base = SECONDARY_SKILL_KEYS[e.code] - 4;
           const hudSlot = this.activeSkillBar === "A" ? base + 4 : base;

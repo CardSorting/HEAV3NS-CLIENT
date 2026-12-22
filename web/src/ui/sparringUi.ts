@@ -1037,20 +1037,21 @@ export class SparringRoomController {
         <!-- TOP STORY HEADER -->
         <header class="rp-room-header">
           <div class="rp-room-title-group">
-            <span class="rp-badge-theme">${theme.icon} ${escapeHtml(theme.shortLabel)}</span>
-            <button type="button" class="rp-code-chip" data-rp-copy-code title="Copy shareable room code">${room.password ? "🔒" : "🌐"} ${escapeHtml(room.roomCode)} 📋</button>
-            <button type="button" class="rp-code-chip" data-rp-export-invite title="Download PNG Story Room Invite Card">📸 Card</button>
-            <span class="rp-room-title">${escapeHtml(sanitizeBrandText(room.title))}</span>
-            <span class="rp-room-cast-cnt">${mood.icon} ${room.participants.length}/${openCap}</span>
+            <button type="button" class="rp-hdr-ico-btn" data-spar-leave title="Back to Story Rooms" aria-label="Back to Story Rooms">←</button>
+            <span class="rp-badge-theme" title="${escapeHtml(theme.shortLabel)}">${theme.icon} <span class="rp-theme-lbl">${escapeHtml(theme.shortLabel)}</span></span>
+            <span class="rp-room-title" title="${escapeHtml(sanitizeBrandText(room.title))}">${escapeHtml(sanitizeBrandText(room.title))}</span>
+            <span class="rp-room-cast-cnt" title="${escapeHtml(mood.label)} Mood · ${room.participants.length}/${openCap} Cast">${mood.icon} ${room.participants.length}/${openCap}</span>
           </div>
           <div class="rp-room-header-acts">
-            <button type="button" class="rp-hdr-pill" data-rp-toggle-chronicle title="Open Story Chronicle Transcript">📜 Log (${room.chronicle.length})</button>
+            <button type="button" class="rp-code-chip" data-rp-copy-code title="Copy shareable room code (${escapeHtml(room.roomCode)})">${room.password ? "🔒" : "🌐"} ${escapeHtml(room.roomCode)}<span class="rp-code-copy-ico"> 📋</span></button>
+            <button type="button" class="rp-hdr-ico-btn" data-rp-export-invite title="Download PNG Story Room Invite Card" aria-label="Download Invite Card">📸</button>
+            <button type="button" class="rp-hdr-pill" data-rp-toggle-chronicle title="Open Story Chronicle Transcript">📜 <span class="rp-hdr-lbl">Log</span> <em>${room.chronicle.length}</em></button>
             ${
               isHost
                 ? `
-              <button type="button" class="rp-hdr-pill" data-rp-open-scenario title="Direct Storyline, Mood Lighting & Templates">📖 Direct</button>
+              <button type="button" class="rp-hdr-pill" data-rp-open-scenario title="Direct Storyline, Mood Lighting & Templates">📖 <span class="rp-hdr-lbl">Direct</span></button>
               <div class="rp-cast-dropdown-wrap">
-                <button type="button" class="rp-hdr-pill is-cast ${this.castMenuOpen ? "is-open" : ""}" data-rp-toggle-cast title="Invite NPC Cast Partner">+ Cast ▾</button>
+                <button type="button" class="rp-hdr-pill is-cast ${this.castMenuOpen ? "is-open" : ""}" data-rp-toggle-cast title="Invite NPC Cast Partner">+ <span class="rp-hdr-lbl">Cast</span> ▾</button>
                 ${
                   this.castMenuOpen
                     ? `<div class="rp-cast-popover">
@@ -1065,6 +1066,7 @@ export class SparringRoomController {
               </div>`
                 : ""
             }
+            <button type="button" class="rp-close-btn rp-room-close" data-spar-close-all aria-label="Close Story Rooms" title="Close Story Rooms">✕</button>
           </div>
         </header>
 

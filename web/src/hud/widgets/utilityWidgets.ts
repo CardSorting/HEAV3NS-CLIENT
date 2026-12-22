@@ -641,6 +641,7 @@ export class WindowManagerWidget implements HudWidget {
   private readonly closingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly windowCloseBufferMs = 380;
   private readonly windowIds = [
+    "win-hub",
     "win-worlds",
     "win-sparring",
     "win-guild",
@@ -741,7 +742,8 @@ export class WindowManagerWidget implements HudWidget {
       document.body.classList.toggle("bag-window-open", top === "win-bag");
       document.body.classList.toggle(
         "skill-tree-open",
-        top === "win-worlds" ||
+        top === "win-hub" ||
+          top === "win-worlds" ||
           top === "win-sparring" ||
           top === "win-guild" ||
           top === "win-companions" ||
@@ -750,12 +752,14 @@ export class WindowManagerWidget implements HudWidget {
           top === "win-shop" ||
           top === "win-bag"
       );
-      document.querySelectorAll<HTMLButtonElement>(".mob-dock-btn[data-mob-win]").forEach((btn) => {
-        btn.classList.toggle(
-          "active",
-          btn.dataset.mobWin === this.openWindowId || btn.dataset.mobWin === this.overlayWindowId
-        );
-      });
+      document
+        .querySelectorAll<HTMLButtonElement>(".mob-dock-btn[data-mob-win], .hub-tile[data-mob-win]")
+        .forEach((btn) => {
+          btn.classList.toggle(
+            "active",
+            btn.dataset.mobWin === this.openWindowId || btn.dataset.mobWin === this.overlayWindowId
+          );
+        });
     }
     if (top === "win-bag") this.ctx.getInventory()?.render();
     this.ctx.bus.emit("window:changed", { openWindowId: top });
