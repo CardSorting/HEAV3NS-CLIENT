@@ -384,8 +384,7 @@ async function bootstrap(): Promise<void> {
     syncAmbUi();
   });
 
-  // Bind desktop minimap, mobile quick bar, and Options modal BGM controls
-  const bgmDeskBtn = document.getElementById("btn-bgm-toggle") as HTMLButtonElement | null;
+  // Bind unified top bar and Options modal BGM controls
   const bgmMobBtn = document.getElementById("mob-btn-bgm") as HTMLButtonElement | null;
   const bgmOptMuteBtn = document.getElementById("btn-opt-bgm-mute") as HTMLButtonElement | null;
   const bgmOptVolEl = document.getElementById("inp-bgm-vol") as HTMLInputElement | null;
@@ -396,12 +395,11 @@ async function bootstrap(): Promise<void> {
     const title = snap.muted
       ? `Music muted (${snap.trackTitle}) — Click to unmute`
       : `♫ ${snap.trackTitle} — Click to mute`;
-    for (const btn of [bgmDeskBtn, bgmMobBtn]) {
-      if (!btn) continue;
-      btn.textContent = ico;
-      btn.title = title;
-      btn.classList.toggle("is-muted", snap.muted);
-      btn.setAttribute("aria-pressed", String(!snap.muted));
+    if (bgmMobBtn) {
+      bgmMobBtn.textContent = ico;
+      bgmMobBtn.title = title;
+      bgmMobBtn.classList.toggle("is-muted", snap.muted);
+      bgmMobBtn.setAttribute("aria-pressed", String(!snap.muted));
     }
     if (bgmOptMuteBtn) {
       bgmOptMuteBtn.textContent = snap.muted ? "🔇 Muted" : "🔊 On";
@@ -421,7 +419,6 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  bgmDeskBtn?.addEventListener("click", () => worldBgm.toggleMute());
   bgmMobBtn?.addEventListener("click", () => worldBgm.toggleMute());
   bgmOptMuteBtn?.addEventListener("click", () => worldBgm.toggleMute());
   bgmOptVolEl?.addEventListener("input", () => {
@@ -464,12 +461,6 @@ async function bootstrap(): Promise<void> {
   let activeStageLineMap: LineMapData["segments"] = [];
   let activeStageWorldId = 0;
 
-  document.getElementById("btn-toggle-touch")?.addEventListener("click", () => {
-    const on = touchControls.toggleForceTouchMode();
-    skillTreeRef?.syncLayoutMode();
-    inventory.syncLayoutMode();
-    hud.appendChat(`[UI] Mobile touch gamepad overlay: ${on ? "PINNED ON" : "AUTO"}`, "system");
-  });
   document.getElementById("btn-mobile-chat")?.addEventListener("click", () => {
     hud.toggleChat();
   });
@@ -594,7 +585,6 @@ async function bootstrap(): Promise<void> {
       if (inLobby) {
         npcDialogRef?.closeDialog(false);
         hud.closeWindows();
-        touchControls.setMenuDrawerOpen(false);
         // Preserve Daylight Over Astralyn while on the initial Splash / Title Menu!
         const zoneMusic = onTitleScreen ? "title_menu" : "lobby_sanctuary";
         worldBgm.playForZone(zoneMusic);
@@ -758,7 +748,6 @@ async function bootstrap(): Promise<void> {
         postSettleMs: 160,
       },
       async () => {
-        touchControls.setMenuDrawerOpen(false);
         posePickerRef?.close();
         hud.closeWindows();
         lobby.openScreen("select");
@@ -767,9 +756,6 @@ async function bootstrap(): Promise<void> {
     );
   };
 
-  document.getElementById("menu-lobby")?.addEventListener("click", () => {
-    void returnToLobbyBuffered();
-  });
   document.getElementById("mob-btn-lobby")?.addEventListener("click", () => {
     void returnToLobbyBuffered();
   });
@@ -864,13 +850,7 @@ async function bootstrap(): Promise<void> {
     },
   });
   posePickerRef = posePicker;
-  document.getElementById("menu-pose")?.addEventListener("click", () => {
-    if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
-    const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
-    posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
-  });
   document.getElementById("mob-btn-pose")?.addEventListener("click", () => {
-    touchControls.setMenuDrawerOpen(false);
     if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
     const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
     posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
@@ -1326,7 +1306,6 @@ async function bootstrap(): Promise<void> {
     if (nextOpen) renderAtmoPopover();
     uiSfx.play(nextOpen ? "open" : "close");
   };
-  document.getElementById("btn-atmo-toggle")?.addEventListener("click", toggleAtmoPopover);
   document.getElementById("mob-btn-atmo")?.addEventListener("click", toggleAtmoPopover);
   document.getElementById("btn-atmo-close")?.addEventListener("click", () => {
     if (atmoPopover) atmoPopover.hidden = true;
@@ -1382,16 +1361,13 @@ async function bootstrap(): Promise<void> {
       if (open) {
         if (atmoPopover) atmoPopover.hidden = true;
         wishCtrlRef?.close();
-        touchControls.setMenuDrawerOpen(false);
       }
       modalBlocked = open || (wishCtrlRef?.isOpen() ?? false);
       syncCombatBlock();
     },
   });
   photoModeRef = photoMode;
-  document.getElementById("menu-photo")?.addEventListener("click", () => photoMode.toggle());
   document.getElementById("mob-btn-photo")?.addEventListener("click", () => {
-    touchControls.setMenuDrawerOpen(false);
     photoMode.toggle();
   });
 
@@ -1562,7 +1538,6 @@ async function bootstrap(): Promise<void> {
       if (open) {
         if (atmoPopover) atmoPopover.hidden = true;
         hud.closeWindows();
-        touchControls.setMenuDrawerOpen(false);
         posePickerRef?.close();
       }
       modalBlocked = open || (photoModeRef?.isOpen() ?? false);
@@ -1572,12 +1547,7 @@ async function bootstrap(): Promise<void> {
     onLog: (msg) => hud.appendChat(msg, "system"),
   });
   wishCtrlRef = wishCtrl;
-  document.getElementById("menu-wish")?.addEventListener("click", () => {
-    uiSfx.play(wishCtrl.isOpen() ? "close" : "open");
-    void wishCtrl.toggle();
-  });
   document.getElementById("mob-btn-wish")?.addEventListener("click", () => {
-    touchControls.setMenuDrawerOpen(false);
     uiSfx.play(wishCtrl.isOpen() ? "close" : "open");
     void wishCtrl.toggle();
   });
@@ -1648,7 +1618,7 @@ async function bootstrap(): Promise<void> {
     () => uiSfx.play("click")
   );
   cmdPaletteRef = cmdPalette;
-  document.getElementById("btn-cmd-toggle")?.addEventListener("click", () => {
+  document.getElementById("mob-btn-cmd")?.addEventListener("click", () => {
     uiSfx.play("open");
     cmdPalette.toggle();
   });

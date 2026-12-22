@@ -58,6 +58,12 @@ import {
   evaluateSingleRoll,
 } from "../src/gacha/gachaMath.ts";
 import { WishAudioSynth } from "../src/audio/wishAudioSynth.ts";
+import {
+  WISH_DIARY_TABS,
+  WISH_EXCHANGE_TABS,
+  resolveSmartDiaryTab,
+  resolveSmartExchangeTab,
+} from "../src/gacha/wishRenderer.ts";
 import { InventoryState } from "../src/inventory/inventoryState.ts";
 import { buildGearEntriesFromDungeonManifest } from "../src/scene/equipmentVisuals.ts";
 
@@ -691,4 +697,41 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   assert.equal(getBannerSpec("ib_starlight_choir").rules.sparkThreshold, 160);
   assert.equal(getBannerSpec("companion_pets").lane, "companion_pets");
   assert.equal(getBannerSpec("companion_mounts").lane, "companion_mounts");
+
+  // Full-Width Panoramic Tabbed Modals & Rates/History Removal Invariants
+  assert.equal(wishRendererTs.includes('data-wish-drawer="rates"'), false, "Rates button must be removed from Wish page");
+  assert.equal(wishRendererTs.includes('data-wish-drawer="history"'), false, "History button must be removed from Wish page");
+  assert.equal(wishRendererTs.includes('drawer === "rates"'), false, "Rates drawer must be removed from Wish page");
+  assert.equal(wishRendererTs.includes('drawer === "history"'), false, "History drawer must be removed from Wish page");
+  assert.equal(hudCss.includes(".h3-rate-grid"), false, "Legacy Rates CSS must be removed");
+  assert.equal(hudCss.includes(".h3-hist-table"), false, "Legacy History table CSS must be removed");
+
+  const drawerRule = hudCss.match(/\.h3-wish-drawer\s*\{([^}]+)\}/);
+  assert.ok(drawerRule, ".h3-wish-drawer CSS rule must exist");
+  assert.match(drawerRule[1], /position:\s*fixed/, "Wish modals must use full-width fixed panoramic positioning");
+  assert.match(drawerRule[1], /left:\s*clamp\(/, "Wish modals must span left edge");
+  assert.match(drawerRule[1], /right:\s*clamp\(/, "Wish modals must span right edge");
+  assert.match(drawerRule[1], /width:\s*auto/, "Wish modals must span full width (no cramped 640px side drawer)");
+
+  assert.deepEqual([...WISH_EXCHANGE_TABS], ["break", "shop", "pass"]);
+  assert.deepEqual([...WISH_DIARY_TABS], ["checkin", "tasks", "milestones"]);
+  assert.ok(wishRendererTs.includes("h3-ped-flow"), "Exchange tabs must render zero-verbiage visual flow ribbons");
+  assert.ok(wishRendererTs.includes("h3-shop-grid"), "Shop tab must render visual equation ticket cards");
+  assert.ok(wishRendererTs.includes("h3-daily-track"), "Daily tab must render 3-step visual chest track");
+  assert.ok(wishRendererTs.includes("data-claim-all-abundance"), "Chests tab must support 1-tap Claim All");
+  assert.ok(wishRendererTs.includes("data-claim-all-daily"), "Daily tab must support 1-tap Claim All");
+  assert.ok(wishUiTs.includes("prevBodyScrollTop"), "WishController must preserve modal scrollTop across in-place re-renders");
+  assert.equal(wishRendererTs.includes("RELIC SHATTER PITY FORGE"), false, "Verbose Relic Shatter jargon header must be removed");
+  assert.equal(wishRendererTs.includes("HIGH-GOODWILL MONTHLY PASS"), false, "Verbose Blessing Pass jargon must be removed");
+
+  // Smart Pedagogical Tab Auto-Routing proofs
+  assert.equal(resolveSmartExchangeTab({ unlockedRelics: 5, hasAffordableShopOffer: true, blessingClaimableToday: true }), "pass");
+  assert.equal(resolveSmartExchangeTab({ unlockedRelics: 5, hasAffordableShopOffer: true, blessingClaimableToday: false }), "break");
+  assert.equal(resolveSmartExchangeTab({ unlockedRelics: 0, hasAffordableShopOffer: true, blessingClaimableToday: false }), "shop");
+  assert.equal(resolveSmartExchangeTab({ unlockedRelics: 0, hasAffordableShopOffer: false, blessingClaimableToday: false }), "break");
+
+  assert.equal(resolveSmartDiaryTab({ checkinReady: true, tasksClaimable: true, milestonesClaimable: true }), "checkin");
+  assert.equal(resolveSmartDiaryTab({ checkinReady: false, tasksClaimable: true, milestonesClaimable: true }), "tasks");
+  assert.equal(resolveSmartDiaryTab({ checkinReady: false, tasksClaimable: false, milestonesClaimable: true }), "milestones");
+  assert.equal(resolveSmartDiaryTab({ checkinReady: false, tasksClaimable: false, milestonesClaimable: false }), "checkin");
 });

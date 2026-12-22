@@ -6,9 +6,14 @@
  *   - Dynamic Skill Tree slot rebinding through mobile primary 1..4 slots
  */
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { InputController } from "../src/input/inputController.ts";
 import { evaluateJoystickVector } from "../src/input/touchControls.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 test("Circular joystick vector math handles deadzone, walk, outer-ring dash, upward jump, and circular clamping", () => {
   // Deadzone center -> idle
@@ -183,4 +188,91 @@ test("InputController visual-only lock (Aisha/Chung/Eve) strictly blocks Z/X, sk
   s = input.sample(0.016);
   assert.equal(s.attack_z, true);
   assert.equal(s.skill_slot, 2);
+});
+
+test("Unified HUD consolidates desktop & mobile onto bottom-center chat, large joystick, and right-of-chat large unique dock buttons", () => {
+  const html = fs.readFileSync(path.resolve(__dirname, "../index.html"), "utf8");
+  const css = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
+
+  // 1. Unified HUD is enabled by default and legacy desktop-only menu bar + slide-out drawer are completely removed
+  assert.match(html, /<body[^>]*class="[^"]*\bmobile-ui\b[^"]*"/, "<body> must default to unified mobile-ui HUD across desktop & mobile");
+  assert.equal(html.includes('id="el-menu-bar"'), false, "Desktop-only #el-menu-bar must be removed");
+  assert.equal(html.includes('id="btn-toggle-touch"'), false, "Desktop-only #btn-toggle-touch must be removed");
+  assert.equal(html.includes('id="mob-btn-exit-touch"'), false, "Legacy #mob-btn-exit-touch desktop switch must be removed");
+  assert.equal(css.includes("#el-menu-bar"), false, "Desktop-only #el-menu-bar CSS must be removed");
+  assert.equal(css.includes(".el-menu-btn"), false, "Desktop-only .el-menu-btn CSS must be removed");
+  assert.equal(html.includes('id="mob-menu-drawer"'), false, "Legacy #mob-menu-drawer must be removed");
+  assert.equal(html.includes('id="mob-menu-backdrop"'), false, "Legacy #mob-menu-backdrop must be removed");
+  assert.equal(html.includes('id="mob-btn-menu"'), false, "Legacy #mob-btn-menu drawer toggle must be removed");
+  assert.equal(css.includes("#mob-menu-drawer"), false, "Legacy #mob-menu-drawer CSS must be removed");
+  assert.ok(html.includes('id="mob-btn-cmd"'), "Unified top bar must expose Command Palette button (#mob-btn-cmd)");
+
+  // 2. Unified chat interface must be anchored at bottom center (not top-left / column-reverse) with zero clipping
+  const mobileChatMatch = css.match(/body\.mobile-ui\s+#el-chat\.imvu-chat\s*\{([^}]+)\}/);
+  assert.ok(mobileChatMatch, "body.mobile-ui #el-chat.imvu-chat CSS rule must exist");
+  const mobileChatBlock = mobileChatMatch[1];
+  assert.match(mobileChatBlock, /top:\s*auto\s*!important/, "Mobile chat must not pin to top");
+  assert.match(mobileChatBlock, /bottom:\s*var\(--mob-edge-b/, "Mobile chat must anchor to bottom using shared spacing token");
+  assert.match(mobileChatBlock, /left:\s*50%\s*!important/, "Mobile chat must be horizontally centered");
+  assert.match(mobileChatBlock, /transform:\s*translateX\(-50%\)\s*!important/, "Mobile chat must translateX(-50%) to center");
+  assert.match(mobileChatBlock, /flex-direction:\s*column\b/, "Mobile chat must stack bubbles upward above bottom input bar");
+  assert.equal(mobileChatBlock.includes("column-reverse"), false, "Mobile chat must not use column-reverse");
+  assert.match(mobileChatBlock, /width:\s*var\(--mob-chat-w/, "Mobile chat must use responsive shared --mob-chat-w token");
+  assert.match(css, /body\.mobile-ui\s*\{[^}]*--mob-joy-size:\s*min\(42dvh,\s*clamp\(152px,\s*20vw,\s*188px\)\)/, "Mobile joystick must be much larger and responsive");
+  assert.match(css, /\.mob-joy-knob\s*\{[^}]*width:\s*42%;[\s\S]*?height:\s*42%;/, "Joystick knob must scale proportionally with large joystick");
+  assert.match(css, /#el-chat\s+\.imvu-bubble-feed\s*\{[^}]*height:\s*auto\s*!important/, "Chat bubble feed must clear legacy fixed 104px #chat-log height so bubbles never clip");
+  assert.match(css, /body\.mobile-ui\s+#el-chat\s+\.imvu-input-bar\s*\{[^}]*min-height:\s*clamp\(56px/, "Mobile chat input bar must be tall and responsive");
+  assert.match(css, /body\.mobile-ui\s+#el-chat\s+\.imvu-input-bar\s+input\s*\{[^}]*height:\s*clamp\(42px[\s\S]*?font-size:\s*clamp\(16px/, "Mobile chat text input must be >=42px tall and >=16px font (no iOS zoom)");
+
+  // 3. New right-of-chat large unique action dock must exist with unique themes & bespoke SVG icons
+  assert.ok(html.includes('id="mob-action-dock"'), "#mob-action-dock must exist in index.html");
+  assert.ok(html.includes('id="mob-dock-rail"'), "#mob-dock-rail must exist inside #mob-action-dock");
+  const dockStart = html.indexOf('id="mob-action-dock"');
+  const dockEnd = html.indexOf("</nav>", dockStart);
+  assert.ok(dockStart > 0 && dockEnd > dockStart, "#mob-action-dock <nav> must be well-formed");
+  const dockHtml = html.slice(dockStart, dockEnd);
+
+  const themeMatches = [...dockHtml.matchAll(/data-dock-theme="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(themeMatches.length, 14, `Expected 14 large unique dock buttons, got ${themeMatches.length}`);
+  assert.equal(
+    new Set(themeMatches).size,
+    themeMatches.length,
+    "Every mobile dock button must have a unique data-dock-theme"
+  );
+
+  const svgCount = (dockHtml.match(/<svg\b/g) ?? []).length;
+  assert.equal(svgCount, themeMatches.length, "Every mobile dock button must include a unique inline SVG icon");
+
+  // Required feature hooks and PvP/Skill-Tree isolation attributes remain intact
+  for (const requiredAttr of [
+    'id="mob-btn-wish"',
+    'id="mob-btn-pose"',
+    'id="mob-btn-photo"',
+    'id="mob-btn-lobby"',
+    'data-mob-win="win-bag"',
+    'data-mob-win="win-shop"',
+    'data-mob-win="win-worlds"',
+    'data-mob-win="win-companions"',
+    'data-mob-win="win-sparring"',
+    'data-mob-win="win-guild"',
+    'data-mob-win="win-skill"',
+    'data-mob-win="win-pvp"',
+    'data-mob-win="win-server"',
+    'data-mob-win="win-help"',
+  ]) {
+    assert.ok(dockHtml.includes(requiredAttr), `Mobile action dock must include ${requiredAttr}`);
+  }
+
+  // 4. Dock CSS must sit to the right of bottom-center chat, size large buttons, and hide in fullscreen overlays
+  const dockRuleMatch = css.match(/#mob-action-dock\s*\{([^}]+)\}/);
+  assert.ok(dockRuleMatch, "#mob-action-dock CSS rule must exist");
+  assert.match(dockRuleMatch[1], /left:\s*calc\(50vw\s*\+\s*var\(--mob-chat-w/, "#mob-action-dock must anchor strictly to the right of bottom-center chat with shared gap");
+  assert.match(dockRuleMatch[1], /bottom:\s*var\(--mob-edge-b/, "#mob-action-dock must anchor at bottom alongside chat");
+  assert.match(dockRuleMatch[1], /align-items:\s*flex-start/, "#mob-action-dock must hug directly to the right of bottom-center chat on wide screens too");
+  assert.match(css, /body\.lobby-mode\s+#mob-action-dock/, "#mob-action-dock must hide in lobby-mode");
+  assert.match(css, /body\.boutique-open\s+#mob-action-dock/, "#mob-action-dock must hide in boutique-open");
+  assert.match(css, /body\.bag-costume-preview\s+#mob-action-dock/, "#mob-action-dock must hide in bag-costume-preview");
+  assert.match(css, /body\.photo-mode-active\s+#mob-action-dock/, "#mob-action-dock must hide in photo-mode-active");
+  assert.match(css, /body\.sparring-open\s+#mob-action-dock/, "#mob-action-dock must hide in sparring-open");
+  assert.match(css, /body\.sparring-open\s+#el-chat\.imvu-chat\s*\{[^}]*transform:\s*none\s*!important/, "Sparring chat override must clear mobile center transform");
 });

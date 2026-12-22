@@ -285,7 +285,6 @@ export class PosePickerUi {
     if (
       target.closest(".pp-orb") ||
       target.closest(".pp-wing-btn") ||
-      target.closest("#menu-pose") ||
       target.closest("#mob-btn-pose") ||
       target.closest('[data-action="toggle-pose"]')
     ) {

@@ -10,6 +10,7 @@
  *   - Syncs live with `SkillTreeController` re-equips, cooldowns, MP availability, and `Space` swaps.
  */
 import type { EquippedSlotInfo } from "../skills/types";
+import { bindDragScroll } from "../ui/touchDragScroll.ts";
 import type { PlayerPose } from "../wasm/coreBridge";
 import type { InputController } from "./inputController";
 
@@ -100,13 +101,14 @@ export class MobileTouchControls {
   private jumpLatched = false;
   private equippedSlots: EquippedSlotInfo[] = [];
   private activeBar: "A" | "B" = "A";
-  private forceTouchMode = false;
-  private menuOpen = false;
   private mapPopoverOpen = false;
   private combatActionsEnabled = true;
   private portraitLocked = false;
   private onOpenWindow?: (winId: string) => void;
   private onPortraitLockChanged?: (locked: boolean) => void;
+  private dockEl: HTMLElement | null = null;
+  private dockRail: HTMLElement | null = null;
+  private dockThumb: HTMLElement | null = null;
 
   constructor(input: InputController, opts?: { onOpenWindow?: (winId: string) => void }) {
     this.input = input;
@@ -130,7 +132,7 @@ export class MobileTouchControls {
 
     this.bindJoystick();
     this.bindActionButtons();
-    this.bindMobileDrawerAndPopovers();
+    this.bindMobileActionDockAndPopovers();
     this.bindLandscapeLockButton();
     this.syncLayoutMode();
     window.addEventListener("resize", () => this.syncLayoutMode());
@@ -150,18 +152,10 @@ export class MobileTouchControls {
     return this.portraitLocked;
   }
 
-  setMenuDrawerOpen(open: boolean): void {
-    this.menuOpen = open;
-    document.getElementById("mob-menu-drawer")?.classList.toggle("open", open);
-    document.getElementById("mob-menu-backdrop")?.classList.toggle("open", open);
-    document.getElementById("mob-btn-menu")?.classList.toggle("active", open);
-  }
-
   toggleMapPopover(): boolean {
     this.mapPopoverOpen = !this.mapPopoverOpen;
     document.body.classList.toggle("mob-map-open", this.mapPopoverOpen);
     document.getElementById("mob-btn-map")?.classList.toggle("active", this.mapPopoverOpen);
-    document.getElementById("mob-drawer-map")?.classList.toggle("active", this.mapPopoverOpen);
     return this.mapPopoverOpen;
   }
 
@@ -173,36 +167,47 @@ export class MobileTouchControls {
     }
   }
 
-  private bindMobileDrawerAndPopovers(): void {
-    document.getElementById("mob-btn-menu")?.addEventListener("click", () => {
-      this.setMenuDrawerOpen(!this.menuOpen);
-    });
-    document.getElementById("mob-menu-close")?.addEventListener("click", () => {
-      this.setMenuDrawerOpen(false);
-    });
-    document.getElementById("mob-menu-backdrop")?.addEventListener("click", () => {
-      this.setMenuDrawerOpen(false);
-    });
+  private syncDockScrollState(): void {
+    const dock = this.dockEl;
+    const rail = this.dockRail;
+    if (!dock || !rail) return;
+    const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
+    const scrollable = maxScroll > 4;
+    dock.dataset.scrollable = String(scrollable);
+    dock.dataset.scrollLeft = String(scrollable && rail.scrollLeft > 4);
+    dock.dataset.scrollRight = String(scrollable && rail.scrollLeft < maxScroll - 4);
+    if (this.dockThumb && scrollable && rail.scrollWidth > 0) {
+      const ratio = Math.max(0.22, Math.min(1, rail.clientWidth / rail.scrollWidth));
+      const pctWidth = ratio * 100;
+      const progress = maxScroll > 0 ? rail.scrollLeft / maxScroll : 0;
+      const travelPct = ((100 - pctWidth) / pctWidth) * 100 * progress;
+      this.dockThumb.style.width = `${pctWidth.toFixed(1)}%`;
+      this.dockThumb.style.transform = `translateX(${travelPct.toFixed(1)}%)`;
+    }
+  }
+
+  private bindMobileActionDockAndPopovers(): void {
+    this.dockEl = document.getElementById("mob-action-dock");
+    this.dockRail = document.getElementById("mob-dock-rail");
+    this.dockThumb = document.getElementById("mob-dock-thumb");
+
     document.getElementById("mob-btn-map")?.addEventListener("click", () => {
       this.toggleMapPopover();
     });
-    document.getElementById("mob-drawer-map")?.addEventListener("click", () => {
-      this.toggleMapPopover();
-      this.setMenuDrawerOpen(false);
-    });
-    document.getElementById("mob-drawer-touch")?.addEventListener("click", () => {
-      this.setMenuDrawerOpen(false);
-      if (this.forceTouchMode) {
-        this.toggleForceTouchMode();
-      } else {
-        this.onOpenWindow?.("win-help");
-      }
-    });
 
-    document.querySelectorAll<HTMLButtonElement>(".mob-drawer-card[data-mob-win]").forEach((card) => {
-      card.addEventListener("click", () => {
-        const winId = card.dataset.mobWin;
-        this.setMenuDrawerOpen(false);
+    if (this.dockRail) {
+      bindDragScroll(this.dockRail, "x");
+      this.dockRail.addEventListener("scroll", () => this.syncDockScrollState(), { passive: true });
+      if (typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(() => this.syncDockScrollState());
+        ro.observe(this.dockRail);
+      }
+    }
+
+    document.querySelectorAll<HTMLButtonElement>(".mob-dock-btn[data-mob-win]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const winId = btn.dataset.mobWin;
+        vibrateTap(8);
         if (winId) {
           this.onOpenWindow?.(winId);
         }
@@ -210,20 +215,20 @@ export class MobileTouchControls {
     });
   }
 
-  /** Automatically enables mobile-first touch layout on coarse pointers or viewports <= 1024px and locks portrait out. */
+  /** Keeps the unified HUD active across all viewports while enforcing portrait lock strictly on touch/compact mobile devices. */
   syncLayoutMode(): void {
     const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
     const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
-    const enableMobile = this.forceTouchMode || coarse || compact;
-    const nextPortraitLocked = isMobilePortraitLocked(window.innerWidth, window.innerHeight, enableMobile);
+    const isMobilePortraitDevice = coarse || compact;
+    const nextPortraitLocked = isMobilePortraitLocked(
+      window.innerWidth,
+      window.innerHeight,
+      isMobilePortraitDevice
+    );
 
-    document.body.classList.toggle("mobile-ui", enableMobile);
-    document.body.classList.toggle("force-touch", this.forceTouchMode);
+    document.body.classList.add("mobile-ui");
     document.body.classList.toggle("portrait-locked", nextPortraitLocked);
 
-    if (!enableMobile || nextPortraitLocked) {
-      this.setMenuDrawerOpen(false);
-    }
     if (nextPortraitLocked) {
       this.activeJoyPointer = null;
       this.jumpLatched = false;
@@ -234,21 +239,10 @@ export class MobileTouchControls {
       this.onPortraitLockChanged?.(nextPortraitLocked);
     }
 
-    const toggleBtn = document.getElementById("btn-toggle-touch");
-    if (toggleBtn) {
-      toggleBtn.classList.toggle("active", enableMobile);
+    this.syncDockScrollState();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => this.syncDockScrollState());
     }
-    const drawerTouchBtn = document.getElementById("mob-drawer-touch");
-    if (drawerTouchBtn) {
-      drawerTouchBtn.textContent = this.forceTouchMode ? "🖥 Exit Touch HUD" : "⚙ Key Settings";
-    }
-  }
-
-  toggleForceTouchMode(): boolean {
-    this.forceTouchMode = !this.forceTouchMode;
-    this.syncLayoutMode();
-    window.dispatchEvent(new Event("resize"));
-    return this.forceTouchMode;
   }
 
   private async tryLockLandscapeOrientation(): Promise<void> {
@@ -287,7 +281,9 @@ export class MobileTouchControls {
       const rect = base.getBoundingClientRect();
       const cx = rect.left + rect.width * 0.5;
       const cy = rect.top + rect.height * 0.5;
-      const maxRadius = Math.max(24, rect.width * 0.5 - 21);
+      const knobRect = knob.getBoundingClientRect();
+      const knobHalf = knobRect.width > 0 ? knobRect.width * 0.5 : rect.width * 0.21;
+      const maxRadius = Math.max(28, rect.width * 0.5 - knobHalf + 4);
       const sample = evaluateJoystickVector(e.clientX - cx, e.clientY - cy, maxRadius);
 
       knob.style.transform = `translate3d(${sample.knobX.toFixed(1)}px, ${sample.knobY.toFixed(1)}px, 0px)`;

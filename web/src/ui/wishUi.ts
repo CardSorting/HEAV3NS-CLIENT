@@ -17,9 +17,14 @@ import { GachaEngine } from "../gacha/gachaEngine.ts";
 import type { GachaBannerId, GachaBannerPool, GachaPrizeSpec } from "../gacha/types.ts";
 import { WishAtmosphereCanvas } from "../gacha/wishAtmosphereCanvas.ts";
 import {
+  WISH_DIARY_TABS,
+  WISH_EXCHANGE_TABS,
   renderWishHallDom,
+  resolveSmartDiaryTab,
+  resolveSmartExchangeTab,
+  type WishDiaryTab,
   type WishDrawerMode,
-  type WishRatesFilter,
+  type WishExchangeTab,
   type WishShatterFilter,
 } from "../gacha/wishRenderer.ts";
 import { WishRitualStage } from "../gacha/wishRitualCanvas.ts";
@@ -75,8 +80,10 @@ export class WishController {
   private mountedMediaBannerId: GachaBannerId | null = null;
   private resonanceHeroId = "elsword";
   private drawer: WishDrawerMode = "none";
-  private ratesFilter: WishRatesFilter = "all";
+  private exchangeTab: WishExchangeTab = "break";
+  private diaryTab: WishDiaryTab = "checkin";
   private shatterFilter: WishShatterFilter = "all";
+  private lastRenderedModalKey = "";
   private animateStageNext = false;
   private toastMsg = "";
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -140,8 +147,7 @@ export class WishController {
         this.executeWish(count);
       },
       onOpenExchange: () => {
-        this.drawer = "exchange";
-        this.render();
+        this.openDrawerWithSmartRouting("exchange");
       },
       onShatterAllCrystals: () => {
         const res = this.engine.shatterAllCrystals();
@@ -251,7 +257,27 @@ export class WishController {
       return;
     }
 
-    if (this.drawer !== "none") return;
+    if (this.drawer !== "none") {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        const delta = e.key === "ArrowRight" ? 1 : -1;
+        if (this.drawer === "exchange") {
+          e.preventDefault();
+          const idx = WISH_EXCHANGE_TABS.indexOf(this.exchangeTab);
+          this.exchangeTab =
+            WISH_EXCHANGE_TABS[(idx + delta + WISH_EXCHANGE_TABS.length) % WISH_EXCHANGE_TABS.length];
+          this.cb.onClickSfx?.();
+          this.render();
+        } else if (this.drawer === "diary") {
+          e.preventDefault();
+          const idx = WISH_DIARY_TABS.indexOf(this.diaryTab);
+          this.diaryTab =
+            WISH_DIARY_TABS[(idx + delta + WISH_DIARY_TABS.length) % WISH_DIARY_TABS.length];
+          this.cb.onClickSfx?.();
+          this.render();
+        }
+      }
+      return;
+    }
 
     if (e.key >= "1" && e.key <= String(GACHA_BANNERS.length)) {
       const target = GACHA_BANNERS[Number(e.key) - 1];
@@ -281,10 +307,54 @@ export class WishController {
     if (id === this.activeBannerId) return;
     this.activeBannerId = id;
     this.drawer = "none";
-    this.ratesFilter = "all";
     this.animateStageNext = true;
     this.audio.playBannerSwitch();
     this.triggerBannerFlash();
+    this.render();
+  }
+
+  private openDrawerWithSmartRouting(
+    mode: WishDrawerMode,
+    explicitTab?: WishExchangeTab | WishDiaryTab
+  ): void {
+    this.drawer = mode;
+    if (mode === "exchange") {
+      if (explicitTab === "break" || explicitTab === "shop" || explicitTab === "pass") {
+        this.exchangeTab = explicitTab;
+      } else {
+        const wallet = this.economy.getWallet();
+        const pouch = this.engine.getCrystalPouchSummary();
+        const offers = this.economy.getExchangeOffers();
+        const hasAffordableShopOffer = offers.some(
+          (o) => wallet[o.costCurrency] >= o.costAmount && (o.remaining === null || o.remaining > 0)
+        );
+        const blessingClaimableToday =
+          wallet.blessingDaysRemaining > 0 &&
+          wallet.blessingClaimedTodayKey !== new Date().toISOString().slice(0, 10);
+        this.exchangeTab = resolveSmartExchangeTab({
+          unlockedRelics: pouch.unlockedCount,
+          hasAffordableShopOffer,
+          blessingClaimableToday,
+        });
+      }
+    } else if (mode === "diary") {
+      if (explicitTab === "checkin" || explicitTab === "tasks" || explicitTab === "milestones") {
+        this.diaryTab = explicitTab;
+      } else {
+        const diary = this.economy.getDiaryStatus();
+        const comms = this.economy.getDailyCommissions();
+        const ab = this.engine.getAbundanceMilestoneState();
+        const tasksClaimable =
+          comms.items.some((c) => c.completed && !c.claimed) ||
+          (comms.allCleared && !comms.bonusClaimed);
+        this.diaryTab = resolveSmartDiaryTab({
+          checkinReady: !diary.claimedToday,
+          tasksClaimable,
+          milestonesClaimable: ab.claimableCount > 0,
+        });
+      }
+    }
+    this.audio.playDrawerToggle(mode !== "none");
     this.render();
   }
 
@@ -331,7 +401,6 @@ export class WishController {
     if (bannerId) this.activeBannerId = bannerId;
     this.resonanceHeroId = this.cb.getActiveHeroId() || this.resonanceHeroId;
     this.drawer = "none";
-    this.ratesFilter = "all";
     this.animateStageNext = true;
     this.openState = true;
     this.rootEl.hidden = false;
@@ -397,6 +466,9 @@ export class WishController {
     }
     const outcome = this.engine.executeWish(this.activeBannerId, count, this.resonanceHeroId, pool);
     if (!outcome.ok) {
+      if (/insufficient|astrals/i.test(outcome.error ?? "")) {
+        this.openDrawerWithSmartRouting("exchange");
+      }
       this.showToast(outcome.error ?? "Unable to cast wish.");
       return;
     }
@@ -420,6 +492,14 @@ export class WishController {
     const banner = getBannerSpec(this.activeBannerId);
     const animateStage = this.animateStageNext;
     this.animateStageNext = false;
+
+    // Preserve scroll position inside panoramic modals across in-place actions (lock/break/buy/claim)
+    const nextModalKey = `${this.drawer}:${this.exchangeTab}:${this.diaryTab}`;
+    const prevBodyScrollTop =
+      nextModalKey === this.lastRenderedModalKey
+        ? (this.hallEl.querySelector<HTMLElement>(".h3-wd-body")?.scrollTop ?? 0)
+        : 0;
+    this.lastRenderedModalKey = nextModalKey;
 
     renderWishHallDom(
       this.hallEl,
@@ -447,15 +527,17 @@ export class WishController {
           this.close();
           this.cb.onTryOnPrize3d(prize);
         },
-        onOpenDrawer: (mode) => {
-          this.drawer = mode;
-          if (mode === "rates") this.ratesFilter = "all";
-          this.audio.playDrawerToggle(mode !== "none");
+        onOpenDrawer: (mode, initialTab) => {
+          this.openDrawerWithSmartRouting(mode, initialTab);
+        },
+        onChangeExchangeTab: (tab) => {
+          this.cb.onClickSfx?.();
+          this.exchangeTab = tab;
           this.render();
         },
-        onChangeRatesFilter: (filter) => {
+        onChangeDiaryTab: (tab) => {
           this.cb.onClickSfx?.();
-          this.ratesFilter = filter;
+          this.diaryTab = tab;
           this.render();
         },
         onChangeShatterFilter: (filter) => {
@@ -480,18 +562,49 @@ export class WishController {
           const res = this.engine.claimAbundanceMilestone(threshold);
           if (res.ok && res.milestone) {
             this.audio.playReveal(5);
-            this.showToast(`🎁 Abundance Bonus Claimed: ${res.milestone.label}!`);
+            this.showToast(`🎁 Claimed: ${res.milestone.label}!`);
           } else {
-            this.showToast(res.error ?? "Milestone not ready yet.");
+            this.showToast(res.error ?? "Not ready yet.");
+          }
+        },
+        onClaimAllAbundanceMilestones: () => {
+          const state = this.engine.getAbundanceMilestoneState();
+          let claimed = 0;
+          for (const item of state.items) {
+            if (item.canClaim && this.engine.claimAbundanceMilestone(item.threshold).ok) {
+              claimed += 1;
+            }
+          }
+          if (claimed > 0) {
+            this.audio.playReveal(5);
+            this.showToast(`🎁 Claimed ${claimed} Milestone Chests!`);
           }
         },
         onClaimCommission: (id) => {
           const res = this.economy.claimCommission(id);
-          if (res.ok) this.showToast(`✦ Commission claimed (+${res.astrals} Astrals)!`);
+          if (res.ok) this.showToast(`✦ +${res.astrals} Astrals!`);
         },
         onClaimDailyBonus: () => {
           const res = this.economy.claimDailyAllClearBonus();
-          if (res.ok) this.showToast(`✦ All-Clear Daily Bonus (+${res.astrals} Astrals)!`);
+          if (res.ok) this.showToast(`🎁 +${res.astrals} Astrals!`);
+        },
+        onClaimAllDaily: () => {
+          const comms = this.economy.getDailyCommissions();
+          let totalAstrals = 0;
+          for (const item of comms.items) {
+            if (item.completed && !item.claimed) {
+              const r = this.economy.claimCommission(item.id);
+              if (r.ok) totalAstrals += r.astrals;
+            }
+          }
+          if (comms.allCleared && !comms.bonusClaimed) {
+            const b = this.economy.claimDailyAllClearBonus();
+            if (b.ok) totalAstrals += b.astrals;
+          }
+          if (totalAstrals > 0) {
+            this.audio.playReveal(4);
+            this.showToast(`⚡ Claimed All: +${totalAstrals} ✦!`);
+          }
         },
         onRedeemExchange: (offerId) => {
           const res = this.economy.redeemExchangeOffer(offerId, 1);
@@ -577,7 +690,17 @@ export class WishController {
           this.close();
         },
       },
-      { animateStage, ratesFilter: this.ratesFilter, shatterFilter: this.shatterFilter }
+      {
+        animateStage,
+        exchangeTab: this.exchangeTab,
+        diaryTab: this.diaryTab,
+        shatterFilter: this.shatterFilter,
+      }
     );
+
+    if (prevBodyScrollTop > 0) {
+      const nextBody = this.hallEl.querySelector<HTMLElement>(".h3-wd-body");
+      if (nextBody) nextBody.scrollTop = prevBodyScrollTop;
+    }
   }
 }

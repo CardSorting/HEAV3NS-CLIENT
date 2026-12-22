@@ -188,6 +188,7 @@ export class ChatWidget implements HudWidget {
     this.unsubs.push(
       ctx.bus.on("chat:append", ({ line, category }) => this.appendChat(line, category))
     );
+    document.getElementById("btn-mobile-chat")?.classList.toggle("active", this.visible);
   }
 
   public setOpen(open: boolean): boolean {
@@ -658,9 +659,6 @@ export class WindowManagerWidget implements HudWidget {
     $<HTMLButtonElement>("btn-toggle-rail").onclick = () => ctx.callbacks.onToggleRail();
     $<HTMLButtonElement>("net-badge").onclick = () => this.toggleWindow("win-server");
 
-    document.querySelectorAll<HTMLButtonElement>(".el-menu-btn[data-win]").forEach((btn) => {
-      btn.onclick = () => this.toggleWindow(btn.dataset.win!);
-    });
     document.querySelectorAll<HTMLButtonElement>(".el-win-close[data-close]").forEach((btn) => {
       btn.onclick = () => this.closeTopWindow();
     });
@@ -696,7 +694,7 @@ export class WindowManagerWidget implements HudWidget {
     }
     if (typeof document !== "undefined") {
       document
-        .querySelectorAll<HTMLElement>(`.el-menu-btn[data-win="${id}"], [data-mob-win="${id}"]`)
+        .querySelectorAll<HTMLElement>(`[data-mob-win="${id}"]`)
         .forEach((el) => {
           el.hidden = disabled;
           el.classList.toggle("is-visual-only-hidden", disabled);
@@ -752,10 +750,10 @@ export class WindowManagerWidget implements HudWidget {
           top === "win-shop" ||
           top === "win-bag"
       );
-      document.querySelectorAll<HTMLButtonElement>(".el-menu-btn[data-win]").forEach((btn) => {
+      document.querySelectorAll<HTMLButtonElement>(".mob-dock-btn[data-mob-win]").forEach((btn) => {
         btn.classList.toggle(
           "active",
-          btn.dataset.win === this.openWindowId || btn.dataset.win === this.overlayWindowId
+          btn.dataset.mobWin === this.openWindowId || btn.dataset.mobWin === this.overlayWindowId
         );
       });
     }

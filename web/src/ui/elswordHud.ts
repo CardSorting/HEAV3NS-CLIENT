@@ -99,12 +99,10 @@ export class ElswordHud {
     this.getWidget<WindowManagerWidget>("windowManager")?.setWindowDisabled("win-pvp", !enabled);
     if (typeof document !== "undefined") {
       document.body.classList.toggle("char-no-pvp", !enabled);
-      const deskBtn = document.getElementById("menu-pvp");
-      if (deskBtn) deskBtn.hidden = !enabled;
       const mobBtn = document.getElementById("mob-btn-pvp");
       if (mobBtn) mobBtn.hidden = !enabled;
       document
-        .querySelectorAll<HTMLElement>('[data-mob-win="win-pvp"], .mob-drawer-pvp')
+        .querySelectorAll<HTMLElement>('[data-mob-win="win-pvp"], .mob-dock-pvp')
         .forEach((el) => {
           el.hidden = !enabled;
         });
