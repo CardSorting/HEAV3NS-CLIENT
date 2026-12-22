@@ -103,6 +103,8 @@ export interface GachaBannerPool {
   readonly threeStar: readonly GachaPrizeSpec[];
 }
 
+export type BannerAtmosphereTheme = "feathers" | "blossoms" | "plasma" | "sunbeams";
+
 export interface GachaBannerSpec {
   readonly id: GachaBannerId;
   readonly lane: BannerLaneId;
@@ -114,6 +116,10 @@ export interface GachaBannerSpec {
   readonly accentHex: string;
   readonly secondaryHex: string;
   readonly bannerArtUrl: string;
+  /** Seamless Google Flow Veo 3.1 looping 720p background video. */
+  readonly bannerVideoUrl: string;
+  /** Bespoke Canvas2D atmospheric particle theme layered over the living banner. */
+  readonly atmosphereTheme: BannerAtmosphereTheme;
   readonly tribes: readonly string[];
   readonly storyScenarioTitle?: string;
   readonly rotationEndsAtIso: string | null;

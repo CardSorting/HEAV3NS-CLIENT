@@ -117,14 +117,30 @@ test("Exact Markov soft-pity math & 100,000-pull Monte Carlo statistical converg
   assert.ok(maxObservedPity <= 75);
 });
 
-test("LIVE 8-HERO x 5-BANNER ZERO-FALLBACK CUSTODY PROOF: zero off-hero drops, zero missing icons, all 4 bespoke banner WebPs on disk", () => {
-  // Verify all 4 bespoke painted banner key-art WebPs exist on disk
+test("LIVE 8-HERO x 5-BANNER ZERO-FALLBACK CUSTODY PROOF: zero off-hero drops, zero missing icons, all 5 Google Flow Veo MP4s & WebP posters on disk", () => {
+  // Verify all 4 bespoke banner WebPs + 4 seamless Veo 3.1 MP4 loops + Starfall ritual MP4/WebP exist with valid MP4 ftyp headers
   for (const b of GACHA_BANNERS) {
-    const rel = b.bannerArtUrl.replace(/^\/+/, "");
-    const abs = path.join(PUBLIC_DIR, rel);
-    assert.equal(fs.existsSync(abs), true, `Missing bespoke banner key art: ${abs}`);
-    assert.ok(fs.statSync(abs).size > 50_000, `Banner key art unexpectedly small: ${abs}`);
+    const artAbs = path.join(PUBLIC_DIR, b.bannerArtUrl.replace(/^\/+/, ""));
+    const vidAbs = path.join(PUBLIC_DIR, b.bannerVideoUrl.replace(/^\/+/, ""));
+    assert.equal(fs.existsSync(artAbs), true, `Missing banner poster WebP: ${artAbs}`);
+    assert.ok(fs.statSync(artAbs).size > 50_000, `Banner poster WebP unexpectedly small: ${artAbs}`);
+    assert.equal(fs.existsSync(vidAbs), true, `Missing Google Flow banner MP4 loop: ${vidAbs}`);
+    const head = fs.readFileSync(vidAbs).subarray(0, 12);
+    assert.equal(head.subarray(4, 8).toString("ascii"), "ftyp", `Invalid MP4 header in ${vidAbs}`);
+    assert.ok(fs.statSync(vidAbs).size > 500_000, `Banner MP4 unexpectedly small: ${vidAbs}`);
   }
+  const ritualMp4 = path.join(PUBLIC_DIR, "gacha/wish_starfall_ritual.mp4");
+  const ritualWebp = path.join(PUBLIC_DIR, "gacha/wish_starfall_ritual.webp");
+  assert.equal(fs.existsSync(ritualMp4), true, "Missing Google Flow Starfall Ritual MP4");
+  assert.equal(fs.existsSync(ritualWebp), true, "Missing Starfall Ritual WebP poster");
+  assert.equal(fs.readFileSync(ritualMp4).subarray(4, 8).toString("ascii"), "ftyp");
+
+  // Verify persistent zero-flicker video stage + atmosphere canvas + ritual video wiring
+  const wishUiSrc = fs.readFileSync(path.join(WEB_ROOT, "src/ui/wishUi.ts"), "utf8");
+  const ritualSrc = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRitualCanvas.ts"), "utf8");
+  assert.ok(wishUiSrc.includes("h3-wish-media-stage"), "WishController must mount persistent media stage");
+  assert.ok(wishUiSrc.includes("WishAtmosphereCanvas"), "WishController must drive per-banner atmosphere particles");
+  assert.ok(ritualSrc.includes("/gacha/wish_starfall_ritual.mp4"), "WishRitualStage must play Veo Starfall MP4");
 
   const sources = loadLiveCatalogSources();
   const allHeroes = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];

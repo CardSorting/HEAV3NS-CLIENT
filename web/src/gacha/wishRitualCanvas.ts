@@ -67,6 +67,7 @@ export class WishRitualStage {
 
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
+  private starfallVideo: HTMLVideoElement | null = null;
   private overlayEl: HTMLElement | null = null;
 
   private rafId = 0;
@@ -109,7 +110,8 @@ export class WishRitualStage {
     this.hostEl.hidden = false;
     this.hostEl.classList.add("is-active");
     this.hostEl.innerHTML = `
-      <div class="h3-ritual-sky" style="background-image:url('/sky/sky_starlight.webp');"></div>
+      <div class="h3-ritual-sky" style="background-image:url('/gacha/wish_starfall_ritual.webp');"></div>
+      <video class="h3-ritual-video tier-${this.displayedRarity}" src="/gacha/wish_starfall_ritual.mp4" poster="/gacha/wish_starfall_ritual.webp" autoplay muted playsinline preload="auto"></video>
       <canvas class="h3-ritual-canvas"></canvas>
       <div class="h3-ritual-layer"></div>
       <button type="button" class="h3-ritual-skip" data-ritual-skip="1">Skip &raquo;</button>
@@ -117,6 +119,8 @@ export class WishRitualStage {
 
     this.canvas = this.hostEl.querySelector<HTMLCanvasElement>(".h3-ritual-canvas");
     this.ctx = this.canvas?.getContext("2d") ?? null;
+    this.starfallVideo = this.hostEl.querySelector<HTMLVideoElement>(".h3-ritual-video");
+    void this.starfallVideo?.play().catch(() => undefined);
     this.overlayEl = this.hostEl.querySelector<HTMLElement>(".h3-ritual-layer");
     this.hostEl.querySelector<HTMLButtonElement>("[data-ritual-skip]")?.addEventListener("click", () => {
       this.skipToSpread();
@@ -128,6 +132,8 @@ export class WishRitualStage {
 
   public close(): void {
     this.stopLoop();
+    this.starfallVideo?.pause();
+    this.starfallVideo = null;
     this.phase = "idle";
     this.outcome = null;
     this.hostEl.classList.remove("is-active");
@@ -251,6 +257,10 @@ export class WishRitualStage {
     this.phase = "miracle";
     this.phaseStartMs = performance.now();
     this.displayedRarity = 5;
+    if (this.starfallVideo) {
+      this.starfallVideo.classList.remove("tier-3", "tier-4");
+      this.starfallVideo.classList.add("tier-5", "is-miracle");
+    }
     this.audio.playMiracleUpgrade();
 
     const cx = (this.hostEl.clientWidth || window.innerWidth) * 0.5;

@@ -355,9 +355,6 @@ export function renderWishHallDom(
   }
 
   container.innerHTML = `
-    <div class="h3-wish-backdrop" style="background-image:url('${escapeHtml(activeBanner.bannerArtUrl)}');"></div>
-    <div class="h3-wish-scrim"></div>
-
     <header class="h3-wish-topbar">
       <div class="h3-wish-brand">
         <span class="h3-wish-mark">🌠</span>
@@ -383,13 +380,14 @@ export function renderWishHallDom(
       </aside>
 
       <main class="h3-wish-stage" style="--b-accent:${activeBanner.accentHex};--b-accent2:${activeBanner.secondaryHex};">
-        <div class="h3-wish-hero-panel">
+        <div class="h3-wish-editorial">
           <div class="h3-wh-meta">
             <span class="h3-wh-tag">${escapeHtml(activeBanner.chapterTag)}</span>
             <span class="h3-wh-time">⏳ ${escapeHtml(formatCountdown(activeBanner.rotationEndsAtIso))}</span>
             ${pity.guaranteedFeaturedFiveStar ? `<span class="h3-wh-guar">✦ NEXT 5★ 100% FEATURED</span>` : ""}
           </div>
           <h2 class="h3-wh-title">${escapeHtml(activeBanner.title)}</h2>
+          <div class="h3-wh-rule" aria-hidden="true"><span></span><i>✦</i><span></span></div>
           <p class="h3-wh-sub">${escapeHtml(activeBanner.subtitle)}</p>
           <p class="h3-wh-lore">"${escapeHtml(activeBanner.loreHook)}"</p>
 
@@ -454,6 +452,7 @@ export function renderWishHallDom(
               <small>${haveTickets >= 1 ? `${ticketIcon} 1 ${ticketName}` : `✦ ${cost1.singleCostAstrals} Astrals`}${!afford1 ? " (Need ✦)" : ""}</small>
             </button>
             <button type="button" class="h3-pull-btn ten" data-wish-pull="10" ${isDepartureDone ? "disabled" : ""}>
+              <i class="h3-pull-sheen" aria-hidden="true"></i>
               <span class="h3-pull-badge">4★+ GUARANTEED</span>
               <b>🌠 Wish ×10</b>
               <small>${

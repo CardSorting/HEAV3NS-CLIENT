@@ -14,6 +14,7 @@ import {
 import { EconomyLedger } from "../gacha/economyLedger.ts";
 import { GachaEngine } from "../gacha/gachaEngine.ts";
 import type { GachaBannerId, GachaBannerPool, GachaPrizeSpec } from "../gacha/types.ts";
+import { WishAtmosphereCanvas } from "../gacha/wishAtmosphereCanvas.ts";
 import { renderWishHallDom, type WishDrawerMode } from "../gacha/wishRenderer.ts";
 import { WishRitualStage } from "../gacha/wishRitualCanvas.ts";
 
@@ -30,6 +31,10 @@ export interface WishControllerCallbacks {
 
 export class WishController {
   private readonly rootEl: HTMLElement;
+  private readonly mediaStageEl: HTMLElement;
+  private readonly posterEl: HTMLElement;
+  private readonly videoEl: HTMLVideoElement;
+  private readonly atmosphere: WishAtmosphereCanvas;
   private readonly hallEl: HTMLElement;
   private readonly ritualEl: HTMLElement;
   private readonly cb: WishControllerCallbacks;
@@ -44,6 +49,7 @@ export class WishController {
 
   private openState = false;
   private activeBannerId: GachaBannerId = "ch1_starlight_choir";
+  private mountedMediaBannerId: GachaBannerId | null = null;
   private resonanceHeroId = "elsword";
   private drawer: WishDrawerMode = "none";
   private toastMsg = "";
@@ -55,12 +61,42 @@ export class WishController {
     this.engine = new GachaEngine(economy);
     this.cb = cb;
 
+    // 3 persistent layers so clicks/drawers NEVER restart or flicker the living Google Flow video!
     this.rootEl.innerHTML = `
+      <div class="h3-wish-media-stage" aria-hidden="true">
+        <div class="h3-wish-poster"></div>
+        <video class="h3-wish-video" autoplay loop muted playsinline preload="auto"></video>
+        <div class="h3-wish-light-veil"></div>
+        <canvas class="h3-wish-atmo-canvas"></canvas>
+        <div class="h3-wish-scrim"></div>
+      </div>
       <div class="h3-wish-hall"></div>
       <div class="h3-ritual-root" hidden></div>
     `;
+    this.mediaStageEl = this.rootEl.querySelector<HTMLElement>(".h3-wish-media-stage")!;
+    this.posterEl = this.rootEl.querySelector<HTMLElement>(".h3-wish-poster")!;
+    this.videoEl = this.rootEl.querySelector<HTMLVideoElement>(".h3-wish-video")!;
+    const atmoCanvas = this.rootEl.querySelector<HTMLCanvasElement>(".h3-wish-atmo-canvas")!;
+    this.atmosphere = new WishAtmosphereCanvas(atmoCanvas);
     this.hallEl = this.rootEl.querySelector<HTMLElement>(".h3-wish-hall")!;
     this.ritualEl = this.rootEl.querySelector<HTMLElement>(".h3-ritual-root")!;
+
+    this.videoEl.addEventListener("canplay", () => {
+      this.videoEl.classList.add("is-ready");
+    });
+
+    // Subtle Honkai/Blue Archive pointer parallax on the living banner backdrop
+    this.rootEl.addEventListener("pointermove", (e) => {
+      if (!this.openState || this.ritual.isActive()) return;
+      const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
+      const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
+      this.mediaStageEl.style.setProperty("--px", `${(-nx * 8).toFixed(1)}px`);
+      this.mediaStageEl.style.setProperty("--py", `${(-ny * 5).toFixed(1)}px`);
+      this.atmosphere.setPointerNormalized(nx, ny);
+    });
+    window.addEventListener("resize", () => {
+      if (this.openState) this.atmosphere.resize();
+    });
 
     this.ritual = new WishRitualStage(this.ritualEl, this.audio, {
       onEquipPrize: (prize) => {
@@ -75,7 +111,11 @@ export class WishController {
         this.executeWish(count);
       },
       onClose: () => {
-        this.render();
+        if (this.openState) {
+          this.atmosphere.start();
+          void this.videoEl.play().catch(() => undefined);
+          this.render();
+        }
       },
     });
 
@@ -85,6 +125,27 @@ export class WishController {
     this.engine.onChange(() => {
       if (this.openState && !this.ritual.isActive()) this.render();
     });
+  }
+
+  private syncBannerMedia(bannerId: GachaBannerId): void {
+    const banner = getBannerSpec(bannerId);
+    this.mediaStageEl.style.setProperty("--b-accent", banner.accentHex);
+    this.mediaStageEl.style.setProperty("--b-accent2", banner.secondaryHex);
+    this.atmosphere.setTheme(banner.atmosphereTheme);
+
+    if (this.mountedMediaBannerId === bannerId) {
+      if (this.videoEl.paused) void this.videoEl.play().catch(() => undefined);
+      return;
+    }
+    this.mountedMediaBannerId = bannerId;
+    this.posterEl.style.backgroundImage = `url('${banner.bannerArtUrl}')`;
+    this.videoEl.classList.remove("is-ready");
+    this.videoEl.poster = banner.bannerArtUrl;
+    if (this.videoEl.getAttribute("src") !== banner.bannerVideoUrl) {
+      this.videoEl.src = banner.bannerVideoUrl;
+      this.videoEl.load();
+    }
+    void this.videoEl.play().catch(() => undefined);
   }
 
   public isOpen(): boolean {
@@ -114,6 +175,8 @@ export class WishController {
     this.rootEl.classList.add("is-open");
     document.body.classList.add("wish-open");
     this.cb.onOpenChange?.(true);
+    this.syncBannerMedia(this.activeBannerId);
+    this.atmosphere.start();
 
     if (!this.sources) {
       this.hallEl.innerHTML = `<div class="h3-wish-loading">✦ Aligning Celestial Resonance Starlight...</div>`;
@@ -125,6 +188,8 @@ export class WishController {
   public close(): void {
     if (!this.openState) return;
     if (this.ritual.isActive()) this.ritual.close();
+    this.atmosphere.stop();
+    this.videoEl.pause();
     this.openState = false;
     this.drawer = "none";
     this.rootEl.classList.remove("is-open");
@@ -180,11 +245,15 @@ export class WishController {
     this.cb.onLog?.(
       `[WISH] Cast ${count}× on ${getBannerSpec(this.activeBannerId).title} (${fiveCount}× 5★ · Pity ${outcome.pityAfter.fiveStarPity})`
     );
+    // Pause background hall media while full-screen Veo Starfall Ritual takes over (0 dual decode cost!)
+    this.atmosphere.stop();
+    this.videoEl.pause();
     this.ritual.start(outcome);
   }
 
   public render(): void {
     if (!this.openState) return;
+    this.syncBannerMedia(this.activeBannerId);
     const pool = this.getPool(this.activeBannerId, this.resonanceHeroId);
     if (!pool) return;
     const banner = getBannerSpec(this.activeBannerId);
