@@ -118,17 +118,52 @@ const MYSTERY_THEME = {
   stars: "✦ ? ✦",
 } as const;
 
-function rarityTheme(rarity: GachaRarity): { primary: string; glow: string; label: string; stars: string } {
+function rarityTheme(rarity: GachaRarity): {
+  code: "SSR" | "SR" | "R" | "N";
+  shortLabel: string;
+  primary: string;
+  glow: string;
+  label: string;
+  stars: string;
+} {
   if (rarity === 5) {
-    return { primary: "#fbbf24", glow: "#f472b6", label: "SUPER RARE 5★", stars: "★★★★★" };
+    return {
+      code: "SSR",
+      shortLabel: "SUPER RARE",
+      primary: "#fbbf24",
+      glow: "#f472b6",
+      label: "SSR · SUPER RARE 5★",
+      stars: "★★★★★",
+    };
   }
   if (rarity === 4) {
-    return { primary: "#c084fc", glow: "#818cf8", label: "IB RARE 4★", stars: "★★★★" };
+    return {
+      code: "SR",
+      shortLabel: "IB RARE",
+      primary: "#c084fc",
+      glow: "#818cf8",
+      label: "SR · IB RARE 4★",
+      stars: "★★★★",
+    };
   }
   if (rarity === 3) {
-    return { primary: "#38bdf8", glow: "#7dd3fc", label: "RARE COSTUME 3★", stars: "★★★" };
+    return {
+      code: "R",
+      shortLabel: "RARE",
+      primary: "#38bdf8",
+      glow: "#7dd3fc",
+      label: "R · RARE 3★",
+      stars: "★★★",
+    };
   }
-  return { primary: "#94a3b8", glow: "#60a5fa", label: "COMMON EQUIP 2★", stars: "★★" };
+  return {
+    code: "N",
+    shortLabel: "COMMON",
+    primary: "#94a3b8",
+    glow: "#cbd5e1",
+    label: "N · COMMON 2★",
+    stars: "★★",
+  };
 }
 
 function spreadKindLabel(prize: GachaPullItemResult["prize"]): string {
@@ -640,20 +675,34 @@ export class WishRitualStage {
                 : "✦ Wear";
 
         return `
-          <button type="button" class="h3-spread-card h3-holo-card tier-${r.rarity}${isSingle ? " is-single" : ""} is-revealed" data-spread-idx="${idx}" style="--r-col:${th.primary};--r-glow:${th.glow};">
+          <button type="button" class="h3-spread-card h3-holo-card tier-${r.rarity}${isSingle ? " is-single" : ""} is-revealed" data-spread-idx="${idx}" data-rarity="${r.rarity}" style="--r-col:${th.primary};--r-glow:${th.glow};">
             <span class="h3-holo-glare" aria-hidden="true"></span>
+            ${r.rarity === 5 ? `<span class="h3-cf-prismatic-edge" aria-hidden="true"></span>` : ""}
             ${r.rarity >= 4 ? `<span class="h3-sp-beam" aria-hidden="true"></span>` : ""}
-            <div class="h3-sp-top">
-              <span class="h3-sp-stars">${th.stars}</span>
-              ${r.isNew ? `<span class="h3-sp-new">NEW</span>` : ""}
+            <div class="h3-cf-banner">
+              <span class="h3-cf-code">${th.code}</span>
+              <span class="h3-cf-tiername">${th.shortLabel}</span>
+              ${r.isNew ? `<span class="h3-sp-new">NEW</span>` : `<span class="h3-cf-dup-pip">DUP</span>`}
             </div>
-            <div class="h3-sp-img-wrap">
-              <img src="${escapeHtml(r.prize.icon)}" alt="${escapeHtml(r.prize.name)}" loading="eager" />
+            <div class="h3-cf-stage">
+              <div class="h3-sp-img-wrap">
+                ${r.rarity === 5 ? `<span class="h3-cf-rays" aria-hidden="true"></span>` : ""}
+                <span class="h3-cf-halo" aria-hidden="true"></span>
+                <span class="h3-cf-corner tl" aria-hidden="true"></span>
+                <span class="h3-cf-corner tr" aria-hidden="true"></span>
+                <span class="h3-cf-corner bl" aria-hidden="true"></span>
+                <span class="h3-cf-corner br" aria-hidden="true"></span>
+                <img src="${escapeHtml(r.prize.icon)}" alt="${escapeHtml(r.prize.name)}" loading="eager" />
+                ${r.rarity >= 4 ? `<span class="h3-cf-sheen" aria-hidden="true"></span>` : ""}
+              </div>
+              <div class="h3-cf-stars" aria-label="${r.rarity} stars">${th.stars}</div>
             </div>
-            <div class="h3-sp-name">${escapeHtml(r.prize.name)}</div>
-            <div class="h3-sp-foot">
-              <span class="h3-sp-kind">${escapeHtml(spreadKindLabel(r.prize))}</span>
-              ${refundTag}
+            <div class="h3-cf-meta">
+              <div class="h3-sp-name">${escapeHtml(r.prize.name)}</div>
+              <div class="h3-sp-foot">
+                <span class="h3-sp-kind">${escapeHtml(spreadKindLabel(r.prize))}</span>
+                ${refundTag}
+              </div>
             </div>
             ${isSingle ? `<span class="h3-sp-single-cta">${equipWord} Live in 3D</span>` : ""}
           </button>
@@ -718,8 +767,23 @@ export class WishRitualStage {
     const tenSub = gravity ? gravity.cost10Label : "Wish ×10";
     const oneSub = gravity ? gravity.cost1Label : "Wish ×1";
 
+    const singleRevealedTier = isSingle && bestRevealed ? bestRevealed.rarity : null;
+    const revTierPillsHtml = [
+      rev5 > 0 ? `<span class="h3-pill tier-5">SSR ×${rev5}</span>` : "",
+      rev4 > 0 ? `<span class="h3-pill tier-4">SR ×${rev4}</span>` : "",
+      rev3 > 0 ? `<span class="h3-pill tier-3">R ×${rev3}</span>` : "",
+      rev2 > 0 ? `<span class="h3-pill tier-2">N ×${rev2}</span>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+
     this.overlayEl.innerHTML = `
       <div class="h3-open-reveal${allDone ? " is-complete" : ""}">
+        ${
+          singleRevealedTier
+            ? `<div class="h3-single-aura tier-${singleRevealedTier}" aria-hidden="true"></div>`
+            : ""
+        }
         <header class="h3-rev-topbar">
           <div class="h3-rev-left">
             <button type="button" class="h3-rev-back" data-spread-close="1" aria-label="Return to Banner Hall">‹</button>
@@ -729,6 +793,7 @@ export class WishRitualStage {
             </div>
           </div>
           <div class="h3-rev-tally">
+            ${revTierPillsHtml}
             ${revNew > 0 ? `<span class="h3-pill new">✦ +${revNew} NEW</span>` : ""}
             ${allDone && this.outcome.celebrationAstralsAwarded > 0 ? `<span class="h3-pill celebration">🎉 +${this.outcome.celebrationAstralsAwarded} ✦ Rebate</span>` : ""}
             ${this.outcome.crestsEarned > 0 ? `<span class="h3-pill crest">+${this.outcome.crestsEarned} ${crestLabel}</span>` : ""}
@@ -872,13 +937,19 @@ export class WishRitualStage {
     this.audio.playCardFlip(3);
     this.spawnBurst(cx, cy, MYSTERY_THEME.primary, 14, false, true);
 
-    const delayMs = item.rarity === 5 ? 260 : item.rarity === 4 ? 190 : 120;
+    const delayMs = item.rarity === 5 ? 340 : item.rarity === 4 ? 240 : 140;
     this.schedulePhaseTimer(() => {
       if (this.phase !== "blindbox" || !this.outcome) return;
       this.flippingIndices.delete(idx);
       this.revealedIndices.add(idx);
 
       const th = rarityTheme(item.rarity);
+      // Dynamically elevate open-cosmos color grading to match highest ALREADY-REVEALED tier (ZERO future spoiler!)
+      const highestRev = this.outcome.results
+        .filter((_, i) => this.revealedIndices.has(i))
+        .reduce<GachaRarity>((m, r) => (r.rarity > m ? r.rarity : m), 2);
+      this.setBackdropTier(highestRev, Boolean(item.miracleFakeout && item.rarity === 5));
+
       if (item.rarity === 5) {
         this.canvasRarityColor = 5;
         this.setBackdropTier(5, Boolean(item.miracleFakeout));
@@ -1077,7 +1148,13 @@ export class WishRitualStage {
         </div>
         <div class="h3-debut-stars" aria-label="${item.rarity} stars">${starStampsHtml}</div>
         <div class="h3-debut-art-wrap">
+          <span class="h3-cf-rays" aria-hidden="true"></span>
+          <span class="h3-cf-corner tl" aria-hidden="true"></span>
+          <span class="h3-cf-corner tr" aria-hidden="true"></span>
+          <span class="h3-cf-corner bl" aria-hidden="true"></span>
+          <span class="h3-cf-corner br" aria-hidden="true"></span>
           <img class="h3-debut-art" src="${escapeHtml(item.prize.icon)}" alt="${escapeHtml(item.prize.name)}" />
+          <span class="h3-cf-sheen" aria-hidden="true"></span>
         </div>
         <h2 class="h3-debut-name">${escapeHtml(item.prize.name)}</h2>
         <div class="h3-debut-sub">${escapeHtml(item.prize.subtitle)}</div>
@@ -1188,42 +1265,77 @@ export class WishRitualStage {
         const th = rarityTheme(r.rarity);
 
         ctx.save();
-        ctx.fillStyle = r.rarity === 5 ? "rgba(66, 32, 6, 0.9)" : "rgba(15, 23, 42, 0.92)";
+        ctx.fillStyle =
+          r.rarity === 5
+            ? "rgba(69, 26, 3, 0.94)"
+            : r.rarity === 4
+              ? "rgba(46, 16, 101, 0.92)"
+              : r.rarity === 3
+                ? "rgba(12, 45, 87, 0.92)"
+                : "rgba(23, 32, 51, 0.92)";
         ctx.strokeStyle = th.primary;
-        ctx.lineWidth = r.rarity >= 4 ? 3 : 1.5;
+        ctx.lineWidth = r.rarity === 5 ? 3.5 : r.rarity === 4 ? 2.5 : 1.75;
         ctx.beginPath();
         ctx.roundRect(x, y, cardW, cardH, 16);
         ctx.fill();
         ctx.stroke();
 
+        // Color-coded top rarity header bar (SSR / SR / R / N)
+        ctx.fillStyle = `${th.primary}38`;
+        ctx.beginPath();
+        ctx.roundRect(x + 2, y + 2, cardW - 4, 30, [14, 14, 4, 4]);
+        ctx.fill();
+
         ctx.fillStyle = th.primary;
-        ctx.font = "800 13px system-ui, sans-serif";
-        ctx.fillText(th.stars, x + 14, y + 26);
+        ctx.font = "900 13px system-ui, sans-serif";
+        ctx.fillText(`${th.code} · ${th.shortLabel}`, x + 12, y + 22);
 
         if (r.isNew) {
           ctx.fillStyle = "#10b981";
           ctx.beginPath();
-          ctx.roundRect(x + cardW - 54, y + 12, 42, 18, 9);
+          ctx.roundRect(x + cardW - 50, y + 8, 40, 18, 9);
           ctx.fill();
           ctx.fillStyle = "#ffffff";
           ctx.font = "900 10px system-ui, sans-serif";
-          ctx.fillText("NEW", x + cardW - 44, y + 25);
+          ctx.fillText("NEW", x + cardW - 42, y + 21);
         }
 
-        const iconSize = cols === 1 ? 168 : 112;
+        const iconSize = cols === 1 ? 176 : 114;
         const ix = x + (cardW - iconSize) * 0.5;
         const iy = y + 42;
+        const frameGlow = ctx.createRadialGradient(
+          ix + iconSize * 0.5,
+          iy + iconSize * 0.5,
+          8,
+          ix + iconSize * 0.5,
+          iy + iconSize * 0.5,
+          iconSize * 0.62
+        );
+        frameGlow.addColorStop(0, `${th.primary}aa`);
+        frameGlow.addColorStop(1, `${th.primary}14`);
+        ctx.fillStyle = frameGlow;
+        ctx.beginPath();
+        ctx.roundRect(ix - 6, iy - 6, iconSize + 12, iconSize + 12, 16);
+        ctx.fill();
+        ctx.strokeStyle = th.primary;
+        ctx.lineWidth = r.rarity >= 4 ? 2.2 : 1.4;
+        ctx.stroke();
+
         const img = loaded[idx];
         if (img) ctx.drawImage(img, ix, iy, iconSize, iconSize);
+
+        ctx.textAlign = "center";
+        ctx.fillStyle = th.primary;
+        ctx.font = "900 15px system-ui, sans-serif";
+        ctx.fillText(th.stars, x + cardW * 0.5, iy + iconSize + 20);
 
         ctx.fillStyle = "#f8fafc";
         ctx.font = "800 13px system-ui, sans-serif";
         const label = r.prize.name.length > 24 ? `${r.prize.name.slice(0, 22)}…` : r.prize.name;
-        ctx.textAlign = "center";
-        ctx.fillText(label, x + cardW * 0.5, iy + iconSize + 28);
-        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(label, x + cardW * 0.5, iy + iconSize + 40);
+        ctx.fillStyle = "#cbd5e1";
         ctx.font = "700 11px system-ui, sans-serif";
-        ctx.fillText(spreadKindLabel(r.prize), x + cardW * 0.5, iy + iconSize + 48);
+        ctx.fillText(spreadKindLabel(r.prize), x + cardW * 0.5, iy + iconSize + 58);
         ctx.restore();
       });
 

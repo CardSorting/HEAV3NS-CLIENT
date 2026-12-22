@@ -185,6 +185,7 @@ export function renderWishHallDom(
       <button type="button" class="h3-feat-chip h3-holo-card" data-tryon-feat="${idx}" style="--stagger:${idx * 55}ms;" title="Tap to preview ${escapeHtml(p.name)} live in 3D">
         <span class="h3-holo-glare" aria-hidden="true"></span>
         <div class="h3-fc-art-frame">
+          <span class="h3-fc-ssr-pip">SSR</span>
           <img src="${escapeHtml(p.icon)}" alt="${escapeHtml(p.name)}" />
         </div>
         <div class="h3-fc-meta">
@@ -253,10 +254,10 @@ export function renderWishHallDom(
         </div>
         <div class="h3-wd-body">
           <div class="h3-rate-grid">
-            <div class="h3-rate-box gold"><b>${markov.consolidatedFiveStarPct}%</b><span>Super Rare 5★ (${escapeHtml(activeBanner.superRareLabel)})</span></div>
-            <div class="h3-rate-box violet"><b>${markov.consolidatedFourStarPct}%</b><span>IB Rare 4★ (IB Top/Bot/Glove/Shoe)</span></div>
-            <div class="h3-rate-box blue"><b>${markov.baseThreeStarPct}%</b><span>Rare 3★ (Non-IB Costumes)</span></div>
-            <div class="h3-rate-box"><b>${markov.baseCommonPct}%</b><span>Common 2★ (Dungeon/NPC Equip)</span></div>
+            <div class="h3-rate-box gold"><b>${markov.consolidatedFiveStarPct}%</b><span>SSR · Super Rare 5★ (${escapeHtml(activeBanner.superRareLabel)})</span></div>
+            <div class="h3-rate-box violet"><b>${markov.consolidatedFourStarPct}%</b><span>SR · IB Rare 4★ (IB Top/Bot/Glove/Shoe)</span></div>
+            <div class="h3-rate-box blue"><b>${markov.baseThreeStarPct}%</b><span>R · Rare 3★ (Non-IB Costumes)</span></div>
+            <div class="h3-rate-box"><b>${markov.baseCommonPct}%</b><span>N · Common 2★ (Dungeon/NPC Equip)</span></div>
           </div>
           <p class="h3-wd-note">
             <b>4-Tier Factory Separation (${escapeHtml(getHeroDisplayName(activeHeroId, activeHeroId))}):</b>

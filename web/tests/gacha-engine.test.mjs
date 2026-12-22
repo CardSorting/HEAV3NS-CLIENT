@@ -502,12 +502,21 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   assert.ok(hudCss.includes(".h3-gravity-strip"), "Missing pity/spark/abundance/teaser proximity gravity strip CSS");
   assert.ok(hudCss.includes(".h3-sealed-card"), "Missing identical face-down Sealed Celestial card CSS");
   assert.ok(hudCss.includes(".h3-spread-card.is-single"), "Missing giant collector x1 showcase pedestal CSS");
+  assert.ok(hudCss.includes(".h3-cf-banner"), "Missing full-bleed color-coded SSR/SR/R/N rarity header ribbon CSS");
+  assert.ok(hudCss.includes(".h3-cf-halo"), "Missing tier-keyed radial spotlight backplate inside Pull Center Frame");
+  assert.ok(hudCss.includes(".h3-cf-stars"), "Missing high-contrast floating bottom-edge star plate CSS");
+  assert.ok(hudCss.includes(".h3-cf-corner"), "Missing sculpted metallic corner brackets inside Pull Center Frame");
+  assert.ok(hudCss.includes(".h3-single-aura.tier-5"), "Missing open-cosmos tiered spotlight aura for x1 pulls");
   assert.ok(hudCss.includes(".h3-wal-free-gift"), "Missing Daily Free Starlight Voucher Abundance CTA CSS");
 
   const ritualTs = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRitualCanvas.ts"), "utf8");
   const wishRendererTs = fs.readFileSync(path.join(WEB_ROOT, "src/gacha/wishRenderer.ts"), "utf8");
   const wishUiTs = fs.readFileSync(path.join(WEB_ROOT, "src/ui/wishUi.ts"), "utf8");
   assert.ok(ritualTs.includes("data-sealed-idx"), "Ritual must deal identical interactive face-down sealed cards");
+  assert.ok(ritualTs.includes("h3-cf-banner"), "Revealed pull cards must render bold SSR/SR/R/N rarity banners");
+  assert.ok(ritualTs.includes("h3-cf-stars"), "Revealed pull cards must render bold bottom-edge star emblems");
+  assert.ok(ritualTs.includes("h3-single-aura"), "Single-pull reveal must project open-cosmos tiered aura");
+  assert.ok(wishRendererTs.includes("h3-fc-ssr-pip"), "Banner Hall featured 5★ frames must display unified SSR emblem");
   assert.ok(ritualTs.includes("data-spread-again-10"), "Reveal dock must always surface the high-gravity Wish x10 CTA");
   assert.ok(ritualTs.includes("h3-gravity-strip"), "Reveal dock must render Goal-Gradient pity/spark/chest/teaser gravity hooks");
   assert.ok(ritualTs.includes("enterBlindBoxTable"), "Unsealing envelope must deal sealed cards without spoiling rarity");
