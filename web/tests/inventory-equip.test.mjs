@@ -13,6 +13,7 @@ import { createDefaultCashShopFactory } from "../src/cashshop/cashShopFactory.ts
 import { CashShopState } from "../src/cashshop/cashShopState.ts";
 import { BAG_CATEGORY_TABS, filterBagItemsByQuery } from "../src/inventory/inventoryRenderer.ts";
 import { InventoryState } from "../src/inventory/inventoryState.ts";
+import { CURATED_STARTER_COSTUMES } from "../src/inventory/starterCostumes.ts";
 import {
   filterMobileBagItems,
   isMobileInventoryViewport,
@@ -272,4 +273,57 @@ test("Authentic 8-Slot Multi-Accessory Management equips all 8 sub-slots simulta
   assert.equal(cleared.stats.accessoryLayerCount, 0);
   assert.ok(inv.getEquipped("weapon"), "unequipAllAccessories must preserve combat Weapon!");
   assert.ok(inv.getEquipped("costume_hair"), "unequipAllAccessories must preserve Costume Hair!");
+});
+
+test("all 8 heroes start equipped with a curated 5-piece 3D starter costume verified against gear_manifest.json and recreated WebP icons", () => {
+  const assetsRoot = path.resolve(import.meta.dirname, "../../staging/assets");
+  const gearManifest = JSON.parse(fs.readFileSync(path.join(assetsRoot, "gear_manifest.json"), "utf8"));
+  const expectedHeroes = ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"];
+  const expectedSlots = {
+    costume_hair: "EP_DEFENCE_HAIR",
+    costume_top: "EP_DEFENCE_BODY",
+    costume_bottom: "EP_DEFENCE_LEG",
+    costume_gloves: "EP_DEFENCE_HAND",
+    costume_shoes: "EP_DEFENCE_FOOT",
+  };
+
+  assert.deepEqual(Object.keys(CURATED_STARTER_COSTUMES).sort(), [...expectedHeroes].sort());
+  const inv = new InventoryState();
+
+  for (const heroId of expectedHeroes) {
+    const equipped = inv.setActiveHero(heroId);
+    const set = CURATED_STARTER_COSTUMES[heroId];
+    assert.equal(set.pieces.length, 5, `${heroId} must define 5 starter costume pieces`);
+
+    for (const [slot, expectedEp] of Object.entries(expectedSlots)) {
+      const item = equipped[slot];
+      assert.ok(item, `${heroId} missing starter ${slot}`);
+      assert.equal(item.tab, "costume");
+      assert.equal(item.isCashAvatar, true);
+      assert.equal(item.heroId, heroId);
+      assert.ok(typeof item.productId === "number" && item.productId > 0, `${heroId} ${slot} must have real productId`);
+
+      const gear = gearManifest.items[String(item.productId)];
+      assert.ok(gear, `${heroId} ${slot} productId ${item.productId} missing from gear_manifest.json`);
+      assert.equal(gear.heroId, heroId, `${heroId} ${slot} gear heroId mismatch`);
+      assert.equal(gear.equipPos, expectedEp, `${heroId} ${slot} gear equipPos mismatch`);
+      assert.equal(gear.mode, "skinned", `${heroId} ${slot} gear must be skinned`);
+      assert.ok(fs.existsSync(path.join(assetsRoot, gear.path)), `Missing GLB: ${gear.path}`);
+
+      const iconRel = item.icon.replace(/^\/staging\/assets\//, "");
+      assert.ok(iconRel.endsWith(".webp"), `${heroId} ${slot} icon must be recreated WebP`);
+      assert.ok(fs.existsSync(path.join(assetsRoot, iconRel)), `Missing icon: ${iconRel}`);
+    }
+  }
+
+  // Starter costume pieces remain freely unequippable & re-equippable (zero ID collision with combat armor)
+  inv.setActiveHero("elesis");
+  const unTop = inv.unequipSlot("costume_top");
+  assert.equal(unTop.ok, true);
+  assert.equal(inv.getEquipped("costume_top"), null);
+  assert.ok(inv.getBagItem("starter_costume_top_elesis"));
+  assert.equal(inv.getEquipped("top")?.id, "starter_top_elesis");
+  const reTop = inv.equipItem("starter_costume_top_elesis");
+  assert.equal(reTop.ok, true);
+  assert.equal(inv.getEquipped("costume_top")?.productId, 990102);
 });

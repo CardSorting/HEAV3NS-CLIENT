@@ -11,6 +11,7 @@
 import type { CashShopDeliveredBagItem } from "../cashshop/types";
 import { STARTER_GEAR_ICONS } from "../icons/celestialStarterIcons.ts";
 import { defaultStatsForSlot, resolveEquipSlot } from "./slotResolver.ts";
+import { buildStarterCostumeEquipped } from "./starterCostumes.ts";
 import {
   ACCESSORY_SLOT_IDS,
   getSlotLayer,
@@ -47,19 +48,8 @@ const HERO_DISPLAY_LABELS: Record<string, { name: string; weapon: string }> = {
 function createStarterEquipped(heroId = "elsword"): Partial<Record<EquipSlotId, InventoryItem>> {
   const meta = HERO_DISPLAY_LABELS[heroId] ?? HERO_DISPLAY_LABELS.elsword;
   return {
-    // Costume Layer starter
-    costume_hair: {
-      id: `starter_hair_${heroId}`,
-      tab: "costume",
-      name: `${meta.name} Starter Hair`,
-      icon: STARTER_GEAR_ICONS.hair,
-      qty: 1,
-      desc: `Default ${meta.name} avatar hair.`,
-      equipSlot: "costume_hair",
-      isCashAvatar: true,
-      heroId,
-      stats: { physDef: 40, magDef: 30, critPct: 1 },
-    },
+    // Curated 5-piece HEAV3NS 3D Starter Fashion Set (Hair + Top + Bottom + Gloves + Shoes)
+    ...buildStarterCostumeEquipped(heroId),
     // Equipment Layer starters (Combat Armor, Weapon, Accessories)
     top: {
       id: `starter_top_${heroId}`,
@@ -222,6 +212,20 @@ export class InventoryState {
 
   getAllEquipped(): Partial<Record<EquipSlotId, InventoryItem>> {
     return { ...this.equipped };
+  }
+
+  /**
+   * Non-mutating read of any hero's live equipped wardrobe (lazily seeding that hero's
+   * curated starter fashion + equipment if unseen) without changing `activeHeroId`.
+   */
+  getEquippedForHero(heroId: string): Partial<Record<EquipSlotId, InventoryItem>> {
+    const normalized = heroId.trim().toLowerCase() || "elsword";
+    let wardrobe = this.equippedByHero.get(normalized);
+    if (!wardrobe) {
+      wardrobe = createStarterEquipped(normalized);
+      this.equippedByHero.set(normalized, wardrobe);
+    }
+    return { ...wardrobe };
   }
 
   getSelectedItem(): { item: InventoryItem | null; source: "bag" | "equipped"; slot?: EquipSlotId } {

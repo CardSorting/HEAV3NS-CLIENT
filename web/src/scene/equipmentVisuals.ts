@@ -184,10 +184,33 @@ export class EquipmentVisualManager {
   private weaponPoseHidden = false;
   private lastDefaultWeaponVisible = true;
   private lastDefaultWeapon2Visible = true;
+  private preserveDefaultWeaponWhenEmpty = false;
 
   constructor(shaderGlobals: ElswordShaderGlobals, maxAnisotropy = 4) {
     this.shaderGlobals = shaderGlobals;
     this.maxAnisotropy = maxAnisotropy;
+  }
+
+  /**
+   * When true (used by Lobby / Character Create turntable), keeps the character GLB's
+   * built-in iconic `Weapon` / `Weapon2` visible whenever no 3D weapon replacement is equipped.
+   */
+  public setPreserveDefaultWeaponWhenEmpty(preserve: boolean): void {
+    this.preserveDefaultWeaponWhenEmpty = preserve;
+  }
+
+  /**
+   * Injects an already-fetched `GearManifest` (shared across Field + Lobby + Sparring stages)
+   * to prevent duplicate 1.67 MB network fetches.
+   */
+  public setManifest(manifest: GearManifest, baseUrl = "/staging/assets"): void {
+    this.baseUrl = baseUrl;
+    this.manifest = manifest;
+    this.manifestLoadPromise = Promise.resolve(manifest);
+  }
+
+  public getManifest(): GearManifest | null {
+    return this.manifest;
   }
 
   private manifestLoadPromise: Promise<GearManifest | null> | null = null;
@@ -223,12 +246,33 @@ export class EquipmentVisualManager {
     this.previewOverlay = null;
   }
 
+  public setHeroContext(
+    heroId: string,
+    defaultWeaponBone = "Dummy1_Rhand",
+    supportsGearManifestSwap = true
+  ): void {
+    this.activeCharacterId = heroId.trim().toLowerCase() || "elsword";
+    this.defaultWeaponBone = defaultWeaponBone || "Dummy1_Rhand";
+    this.supportsGearManifestSwap = supportsGearManifestSwap;
+    this.previewOverlay = null;
+  }
+
   /** Attaches to the loaded character GLB scene graph (bones + default body/weapon parts) for ANY of the 8 heroes. */
-  attachCharacterRig(gltfScene: THREE.Object3D, profile?: CharacterRuntimeProfile): void {
+  attachCharacterRig(
+    gltfScene: THREE.Object3D,
+    profile?: CharacterRuntimeProfile | { heroId: string; weaponAttachBone?: string; supportsGearManifestSwap?: boolean },
+    options?: { deferSync?: boolean }
+  ): void {
     if (profile) {
-      this.activeCharacterId = profile.id;
-      this.defaultWeaponBone = profile.fx.weaponAttachBone || "Dummy1_Rhand";
-      this.supportsGearManifestSwap = profile.capabilities.supportsGearManifestSwap;
+      if ("fx" in profile) {
+        this.activeCharacterId = profile.id;
+        this.defaultWeaponBone = profile.fx.weaponAttachBone || "Dummy1_Rhand";
+        this.supportsGearManifestSwap = profile.capabilities.supportsGearManifestSwap;
+      } else {
+        this.activeCharacterId = profile.heroId.trim().toLowerCase() || "elsword";
+        this.defaultWeaponBone = profile.weaponAttachBone || "Dummy1_Rhand";
+        this.supportsGearManifestSwap = profile.supportsGearManifestSwap ?? true;
+      }
       this.previewOverlay = null;
     }
     this.clearAllMounted();
@@ -250,9 +294,50 @@ export class EquipmentVisualManager {
       }
     });
 
-    if (this.manifest && this.supportsGearManifestSwap) {
+    if (!options?.deferSync && this.manifest && this.supportsGearManifestSwap) {
       void this.syncEquipped(this.lastEquipped);
     }
+  }
+
+  /**
+   * Pre-warms all GLB `ArrayBuffer`s required for `equipped` on `heroId` into `this.glbCache`
+   * off-scene (while a previous hero remains visible on stage), enabling zero-flicker atomic swaps.
+   */
+  public async preloadEquippedGlbs(
+    equipped: Partial<Record<EquipSlotId, InventoryItem>>,
+    heroId?: string
+  ): Promise<void> {
+    if (!this.manifest) return;
+    const targetHero = (heroId ?? this.activeCharacterId).trim().toLowerCase() || "elsword";
+    const paths = new Set<string>();
+    const collectItem = (item: InventoryItem | undefined): void => {
+      if (!item || !this.manifest) return;
+      let entry: GearManifestEntry | undefined;
+      if (item.productId !== undefined) {
+        entry = this.manifest.items[String(item.productId)];
+      }
+      if (!entry) {
+        entry = this.manifest.items[item.id];
+      }
+      if (!entry) return;
+      if (entry.heroId && entry.heroId !== "all" && entry.heroId !== targetHero) return;
+      const primary = entry.heroPaths?.[targetHero] ?? entry.path;
+      if (primary) paths.add(primary);
+      if (entry.secondaryPath) paths.add(entry.secondaryPath);
+      if (entry.hyperPath) paths.add(entry.hyperPath);
+      if (entry.secondaryHyperPath) paths.add(entry.secondaryHyperPath);
+      for (const am of entry.attachedMeshes ?? []) {
+        if (am.path) paths.add(am.path);
+      }
+      for (const ap of entry.attachedParticles ?? []) {
+        if (ap.meshPath) paths.add(ap.meshPath);
+      }
+    };
+    for (const item of Object.values(equipped)) {
+      collectItem(item);
+    }
+    if (paths.size === 0) return;
+    await Promise.all(Array.from(paths, (p) => this.fetchGlb(p)));
   }
 
   /** Temporarily overlays Cash Shop Try-On items onto the active hero without mutating Bag/Equipped state. */
@@ -360,13 +445,18 @@ export class EquipmentVisualManager {
     this.mounted.clear();
   }
 
-  /** Cleanly unmounts all 3D gear meshes, mixers, glow handles, and particle emitters without discarding cached GLB buffers. */
-  public dispose(): void {
+  /** Detaches from the current character rig & disposes mounted visuals while keeping manifest and GLB cache warm. */
+  public detachCharacterRig(): void {
     this.syncSeq += 1;
     this.clearAllMounted();
     this.elswordRoot = null;
     this.bonesByName.clear();
     this.defaultParts.clear();
+  }
+
+  /** Cleanly unmounts all 3D gear meshes, mixers, glow handles, and particle emitters without discarding cached GLB buffers. */
+  public dispose(): void {
+    this.detachCharacterRig();
   }
 
   private unmountSlot(slotKey: string): void {
@@ -501,7 +591,7 @@ export class EquipmentVisualManager {
       });
       hiddenDefaults.add("Weapon");
       hiddenDefaults.add("Weapon2");
-    } else if (!costumeWeapon && !combatWeapon) {
+    } else if (!costumeWeapon && !combatWeapon && !this.preserveDefaultWeaponWhenEmpty) {
       hiddenDefaults.add("Weapon");
       hiddenDefaults.add("Weapon2");
     }

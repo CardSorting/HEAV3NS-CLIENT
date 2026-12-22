@@ -6,17 +6,25 @@
  * when entering Ruben Village, and syncing selected/created characters cleanly).
  */
 import { getClassDisplayName, sanitizeBrandText } from "../branding/brandIdentity";
+import {
+  buildStarterCostumeEquipped,
+  describeHeroOutfitLabel,
+} from "../inventory/starterCostumes";
+import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import { renderLobbyChrome, type LobbyCreateMobileTab } from "../lobby/lobbyRenderer";
 import { LobbyState } from "../lobby/lobbyState";
 import { LobbyStage3D } from "../lobby/lobbyStage3d";
 import type { LobbyManifest, LobbyScreenMode, SavedLobbyCharacter } from "../lobby/types";
 import type { IdlePoseController } from "../poses/idlePoseController";
+import type { GearManifest } from "../scene/equipmentVisuals";
 
 export interface LobbyCallbacks {
   onEnterWorld: (char: SavedLobbyCharacter) => void | Promise<void>;
   onBufferedEnterWorld?: (char: SavedLobbyCharacter, run: () => Promise<void>) => Promise<void>;
   onCharacterCreated?: (char: SavedLobbyCharacter) => void;
   onModeChanged?: (mode: LobbyScreenMode) => void;
+  getHeroEquipped?: (heroId: string) => Partial<Record<EquipSlotId, InventoryItem>>;
+  loadGearManifest?: () => Promise<GearManifest | null>;
   onOpenServerModal: () => void;
   onLog: (msg: string) => void;
 }
@@ -33,6 +41,8 @@ export class LobbyController {
   private serverStatus: "disconnected" | "connecting" | "online" = "disconnected";
   private enteringWorld = false;
   private createMobileTab: LobbyCreateMobileTab = "create";
+  private outfitPreviewEnabled = true;
+  private pendingGearManifest: { manifest: GearManifest; baseUrl: string } | null = null;
   private initialStagePromise: Promise<void> = Promise.resolve();
   private modeSwitchTimer: ReturnType<typeof setTimeout> | null = null;
   private modeSwitchSeq = 0;
@@ -71,6 +81,15 @@ export class LobbyController {
       if (this.poseController) {
         this.stage.setPoseController(this.poseController);
       }
+      if (this.cb.loadGearManifest) {
+        this.stage.setGearManifestLoader(this.cb.loadGearManifest);
+      }
+      if (this.pendingGearManifest) {
+        this.stage.setGearManifest(
+          this.pendingGearManifest.manifest,
+          this.pendingGearManifest.baseUrl
+        );
+      }
     }
 
     window.addEventListener("resize", () => {
@@ -87,6 +106,35 @@ export class LobbyController {
   public setPoseController(ctrl: IdlePoseController): void {
     this.poseController = ctrl;
     this.stage?.setPoseController(ctrl);
+  }
+
+  public setGearManifest(manifest: GearManifest, baseUrl = this.baseUrl): void {
+    this.pendingGearManifest = { manifest, baseUrl };
+    this.stage?.setGearManifest(manifest, baseUrl);
+  }
+
+  public getEquipmentDiagnostics() {
+    return this.stage?.getEquipmentDiagnostics() ?? null;
+  }
+
+  private resolveHeroWardrobe(
+    heroId: string,
+    screen: LobbyScreenMode
+  ): Partial<Record<EquipSlotId, InventoryItem>> {
+    if (screen === "create") {
+      return buildStarterCostumeEquipped(heroId);
+    }
+    return this.cb.getHeroEquipped
+      ? this.cb.getHeroEquipped(heroId)
+      : buildStarterCostumeEquipped(heroId);
+  }
+
+  private resolveStageEquipped(
+    heroId: string,
+    screen: LobbyScreenMode
+  ): Partial<Record<EquipSlotId, InventoryItem>> {
+    if (!this.outfitPreviewEnabled) return {};
+    return this.resolveHeroWardrobe(heroId, screen);
   }
 
   public setServerStatus(status: "disconnected" | "connecting" | "online"): void {
@@ -189,8 +237,13 @@ export class LobbyController {
       }
       this.render();
       this.stage?.start();
+      const previewTpl = this.state.getActivePreviewTemplate();
       const showPromise =
-        this.stage?.showCharacter(this.state.getActivePreviewTemplate(), true) ?? Promise.resolve();
+        this.stage?.showCharacter(
+          previewTpl,
+          true,
+          this.resolveStageEquipped(previewTpl.id, this.state.screen)
+        ) ?? Promise.resolve();
       if (this.initialStagePromise === undefined || this.state.screen === "select") {
         this.initialStagePromise = showPromise.catch(() => undefined);
       }
@@ -232,6 +285,13 @@ export class LobbyController {
   public render(): void {
     if (!this.state || !this.chromeEl || !this.bgImgEl) return;
     const st = this.state;
+    const activePreviewTpl = st.getActivePreviewTemplate();
+    const activeWardrobe = this.resolveHeroWardrobe(activePreviewTpl.id, st.screen);
+    const outfitLabel = describeHeroOutfitLabel(
+      activePreviewTpl.id,
+      activeWardrobe,
+      this.outfitPreviewEnabled
+    );
     renderLobbyChrome(this.chromeEl, this.bgImgEl, st, this.baseUrl, this.serverStatus, {
       onSelectCreateTemplate: (charId) => {
         const tpl = st.selectCreateTemplate(charId);
@@ -239,7 +299,7 @@ export class LobbyController {
         if (sc?.accent) this.stage?.setAccentColor(sc.accent);
         this.render();
         if (tpl) {
-          void this.stage?.showCharacter(tpl, true);
+          void this.stage?.showCharacter(tpl, true, this.resolveStageEquipped(tpl.id, st.screen));
         }
       },
       onSelectSecondClass: (secondClassId) => {
@@ -277,7 +337,12 @@ export class LobbyController {
           const selSc = st.getSelectedSecondClass();
           if (selSc?.accent) this.stage?.setAccentColor(selSc.accent);
           this.render();
-          void this.stage?.showCharacter(st.getActivePreviewTemplate(), true);
+          const createdTpl = st.getActivePreviewTemplate();
+          void this.stage?.showCharacter(
+            createdTpl,
+            true,
+            this.resolveStageEquipped(createdTpl.id, st.screen)
+          );
         } else {
           this.render();
         }
@@ -294,7 +359,12 @@ export class LobbyController {
         if (selSc?.accent) this.stage?.setAccentColor(selSc.accent);
         this.render();
         if (ch) {
-          void this.stage?.showCharacter(st.getActivePreviewTemplate(), true);
+          const nextTpl = st.getActivePreviewTemplate();
+          void this.stage?.showCharacter(
+            nextTpl,
+            true,
+            this.resolveStageEquipped(nextTpl.id, st.screen)
+          );
         }
       },
       onDeleteRosterChar: (uid) => {
@@ -302,10 +372,25 @@ export class LobbyController {
         this.cb.onModeChanged?.(st.screen);
         this.stage?.setFramingMode(st.screen === "create" ? "create" : "select");
         this.render();
-        void this.stage?.showCharacter(st.getActivePreviewTemplate(), false);
+        const nextTpl = st.getActivePreviewTemplate();
+        void this.stage?.showCharacter(
+          nextTpl,
+          false,
+          this.resolveStageEquipped(nextTpl.id, st.screen)
+        );
       },
       onPlayReadyPose: () => {
         this.stage?.playReadyAction();
+      },
+      onToggleOutfitPreview: () => {
+        this.outfitPreviewEnabled = !this.outfitPreviewEnabled;
+        this.render();
+        const tpl = st.getActivePreviewTemplate();
+        void this.stage?.showCharacter(
+          tpl,
+          false,
+          this.resolveStageEquipped(tpl.id, st.screen)
+        );
       },
       onStartGame: (char) => {
         void this.enterWorld(char);
@@ -313,7 +398,10 @@ export class LobbyController {
       onOpenServerModal: () => {
         this.cb.onOpenServerModal();
       },
-    }, this.enteringWorld, this.createMobileTab);
+    }, this.enteringWorld, this.createMobileTab, {
+      enabled: this.outfitPreviewEnabled,
+      label: outfitLabel,
+    });
 
     // Measure actual live `.lob-stage-viewport` after DOM paint so 3D hero is framed with 0px overlap
     requestAnimationFrame(() => this.syncStageSafeRect());

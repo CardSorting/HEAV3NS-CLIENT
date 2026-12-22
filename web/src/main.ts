@@ -58,6 +58,7 @@ import {
   type CombatMetaData,
   type LineMapData,
 } from "./scene/assetLoader";
+import type { GearManifest } from "./scene/equipmentVisuals";
 import { LazyAssetManager } from "./scene/lazyAssetManager";
 import {
   INITIAL_RELEASE_POLICY,
@@ -679,7 +680,8 @@ async function bootstrap(): Promise<void> {
         void renderer.preloadHeroSkillEffects(profile.id);
       }
       if (profile.capabilities.supportsGearManifestSwap) {
-        void lazyAssets.ensure("gear_manifest").then(() => renderer.syncEquippedVisuals(heroEquipped));
+        await lazyAssets.ensure("gear_manifest");
+        await renderer.syncEquippedVisuals(heroEquipped);
       }
 
       skillAudio.setActiveCharacterProfile(profile);
@@ -719,10 +721,27 @@ async function bootstrap(): Promise<void> {
     onOpenServerModal() {
       hud.toggleWindow("win-server");
     },
+    getHeroEquipped(heroId) {
+      return inventory.state.getEquippedForHero(heroId);
+    },
+    loadGearManifest() {
+      return lazyAssets.ensure<GearManifest | null>("gear_manifest");
+    },
     onLog(msg) {
       hud.appendChat(msg, "system");
     },
   });
+
+  // Register shared 3D Gear & Costume Manifest BEFORE lobby.load so Lobby + Create + World share 1 fetch!
+  lazyAssets.register(
+    "gear_manifest",
+    async () => {
+      const gm = await renderer.loadGearManifest("/staging/assets");
+      if (gm) lobby.setGearManifest(gm, "/staging/assets");
+      return gm;
+    },
+    "3D Gear & Costume Manifest"
+  );
 
   const returnToLobbyBuffered = async (): Promise<void> => {
     if (inLobby || pageTransitions.isInFlight()) return;
@@ -1562,12 +1581,6 @@ async function bootstrap(): Promise<void> {
       return stManifest;
     },
     "Skill Tree Manifest"
-  );
-
-  lazyAssets.register(
-    "gear_manifest",
-    async () => renderer.loadGearManifest("/staging/assets"),
-    "3D Gear & Costume Manifest"
   );
 
   lazyAssets.register(

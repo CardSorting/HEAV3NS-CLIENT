@@ -8,6 +8,8 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { buildStarterCostumeEquipped } from "../inventory/starterCostumes";
+import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import type { IdlePoseController } from "../poses/idlePoseController";
 import {
   applyElswordCharacterShader,
@@ -17,6 +19,7 @@ import {
   type ElswordShaderGlobals,
 } from "../scene/characterShaders";
 import { AnimeCharacterLifeRig } from "../scene/animeFaceRig";
+import { EquipmentVisualManager, type GearManifest } from "../scene/equipmentVisuals";
 import { SecondarySpringPhysicsRig } from "../scene/secondarySpringPhysics";
 import {
   computeLobbySafeRect,
@@ -24,6 +27,17 @@ import {
   type ShowcaseSafeRect,
 } from "../scene/showcaseFraming";
 import type { LobbyCharacterTemplate } from "./types";
+
+const LOBBY_HERO_WEAPON_BONES: Readonly<Record<string, string>> = {
+  elsword: "Dummy1_Rhand",
+  aisha: "Dummy1_Rhand",
+  rena: "Dummy2_Lhand",
+  raven: "Dummy1_Rhand",
+  eve: "Dummy1_Rhand",
+  chung: "Dummy1_Rhand",
+  ara: "Dummy3_Weapon",
+  elesis: "Dummy3_Weapon",
+};
 
 export class LobbyStage3D {
   private readonly canvas: HTMLCanvasElement;
@@ -49,6 +63,8 @@ export class LobbyStage3D {
   private readyTimer = 0;
   private readonly lifeRig = new AnimeCharacterLifeRig();
   private readonly springRig = new SecondarySpringPhysicsRig();
+  private readonly equipmentVisuals: EquipmentVisualManager;
+  private externalManifestLoader: (() => Promise<GearManifest | null>) | null = null;
   private poseController: IdlePoseController | null = null;
 
   private baseUrl = "/staging/assets";
@@ -58,6 +74,7 @@ export class LobbyStage3D {
   private rafId = 0;
   private lastT = 0;
   private loadSeq = 0;
+  private attachedRigSeq = 0;
 
   // Interactive 360° turntable rotation
   private yaw = -0.14;
@@ -89,6 +106,8 @@ export class LobbyStage3D {
     this.shaderGlobals = createShaderGlobals();
     this.shaderGlobals.uPlayerFootY.value = 0;
     this.shaderGlobals.uSunDir.value.set(0.42, 0.65, 0.63).normalize();
+    this.equipmentVisuals = new EquipmentVisualManager(this.shaderGlobals, 4);
+    this.equipmentVisuals.setPreserveDefaultWeaponWhenEmpty(true);
 
     const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.95);
     this.scene.add(hemi);
@@ -190,6 +209,27 @@ export class LobbyStage3D {
     this.poseController = ctrl;
   }
 
+  public setGearManifest(manifest: GearManifest, baseUrl = this.baseUrl): void {
+    this.equipmentVisuals.setManifest(manifest, baseUrl);
+  }
+
+  public setGearManifestLoader(loader: () => Promise<GearManifest | null>): void {
+    this.externalManifestLoader = loader;
+  }
+
+  private async ensureGearManifest(): Promise<GearManifest | null> {
+    const existing = this.equipmentVisuals.getManifest();
+    if (existing) return existing;
+    if (this.externalManifestLoader) {
+      const loaded = await this.externalManifestLoader();
+      if (loaded) {
+        this.equipmentVisuals.setManifest(loaded, this.baseUrl);
+        return loaded;
+      }
+    }
+    return this.equipmentVisuals.loadManifest(this.baseUrl);
+  }
+
   public setAccentColor(hex: string): void {
     const mat = this.ringMesh.material as THREE.MeshBasicMaterial;
     if (mat && hex) {
@@ -286,32 +326,55 @@ export class LobbyStage3D {
     }
   }
 
-  public async showCharacter(tpl: LobbyCharacterTemplate, playReady = true): Promise<void> {
+  public async showCharacter(
+    tpl: LobbyCharacterTemplate,
+    playReady = true,
+    equipped?: Partial<Record<EquipSlotId, InventoryItem>>
+  ): Promise<void> {
     // Accent ring color matches selected character's signature palette
     (this.ringMesh.material as THREE.MeshBasicMaterial).color.set(tpl.accent);
 
+    const desiredEquipped = equipped ?? buildStarterCostumeEquipped(tpl.id);
+    const seq = ++this.loadSeq;
+
+    // Fast path: same hero is already mounted on stage -> atomically sync updated outfit without reloading GLB
     if (this.activeCharId === tpl.id && this.activeGlbObj) {
+      const manifest = await this.ensureGearManifest();
+      if (seq !== this.loadSeq || this.activeCharId !== tpl.id || !this.activeGlbObj) return;
+      if (manifest) {
+        await this.equipmentVisuals.syncEquipped(desiredEquipped);
+      }
+      if (seq !== this.loadSeq) return;
       if (playReady) this.playReadyAction();
       return;
     }
-    this.activeCharId = tpl.id;
-    const seq = ++this.loadSeq;
 
     if (!tpl.lobbyGlb) return;
-    let buf = this.glbCache.get(tpl.lobbyGlb);
-    if (!buf) {
+    const glbPromise = (async (): Promise<ArrayBuffer | null> => {
+      const cached = this.glbCache.get(tpl.lobbyGlb);
+      if (cached) return cached;
       const resp = await fetch(`${this.baseUrl}/${tpl.lobbyGlb}`);
-      if (!resp.ok) return;
-      buf = await resp.arrayBuffer();
-      this.glbCache.set(tpl.lobbyGlb, buf);
+      if (!resp.ok) return null;
+      const arr = await resp.arrayBuffer();
+      this.glbCache.set(tpl.lobbyGlb, arr);
+      return arr;
+    })();
+    const manifestPromise = this.ensureGearManifest();
+
+    const [buf, manifest] = await Promise.all([glbPromise, manifestPromise]);
+    if (!buf || seq !== this.loadSeq) return;
+
+    // Parse lobby GLB AND pre-warm all required costume GLBs off-scene while previous hero remains visible!
+    const [gltf] = await Promise.all([
+      this.loader.parseAsync(buf.slice(0), ""),
+      manifest ? this.equipmentVisuals.preloadEquippedGlbs(desiredEquipped, tpl.id) : Promise.resolve(),
+    ]);
+    if (seq !== this.loadSeq) {
+      disposeShadedObjectTree(gltf.scene);
+      return;
     }
-    if (seq !== this.loadSeq) return;
 
-    const gltf = await this.loader.parseAsync(buf.slice(0), "");
-    if (seq !== this.loadSeq) return;
-
-    this.clearCurrentCharacter();
-
+    // Apply cel shaders & prepare rig OFF-SCENE (not yet added to charHolder -> zero bare-armor frames!)
     const meshes: (THREE.Mesh | THREE.SkinnedMesh)[] = [];
     gltf.scene.traverse((obj) => {
       if ((obj as THREE.SkinnedMesh).isSkinnedMesh || (obj as THREE.Mesh).isMesh) {
@@ -325,13 +388,38 @@ export class LobbyStage3D {
         castShadow: false,
       });
     }
+
+    this.clearCurrentCharacter();
+    this.activeCharId = tpl.id;
+    this.attachedRigSeq = seq;
+    this.equipmentVisuals.attachCharacterRig(
+      gltf.scene,
+      {
+        heroId: tpl.id,
+        weaponAttachBone: LOBBY_HERO_WEAPON_BONES[tpl.id] ?? "Dummy1_Rhand",
+        supportsGearManifestSwap: true,
+      },
+      { deferSync: true }
+    );
+    if (manifest) {
+      await this.equipmentVisuals.syncEquipped(desiredEquipped);
+    }
+    if (seq !== this.loadSeq) {
+      if (this.attachedRigSeq === seq) {
+        this.equipmentVisuals.detachCharacterRig();
+      }
+      disposeShadedObjectTree(gltf.scene);
+      if (this.activeCharId === tpl.id && !this.activeGlbObj) {
+        this.activeCharId = "";
+      }
+      return;
+    }
+
     this.lifeRig.attach(gltf.scene, tpl.id, 4);
     this.springRig.attach(gltf.scene, tpl.id);
 
     // Face camera cleanly (+X forward in KOG coordinates -> rotate Y by -PI/2 so character faces +Z camera!)
     gltf.scene.rotation.y = -Math.PI / 2;
-    this.charHolder.add(gltf.scene);
-    this.activeGlbObj = gltf.scene;
     this.yaw = -0.14;
     this.targetYaw = -0.14;
 
@@ -359,6 +447,10 @@ export class LobbyStage3D {
     } else if (this.waitAction) {
       this.waitAction.reset().play();
     }
+    // Evaluate keyframe 0 before mounting into charHolder so zero T-pose frames ever paint
+    this.mixer.update(0);
+    this.charHolder.add(gltf.scene);
+    this.activeGlbObj = gltf.scene;
 
     // Lazily upgrade Lobby turntable wait pose to the player's saved custom idle or authentic class stance!
     if (this.poseController) {
@@ -400,6 +492,10 @@ export class LobbyStage3D {
     return this.springRig.getDiagnostics();
   }
 
+  public getEquipmentDiagnostics() {
+    return this.equipmentVisuals.getActiveVisualSummary();
+  }
+
   public getActiveCharId(): string {
     return this.activeCharId;
   }
@@ -423,6 +519,7 @@ export class LobbyStage3D {
   }
 
   private clearCurrentCharacter(): void {
+    this.equipmentVisuals.detachCharacterRig();
     this.springRig.detach();
     this.lifeRig.dispose();
     this.springRig.preMixerRestore();
@@ -459,6 +556,7 @@ export class LobbyStage3D {
         }
       }
     }
+    this.equipmentVisuals.update(dt, false);
     this.lifeRig.update(dt, { allowBlink: true, allowMicroLife: this.readyTimer <= 0 });
 
     this.yaw += (this.targetYaw - this.yaw) * Math.min(1, dt * 10);

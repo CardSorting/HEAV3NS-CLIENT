@@ -45,8 +45,14 @@ export interface LobbyDomActions {
   onSelectRosterChar: (uid: string) => void;
   onDeleteRosterChar: (uid: string) => void;
   onPlayReadyPose: () => void;
+  onToggleOutfitPreview?: () => void;
   onStartGame: (char: SavedLobbyCharacter) => void;
   onOpenServerModal: () => void;
+}
+
+export interface LobbyOutfitBadgeState {
+  enabled: boolean;
+  label: string;
 }
 
 function escapeHtml(s: string): string {
@@ -200,8 +206,11 @@ export function renderLobbyChrome(
   serverStatus: "disconnected" | "connecting" | "online",
   actions: LobbyDomActions,
   enteringWorld = false,
-  createMobileTab: LobbyCreateMobileTab = "create"
+  createMobileTab: LobbyCreateMobileTab = "create",
+  outfitState: LobbyOutfitBadgeState = { enabled: true, label: "" }
 ): void {
+  const outfitEnabled = outfitState.enabled;
+  const outfitLabel = outfitState.label;
   const activeTpl: LobbyCharacterTemplate = state.getActivePreviewTemplate();
   const desiredBg = getHeroLobbyBackdropUrl(activeTpl.id);
   if (desiredBg && bgImgEl.getAttribute("src") !== desiredBg) {
@@ -411,8 +420,9 @@ export function renderLobbyChrome(
             <div class="lob-id-row">
               <div class="lob-id-name">${escapeHtml(activeScDisplayName)}</div>
               <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
+              <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Curated Starter Fashion"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Curated Starter Fashion"}">👗</button>
             </div>
-            <div class="lob-id-sub">${escapeHtml(activeHeroName)} · Instant All-Skills Unlocked</div>
+            <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">✦ ${escapeHtml(outfitLabel)}</span>` : ""} · Instant All-Skills Unlocked</div>
           </div>
           <span class="lob-spin-hint" aria-hidden="true">↔ 360°</span>
         </div>
@@ -546,8 +556,9 @@ export function renderLobbyChrome(
                   <div class="lob-id-row">
                     <div class="lob-id-name">${escapeHtml(selDisplayNick)}</div>
                     <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
+                    <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look" : "Show Equipped Wardrobe"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Show Equipped Wardrobe"}">👗</button>
                   </div>
-                  <div class="lob-id-sub">${escapeHtml(selHeroName)} · ${selEligible ? "⚔ PvP Arena &amp; Astralyn Realms" : "🏘 Astralyn Realms"}</div>
+                  <div class="lob-id-sub">${escapeHtml(selHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">✦ ${escapeHtml(outfitLabel)}</span>` : ""} · ${selEligible ? "⚔ PvP Arena &amp; Astralyn Realms" : "🏘 Astralyn Realms"}</div>
                 </div>`
               : ""
           }
@@ -673,6 +684,9 @@ export function renderLobbyChrome(
   });
   chromeEl.querySelectorAll<HTMLElement>('[data-action="play-pose"]').forEach((el) => {
     el.onclick = () => actions.onPlayReadyPose();
+  });
+  chromeEl.querySelectorAll<HTMLElement>('[data-action="toggle-outfit"]').forEach((el) => {
+    el.onclick = () => actions.onToggleOutfitPreview?.();
   });
   chromeEl.querySelectorAll<HTMLElement>('[data-action="start-game"]').forEach((el) => {
     el.onclick = () => {

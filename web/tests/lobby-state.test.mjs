@@ -9,13 +9,26 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
+import { InventoryState } from "../src/inventory/inventoryState.ts";
+import {
+  CURATED_STARTER_COSTUMES,
+  buildStarterCostumeEquipped,
+  describeHeroOutfitLabel,
+} from "../src/inventory/starterCostumes.ts";
 import {
   LobbyState,
   MAX_CHARACTER_SLOTS,
   PVP_START_LEVEL,
   validateNickname,
 } from "../src/lobby/lobbyState.ts";
+import { createShaderGlobals } from "../src/scene/characterShaders.ts";
+import {
+  EquipmentVisualManager,
+  resolveDefaultBodyPartName,
+} from "../src/scene/equipmentVisuals.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STAGING_ASSETS = path.resolve(__dirname, "../../staging/assets");
@@ -186,4 +199,190 @@ test("LobbyState PvP lifecycle: Lv.65 2nd-class starter, 2nd-class creation, sel
   }
   assert.equal(st.roster.length, 0);
   assert.equal(st.screen, "create");
+});
+
+function stripEmbeddedTexturesForNodeGltf(buf) {
+  const jlen = buf.readUInt32LE(12);
+  const gltf = JSON.parse(buf.subarray(20, 20 + jlen).toString("utf8"));
+  delete gltf.images;
+  delete gltf.textures;
+  for (const mat of gltf.materials ?? []) {
+    if (mat.pbrMetallicRoughness) {
+      delete mat.pbrMetallicRoughness.baseColorTexture;
+      delete mat.pbrMetallicRoughness.metallicRoughnessTexture;
+    }
+    delete mat.normalTexture;
+    delete mat.emissiveTexture;
+    delete mat.occlusionTexture;
+  }
+  const jBytes = Buffer.from(JSON.stringify(gltf), "utf8");
+  const jPad = (4 - (jBytes.length % 4)) % 4;
+  const jChunk = Buffer.concat([jBytes, Buffer.alloc(jPad, 0x20)]);
+  const binChunk = buf.subarray(20 + jlen);
+  const out = Buffer.alloc(12 + 8 + jChunk.length + binChunk.length);
+  out.write("glTF", 0, "ascii");
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(out.length, 8);
+  out.writeUInt32LE(jChunk.length, 12);
+  out.writeUInt32LE(0x4e4f534a, 16);
+  jChunk.copy(out, 20);
+  binChunk.copy(out, 20 + jChunk.length);
+  return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
+}
+
+test("LIVE THREE.JS ALL-8-HEROES LOBBY & CREATE COSTUME PROOF: 8 real lobby GLBs x 40 curated starter pieces bind with zero missing bones and preserve weapons", async () => {
+  if (typeof globalThis.self === "undefined") globalThis.self = globalThis;
+  const lobbyManifest = loadManifest();
+  const gearManifest = JSON.parse(
+    fs.readFileSync(path.join(STAGING_ASSETS, "gear_manifest.json"), "utf8")
+  );
+  const loader = new GLTFLoader();
+  const globals = createShaderGlobals();
+  const mgr = new EquipmentVisualManager(globals, 1);
+  mgr.setPreserveDefaultWeaponWhenEmpty(true);
+  mgr.setManifest(gearManifest, "/staging/assets");
+
+  // Local disk fetch shim for EquipmentVisualManager.fetchGlb (zero network needed)
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const rel = String(url).replace(/^\/staging\/assets\//, "");
+    const abs = path.join(STAGING_ASSETS, rel);
+    if (!fs.existsSync(abs)) {
+      return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+    }
+    const stripped = stripEmbeddedTexturesForNodeGltf(fs.readFileSync(abs));
+    return { ok: true, status: 200, arrayBuffer: async () => stripped };
+  };
+
+  try {
+    const expectedSlots = ["Hair", "UpBody", "LowBody", "Hand", "Foot"];
+    for (const tpl of lobbyManifest.characters) {
+      const lobbyBuf = stripEmbeddedTexturesForNodeGltf(
+        fs.readFileSync(path.join(STAGING_ASSETS, tpl.lobbyGlb))
+      );
+      const gltf = await loader.parseAsync(lobbyBuf, "");
+      const starterEquipped = buildStarterCostumeEquipped(tpl.id);
+
+      // Collect live lobby rig bone set & default part references BEFORE mounting
+      const rigBones = new Set();
+      const defaultParts = new Map();
+      gltf.scene.traverse((obj) => {
+        if (obj.isBone) rigBones.add(obj);
+        const key = resolveDefaultBodyPartName(obj);
+        if (key) {
+          const list = defaultParts.get(key) ?? [];
+          list.push(obj);
+          defaultParts.set(key, list);
+        }
+      });
+      assert.ok(rigBones.size >= 60, `${tpl.id} lobby rig must have >= 60 bones`);
+
+      // Pre-warm costume GLBs off-scene & attach with deferSync (mirrors LobbyStage3D exact protocol)
+      await mgr.preloadEquippedGlbs(starterEquipped, tpl.id);
+      mgr.attachCharacterRig(
+        gltf.scene,
+        { heroId: tpl.id, supportsGearManifestSwap: true },
+        { deferSync: true }
+      );
+      await mgr.syncEquipped(starterEquipped);
+
+      const summary = mgr.getActiveVisualSummary();
+      assert.equal(summary.activeCharacterId, tpl.id);
+      assert.deepEqual(
+        Object.keys(summary.mountedSlots).sort(),
+        [...expectedSlots].sort(),
+        `${tpl.id} lobby rig must mount all 5 starter costume slots`
+      );
+      for (const slotKey of expectedSlots) {
+        const mv = summary.mountedSlots[slotKey];
+        assert.equal(mv.mode, "skinned", `${tpl.id} ${slotKey} must mount as skinned`);
+        assert.ok(mv.verts > 0, `${tpl.id} ${slotKey} must have > 0 vertices`);
+      }
+
+      // All 5 default body meshes (including Ara's Hair_1!) must be hidden; Face & Weapon(s) MUST stay visible!
+      for (const hiddenPart of expectedSlots) {
+        const parts = defaultParts.get(hiddenPart) ?? [];
+        assert.ok(parts.length > 0, `${tpl.id} lobby GLB missing default ${hiddenPart}`);
+        for (const p of parts) {
+          assert.equal(p.visible, false, `${tpl.id} default ${hiddenPart} (${p.name}) must be hidden under starter costume`);
+        }
+      }
+      for (const keepPart of tpl.id === "eve" ? ["Face", "Weapon", "Weapon2"] : ["Face", "Weapon"]) {
+        const parts = defaultParts.get(keepPart) ?? [];
+        assert.ok(parts.length > 0, `${tpl.id} lobby GLB missing ${keepPart}`);
+        for (const p of parts) {
+          assert.equal(p.visible, true, `${tpl.id} ${keepPart} must stay visible in Create/Lobby starter outfit`);
+        }
+      }
+
+      // Verify 100% of mounted SkinnedMesh bones point to LIVE bones in this lobby rig (zero unmapped bones!)
+      const elswordRoot = gltf.scene.getObjectByName("Elsword_Root");
+      assert.ok(elswordRoot, `${tpl.id} lobby GLB must contain Elsword_Root`);
+      const mountedSkinned = elswordRoot.children.filter(
+        (c) => c.isSkinnedMesh && !c.userData?.isElswordOutline && !resolveDefaultBodyPartName(c)
+      );
+      assert.ok(
+        mountedSkinned.length >= 5,
+        `${tpl.id} must have >= 5 mounted starter SkinnedMeshes under Elsword_Root (got ${mountedSkinned.length})`
+      );
+      for (const sm of mountedSkinned) {
+        assert.ok(sm.skeleton && sm.skeleton.bones.length > 0, `${tpl.id} mounted ${sm.name} missing skeleton`);
+        for (const b of sm.skeleton.bones) {
+          assert.equal(rigBones.has(b), true, `${tpl.id} mounted ${sm.name} bound to non-rig bone '${b.name}'`);
+        }
+      }
+
+      // Toggle Base Armor Look ({}): all 5 starter meshes unmount, default armor restores, Weapon(s) STILL visible!
+      await mgr.syncEquipped({});
+      const baseSummary = mgr.getActiveVisualSummary();
+      assert.equal(Object.keys(baseSummary.mountedSlots).length, 0, `${tpl.id} Base Look must have 0 mounted slots`);
+      for (const restoredPart of [...expectedSlots, "Face", "Weapon"]) {
+        for (const p of defaultParts.get(restoredPart) ?? []) {
+          assert.equal(p.visible, true, `${tpl.id} Base Look must restore ${restoredPart}`);
+        }
+      }
+
+      mgr.detachCharacterRig();
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    mgr.dispose();
+  }
+});
+
+test("Lobby wardrobe read-only queries, outfit labels, and zero-flash wiring contracts", () => {
+  const inv = new InventoryState();
+  assert.equal(inv.activeHeroId, "elsword");
+
+  // getEquippedForHero must read every hero's curated outfit WITHOUT mutating activeHeroId
+  for (const [heroId, set] of Object.entries(CURATED_STARTER_COSTUMES)) {
+    const eq = inv.getEquippedForHero(heroId);
+    assert.equal(inv.activeHeroId, "elsword", "getEquippedForHero must never mutate activeHeroId");
+    assert.equal(describeHeroOutfitLabel(heroId, eq, true), set.setName);
+    assert.equal(describeHeroOutfitLabel(heroId, eq, false), "Base Armor Look");
+  }
+
+  // Customizing one hero's wardrobe updates label & is reflected cleanly via getEquippedForHero
+  inv.setActiveHero("ara");
+  inv.unequipSlot("costume_hair");
+  const customAra = inv.getEquippedForHero("ara");
+  assert.equal(customAra.costume_hair, undefined);
+  assert.equal(describeHeroOutfitLabel("ara", customAra, true), "Custom Wardrobe (4 pcs)");
+
+  // Architectural wiring contracts (shared manifest, pre-warm, weapon preservation, live toggle, update tick)
+  const stageSrc = fs.readFileSync(path.resolve(__dirname, "../src/lobby/lobbyStage3d.ts"), "utf8");
+  const uiSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/lobbyUi.ts"), "utf8");
+  const rendererSrc = fs.readFileSync(path.resolve(__dirname, "../src/lobby/lobbyRenderer.ts"), "utf8");
+  const mainSrc = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
+
+  assert.match(stageSrc, /setPreserveDefaultWeaponWhenEmpty\(true\)/);
+  assert.match(stageSrc, /preloadEquippedGlbs\(/);
+  assert.match(stageSrc, /deferSync:\s*true/);
+  assert.match(stageSrc, /equipmentVisuals\.update\(dt,\s*false\)/);
+  assert.match(stageSrc, /attachedRigSeq/);
+  assert.match(uiSrc, /onToggleOutfitPreview/);
+  assert.match(uiSrc, /buildStarterCostumeEquipped/);
+  assert.match(rendererSrc, /data-action="toggle-outfit"/);
+  assert.match(mainSrc, /getHeroEquipped\(heroId\)/);
+  assert.match(mainSrc, /lobby\.setGearManifest\(/);
 });
