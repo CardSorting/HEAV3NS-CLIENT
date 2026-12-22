@@ -1534,6 +1534,11 @@ async function bootstrap(): Promise<void> {
       }
     },
     onOpenPhotoMode: () => photoMode.open(),
+    onGoToActivity: (id) => {
+      if (id === "visit_realm") hud.toggleWindow("win-worlds");
+      else if (id === "pose_or_photo") photoMode.open();
+      else if (id === "companion_or_story") hud.toggleWindow("win-companions");
+    },
     onOpenChange: (open) => {
       if (open) {
         if (atmoPopover) atmoPopover.hidden = true;

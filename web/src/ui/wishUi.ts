@@ -14,7 +14,7 @@ import {
 } from "../gacha/bannerCatalog.ts";
 import { EconomyLedger } from "../gacha/economyLedger.ts";
 import { GachaEngine } from "../gacha/gachaEngine.ts";
-import type { GachaBannerId, GachaBannerPool, GachaPrizeSpec } from "../gacha/types.ts";
+import type { DailyCommissionId, GachaBannerId, GachaBannerPool, GachaPrizeSpec } from "../gacha/types.ts";
 import { WishAtmosphereCanvas } from "../gacha/wishAtmosphereCanvas.ts";
 import {
   WISH_DIARY_TABS,
@@ -35,6 +35,7 @@ export interface WishControllerCallbacks {
   onGrantPrize: (prize: GachaPrizeSpec, equipImmediately: boolean) => void;
   onTryOnPrize3d: (prize: GachaPrizeSpec) => void;
   onOpenPhotoMode: () => void;
+  onGoToActivity?: (id: DailyCommissionId) => void;
   onOpenChange?: (open: boolean) => void;
   onClickSfx?: () => void;
   onLog?: (msg: string) => void;
@@ -85,6 +86,10 @@ export class WishController {
   private shatterFilter: WishShatterFilter = "all";
   private lastRenderedModalKey = "";
   private animateStageNext = false;
+  private animateDrawerEnterNext = false;
+  private tabTransitionDirNext: -1 | 0 | 1 = 0;
+  private drawerCloseTimer: ReturnType<typeof setTimeout> | null = null;
+  private pageCloseTimer: ReturnType<typeof setTimeout> | null = null;
   private toastMsg = "";
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -247,9 +252,7 @@ export class WishController {
     if (e.key === "Escape") {
       e.preventDefault();
       if (this.drawer !== "none") {
-        this.drawer = "none";
-        this.audio.playDrawerToggle(false);
-        this.render();
+        this.closeDrawerAnimated();
       } else {
         this.cb.onClickSfx?.();
         this.close();
@@ -259,12 +262,13 @@ export class WishController {
 
     if (this.drawer !== "none") {
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        const delta = e.key === "ArrowRight" ? 1 : -1;
+        const delta: -1 | 1 = e.key === "ArrowRight" ? 1 : -1;
         if (this.drawer === "exchange") {
           e.preventDefault();
           const idx = WISH_EXCHANGE_TABS.indexOf(this.exchangeTab);
           this.exchangeTab =
             WISH_EXCHANGE_TABS[(idx + delta + WISH_EXCHANGE_TABS.length) % WISH_EXCHANGE_TABS.length];
+          this.tabTransitionDirNext = delta;
           this.cb.onClickSfx?.();
           this.render();
         } else if (this.drawer === "diary") {
@@ -272,6 +276,7 @@ export class WishController {
           const idx = WISH_DIARY_TABS.indexOf(this.diaryTab);
           this.diaryTab =
             WISH_DIARY_TABS[(idx + delta + WISH_DIARY_TABS.length) % WISH_DIARY_TABS.length];
+          this.tabTransitionDirNext = delta;
           this.cb.onClickSfx?.();
           this.render();
         }
@@ -313,11 +318,50 @@ export class WishController {
     this.render();
   }
 
+  private cancelDrawerCloseTimer(): void {
+    if (this.drawerCloseTimer !== null) {
+      clearTimeout(this.drawerCloseTimer);
+      this.drawerCloseTimer = null;
+    }
+  }
+
+  private closeDrawerAnimated(): void {
+    if (this.drawer === "none") return;
+    this.cancelDrawerCloseTimer();
+    this.audio.playDrawerToggle(false);
+    const drawerEl = this.hallEl.querySelector<HTMLElement>(".h3-wish-drawer");
+    const backdropEl = this.hallEl.querySelector<HTMLElement>(".h3-wish-drawer-backdrop");
+    if (drawerEl || backdropEl) {
+      drawerEl?.classList.remove("is-entering");
+      backdropEl?.classList.remove("is-entering");
+      drawerEl?.classList.add("is-closing");
+      backdropEl?.classList.add("is-closing");
+      this.drawerCloseTimer = setTimeout(() => {
+        this.drawerCloseTimer = null;
+        this.drawer = "none";
+        if (this.openState && !this.ritual.isActive()) this.render();
+      }, 220);
+    } else {
+      this.drawer = "none";
+      this.render();
+    }
+  }
+
   private openDrawerWithSmartRouting(
     mode: WishDrawerMode,
     explicitTab?: WishExchangeTab | WishDiaryTab
   ): void {
+    if (mode === "none") {
+      this.closeDrawerAnimated();
+      return;
+    }
+    this.cancelDrawerCloseTimer();
+    const wasClosed = this.drawer === "none";
+    const switchingDrawer = !wasClosed && this.drawer !== mode;
     this.drawer = mode;
+    this.animateDrawerEnterNext = wasClosed || switchingDrawer;
+    this.tabTransitionDirNext = 0;
+
     if (mode === "exchange") {
       if (explicitTab === "break" || explicitTab === "shop" || explicitTab === "pass") {
         this.exchangeTab = explicitTab;
@@ -354,7 +398,7 @@ export class WishController {
         });
       }
     }
-    this.audio.playDrawerToggle(mode !== "none");
+    this.audio.playDrawerToggle(true);
     this.render();
   }
 
@@ -398,11 +442,19 @@ export class WishController {
   }
 
   public async open(bannerId?: GachaBannerId): Promise<void> {
+    if (this.pageCloseTimer !== null) {
+      clearTimeout(this.pageCloseTimer);
+      this.pageCloseTimer = null;
+    }
+    this.cancelDrawerCloseTimer();
     if (bannerId) this.activeBannerId = bannerId;
     this.resonanceHeroId = this.cb.getActiveHeroId() || this.resonanceHeroId;
     this.drawer = "none";
     this.animateStageNext = true;
+    this.animateDrawerEnterNext = false;
+    this.tabTransitionDirNext = 0;
     this.openState = true;
+    this.rootEl.classList.remove("is-closing");
     this.rootEl.hidden = false;
     this.rootEl.classList.add("is-open");
     document.body.classList.add("wish-open");
@@ -419,17 +471,34 @@ export class WishController {
     this.render();
   }
 
-  public close(): void {
+  public close(immediate = false): void {
     if (!this.openState) return;
+    this.cancelDrawerCloseTimer();
+    if (this.pageCloseTimer !== null) {
+      clearTimeout(this.pageCloseTimer);
+      this.pageCloseTimer = null;
+    }
     if (this.ritual.isActive()) this.ritual.close();
     this.atmosphere.stop();
     this.videoEl.pause();
     this.openState = false;
     this.drawer = "none";
-    this.rootEl.classList.remove("is-open");
-    this.rootEl.hidden = true;
     document.body.classList.remove("wish-open");
     this.cb.onOpenChange?.(false);
+
+    if (immediate) {
+      this.rootEl.classList.remove("is-open", "is-closing");
+      this.rootEl.hidden = true;
+      return;
+    }
+
+    this.rootEl.classList.remove("is-open");
+    this.rootEl.classList.add("is-closing");
+    this.pageCloseTimer = setTimeout(() => {
+      this.pageCloseTimer = null;
+      this.rootEl.classList.remove("is-closing");
+      this.rootEl.hidden = true;
+    }, 280);
   }
 
   public async toggle(): Promise<void> {
@@ -491,7 +560,11 @@ export class WishController {
     if (!pool) return;
     const banner = getBannerSpec(this.activeBannerId);
     const animateStage = this.animateStageNext;
+    const animateDrawerEnter = this.animateDrawerEnterNext;
+    const tabTransitionDir = this.tabTransitionDirNext;
     this.animateStageNext = false;
+    this.animateDrawerEnterNext = false;
+    this.tabTransitionDirNext = 0;
 
     // Preserve scroll position inside panoramic modals across in-place actions (lock/break/buy/claim)
     const nextModalKey = `${this.drawer}:${this.exchangeTab}:${this.diaryTab}`;
@@ -524,18 +597,26 @@ export class WishController {
         },
         onTryOnPrize: (prize) => {
           this.cb.onClickSfx?.();
-          this.close();
+          this.close(true);
           this.cb.onTryOnPrize3d(prize);
         },
         onOpenDrawer: (mode, initialTab) => {
           this.openDrawerWithSmartRouting(mode, initialTab);
         },
         onChangeExchangeTab: (tab) => {
+          if (tab === this.exchangeTab) return;
+          const prevIdx = WISH_EXCHANGE_TABS.indexOf(this.exchangeTab);
+          const nextIdx = WISH_EXCHANGE_TABS.indexOf(tab);
+          this.tabTransitionDirNext = nextIdx >= prevIdx ? 1 : -1;
           this.cb.onClickSfx?.();
           this.exchangeTab = tab;
           this.render();
         },
         onChangeDiaryTab: (tab) => {
+          if (tab === this.diaryTab) return;
+          const prevIdx = WISH_DIARY_TABS.indexOf(this.diaryTab);
+          const nextIdx = WISH_DIARY_TABS.indexOf(tab);
+          this.tabTransitionDirNext = nextIdx >= prevIdx ? 1 : -1;
           this.cb.onClickSfx?.();
           this.diaryTab = tab;
           this.render();
@@ -583,6 +664,11 @@ export class WishController {
         onClaimCommission: (id) => {
           const res = this.economy.claimCommission(id);
           if (res.ok) this.showToast(`✦ +${res.astrals} Astrals!`);
+        },
+        onGoToCommission: (id) => {
+          this.cb.onClickSfx?.();
+          this.close(true);
+          this.cb.onGoToActivity?.(id);
         },
         onClaimDailyBonus: () => {
           const res = this.economy.claimDailyAllClearBonus();
@@ -692,6 +778,8 @@ export class WishController {
       },
       {
         animateStage,
+        animateDrawerEnter,
+        tabTransitionDir,
         exchangeTab: this.exchangeTab,
         diaryTab: this.diaryTab,
         shatterFilter: this.shatterFilter,

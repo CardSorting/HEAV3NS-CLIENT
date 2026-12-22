@@ -4,9 +4,10 @@
  * Designed after Genshin Impact, Honkai: Star Rail, Zenless Zone Zero & Blue Archive:
  *   - Luminous Left Banner Rail with animated accent indicator, hotkey numbers (1–5) & live badges
  *   - Open Editorial Center Stage with Hero Resonance Selector (8 heroes) & 3D-Tilting Featured SSR Cards
- *   - Full-Width Panoramic Tabbed Modals with Zero-Verbiage Visual Pedagogy (Rates & History Removed):
- *       * `exchange` — 3 Focused Visual Flows: `⚒ Break` (Gems → ✦+✧ + 50→🎫), `🎫 Shop` (Cost → Ticket), `🌙 Pass`
- *       * `diary`    — 3 Focused Visual Flows: `📅 7-Day` Stamp Calendar, `⚡ Daily` 3-Step Track, `🎁 Chests` Milestones
+ *   - Full-Width Panoramic Tabbed Modals with Smooth Directional Tab Transitions, Labeled Icon Pedagogy,
+ *     Interactive Visual Cues, and Direct `Go ➜` Deep-Links (Rates & History Removed):
+ *       * `exchange` — `⚒ Break` (Gems → Astrals+Shards + 50→Free Wish), `🎫 Shop` (Trade → Tickets), `🌙 Pass`
+ *       * `diary`    — `📅 7-Day` Streak Calendar, `⚡ Daily` 3-Step Track + `Go ➜`, `🎁 Chests` Wish Milestones
  *       * `spark`    — Full-Width Holographic 5★ Selector (`🌟 Spark` / `👑 300 Pick`)
  */
 import { getHeroDisplayName, getHeroPortraitUrl } from "../branding/brandIdentity.ts";
@@ -33,6 +34,10 @@ export const WISH_DIARY_TABS: readonly WishDiaryTab[] = Object.freeze(["checkin"
 
 export interface WishRenderOptions {
   readonly animateStage?: boolean;
+  /** True ONLY when transitioning from closed (`none`) to open — prevents re-flashing the modal frame on inner clicks. */
+  readonly animateDrawerEnter?: boolean;
+  /** Directional slide (-1 left, 0 none, +1 right) applied ONLY to inner tab body on tab switches. */
+  readonly tabTransitionDir?: -1 | 0 | 1;
   readonly exchangeTab?: WishExchangeTab;
   readonly diaryTab?: WishDiaryTab;
   readonly shatterFilter?: WishShatterFilter;
@@ -53,6 +58,7 @@ export interface WishDomActions {
   onClaimAbundanceMilestone?: (threshold: number) => void;
   onClaimAllAbundanceMilestones?: () => void;
   onClaimCommission: (id: DailyCommissionId) => void;
+  onGoToCommission?: (id: DailyCommissionId) => void;
   onClaimDailyBonus: () => void;
   onClaimAllDaily?: () => void;
   onRedeemExchange: (offerId: string) => void;
@@ -122,21 +128,29 @@ function slotIconForPrize(p: GachaPrizeSpec): string {
   return "✦";
 }
 
-function formatDiaryDayAmount(d: StarlightDiaryDay): string {
-  if (d.astrals && d.astrals > 0) return `+${d.astrals}`;
-  if (d.limitedVouchers && d.limitedVouchers > 0) return `×${d.limitedVouchers}`;
-  if (d.standardTickets && d.standardTickets > 0) return `×${d.standardTickets}`;
-  return d.label;
+function formatDiaryDayReward(d: StarlightDiaryDay): { amount: string; unit: string } {
+  if (d.astrals && d.astrals > 0) return { amount: `+${d.astrals}`, unit: "Astrals" };
+  if (d.limitedVouchers && d.limitedVouchers > 0) {
+    return { amount: `×${d.limitedVouchers}`, unit: d.limitedVouchers === 1 ? "Voucher" : "Vouchers" };
+  }
+  if (d.standardTickets && d.standardTickets > 0) {
+    return { amount: `×${d.standardTickets}`, unit: d.standardTickets === 1 ? "Ticket" : "Tickets" };
+  }
+  return { amount: d.label, unit: "" };
 }
 
-function formatCompactCommissionVisual(id: DailyCommissionId): { label: string; keys: string } {
+function formatCompactCommissionVisual(id: DailyCommissionId): {
+  action: string;
+  target: string;
+  keys: string;
+} {
   switch (id) {
     case "visit_realm":
-      return { label: "World Map", keys: "N" };
+      return { action: "Visit a Realm", target: "Open World Map", keys: "N" };
     case "pose_or_photo":
-      return { label: "Pose / Photo", keys: "B · F9" };
+      return { action: "Take a Photo", target: "Pose or Camera", keys: "B · F9" };
     case "companion_or_story":
-      return { label: "Pets / Rooms", keys: "U · T" };
+      return { action: "Pets or Rooms", target: "Interact Once", keys: "U · T" };
   }
 }
 
@@ -198,7 +212,6 @@ export function renderWishHallDom(
   const abundance = engine.getAbundanceMilestoneState();
   const crystalPouch = engine.getCrystalPouchSummary();
   const canClaimFreeDaily = engine.economy.canClaimDailyFreeVoucher();
-  const ownedTotal = engine.getOwnedCount();
   const diary = engine.economy.getDiaryStatus();
   const comms = engine.economy.getDailyCommissions();
   const disc = engine.economy.getDiscoverySummary();
@@ -226,6 +239,13 @@ export function renderWishHallDom(
   const exchangeTab: WishExchangeTab = opts.exchangeTab ?? "break";
   const diaryTab: WishDiaryTab = opts.diaryTab ?? "checkin";
   const shatterFilter: WishShatterFilter = opts.shatterFilter ?? "all";
+  const drawerEnterCls = opts.animateDrawerEnter ? " is-entering" : "";
+  const tabAnimCls =
+    opts.tabTransitionDir === 1
+      ? " is-tab-enter-right"
+      : opts.tabTransitionDir === -1
+        ? " is-tab-enter-left"
+        : "";
 
   const cost1 = engine.getPullCost(activeBanner.id, 1);
   const cost10 = engine.getPullCost(activeBanner.id, 10);
@@ -274,7 +294,7 @@ export function renderWishHallDom(
     .map((p, idx) => {
       const badge = p.slotTag || (p.kind === "ib_weapon" ? "IB Weapon" : "Super Rare");
       return `
-      <button type="button" class="h3-feat-chip h3-holo-card" data-tryon-feat="${idx}" style="--stagger:${idx * 55}ms;" title="3D Preview: ${escapeHtml(p.name)}">
+      <button type="button" class="h3-feat-chip h3-holo-card" data-tryon-feat="${idx}" style="--stagger:${idx * 55}ms;" title="Tap to preview ${escapeHtml(p.name)} live in 3D">
         <span class="h3-holo-glare" aria-hidden="true"></span>
         <div class="h3-fc-art-frame">
           <span class="h3-fc-ssr-pip">SSR</span>
@@ -299,14 +319,15 @@ export function renderWishHallDom(
   const sparkPct = sparkThreshold > 0 ? Math.min(100, Math.round((crests / sparkThreshold) * 100)) : 0;
   const sparkReady = sparkThreshold > 0 && crests >= sparkThreshold;
 
+  const isLimitedBanner = activeBanner.currencyKind === "limited";
   const modalWalletStripHtml = `
     <div class="h3-wd-wallets" aria-label="Balances">
-      <span class="h3-wd-wal relic">💎 <b>${crystalPouch.totalCount.toLocaleString()}</b></span>
-      <span class="h3-wd-wal astrals">✦ <b>${wallet.astrals.toLocaleString()}</b></span>
-      <span class="h3-wd-wal shards">✧ <b>${wallet.lumenShards.toLocaleString()}</b></span>
-      <span class="h3-wd-wal dust">✨ <b>${wallet.radiantStardust.toLocaleString()}</b></span>
-      <span class="h3-wd-wal limited">🎫 <b>${wallet.limitedVouchers}</b></span>
-      <span class="h3-wd-wal standard">🎟️ <b>${wallet.standardTickets}</b></span>
+      <span class="h3-wd-wal relic" title="Gems — Break for Astrals & Shards"><i>💎</i><b>${crystalPouch.totalCount.toLocaleString()}</b><em>Gems</em></span>
+      <span class="h3-wd-wal astrals" title="Astrals — Universal Wish Currency"><i>✦</i><b>${wallet.astrals.toLocaleString()}</b><em>Astrals</em></span>
+      <span class="h3-wd-wal shards" title="Shards — Trade for Wish Tickets"><i>✧</i><b>${wallet.lumenShards.toLocaleString()}</b><em>Shards</em></span>
+      <span class="h3-wd-wal dust" title="Stardust — Trade for Wish Tickets"><i>✨</i><b>${wallet.radiantStardust.toLocaleString()}</b><em>Dust</em></span>
+      <span class="h3-wd-wal limited" title="Limited Wish Vouchers"><i>🎫</i><b>${wallet.limitedVouchers}</b><em>Limited</em></span>
+      <span class="h3-wd-wal standard" title="Standard Wish Tickets"><i>🎟️</i><b>${wallet.standardTickets}</b><em>Standard</em></span>
     </div>
   `;
 
@@ -316,11 +337,11 @@ export function renderWishHallDom(
           <div class="h3-wd-bridge-stat">
             <span class="h3-wd-bridge-ico">🌠</span>
             <b>${totalPullsReady}</b>
-            <span>${ticketIcon} Ready</span>
+            <span>${ticketIcon} Ready to Wish</span>
           </div>
           <div class="h3-sh-bridge-ctas">
             <button type="button" class="h3-wish-btn primary" data-wish-pull="1">Wish ×1</button>
-            ${totalPullsReady >= 10 ? `<button type="button" class="h3-wish-btn gold" data-wish-pull="10">🌠 WISH ×10</button>` : ""}
+            ${totalPullsReady >= 10 ? `<button type="button" class="h3-wish-btn gold h3-cue-pulse" data-wish-pull="10">🌠 WISH ×10 <i class="h3-cue-arrow">➜</i></button>` : ""}
           </div>
         </footer>`
       : "";
@@ -337,22 +358,29 @@ export function renderWishHallDom(
         (c) => shatterFilter === "all" || c.grade === shatterFilter
       );
       tabBodyHtml = `
-        <div class="h3-ped-flow" aria-hidden="true">
-          <span class="h3-pf-node cyan">💎 <b>${crystalPouch.unlockedCount}</b></span>
-          <span class="h3-pf-arrow">➜</span>
-          <span class="h3-pf-node gold">⚒ <b>Break</b></span>
-          <span class="h3-pf-arrow">➜</span>
-          <span class="h3-pf-node">✦ + ✧</span>
-          <span class="h3-pf-plus">+</span>
-          <span class="h3-pf-node flame">🔥 50 ➜ +1 🎫</span>
+        <div class="h3-cue-banner">
+          <div class="h3-cb-headline">
+            <span class="h3-cb-dot cyan"></span>
+            <b>Break Gems for Wish Currency</b>
+            <small>🔒 Lock keeps favorites safe</small>
+          </div>
+          <div class="h3-ped-flow" aria-hidden="true">
+            <span class="h3-pf-node cyan">💎 <b>${crystalPouch.unlockedCount}</b><em>Gems</em></span>
+            <span class="h3-pf-arrow">➜</span>
+            <span class="h3-pf-node gold">⚒ <b>Break</b><em>Tap</em></span>
+            <span class="h3-pf-arrow">➜</span>
+            <span class="h3-pf-node">✦ + ✧<em>Astrals &amp; Shards</em></span>
+            <span class="h3-pf-plus">+</span>
+            <span class="h3-pf-node flame">🔥 50 ➜ +1 🎫<em>Free Wish</em></span>
+          </div>
         </div>
 
         <div class="h3-shatter-panel">
           <div class="h3-shatter-hero">
             <div class="h3-shatter-pity">
               <div class="h3-sp-pity-row">
-                <span class="h3-sp-pity-main">🔥 <b>${crystalPouch.shatterPityProgress}</b> / ${crystalPouch.shatterPityThreshold}</span>
-                <span class="h3-sp-pity-target">➜ <b>+1 🎫</b></span>
+                <span class="h3-sp-pity-main">🔥 Free Wish Meter: <b>${crystalPouch.shatterPityProgress}</b> / ${crystalPouch.shatterPityThreshold}</span>
+                <span class="h3-sp-pity-target">${crystalPouch.shatterPityRemaining} left ➜ <b>+1 🎫</b></span>
               </div>
               <div class="h3-grav-bar"><i style="width:${pityPctForge}%"></i></div>
             </div>
@@ -361,16 +389,16 @@ export function renderWishHallDom(
               ${
                 crystalPouch.byGrade.fragment.unlockedCount > 0 &&
                 crystalPouch.byGrade.fragment.unlockedCount < crystalPouch.unlockedCount
-                  ? `<button type="button" class="h3-wish-btn ghost" data-shatter-grade="fragment" title="Break Stones only">🪨 ${crystalPouch.byGrade.fragment.unlockedCount}</button>`
+                  ? `<button type="button" class="h3-wish-btn ghost" data-shatter-grade="fragment" title="Break Stones only (keeps Crystals & Star Cores)">🪨 Break Stones (${crystalPouch.byGrade.fragment.unlockedCount})</button>`
                   : ""
               }
-              <button type="button" class="h3-wish-btn gold h3-break-all-btn" data-shatter-all="1" ${crystalPouch.unlockedCount > 0 ? "" : "disabled"}>
+              <button type="button" class="h3-wish-btn gold h3-break-all-btn${crystalPouch.unlockedCount > 0 ? " h3-cue-pulse" : ""}" data-shatter-all="1" ${crystalPouch.unlockedCount > 0 ? "" : "disabled"}>
                 ${
                   crystalPouch.unlockedCount > 0
-                    ? `⚒ Break All <em>+${crystalPouch.unlockedAstrals} ✦ · +${crystalPouch.unlockedShards} ✧${crystalPouch.projectedVouchersOnBreakAll > 0 ? ` · +${crystalPouch.projectedVouchersOnBreakAll} 🎫` : ""}</em>`
+                    ? `⚒ Break All <em>+${crystalPouch.unlockedAstrals} ✦ · +${crystalPouch.unlockedShards} ✧${crystalPouch.projectedVouchersOnBreakAll > 0 ? ` · +${crystalPouch.projectedVouchersOnBreakAll} 🎫` : ""}</em><i class="h3-cue-arrow">➜</i>`
                     : crystalPouch.lockedCount > 0
-                      ? "🔒 Locked"
-                      : "💎 0"
+                      ? "🔒 All Locked"
+                      : "No Gems Held"
                 }
               </button>
             </div>
@@ -382,16 +410,17 @@ export function renderWishHallDom(
                   <div class="h3-ev-eq">
                     <span>🌠</span><i>➜</i><span>💎</span><i>➜</i><span>⚒</span><i>➜</i><span>✦ ✧ 🎫</span>
                   </div>
-                  <button type="button" class="h3-wish-btn gold" data-wish-drawer="none">🌠 Wish</button>
+                  <b class="h3-ev-cue">Cast Wishes to collect Gems, then break them here for bonus rolls</b>
+                  <button type="button" class="h3-wish-btn gold" data-wish-drawer="none">🌠 Go Wish <i class="h3-cue-arrow">➜</i></button>
                 </div>`
               : `
                 <div class="h3-tier-filters" role="tablist" aria-label="Relic Grade Filter">
                   ${(
                     [
-                      ["all", `All · ${crystalPouch.totalCount}`],
-                      ["star_core", `⭐ ${crystalPouch.byGrade.star_core.count}`],
-                      ["crystal", `💎 ${crystalPouch.byGrade.crystal.count}`],
-                      ["fragment", `🪨 ${crystalPouch.byGrade.fragment.count}`],
+                      ["all", `All (${crystalPouch.totalCount})`],
+                      ["star_core", `⭐ Stars (${crystalPouch.byGrade.star_core.count})`],
+                      ["crystal", `💎 Crystals (${crystalPouch.byGrade.crystal.count})`],
+                      ["fragment", `🪨 Stones (${crystalPouch.byGrade.fragment.count})`],
                     ] as const
                   )
                     .map(
@@ -417,9 +446,9 @@ export function renderWishHallDom(
                           </div>
                         </div>
                         <div class="h3-sh-actions">
-                          <button type="button" class="h3-sh-lock${c.locked ? " is-locked" : ""}" data-shatter-lock="${c.itemId}" aria-label="Lock ${escapeHtml(c.name)}">${c.locked ? "🔒" : "🔓"}</button>
-                          <button type="button" class="h3-sh-btn" data-shatter-one="${c.itemId}" data-shatter-qty="1" ${c.locked ? "disabled" : ""}>×1</button>
-                          ${c.count > 1 ? `<button type="button" class="h3-sh-btn all" data-shatter-one="${c.itemId}" data-shatter-qty="${c.count}" ${c.locked ? "disabled" : ""}>All</button>` : ""}
+                          <button type="button" class="h3-sh-lock${c.locked ? " is-locked" : ""}" data-shatter-lock="${c.itemId}" title="${c.locked ? "Unlock to allow breaking" : "Lock to protect from Break All"}" aria-label="Lock ${escapeHtml(c.name)}">${c.locked ? "🔒" : "🔓"}</button>
+                          <button type="button" class="h3-sh-btn" data-shatter-one="${c.itemId}" data-shatter-qty="1" ${c.locked ? "disabled" : ""} title="Break 1">×1</button>
+                          ${c.count > 1 ? `<button type="button" class="h3-sh-btn all" data-shatter-one="${c.itemId}" data-shatter-qty="${c.count}" ${c.locked ? "disabled" : ""} title="Break all ${c.count}">All</button>` : ""}
                         </div>
                       </div>`
                     )
@@ -431,17 +460,24 @@ export function renderWishHallDom(
       `;
     } else if (exchangeTab === "shop") {
       tabBodyHtml = `
-        <div class="h3-ped-flow">
-          <span class="h3-pf-node violet">✨ <b>${wallet.radiantStardust}</b></span>
-          <span class="h3-pf-plus">/</span>
-          <span class="h3-pf-node cyan">✧ <b>${wallet.lumenShards}</b></span>
-          <span class="h3-pf-arrow">➜</span>
-          <span class="h3-pf-node gold">🎫 / 🎟️</span>
-          ${
-            affordableOffersCount === 0 && crystalPouch.unlockedCount > 0
-              ? `<button type="button" class="h3-pf-jump" data-exchange-tab="break">💎 ${crystalPouch.unlockedCount} ➜ ⚒ Break</button>`
-              : ""
-          }
+        <div class="h3-cue-banner">
+          <div class="h3-cb-headline">
+            <span class="h3-cb-dot gold"></span>
+            <b>Trade Stardust &amp; Shards for Wish Tickets</b>
+            <small>Tap any glowing gold button to trade</small>
+          </div>
+          <div class="h3-ped-flow">
+            <span class="h3-pf-node violet">✨ <b>${wallet.radiantStardust}</b><em>Stardust</em></span>
+            <span class="h3-pf-plus">/</span>
+            <span class="h3-pf-node cyan">✧ <b>${wallet.lumenShards}</b><em>Shards</em></span>
+            <span class="h3-pf-arrow">➜</span>
+            <span class="h3-pf-node gold">🎫 / 🎟️<em>Wish Tickets</em></span>
+            ${
+              affordableOffersCount === 0 && crystalPouch.unlockedCount > 0
+                ? `<button type="button" class="h3-pf-jump" data-exchange-tab="break">💎 Break ${crystalPouch.unlockedCount} Gems for ✧ <i class="h3-cue-arrow">➜</i></button>`
+                : ""
+            }
+          </div>
         </div>
         <div class="h3-shop-grid">
           ${offers
@@ -451,25 +487,28 @@ export function renderWishHallDom(
               const isSoldOut = o.remaining === 0;
               const canBuy = haveCost >= o.costAmount && !isSoldOut;
               const isLimited = o.grantCurrency === "limitedVouchers";
+              const fillPct = Math.min(100, Math.round((haveCost / Math.max(1, o.costAmount)) * 100));
               const limitTag =
                 o.remaining !== null
-                  ? `<span class="h3-sc-tag ${o.remaining > 0 ? "deal" : "sold"}">${o.remaining > 0 ? `🔥 ${o.remaining}/${o.monthlyLimit}` : `0/${o.monthlyLimit}`}</span>`
-                  : `<span class="h3-sc-tag">∞</span>`;
+                  ? `<span class="h3-sc-tag ${o.remaining > 0 ? "deal" : "sold"}">${o.remaining > 0 ? `🔥 Deal · ${o.remaining}/${o.monthlyLimit}` : `Sold Out`}</span>`
+                  : `<span class="h3-sc-tag">∞ Unlimited</span>`;
               const ctaContent = isSoldOut
-                ? `<span>✓ Max</span>`
+                ? `<span>✓ Monthly Max</span>`
                 : canBuy
-                  ? `<span>${costIcon} ${o.costAmount}</span><i>➜</i><b>${o.icon} ${o.grantAmount}</b>`
+                  ? `<span>${costIcon} ${o.costAmount}</span><i class="h3-cue-arrow">➜</i><b>Get ${o.icon} ${o.grantAmount}</b>`
                   : `<span class="h3-sc-short">${costIcon} <em>${haveCost}</em> / ${o.costAmount}</span>`;
               return `
                 <div class="h3-shop-card ${isLimited ? "is-limited" : "is-standard"}${canBuy ? " is-ready" : ""}${isSoldOut ? " is-sold" : ""}">
                   <div class="h3-sc-top">
-                    <span class="h3-sc-lane">${isLimited ? "LIMITED" : "STANDARD"}</span>
+                    <span class="h3-sc-lane">${isLimited ? "LIMITED WISH" : "STANDARD WISH"}</span>
                     ${limitTag}
                   </div>
                   <div class="h3-sc-art">
                     <span class="h3-sc-ico">${o.icon}</span>
                     <b class="h3-sc-amt">×${o.grantAmount}</b>
                   </div>
+                  <div class="h3-sc-title">${isLimited ? "Starlight Voucher" : "Wanderer's Ticket"}</div>
+                  ${!canBuy && !isSoldOut ? `<div class="h3-grav-bar h3-sc-bar"><i style="width:${fillPct}%"></i></div>` : ""}
                   <button type="button" class="h3-sc-buy${canBuy ? " is-ready" : ""}" data-redeem-offer="${o.id}" ${canBuy ? "" : "disabled"}>
                     ${ctaContent}
                   </button>
@@ -481,26 +520,33 @@ export function renderWishHallDom(
       `;
     } else {
       tabBodyHtml = `
+        <div class="h3-cue-banner">
+          <div class="h3-cb-headline">
+            <span class="h3-cb-dot gold"></span>
+            <b>30-Day Astrals Pass</b>
+            <small>${blessingTodayClaimable ? "Today's +90 ✦ is ready to claim!" : wallet.blessingDaysRemaining > 0 ? `${wallet.blessingDaysRemaining} days active` : "Instant +300 ✦ + daily +90 ✦"}</small>
+          </div>
+        </div>
         <div class="h3-pass-stage">
           <div class="h3-pass-hero">
             <div class="h3-pass-emblem">
               <span>🌙</span>
-              <b class="h3-pass-days">${wallet.blessingDaysRemaining}d</b>
+              <b class="h3-pass-days">${wallet.blessingDaysRemaining}d Active</b>
             </div>
             <div class="h3-pass-eq">
-              <div class="h3-pe-box"><b>+300 ✦</b><span>Now</span></div>
+              <div class="h3-pe-box"><b>+300 ✦</b><span>Instant</span></div>
               <i>+</i>
-              <div class="h3-pe-box"><b>90 ✦ × 30d</b><span>Daily</span></div>
+              <div class="h3-pe-box"><b>90 ✦ × 30d</b><span>Daily Login</span></div>
               <i>=</i>
-              <div class="h3-pe-box total"><b>3,000 ✦</b><span>Total</span></div>
+              <div class="h3-pe-box total"><b>3,000 ✦</b><span>Total Value</span></div>
             </div>
             <div class="h3-pass-ctas">
               ${
                 blessingTodayClaimable
-                  ? `<button type="button" class="h3-wish-btn gold h3-pass-cta" data-claim-blessing="1">✦ Claim +90</button>`
-                  : `<button type="button" class="h3-wish-btn gold h3-pass-cta" data-activate-blessing="1">🌙 +30d Pass</button>`
+                  ? `<button type="button" class="h3-wish-btn gold h3-pass-cta h3-cue-pulse" data-claim-blessing="1">✦ Claim +90 ✦ Today <i class="h3-cue-arrow">➜</i></button>`
+                  : `<button type="button" class="h3-wish-btn gold h3-pass-cta" data-activate-blessing="1">🌙 Activate 30-Day Pass <i class="h3-cue-arrow">➜</i></button>`
               }
-              <button type="button" class="h3-wish-btn ghost" data-sandbox-topup="1">+1,600 ✦</button>
+              <button type="button" class="h3-wish-btn ghost" data-sandbox-topup="1">+1,600 ✦ Test Grant</button>
             </div>
           </div>
         </div>
@@ -508,8 +554,8 @@ export function renderWishHallDom(
     }
 
     drawerHtml = `
-      <div class="h3-wish-drawer-backdrop" data-wish-drawer="none"></div>
-      <div class="h3-wish-drawer is-panoramic" role="dialog" aria-modal="true" aria-label="Forge and Shop">
+      <div class="h3-wish-drawer-backdrop${drawerEnterCls}" data-wish-drawer="none"></div>
+      <div class="h3-wish-drawer is-panoramic${drawerEnterCls}" role="dialog" aria-modal="true" aria-label="Forge and Shop">
         <div class="h3-wd-head">
           <div class="h3-wd-tabs" role="tablist">
             <button type="button" role="tab" aria-selected="${exchangeTab === "break"}" class="h3-wd-tab${exchangeTab === "break" ? " is-active" : ""}" data-exchange-tab="break">
@@ -525,7 +571,9 @@ export function renderWishHallDom(
           ${modalWalletStripHtml}
           <button type="button" class="h3-wd-close" data-wish-drawer="none" aria-label="Close">✕</button>
         </div>
-        <div class="h3-wd-body">${tabBodyHtml}</div>
+        <div class="h3-wd-body">
+          <div class="h3-wd-panel${tabAnimCls}">${tabBodyHtml}</div>
+        </div>
         ${wishBridgeBarHtml}
       </div>
     `;
@@ -533,6 +581,13 @@ export function renderWishHallDom(
     let tabBodyHtml = "";
     if (diaryTab === "checkin") {
       tabBodyHtml = `
+        <div class="h3-cue-banner">
+          <div class="h3-cb-headline">
+            <span class="h3-cb-dot gold"></span>
+            <b>${diary.claimedToday ? `Day ${diary.currentDayNumber} Collected — Come Back Tomorrow!` : `Tap Glowing Day ${diary.currentDayNumber} to Collect Today's Gift`}</b>
+            <small>7-Day Streak</small>
+          </div>
+        </div>
         <div class="h3-diary-stage">
           <div class="h3-diary-grid">
             ${diary.days
@@ -542,23 +597,25 @@ export function renderWishHallDom(
                   d.day < diary.currentDayNumber ||
                   (d.day === diary.currentDayNumber && diary.claimedToday);
                 const isDay7 = d.day === 7;
+                const rew = formatDiaryDayReward(d);
                 return `
                   <button
                     type="button"
                     class="h3-diary-day${isToday ? " is-today" : ""}${isDone ? " is-done" : ""}${isDay7 ? " is-grand" : ""}"
                     ${isToday ? `data-claim-diary="1"` : "disabled"}
                   >
-                    <span class="h3-dd-num">D${d.day}</span>
+                    <span class="h3-dd-num">DAY ${d.day}</span>
                     <i class="h3-dd-ico">${d.icon}</i>
-                    <b class="h3-dd-amt">${escapeHtml(formatDiaryDayAmount(d))}</b>
-                    <span class="h3-dd-state">${isDone ? "✓" : isToday ? "TAP" : "·"}</span>
+                    <b class="h3-dd-amt">${escapeHtml(rew.amount)}</b>
+                    <em class="h3-dd-unit">${escapeHtml(rew.unit)}</em>
+                    <span class="h3-dd-state">${isDone ? "✓ Done" : isToday ? "👇 TAP" : "Locked"}</span>
                   </button>`;
               })
               .join("")}
           </div>
           <div class="h3-diary-cta-bar">
-            <button type="button" class="h3-wish-btn gold h3-diary-claim-btn" data-claim-diary="1" ${diary.claimedToday ? "disabled" : ""}>
-              ${diary.claimedToday ? `✓ Day ${diary.currentDayNumber} Done` : `✦ Claim Day ${diary.currentDayNumber}`}
+            <button type="button" class="h3-wish-btn gold h3-diary-claim-btn${!diary.claimedToday ? " h3-cue-pulse" : ""}" data-claim-diary="1" ${diary.claimedToday ? "disabled" : ""}>
+              ${diary.claimedToday ? `✓ Day ${diary.currentDayNumber} Collected` : `✦ Collect Day ${diary.currentDayNumber} Gift <i class="h3-cue-arrow">➜</i>`}
             </button>
           </div>
         </div>
@@ -567,6 +624,13 @@ export function renderWishHallDom(
       const bonusReady = comms.allCleared && !comms.bonusClaimed;
       const trackPct = Math.min(100, Math.round((comms.completedCount / 3) * 100));
       tabBodyHtml = `
+        <div class="h3-cue-banner">
+          <div class="h3-cb-headline">
+            <span class="h3-cb-dot cyan"></span>
+            <b>Do 3 Quick Activities → Open Bonus Chest (+${comms.bonusAstrals} ✦)</b>
+            <small>${comms.completedCount} / 3 Completed Today</small>
+          </div>
+        </div>
         <div class="h3-daily-stage">
           <div class="h3-daily-track">
             <div class="h3-dt-steps">
@@ -577,11 +641,11 @@ export function renderWishHallDom(
             </div>
             <button type="button" class="h3-dt-chest${bonusReady ? " is-ready" : ""}${comms.bonusClaimed ? " is-done" : ""}" data-claim-bonus="1" ${bonusReady ? "" : "disabled"}>
               <span>🎁</span>
-              <b>${comms.bonusClaimed ? "✓" : `+${comms.bonusAstrals} ✦`}</b>
+              <b>${comms.bonusClaimed ? "✓ Opened" : bonusReady ? `Tap +${comms.bonusAstrals} ✦` : `+${comms.bonusAstrals} ✦`}</b>
             </button>
             ${
               tasksClaimableCount >= 2
-                ? `<button type="button" class="h3-wish-btn gold" data-claim-all-daily="1">✦ Claim All (${tasksClaimableCount})</button>`
+                ? `<button type="button" class="h3-wish-btn gold h3-cue-pulse" data-claim-all-daily="1">✦ Claim All (${tasksClaimableCount}) <i class="h3-cue-arrow">➜</i></button>`
                 : ""
             }
           </div>
@@ -595,11 +659,16 @@ export function renderWishHallDom(
                   <div class="h3-daily-card${ready ? " is-ready" : ""}${c.claimed ? " is-done" : ""}">
                     <span class="h3-dc-key">${vis.keys}</span>
                     <i class="h3-dc-ico">${c.icon}</i>
-                    <b class="h3-dc-name">${vis.label}</b>
+                    <b class="h3-dc-name">${vis.action}</b>
+                    <small class="h3-dc-sub">${vis.target}</small>
                     <span class="h3-dc-rew">+${c.rewardAstrals} ✦</span>
-                    <button type="button" class="h3-wish-btn ${ready ? "gold" : "ghost"}" data-claim-comm="${c.id}" ${ready ? "" : "disabled"}>
-                      ${c.claimed ? "✓" : ready ? "✦ Claim" : "0 / 1"}
-                    </button>
+                    ${
+                      ready
+                        ? `<button type="button" class="h3-wish-btn gold h3-cue-pulse" data-claim-comm="${c.id}">✦ Claim +${c.rewardAstrals} ✦</button>`
+                        : c.claimed
+                          ? `<button type="button" class="h3-wish-btn ghost" disabled>✓ Claimed</button>`
+                          : `<button type="button" class="h3-wish-btn primary" data-go-comm="${c.id}">Go <i class="h3-cue-arrow">➜</i></button>`
+                    }
                   </div>
                 `;
               })
@@ -610,18 +679,18 @@ export function renderWishHallDom(
             <div class="h3-disc-card">
               <span class="h3-disc-ico">🗺️</span>
               <div class="h3-disc-meta">
-                <b>${disc.realmsFound} / 16</b>
+                <div class="h3-dm-row"><span>Realms Discovered</span><b>${disc.realmsFound} / 16</b></div>
                 <div class="h3-grav-bar"><i style="width:${Math.round((disc.realmsFound / 16) * 100)}%"></i></div>
               </div>
-              <span class="h3-disc-rew">+160 ✦</span>
+              <span class="h3-disc-rew">+160 ✦ each</span>
             </div>
             <div class="h3-disc-card">
               <span class="h3-disc-ico">🎭</span>
               <div class="h3-disc-meta">
-                <b>${disc.storiesCompleted} / 8</b>
+                <div class="h3-dm-row"><span>Stories Played</span><b>${disc.storiesCompleted} / 8</b></div>
                 <div class="h3-grav-bar"><i style="width:${Math.round((disc.storiesCompleted / 8) * 100)}%"></i></div>
               </div>
-              <span class="h3-disc-rew">+160 ✦</span>
+              <span class="h3-disc-rew">+160 ✦ each</span>
             </div>
           </div>
         </div>
@@ -629,20 +698,28 @@ export function renderWishHallDom(
     } else {
       const maxThreshold = abundance.items[abundance.items.length - 1]?.threshold ?? 300;
       const totalPct = Math.min(100, Math.round((abundance.totalWishes / Math.max(1, maxThreshold)) * 100));
+      const nextThreshold = abundance.nextTarget?.threshold ?? -1;
       tabBodyHtml = `
+        <div class="h3-cue-banner">
+          <div class="h3-cb-headline">
+            <span class="h3-cb-dot gold"></span>
+            <b>Cast Wishes Anywhere → Unlock Bonus Chests</b>
+            <small>${abundance.claimableCount > 0 ? `${abundance.claimableCount} Ready to Open!` : abundance.nextTarget ? `${abundance.nextTarget.threshold - abundance.totalWishes} more wishes to next chest` : "All Chests Unlocked!"}</small>
+          </div>
+        </div>
         <div class="h3-mile-stage">
           <div class="h3-mile-bar-card">
             <div class="h3-mb-left">
               <span>🌠</span>
               <b>${abundance.totalWishes}</b>
-              <em>/ ${maxThreshold}</em>
+              <em>/ ${maxThreshold} Wishes</em>
             </div>
             <div class="h3-grav-bar h3-mb-track"><i style="width:${totalPct}%"></i></div>
             ${
               abundance.claimableCount > 1
-                ? `<button type="button" class="h3-wish-btn gold" data-claim-all-abundance="1">🎁 Claim All (${abundance.claimableCount})</button>`
+                ? `<button type="button" class="h3-wish-btn gold h3-cue-pulse" data-claim-all-abundance="1">🎁 Open All (${abundance.claimableCount}) <i class="h3-cue-arrow">➜</i></button>`
                 : abundance.firstClaimable
-                  ? `<button type="button" class="h3-wish-btn gold" data-claim-abundance="${abundance.firstClaimable.threshold}">🎁 Claim</button>`
+                  ? `<button type="button" class="h3-wish-btn gold h3-cue-pulse" data-claim-abundance="${abundance.firstClaimable.threshold}">🎁 Open Next <i class="h3-cue-arrow">➜</i></button>`
                   : ""
             }
           </div>
@@ -651,13 +728,18 @@ export function renderWishHallDom(
             ${abundance.items
               .map((m) => {
                 const pct = Math.min(100, Math.round((abundance.totalWishes / m.threshold) * 100));
-                return `<div class="h3-ab-card${m.canClaim ? " is-ready" : ""}${m.claimed ? " is-done" : ""}">
-                  <span class="h3-ab-step">${m.threshold} 🌠</span>
+                const isNext = !m.claimed && !m.canClaim && m.threshold === nextThreshold;
+                const remaining = Math.max(0, m.threshold - abundance.totalWishes);
+                return `<div class="h3-ab-card${m.canClaim ? " is-ready" : ""}${m.claimed ? " is-done" : ""}${isNext ? " is-next" : ""}">
+                  <div class="h3-ab-top">
+                    <span class="h3-ab-step">${m.threshold} 🌠</span>
+                    ${isNext ? `<span class="h3-ab-next-pip">NEXT</span>` : m.canClaim ? `<span class="h3-ab-ready-pip">READY</span>` : ""}
+                  </div>
                   <i>${m.icon}</i>
                   <div class="h3-ab-rews">${formatCompactMilestoneRewards(m)}</div>
                   <div class="h3-grav-bar h3-ab-bar"><i style="width:${pct}%"></i></div>
-                  <button type="button" class="h3-wish-btn ${m.canClaim ? "gold" : "ghost"}" data-claim-abundance="${m.threshold}" ${m.canClaim ? "" : "disabled"}>
-                    ${m.claimed ? "✓" : m.canClaim ? "✦ Claim" : `${Math.min(abundance.totalWishes, m.threshold)}/${m.threshold}`}
+                  <button type="button" class="h3-wish-btn ${m.canClaim ? "gold h3-cue-pulse" : "ghost"}" data-claim-abundance="${m.threshold}" ${m.canClaim ? "" : "disabled"}>
+                    ${m.claimed ? "✓ Opened" : m.canClaim ? "🎁 Tap to Open" : `${remaining} more 🌠`}
                   </button>
                 </div>`;
               })
@@ -668,8 +750,8 @@ export function renderWishHallDom(
     }
 
     drawerHtml = `
-      <div class="h3-wish-drawer-backdrop" data-wish-drawer="none"></div>
-      <div class="h3-wish-drawer is-panoramic" role="dialog" aria-modal="true" aria-label="Rewards">
+      <div class="h3-wish-drawer-backdrop${drawerEnterCls}" data-wish-drawer="none"></div>
+      <div class="h3-wish-drawer is-panoramic${drawerEnterCls}" role="dialog" aria-modal="true" aria-label="Rewards">
         <div class="h3-wd-head">
           <div class="h3-wd-tabs" role="tablist">
             <button type="button" role="tab" aria-selected="${diaryTab === "checkin"}" class="h3-wd-tab${diaryTab === "checkin" ? " is-active" : ""}" data-diary-tab="checkin">
@@ -685,7 +767,9 @@ export function renderWishHallDom(
           ${modalWalletStripHtml}
           <button type="button" class="h3-wd-close" data-wish-drawer="none" aria-label="Close">✕</button>
         </div>
-        <div class="h3-wd-body">${tabBodyHtml}</div>
+        <div class="h3-wd-body">
+          <div class="h3-wd-panel${tabAnimCls}">${tabBodyHtml}</div>
+        </div>
       </div>
     `;
   } else if (drawer === "spark") {
@@ -694,35 +778,45 @@ export function renderWishHallDom(
     const curProgress = isStandardSel ? selector.progress : crests;
     const maxProgress = isStandardSel ? selector.threshold : sparkThreshold;
     const canClaim = isStandardSel ? selector.canClaim : crests >= sparkThreshold;
+    const remaining = Math.max(0, maxProgress - curProgress);
     const pct = Math.min(100, Math.round((curProgress / Math.max(1, maxProgress)) * 100));
     drawerHtml = `
-      <div class="h3-wish-drawer-backdrop" data-wish-drawer="none"></div>
-      <div class="h3-wish-drawer is-panoramic" role="dialog" aria-modal="true" aria-label="5-Star Selector">
+      <div class="h3-wish-drawer-backdrop${drawerEnterCls}" data-wish-drawer="none"></div>
+      <div class="h3-wish-drawer is-panoramic${drawerEnterCls}" role="dialog" aria-modal="true" aria-label="5-Star Selector">
         <div class="h3-wd-head">
           <div class="h3-spark-head-bar">
             <span class="h3-shb-ico">${isStandardSel ? "👑" : "🌟"}</span>
             <b>${curProgress} / ${maxProgress}</b>
             <div class="h3-grav-bar h3-shb-track"><i style="width:${pct}%"></i></div>
-            <span class="h3-shb-goal">➜ ★★★★★ ×1</span>
+            <span class="h3-shb-goal">${canClaim ? "Tap Any 5★ to Claim!" : `${remaining} more ➜ Free 5★`}</span>
           </div>
           <button type="button" class="h3-wd-close" data-wish-drawer="none" aria-label="Close">✕</button>
         </div>
         <div class="h3-wd-body">
-          <div class="h3-spark-grid">
-            ${picks
-              .map(
-                (p, idx) => `
-                <div class="h3-spark-card h3-holo-card">
-                  <span class="h3-holo-glare" aria-hidden="true"></span>
-                  <img src="${escapeHtml(p.icon)}" alt="${escapeHtml(p.name)}" />
-                  <span class="h3-fc-slot">${slotIconForPrize(p)} ${escapeHtml(p.slotTag || "SSR")}</span>
-                  <b>${escapeHtml(p.name)}</b>
-                  <button type="button" class="h3-wish-btn gold" data-spark-pick="${idx}" ${canClaim ? "" : "disabled"}>
-                    ${canClaim ? "✦ Pick" : `${curProgress}/${maxProgress}`}
-                  </button>
-                </div>`
-              )
-              .join("")}
+          <div class="h3-wd-panel">
+            <div class="h3-cue-banner">
+              <div class="h3-cb-headline">
+                <span class="h3-cb-dot gold"></span>
+                <b>${canClaim ? "Ready! Pick Any 5★ Prize Below" : `Cast ${remaining} More Wishes → Pick Any 5★ Prize Free`}</b>
+                <small>Pity Counter Stays Safe</small>
+              </div>
+            </div>
+            <div class="h3-spark-grid">
+              ${picks
+                .map(
+                  (p, idx) => `
+                  <div class="h3-spark-card h3-holo-card">
+                    <span class="h3-holo-glare" aria-hidden="true"></span>
+                    <img src="${escapeHtml(p.icon)}" alt="${escapeHtml(p.name)}" />
+                    <span class="h3-fc-slot">${slotIconForPrize(p)} ${escapeHtml(p.slotTag || "SSR")}</span>
+                    <b>${escapeHtml(p.name)}</b>
+                    <button type="button" class="h3-wish-btn gold${canClaim ? " h3-cue-pulse" : ""}" data-spark-pick="${idx}" ${canClaim ? "" : "disabled"}>
+                      ${canClaim ? "✦ Pick Free ➜" : `${curProgress}/${maxProgress}`}
+                    </button>
+                  </div>`
+                )
+                .join("")}
+            </div>
           </div>
         </div>
       </div>
@@ -732,21 +826,50 @@ export function renderWishHallDom(
   container.innerHTML = `
     <header class="h3-wish-topbar">
       <div class="h3-wish-brand">
-        <span class="h3-wish-mark">🌠</span>
-        <div>
-          <div class="h3-wish-kicker">HEAV3NS · CELESTIAL WISH ALTAR</div>
-          <div class="h3-wish-heading">Astral Resonance</div>
+        <span class="h3-wish-mark" aria-hidden="true">🌠</span>
+        <div class="h3-wish-brand-copy">
+          <div class="h3-wish-heading">Astral Wishes</div>
+          <div class="h3-wish-flow-cue">
+            <span>Pick Banner</span><i>➜</i><span>Cast Wishes</span><i>➜</i><span>Break Gems for Bonus Rolls</span>
+          </div>
         </div>
       </div>
-      <div class="h3-wish-wallets">
-        ${canClaimFreeDaily ? `<button type="button" class="h3-wal-free-gift" data-claim-free-daily="1">🎁 +1 🎫</button>` : ""}
-        ${crystalPouch.totalCount > 0 ? `<button type="button" class="h3-wal-pill relic is-action" data-wish-drawer="exchange" data-wish-tab="break" title="Break Gems">💎 <b>${crystalPouch.totalCount}</b><i class="h3-wal-plus">⚒</i></button>` : ""}
-        ${totalPullsReady >= 10 ? `<span class="h3-wal-ready">🌠 <b>${totalPullsReady}</b> Ready</span>` : ""}
-        ${ownedTotal > 0 ? `<span class="h3-wal-pill vault">🏛️ <b>${ownedTotal}</b></span>` : ""}
-        <button type="button" class="h3-wal-pill astrals is-action" data-wish-drawer="exchange" title="Forge & Shop">✦ <b>${wallet.astrals.toLocaleString()}</b><i class="h3-wal-plus">+</i></button>
-        <span class="h3-wal-pill limited">🎫 <b>${wallet.limitedVouchers}</b></span>
-        <span class="h3-wal-pill standard">🎟️ <b>${wallet.standardTickets}</b></span>
-        <button type="button" class="h3-wal-pill dust is-action" data-wish-drawer="exchange" data-wish-tab="shop" title="Ticket Shop">✨ <b>${wallet.radiantStardust}</b></button>
+      <div class="h3-wish-wallets" aria-label="Wish Currencies">
+        ${
+          canClaimFreeDaily
+            ? `<button type="button" class="h3-wal-free-gift" data-claim-free-daily="1">
+                <span class="h3-wfg-ico">🎁</span>
+                <span class="h3-wfg-copy"><b>+1 🎫</b><em>FREE DAILY</em></span>
+              </button>`
+            : ""
+        }
+        ${
+          crystalPouch.totalCount > 0
+            ? `<button type="button" class="h3-wal-tile relic is-action" data-wish-drawer="exchange" data-wish-tab="break" title="Tap to Break Gems into Astrals, Shards & Free Wishes">
+                <span class="h3-wt-ico">💎</span>
+                <span class="h3-wt-stack"><b>${crystalPouch.totalCount.toLocaleString()}</b><em>Gems</em></span>
+                <span class="h3-wt-cta cyan">⚒ Break</span>
+              </button>`
+            : ""
+        }
+        <button type="button" class="h3-wal-tile astrals is-action" data-wish-drawer="exchange" title="Astrals (160 = 1 Wish) — Tap to get more">
+          <span class="h3-wt-ico">✦</span>
+          <span class="h3-wt-stack"><b>${wallet.astrals.toLocaleString()}</b><em>Astrals</em></span>
+          <span class="h3-wal-plus">+</span>
+        </button>
+        <div class="h3-wal-tile limited${isLimitedBanner ? " is-banner-active" : ""}" title="Limited Banner Wish Vouchers">
+          <span class="h3-wt-ico">🎫</span>
+          <span class="h3-wt-stack"><b>${wallet.limitedVouchers}</b><em>${isLimitedBanner ? "Limited · Active" : "Limited"}</em></span>
+        </div>
+        <div class="h3-wal-tile standard${!isLimitedBanner ? " is-banner-active" : ""}" title="Departure & Standard Wish Tickets">
+          <span class="h3-wt-ico">🎟️</span>
+          <span class="h3-wt-stack"><b>${wallet.standardTickets}</b><em>${!isLimitedBanner ? "Standard · Active" : "Standard"}</em></span>
+        </div>
+        <button type="button" class="h3-wal-tile dust is-action" data-wish-drawer="exchange" data-wish-tab="shop" title="Stardust — Tap to trade for Wish Tickets">
+          <span class="h3-wt-ico">✨</span>
+          <span class="h3-wt-stack"><b>${wallet.radiantStardust.toLocaleString()}</b><em>Stardust</em></span>
+          <span class="h3-wt-cta violet">Shop</span>
+        </button>
         <button type="button" class="h3-wish-close" data-wish-close="1" aria-label="Close Astral Wishes" title="Close (Esc)">✕</button>
       </div>
     </header>
@@ -958,6 +1081,12 @@ export function renderWishHallDom(
   });
   container.querySelectorAll<HTMLButtonElement>("[data-claim-comm]").forEach((btn) => {
     btn.addEventListener("click", () => actions.onClaimCommission(btn.dataset.claimComm as DailyCommissionId));
+  });
+  container.querySelectorAll<HTMLButtonElement>("[data-go-comm]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.goComm as DailyCommissionId | undefined;
+      if (id) actions.onGoToCommission?.(id);
+    });
   });
   container.querySelectorAll<HTMLButtonElement>("[data-redeem-offer]").forEach((btn) => {
     btn.addEventListener("click", () => actions.onRedeemExchange(btn.dataset.redeemOffer ?? ""));

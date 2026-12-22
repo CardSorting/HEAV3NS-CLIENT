@@ -715,12 +715,25 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
 
   assert.deepEqual([...WISH_EXCHANGE_TABS], ["break", "shop", "pass"]);
   assert.deepEqual([...WISH_DIARY_TABS], ["checkin", "tasks", "milestones"]);
-  assert.ok(wishRendererTs.includes("h3-ped-flow"), "Exchange tabs must render zero-verbiage visual flow ribbons");
+  assert.ok(wishRendererTs.includes("h3-ped-flow"), "Exchange tabs must render labeled visual flow ribbons");
+  assert.ok(wishRendererTs.includes("h3-cue-banner"), "Every Wish modal tab must display a crisp 1-line action cue banner");
+  assert.ok(wishRendererTs.includes("h3-cue-arrow"), "Primary actionable buttons must display directional beckon cues");
+  assert.ok(wishRendererTs.includes("data-go-comm"), "Uncompleted Daily tasks must offer direct Go deep-link buttons");
+  assert.ok(wishRendererTs.includes("h3-ab-next-pip"), "Chests tab must highlight the immediate NEXT upcoming chest");
   assert.ok(wishRendererTs.includes("h3-shop-grid"), "Shop tab must render visual equation ticket cards");
   assert.ok(wishRendererTs.includes("h3-daily-track"), "Daily tab must render 3-step visual chest track");
   assert.ok(wishRendererTs.includes("data-claim-all-abundance"), "Chests tab must support 1-tap Claim All");
   assert.ok(wishRendererTs.includes("data-claim-all-daily"), "Daily tab must support 1-tap Claim All");
   assert.ok(wishUiTs.includes("prevBodyScrollTop"), "WishController must preserve modal scrollTop across in-place re-renders");
+  assert.ok(wishUiTs.includes("closeDrawerAnimated"), "WishController must smoothly animate modal close instead of hard-cutting");
+  assert.ok(wishUiTs.includes("animateDrawerEnterNext"), "Modal entrance animation must fire only on open (zero inner-click re-flash)");
+  assert.ok(wishUiTs.includes("tabTransitionDirNext"), "Tab switching must apply directional slide transitions to inner panel only");
+  assert.ok(hudCss.includes("h3WishPageEnter") && hudCss.includes("h3WishPageExit"), "Wish page must animate smoothly on both open and close");
+  assert.ok(hudCss.includes("h3DrawerExit") && hudCss.includes("h3TabSlideRight"), "Wish modals must animate close and directional tab slides");
+  assert.ok(wishRendererTs.includes("h3-wal-tile"), "Wish header must render large labeled currency tiles instead of tiny cryptic pills");
+  assert.ok(wishRendererTs.includes("h3-wish-flow-cue"), "Wish header must display a concise visual orientation cue");
+  assert.ok(wishRendererTs.includes("is-banner-active"), "Wish header must highlight which ticket type applies to the active banner");
+  assert.equal(wishRendererTs.includes("🏛️"), false, "Cryptic unactionable vault pillar counter must stay removed from Wish header");
   assert.equal(wishRendererTs.includes("RELIC SHATTER PITY FORGE"), false, "Verbose Relic Shatter jargon header must be removed");
   assert.equal(wishRendererTs.includes("HIGH-GOODWILL MONTHLY PASS"), false, "Verbose Blessing Pass jargon must be removed");
 

@@ -218,6 +218,7 @@ test("Unified HUD consolidates desktop & mobile onto bottom-center chat, large j
   assert.match(mobileChatBlock, /flex-direction:\s*column\b/, "Mobile chat must stack bubbles upward above bottom input bar");
   assert.equal(mobileChatBlock.includes("column-reverse"), false, "Mobile chat must not use column-reverse");
   assert.match(mobileChatBlock, /width:\s*var\(--mob-chat-w/, "Mobile chat must use responsive shared --mob-chat-w token");
+  assert.match(css, /body\.mobile-ui\s*\{[^}]*--mob-gap:\s*clamp\(36px,\s*5\.5vw,\s*88px\)/, "Bottom HUD must keep wide >=36px..88px breathing space between chat input and right action icons");
   assert.match(css, /body\.mobile-ui\s*\{[^}]*--mob-joy-size:\s*min\(42dvh,\s*clamp\(152px,\s*20vw,\s*188px\)\)/, "Mobile joystick must be much larger and responsive");
   assert.match(css, /\.mob-joy-knob\s*\{[^}]*width:\s*42%;[\s\S]*?height:\s*42%;/, "Joystick knob must scale proportionally with large joystick");
   assert.match(css, /#el-chat\s+\.imvu-bubble-feed\s*\{[^}]*height:\s*auto\s*!important/, "Chat bubble feed must clear legacy fixed 104px #chat-log height so bubbles never clip");
@@ -268,7 +269,7 @@ test("Unified HUD consolidates desktop & mobile onto bottom-center chat, large j
   assert.ok(dockRuleMatch, "#mob-action-dock CSS rule must exist");
   assert.match(dockRuleMatch[1], /left:\s*calc\(50vw\s*\+\s*var\(--mob-chat-w/, "#mob-action-dock must anchor strictly to the right of bottom-center chat with shared gap");
   assert.match(dockRuleMatch[1], /bottom:\s*var\(--mob-edge-b/, "#mob-action-dock must anchor at bottom alongside chat");
-  assert.match(dockRuleMatch[1], /align-items:\s*flex-start/, "#mob-action-dock must hug directly to the right of bottom-center chat on wide screens too");
+  assert.match(dockRuleMatch[1], /align-items:\s*flex-end/, "#mob-action-dock must anchor to the far right edge to maximize breathing room from bottom-center chat");
   assert.match(css, /body\.lobby-mode\s+#mob-action-dock/, "#mob-action-dock must hide in lobby-mode");
   assert.match(css, /body\.boutique-open\s+#mob-action-dock/, "#mob-action-dock must hide in boutique-open");
   assert.match(css, /body\.bag-costume-preview\s+#mob-action-dock/, "#mob-action-dock must hide in bag-costume-preview");
