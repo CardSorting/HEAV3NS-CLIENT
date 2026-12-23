@@ -1,0 +1,306 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { OnlineServiceClient } from "../src/net/onlineServiceClient.ts";
+import { OnlineSyncBridge } from "../src/net/onlineSyncBridge.ts";
+
+test("OnlineServiceClient authenticates, syncs profile, and handles presence/chat cleanly", async () => {
+  const calls = [];
+  const fakeFetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method ?? "GET", headers: init.headers ?? {} });
+    const u = String(url);
+    if (u.endsWith("/v1/bootstrap")) {
+      return Response.json({
+        ok: true,
+        service: "heav3ns-server",
+        online_mode: true,
+        asset_base_url: "/staging/assets",
+        capabilities: {
+          auth_sessions: true,
+          cloud_profile_sync: true,
+          knc_tcp_tunnel: "/v1/tcp-tunnel/9300",
+          knc_udp_tunnel: "/v1/udp-tunnel/9401",
+          live_sse_stream: "/v1/events/stream",
+          guilds: true,
+          sparring_rooms: true,
+          pvp_queue: "/v1/pvp/arena/enqueue",
+          dungeon_queue: "/api/dungeon/queue",
+        },
+      });
+    }
+    if (u.endsWith("/v1/auth/login")) {
+      return Response.json({ ok: false, error: { message: "not found" } }, { status: 401 });
+    }
+    if (u.endsWith("/v1/auth/register")) {
+      return Response.json(
+        {
+          ok: true,
+          token: "hv_tok_test_123",
+          account: {
+            account_id: "acc_1",
+            user_uid: 10001,
+            username: "vael_online",
+            status: "active",
+            platform_role: "player",
+          },
+          profile: {
+            account_id: "acc_1",
+            user_uid: 10001,
+            username: "vael_online",
+            selected_unit_uid: 100001,
+            selected_client_uid: "char_1",
+            kching_balance: 100000,
+            characters: [],
+            inventory_json: { ed: 10000 },
+            cashshop_json: {},
+            economy_json: { wallet: { astrals: 1600 } },
+            companions_json: {},
+            skills_json: {},
+            poses_json: {},
+            worlds_favorites: ["ruben_village"],
+            revision: 1,
+            updated_at: "2026-12-22T00:00:00Z",
+          },
+        },
+        { status: 201 }
+      );
+    }
+    if (u.endsWith("/v1/profile/state")) {
+      const body = JSON.parse(String(init.body ?? "{}"));
+      return Response.json({
+        ok: true,
+        profile: {
+          account_id: "acc_1",
+          user_uid: 10001,
+          username: "vael_online",
+          selected_unit_uid: 100001,
+          selected_client_uid: "char_1",
+          kching_balance: 100000,
+          characters: [],
+          inventory_json: body.inventory_json ?? {},
+          cashshop_json: {},
+          economy_json: body.economy_json ?? {},
+          companions_json: {},
+          skills_json: {},
+          poses_json: {},
+          worlds_favorites: ["ruben_village"],
+          revision: 2,
+          updated_at: "2026-12-22T00:01:00Z",
+        },
+      });
+    }
+    if (u.endsWith("/v1/chat/send")) {
+      return Response.json({ ok: true });
+    }
+    if (u.endsWith("/v1/presence/heartbeat")) {
+      return Response.json({
+        ok: true,
+        peers: [
+          {
+            account_id: "acc_2",
+            user_uid: 10002,
+            unit_uid: 100002,
+            nickname: "Astrid",
+            hero_id: "elesis",
+            second_class_id: "grand_master",
+            world_slug: "ruben_village",
+            map_id: 20000,
+            pos: [100, 0, 0],
+            is_right: true,
+            pose_id: null,
+            last_seen_ms: Date.now(),
+          },
+        ],
+      });
+    }
+    return Response.json({ ok: false }, { status: 404 });
+  };
+
+  const client = new OnlineServiceClient("http://127.0.0.1:8080", fakeFetch, "");
+  let hydratedRev = 0;
+  const bridge = new OnlineSyncBridge(
+    client,
+    {
+      collectPatch: () => ({ economy_json: { wallet: { astrals: 2000 } } }),
+      onHydrateProfile: (p) => {
+        hydratedRev = p.revision;
+      },
+    },
+    10
+  );
+
+  const boot = await client.probeBootstrap();
+  assert.equal(boot?.service, "heav3ns-server");
+  assert.equal(client.serverReachable, true);
+
+  const ok = await bridge.loginAndHydrate("vael_online", "TestPass!2026");
+  assert.equal(ok, true);
+  assert.equal(client.isAuthenticated(), true);
+  assert.equal(hydratedRev, 1);
+
+  const synced = await bridge.flushProfileSync();
+  assert.equal(synced?.revision, 2);
+
+  const peers = await client.sendPresenceHeartbeat({
+    unit_uid: 100001,
+    nickname: "Vael",
+    hero_id: "elsword",
+    second_class_id: "lord_knight",
+    world_slug: "ruben_village",
+    pos: [0, 0, 0],
+  });
+  assert.equal(peers.length, 1);
+  assert.equal(peers[0].nickname, "Astrid");
+
+  const chatSent = await client.sendOnlineChat({
+    sender_nick: "Vael",
+    message: "Online service active!",
+  });
+  assert.equal(chatSent, true);
+  assert.ok(calls.some((c) => c.url.endsWith("/v1/auth/register")));
+});
+
+test("OnlineServiceClient falls back deterministically when server is offline", async () => {
+  const failingFetch = async () => {
+    throw new Error("ECONNREFUSED");
+  };
+  const client = new OnlineServiceClient("http://127.0.0.1:8080", failingFetch, "");
+  const logs = [];
+  const bridge = new OnlineSyncBridge(client, {
+    collectPatch: () => ({}),
+    onStatusLog: (line) => logs.push(line),
+  });
+
+  const autoOk = await bridge.initializeAutoConnect();
+  assert.equal(autoOk, false);
+  assert.equal(client.serverReachable, false);
+  assert.ok(logs.some((l) => l.includes("offline")));
+
+  const authRes = await client.registerOrLogin("offline_hero", "pass1234");
+  assert.equal(authRes.ok, false);
+  assert.equal(authRes.offline, true);
+});
+
+test("OnlineServiceClient enforces epoch fencing, single-flight dedup, 409 self-healing & idempotent settlement", async () => {
+  let loginHits = 0;
+  let releaseStaleLogin;
+  const staleGate = new Promise((r) => {
+    releaseStaleLogin = r;
+  });
+  let wishCalls = 0;
+
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const hdrs = init.headers ?? {};
+    if (u.endsWith("/v1/auth/login")) {
+      loginHits += 1;
+      await staleGate;
+      return Response.json({
+        ok: true,
+        token: "hv_tok_stale_race",
+        account: {
+          account_id: "acc_race",
+          user_uid: 10099,
+          username: "race_hero",
+          status: "active",
+          platform_role: "player",
+        },
+        profile: {
+          account_id: "acc_race",
+          user_uid: 10099,
+          username: "race_hero",
+          selected_unit_uid: null,
+          selected_client_uid: null,
+          kching_balance: 50000,
+          characters: [],
+          inventory_json: {},
+          cashshop_json: {},
+          economy_json: {},
+          companions_json: {},
+          skills_json: {},
+          poses_json: {},
+          worlds_favorites: [],
+          revision: 5,
+          updated_at: "2026-12-22T00:00:00Z",
+        },
+      });
+    }
+    if (u.endsWith("/v1/profile/state")) {
+      return Response.json(
+        {
+          ok: false,
+          error: { code: "revision_conflict", message: "stale revision" },
+          profile: {
+            account_id: "acc_live",
+            user_uid: 10050,
+            username: "live_hero",
+            selected_unit_uid: null,
+            selected_client_uid: null,
+            kching_balance: 99000,
+            characters: [],
+            inventory_json: {},
+            cashshop_json: {},
+            economy_json: {},
+            companions_json: {},
+            skills_json: {},
+            poses_json: {},
+            worlds_favorites: ["velder_village"],
+            revision: 9,
+            updated_at: "2026-12-22T00:05:00Z",
+          },
+        },
+        { status: 409 }
+      );
+    }
+    if (u.endsWith("/v1/economy/wish")) {
+      wishCalls += 1;
+      assert.ok(hdrs["Idempotency-Key"], "wish must send Idempotency-Key header");
+      return Response.json({
+        ok: true,
+        tx_id: "tx_wish_1",
+        receipt_hash: "a".repeat(64),
+        deduplicated: false,
+        revision: 10,
+        drops: [{ pull_index: 1, rarity: 5, reward_id: "velder_r5_abc" }],
+      });
+    }
+    return Response.json({ ok: true });
+  };
+
+  // 1. Single-flight deduplication + authEpoch fencing on concurrent login interrupted by logout
+  const client = new OnlineServiceClient("http://127.0.0.1:8080", mockFetch, "");
+  const p1 = client.registerOrLogin("race_hero", "pass1234");
+  const p2 = client.registerOrLogin("race_hero", "pass1234");
+  assert.equal(loginHits, 1, "concurrent registerOrLogin calls must coalesce into 1 flight");
+
+  // Logout mid-flight bumps authEpoch so the late response CANNOT poison logged-out state
+  await client.logout();
+  releaseStaleLogin();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.ok, false);
+  assert.equal(r2.ok, false);
+  assert.equal(client.isAuthenticated(), false, "stale login response must not overwrite logout");
+
+  // 2. Optimistic 409 Conflict self-healing updates local profile & notifies callback
+  let healedToRev = 0;
+  client.onProfileHealed = (p) => {
+    healedToRev = p.revision;
+  };
+  client.setToken("hv_tok_live");
+  client.account = {
+    account_id: "acc_live",
+    user_uid: 10050,
+    username: "live_hero",
+    status: "active",
+    platform_role: "player",
+  };
+  const healed = await client.syncProfileState({ expected_revision: 1 });
+  assert.equal(healed?.revision, 9);
+  assert.equal(healedToRev, 9);
+
+  // 3. Server-authoritative idempotent Gacha Wish
+  const wish = await client.castGachaWish("velder_limited", 1, "idem-wish-42");
+  assert.equal(wish.ok, true);
+  assert.equal(wishCalls, 1);
+  assert.equal(client.profile?.revision, 10);
+});

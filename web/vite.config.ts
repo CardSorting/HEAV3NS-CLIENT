@@ -66,6 +66,10 @@ export default defineConfig({
         ws: true,
         changeOrigin: false,
       },
+      "/api": {
+        target: "http://127.0.0.1:8080",
+        changeOrigin: false,
+      },
       "/health": {
         target: "http://127.0.0.1:8080",
       },

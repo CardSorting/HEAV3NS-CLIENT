@@ -44,6 +44,8 @@ import {
 import type { CharacterRuntimeProfile } from "./characters/types";
 import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
+import { OnlineServiceClient } from "./net/onlineServiceClient";
+import { OnlineSyncBridge } from "./net/onlineSyncBridge";
 import { ProductionWsTransport } from "./net/wsTransport";
 import { IdlePoseController } from "./poses/idlePoseController";
 import {
@@ -1874,6 +1876,7 @@ async function bootstrap(): Promise<void> {
   bootBadge.className = "el-status-pill ok";
   hud.appendChat(`[BOOT] HEAV3NS ready in ${bootMs} ms`, "system");
 
+  const onlineService = new OnlineServiceClient();
   const net = new ProductionWsTransport(core, {
     onStatus(state, detail) {
       netBadge.textContent = state === "online" ? "ONLINE" : state === "connecting" ? "CONNECTING" : "OFFLINE";
@@ -1902,6 +1905,29 @@ async function bootstrap(): Promise<void> {
       netStats.innerHTML = `TX: <b>${tx}</b> | RX: <b>${rx}</b> | UDP: <b>${udp}</b>`;
     },
   });
+
+  const onlineSync = new OnlineSyncBridge(onlineService, {
+    collectPatch: () => ({
+      selected_unit_uid: net.activeUnit?.unit_uid,
+      selected_client_uid: lobby.state?.selectedUid || undefined,
+      inventory_json: {
+        ed: inventory.state.ed,
+        activeHeroId: inventory.state.activeHeroId,
+      },
+      economy_json: {
+        wallet: economyLedger.getWallet(),
+      },
+      companions_json: companionState.getSnapshot() as unknown as Record<string, unknown>,
+    }),
+    onRemoteChat: (sender, message) => {
+      if (!net.activeUnit) {
+        hud.appendChat(`[${sender}]: ${message}`, "normal");
+      }
+    },
+    onStatusLog: (line) => hud.appendChat(line, "system"),
+  });
+  companionState.onChange(() => onlineSync.scheduleProfileSync());
+  void onlineSync.initializeAutoConnect();
 
   // Official Season 2 PvP Queue & 13-Stage Arena Controller (P)
   const pvpArena = new PvpArenaController(
@@ -3152,7 +3178,26 @@ async function bootstrap(): Promise<void> {
   };
 
   $<HTMLButtonElement>("btn-connect").onclick = () => {
-    net.connectAndLogin(inpUser.value.trim(), inpPass.value);
+    const user = inpUser.value.trim();
+    const pass = inpPass.value;
+    void onlineSync.loginAndHydrate(user, pass).then((authed) => {
+      if (authed) {
+        onlineSync.startPresenceLoop(() => {
+          const sel = lobby.state?.getSelectedCharacter();
+          if (!sel) return null;
+          return {
+            unit_uid: net.activeUnit?.unit_uid ?? 1,
+            nickname: sel.nickname,
+            hero_id: sel.characterId,
+            second_class_id: sel.secondClassId ?? "",
+            world_slug: "ruben_village",
+            pos: pose?.pos ?? [0, 0, 0],
+            is_right: pose?.is_right ?? true,
+          };
+        });
+      }
+    });
+    net.connectAndLogin(user, pass);
   };
   $<HTMLButtonElement>("btn-bf").onclick = () => {
     net.joinRubenBattleField();
@@ -3248,6 +3293,15 @@ async function bootstrap(): Promise<void> {
     if (net.sendChat(expandedMsg)) {
       uiSfx.play("chatPop");
       inpChat.value = "";
+    } else if (onlineService.isAuthenticated()) {
+      uiSfx.play("chatPop");
+      void onlineService.sendOnlineChat({
+        sender_nick: activeSpeaker,
+        message: expandedMsg,
+        world_slug: "ruben_village",
+      });
+      hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal");
+      inpChat.value = "";
     } else {
       uiSfx.play("chatPop");
       hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal");
@@ -3288,6 +3342,8 @@ async function bootstrap(): Promise<void> {
   (window as any).__HEAV3NS__ = {
     bootMs,
     wasmBytes: core.byteLength,
+    onlineService,
+    onlineSync,
     get worldMeshes() {
       return rubenWorldMeshes;
     },

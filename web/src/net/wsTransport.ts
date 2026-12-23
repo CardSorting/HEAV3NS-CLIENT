@@ -3,6 +3,7 @@
  * via `/v1/tcp-tunnel/9300` and `/v1/udp-tunnel/9401` (Decision 05: local-first proof).
  */
 import type { ServerEvent, UdpEvent, UnitSummary, WasmCoreBridge } from "../wasm/coreBridge";
+import { resolveConfiguredApiBaseUrl } from "./onlineServiceClient";
 
 export interface NetCallbacks {
   onStatus(state: "disconnected" | "connecting" | "online", detail: string): void;
@@ -26,13 +27,20 @@ export class ProductionWsTransport {
   public rxCount = 0;
   public udpCount = 0;
   private udpSeq = 0;
+  private readonly apiBaseUrl: string;
 
   constructor(
     private readonly core: WasmCoreBridge,
-    private readonly cb: NetCallbacks
-  ) {}
+    private readonly cb: NetCallbacks,
+    apiBaseUrl = resolveConfiguredApiBaseUrl()
+  ) {
+    this.apiBaseUrl = apiBaseUrl.replace(/\/+$/, "");
+  }
 
   private wsBaseUrl(): string {
+    if (this.apiBaseUrl) {
+      return this.apiBaseUrl.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+    }
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     return `${proto}//${window.location.host}`;
   }
@@ -44,9 +52,9 @@ export class ProductionWsTransport {
     this.cb.onStatus("connecting", "Connecting to /v1/tcp-tunnel/9300...");
     this.cb.onLog(`[NET] Ensuring local account '${username}' via POST /v1/login/register (idempotent)...`);
 
-    // Best-effort registration on local dev server (409 already exists is completely fine)
+    // Best-effort registration on HEAV3NS-SERVER (409 already exists is completely fine)
     try {
-      await fetch("/v1/login/register", {
+      await fetch(`${this.apiBaseUrl}/v1/login/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),

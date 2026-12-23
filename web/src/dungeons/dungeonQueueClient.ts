@@ -12,11 +12,15 @@ export interface DungeonQueueTicketResponse {
   roomUid?: number;
 }
 
+import { resolveConfiguredApiBaseUrl } from "../net/onlineServiceClient.ts";
+
 export class DungeonQueueClient {
   private readonly baseUrl: string;
+  private readonly offlineOnly: boolean;
 
-  constructor(baseUrl = "") {
+  constructor(baseUrl = resolveConfiguredApiBaseUrl(), offlineOnly = false) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.offlineOnly = offlineOnly;
   }
 
   public async enqueue(opts: {
@@ -25,7 +29,7 @@ export class DungeonQueueClient {
     username: string;
     mode: "solo" | "party";
   }): Promise<DungeonQueueTicketResponse> {
-    if (!this.baseUrl || typeof fetch === "undefined") {
+    if (this.offlineOnly || typeof fetch === "undefined") {
       return { ok: true, serverBacked: false, queueDepth: 2, estimatedWaitSecs: 3 };
     }
     try {
@@ -61,7 +65,7 @@ export class DungeonQueueClient {
   }
 
   public async cancel(unitUid: number): Promise<void> {
-    if (!this.baseUrl || typeof fetch === "undefined") return;
+    if (this.offlineOnly || typeof fetch === "undefined") return;
     try {
       await fetch(`${this.baseUrl}/api/dungeon/queue/cancel`, {
         method: "POST",
