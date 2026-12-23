@@ -78,6 +78,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/wasm/coreBridge.ts` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/net/wsTransport.ts` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/net/onlineServiceClient.ts` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
+| `web/src/net/worldInstanceClient.ts` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/net/onlineSyncBridge.ts` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/audio/skillAudio.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |
 | `web/src/audio/dungeonAudio.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
@@ -106,6 +107,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/scene/worldPortals.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/scene/worldEffects.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0002`](adr/ADR-0002-graphic-novel-cel-rendering-and-anisotropic-secondary-physics.md) |
 | `web/src/scene/townNpcManager.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0002`](adr/ADR-0002-graphic-novel-cel-rendering-and-anisotropic-secondary-physics.md) |
+| `web/src/scene/remotePlayerManager.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0002`](adr/ADR-0002-graphic-novel-cel-rendering-and-anisotropic-secondary-physics.md) |
 | `web/src/scene/dungeonMobRenderer.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
 | `web/src/scene/cameraZoom.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0003`](adr/ADR-0003-five-fighter-pvp-roster-and-zero-teleport-25d-combat.md) |
 | `web/src/scene/showcaseFraming.ts` | [`KB-03`](knowledgebase/03-rendering-physics-and-character-pipeline.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |

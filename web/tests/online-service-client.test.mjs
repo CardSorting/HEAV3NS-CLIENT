@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { OnlineServiceClient } from "../src/net/onlineServiceClient.ts";
 import { OnlineSyncBridge } from "../src/net/onlineSyncBridge.ts";
+import { WorldInstanceClient } from "../src/net/worldInstanceClient.ts";
 
 test("OnlineServiceClient authenticates, syncs profile, and handles presence/chat cleanly", async () => {
   const calls = [];
@@ -429,4 +430,100 @@ test("OnlineSyncBridge drains offline outbox FIFO with stable Idempotency-Keys &
   client.handleExternalRevocation("account_contained");
   assert.equal(client.isAuthenticated(), false);
   assert.equal(revokedReason, "account_contained");
+});
+
+test("WorldInstanceClient tracks shared-world snapshot, join/move/chat, zone transfer & CloseFrame 4001", () => {
+  const sent = [];
+  const listeners = new Map();
+  const fakeWs = {
+    readyState: 1,
+    addEventListener(ev, fn) {
+      listeners.set(ev, fn);
+    },
+    send(data) {
+      sent.push(JSON.parse(String(data)));
+    },
+    close() {
+      this.readyState = 3;
+    },
+  };
+
+  let snapCount = 0;
+  let movedPeer = "";
+  let chatBubbleText = "";
+  let terminatedReason = "";
+
+  const wc = new WorldInstanceClient(
+    {
+      onSnapshot: ({ onlineCount }) => {
+        snapCount = onlineCount;
+      },
+      onPlayerMove: (d) => {
+        movedPeer = d.peer_id;
+      },
+      onWorldChat: (m) => {
+        chatBubbleText = m.message;
+      },
+      onSessionTerminated: (r) => {
+        terminatedReason = r;
+      },
+    },
+    "http://127.0.0.1:8080",
+    () => fakeWs
+  );
+
+  wc.connect("ruben_village", {
+    nickname: "Vael",
+    hero_id: "elsword",
+    second_class_id: "lord_knight",
+  });
+  listeners.get("open")();
+  assert.equal(sent[0].type, "hello");
+
+  listeners.get("message")({
+    data: JSON.stringify({
+      type: "world_snapshot",
+      self_peer_id: "peer_self",
+      world_slug: "ruben_village",
+      channel_id: "ch-1",
+      online_count: 2,
+      players: [
+        { peer_id: "peer_self", nickname: "Vael", hero_id: "elsword", pos: [0, 0, 0], vel: [0, 0, 0] },
+        { peer_id: "peer_other", nickname: "Astrid", hero_id: "elesis", pos: [100, 0, 0], vel: [0, 0, 0] },
+      ],
+    }),
+  });
+  assert.equal(snapCount, 2);
+  assert.equal(wc.getRemotePlayers().length, 1);
+
+  listeners.get("message")({
+    data: JSON.stringify({
+      type: "player_move",
+      peer_id: "peer_other",
+      pos: [180, 0, 0],
+      vel: [120, 0, 0],
+      is_right: true,
+      anim_state: "run",
+    }),
+  });
+  assert.equal(movedPeer, "peer_other");
+
+  listeners.get("message")({
+    data: JSON.stringify({
+      type: "world_chat",
+      peer_id: "peer_other",
+      sender_nick: "Astrid",
+      message: "See you in Velder!",
+      world_slug: "ruben_village",
+      channel_id: "ch-1",
+    }),
+  });
+  assert.equal(chatBubbleText, "See you in Velder!");
+
+  wc.transferWorld("velder_village", [300, 0, 0]);
+  assert.ok(sent.some((m) => m.type === "zone_transfer" && m.target_world_slug === "velder_village"));
+
+  listeners.get("close")({ code: 4001, reason: "account_contained" });
+  assert.equal(terminatedReason, "account_contained");
+  assert.equal(wc.getRemotePlayers().length, 0);
 });

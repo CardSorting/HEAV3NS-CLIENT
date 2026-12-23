@@ -44,6 +44,7 @@ import { WorldGroundConformer } from "./worldGroundConformer";
 import { WorldPortalVisuals } from "./worldPortals";
 import { WorldBannerReplacer } from "./worldEffects";
 import { TownNpcManager } from "./townNpcManager";
+import { RemotePlayerManager } from "./remotePlayerManager";
 import { CompanionManager, type PetScreenAnchor } from "./companionManager";
 import type { PortalSide, WorldPortalPoint } from "../worlds/worldGraph";
 import { SkillFxManager, type FxManifest } from "./skillFxManager";
@@ -88,6 +89,7 @@ export class ElswordRenderer {
   public readonly epicNpc: EpicNpcVisualController;
   public readonly dungeonMobs: DungeonMobVisualManager;
   public readonly townNpcs: TownNpcManager;
+  public readonly remotePlayers: RemotePlayerManager;
   public readonly companions: CompanionManager;
   public readonly equipmentVisuals: EquipmentVisualManager;
   private readonly lifeRig = new AnimeCharacterLifeRig();
@@ -219,6 +221,12 @@ export class ElswordRenderer {
     this.skillFx.setMaxActiveFx(this.qualityProfile.maxActiveFx);
     this.worldPortals = new WorldPortalVisuals(this.scene, this.worldScale);
     this.townNpcs = new TownNpcManager(
+      this.scene,
+      this.shaderGlobals,
+      this.maxAnisotropy,
+      this.worldScale
+    );
+    this.remotePlayers = new RemotePlayerManager(
       this.scene,
       this.shaderGlobals,
       this.maxAnisotropy,
@@ -376,6 +384,7 @@ export class ElswordRenderer {
   public setBoutiqueMode(active: boolean): void {
     this.boutiqueActive = active;
     this.townNpcs.setVisible(!active);
+    this.remotePlayers.setVisible(!active && !this.pvpCombatActive);
     this.fieldZoom.setBoutiqueLocked(active);
     this.boutiqueCachedSafeRect = null;
     this.boutiqueLastRectPollMs = 0;
@@ -635,8 +644,14 @@ export class ElswordRenderer {
     }
   ): Promise<{ meshCount: number; fromCache: boolean }> {
     const seq = ++this.worldLoadSeq;
-    // Synchronously clear previous stage's Town NPCs so NPCs NEVER leak into arenas, ships, or new zones
+    // Synchronously clear previous stage's Town NPCs & remote players so entities NEVER leak into arenas, ships, or new zones
     this.townNpcs.clear();
+    if (options?.isArena) {
+      this.remotePlayers.setVisible(false);
+    } else {
+      this.remotePlayers.clearAll();
+      this.remotePlayers.setVisible(!this.boutiqueActive);
+    }
     let buf = this.worldGlbCache.get(worldKey);
     if (!buf) {
       const inflight = this.worldGlbPrefetchInFlight.get(worldKey);
@@ -968,6 +983,7 @@ export class ElswordRenderer {
 
   public setPvpCombatMode(active: boolean): void {
     this.pvpCombatActive = active;
+    this.remotePlayers.setVisible(!active && !this.boutiqueActive);
     const isArena = this.activeWorldIsArena;
     this.fieldZoom.setPvpLocked(active || isArena);
     if (active) {
@@ -1450,6 +1466,7 @@ export class ElswordRenderer {
     );
     this.worldPortals.update(dt);
     this.townNpcs.update(dt);
+    this.remotePlayers.update(dt, this.groundConformer, this.camera, this.renderer.domElement);
 
     if (this.boutiqueActive) {
       // Exact Off-Center Frustum Boutique Framing: guarantees head-to-foot containment inside the unobstructed Runway!

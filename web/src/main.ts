@@ -46,6 +46,7 @@ import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
 import { OnlineServiceClient } from "./net/onlineServiceClient";
 import { OnlineSyncBridge } from "./net/onlineSyncBridge";
+import { WorldInstanceClient } from "./net/worldInstanceClient";
 import { ProductionWsTransport } from "./net/wsTransport";
 import { IdlePoseController } from "./poses/idlePoseController";
 import {
@@ -1951,20 +1952,95 @@ async function bootstrap(): Promise<void> {
       );
     },
     onRemoteChat: (sender, message, worldSlug) => {
-      if (!net.activeUnit) {
+      if (!net.activeUnit && !worldClient.connected) {
         const prefix = worldSlug && worldSlug !== activeOnlineWorldSlug ? `[${worldSlug}] ` : "";
         hud.appendChat(`${prefix}[${sender}]: ${message}`, "normal");
       }
     },
     onSessionInvalidated: (reason) => {
       net.disconnect();
+      worldClient.disconnect();
+      renderer.remotePlayers.clearAll();
       hud.appendChat(`[SECURITY] Session ended (${reason}) — switched to local mode.`, "system");
     },
     onStatusLog: (line) => hud.appendChat(line, "system"),
   });
+
+  const buildWorldHello = () => {
+    const sel = lobby.state?.getSelectedCharacter();
+    const g = guildRef?.state.guild;
+    return {
+      token: onlineService.getToken() || undefined,
+      nickname: sel?.nickname ?? activeCharacterProfile?.name ?? "Adventurer",
+      hero_id: sel?.characterId ?? activeCharacterProfile?.id ?? "elsword",
+      second_class_id: sel?.secondClassId ?? "",
+      unit_uid: net.activeUnit?.unit_uid ?? 0,
+      level: sel?.level ?? 65,
+      guild_name: g?.name ?? null,
+      guild_emblem: g?.emblem ?? null,
+      pos: (pose?.pos ? [...pose.pos] : [0, 0, 0]) as [number, number, number],
+      is_right: pose?.is_right ?? true,
+      mount_id: companionState.getSelectedMount()?.id ?? null,
+      pet_id: companionState.getActivePet()?.id ?? null,
+    };
+  };
+
+  const worldClient = new WorldInstanceClient({
+    onSnapshot: ({ worldSlug, channelId, onlineCount, remotePlayers }) => {
+      renderer.remotePlayers.syncSnapshot(remotePlayers);
+      const display = getWorldDisplayName(worldSlug, worldSlug);
+      hud.appendChat(
+        `[WORLD] Joined ${display} [${channelId}] — ${onlineCount} player${onlineCount === 1 ? "" : "s"} online.`,
+        "system"
+      );
+    },
+    onPlayerJoin: (avatar, onlineCount) => {
+      renderer.remotePlayers.upsertPlayer(avatar);
+      hud.appendChat(
+        `[TOWN] ${avatar.nickname} entered ${getWorldDisplayName(avatar.world_slug, avatar.world_slug)} (${onlineCount} online).`,
+        "system"
+      );
+    },
+    onPlayerLeave: (peerId, nickname, onlineCount) => {
+      renderer.remotePlayers.removePlayer(peerId);
+      if (nickname) {
+        hud.appendChat(`[TOWN] ${nickname} left the area (${onlineCount} online).`, "system");
+      }
+    },
+    onPlayerMove: (delta) => {
+      renderer.remotePlayers.applyMovement(delta);
+    },
+    onPlayerAppearance: (avatar) => {
+      renderer.remotePlayers.upsertPlayer(avatar);
+    },
+    onWorldChat: (msg) => {
+      if (!msg.is_self) {
+        renderer.remotePlayers.showChatBubble(msg.peer_id, msg.message);
+        hud.appendChat(`[${msg.sender_nick}]: ${msg.message}`, "normal");
+      }
+    },
+    onSessionTerminated: (reason) => {
+      renderer.remotePlayers.clearAll();
+      onlineService.handleExternalRevocation(reason);
+      onlineSync.stopLiveStreams();
+    },
+  });
+
   onlineSyncRef = onlineSync;
-  companionState.onChange(() => onlineSync.scheduleProfileSync());
-  void onlineSync.initializeAutoConnect();
+  companionState.onChange(() => {
+    onlineSync.scheduleProfileSync();
+    if (worldClient.connected) {
+      worldClient.sendAppearance({
+        mount_id: companionState.getSelectedMount()?.id ?? null,
+        pet_id: companionState.getActivePet()?.id ?? null,
+      });
+    }
+  });
+  void onlineSync.initializeAutoConnect().then(() => {
+    if (onlineService.serverReachable) {
+      worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
+    }
+  });
 
   // Official Season 2 PvP Queue & 13-Stage Arena Controller (P)
   const pvpArena = new PvpArenaController(
@@ -2669,6 +2745,9 @@ async function bootstrap(): Promise<void> {
           );
           worldMapRef?.setActiveSlug(world.slug);
           activeOnlineWorldSlug = world.slug;
+          if (onlineService.serverReachable) {
+            worldClient.transferWorld(world.slug, activeStageSpawn);
+          }
           worldBgm.playForZone(world.slug);
           setAmbienceZone(world.slug);
           uiSfx.play("warp");
@@ -3228,6 +3307,7 @@ async function bootstrap(): Promise<void> {
     const pass = inpPass.value;
     void onlineSync.loginAndHydrate(user, pass).then((authed) => {
       if (authed) {
+        worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
         onlineSync.startPresenceLoop(() => {
           const sel = lobby.state?.getSelectedCharacter();
           if (!sel) return null;
@@ -3281,6 +3361,18 @@ async function bootstrap(): Promise<void> {
             "system"
           );
         });
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/who") {
+        const peers = worldClient.getRemotePlayers();
+        const names = peers.map((p) => `${p.nickname} (${p.hero_id})`).join(", ");
+        hud.appendChat(
+          worldClient.connected
+            ? `[TOWN] ${getWorldDisplayName(worldClient.worldSlug, worldClient.worldSlug)} [${worldClient.channelId}] · ${worldClient.onlineCount} online${names ? `: ${names}` : " (only you here)"}`
+            : "[TOWN] Shared-world town instance offline (local mode).",
+          "system"
+        );
         inpChat.value = "";
         return;
       }
@@ -3374,7 +3466,13 @@ async function bootstrap(): Promise<void> {
       sparringRef.handlePlayerChatMessage(activeSpeaker, expandedMsg);
     }
     if (net.sendChat(expandedMsg)) {
+      worldClient.sendTownChat(expandedMsg);
       uiSfx.play("chatPop");
+      inpChat.value = "";
+    } else if (worldClient.connected) {
+      worldClient.sendTownChat(expandedMsg);
+      uiSfx.play("chatPop");
+      hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal");
       inpChat.value = "";
     } else if (onlineService.isAuthenticated()) {
       uiSfx.play("chatPop");
@@ -3427,6 +3525,7 @@ async function bootstrap(): Promise<void> {
     wasmBytes: core.byteLength,
     onlineService,
     onlineSync,
+    worldClient,
     get worldMeshes() {
       return rubenWorldMeshes;
     },
@@ -4105,6 +4204,20 @@ async function bootstrap(): Promise<void> {
     hud.syncHeadBubble(headAnchor, dt);
     petEmotePopover.updateAnchor(renderer.getPetScreenAnchor(), dt);
     touchControls.update(pose);
+
+    if (
+      worldClient.connected &&
+      pose &&
+      !activeEpicBrain &&
+      !activeDungeonRuntime
+    ) {
+      const animState = !pose.on_ground
+        ? "jump"
+        : Math.hypot(pose.vel[0], pose.vel[2]) > 15
+          ? "run"
+          : "wait";
+      worldClient.sendMovement(pose.pos, pose.vel, pose.is_right, animState, null);
+    }
 
     if (now - lastNetSync >= 200) {
       lastNetSync = now;

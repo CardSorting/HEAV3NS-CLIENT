@@ -1,0 +1,483 @@
+/**
+ * Live Shared-World MMORPG Town Instance WebSocket Client (`worldInstanceClient.ts`).
+ *
+ * Connects `HEAV3NS-CLIENT` to `HEAV3NS-SERVER` `WS /v1/world/ws/:world_slug` so players
+ * entering the same town/zone (`ruben_village`, `elder_village`, `velder_village`, `guild_hall`, etc.)
+ * see each other live in 3D with 15 Hz dirty-checked movement deltas, smooth dead-reckoning,
+ * zero-reconnect `zone_transfer` across portals, real-time appearance/mount/pose updates,
+ * overhead town chat bubbles, and `CloseFrame 4001` containment eviction handling.
+ */
+import { resolveConfiguredApiBaseUrl } from "./onlineServiceClient.ts";
+
+export interface RemoteWorldAvatar {
+  peer_id: string;
+  account_id: string | null;
+  user_uid: number;
+  unit_uid: number;
+  nickname: string;
+  hero_id: string;
+  second_class_id: string;
+  level: number;
+  guild_name: string | null;
+  guild_emblem: string | null;
+  world_slug: string;
+  channel_id: string;
+  pos: [number, number, number];
+  vel: [number, number, number];
+  is_right: boolean;
+  anim_state: string;
+  pose_id: string | null;
+  mount_id: string | null;
+  pet_id: string | null;
+  updated_at_ms: number;
+}
+
+export interface WorldInstancePopulation {
+  world_slug: string;
+  channel_id: string;
+  player_count: number;
+  capacity: number;
+}
+
+export interface WorldHelloOptions {
+  token?: string;
+  nickname: string;
+  hero_id: string;
+  second_class_id: string;
+  unit_uid?: number;
+  level?: number;
+  guild_name?: string | null;
+  guild_emblem?: string | null;
+  pos?: [number, number, number];
+  is_right?: boolean;
+  mount_id?: string | null;
+  pet_id?: string | null;
+  channel_id?: string;
+}
+
+export interface WorldInstanceCallbacks {
+  onSnapshot?: (info: {
+    selfPeerId: string;
+    worldSlug: string;
+    channelId: string;
+    onlineCount: number;
+    remotePlayers: RemoteWorldAvatar[];
+  }) => void;
+  onPlayerJoin?: (avatar: RemoteWorldAvatar, onlineCount: number) => void;
+  onPlayerLeave?: (peerId: string, nickname: string, onlineCount: number) => void;
+  onPlayerMove?: (delta: {
+    peer_id: string;
+    pos: [number, number, number];
+    vel: [number, number, number];
+    is_right: boolean;
+    anim_state: string;
+    pose_id: string | null;
+    updated_at_ms: number;
+  }) => void;
+  onPlayerAppearance?: (avatar: RemoteWorldAvatar) => void;
+  onWorldChat?: (msg: {
+    peer_id: string;
+    sender_nick: string;
+    message: string;
+    world_slug: string;
+    channel_id: string;
+    is_self: boolean;
+  }) => void;
+  onConnectionChange?: (connected: boolean, worldSlug: string, channelId: string) => void;
+  onSessionTerminated?: (reason: string) => void;
+}
+
+const MOVE_MIN_INTERVAL_MS = 66; // ~15 Hz
+const MOVE_KEEPALIVE_MS = 4_000;
+const MAX_RECONNECT_ATTEMPTS = 8;
+
+export async function fetchWorldInstances(
+  baseUrl = resolveConfiguredApiBaseUrl(),
+  fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)
+): Promise<{ totalOnline: number; instances: WorldInstancePopulation[] }> {
+  try {
+    const clean = baseUrl.replace(/\/+$/, "");
+    const resp = await fetchImpl(`${clean}/v1/worlds/instances`);
+    if (!resp.ok) return { totalOnline: 0, instances: [] };
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      total_online?: number;
+      instances?: WorldInstancePopulation[];
+    };
+    if (!data.ok) return { totalOnline: 0, instances: [] };
+    return {
+      totalOnline: data.total_online ?? 0,
+      instances: Array.isArray(data.instances) ? data.instances : [],
+    };
+  } catch {
+    return { totalOnline: 0, instances: [] };
+  }
+}
+
+export class WorldInstanceClient {
+  private readonly baseUrl: string;
+  private readonly cb: WorldInstanceCallbacks;
+  private readonly wsFactory: (url: string) => WebSocket;
+  private ws: WebSocket | null = null;
+  private manualClose = false;
+  private reconnectAttempt = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+
+  public selfPeerId = "";
+  public worldSlug = "ruben_village";
+  public channelId = "ch-1";
+  public onlineCount = 0;
+  public connected = false;
+
+  private lastHello: WorldHelloOptions | null = null;
+  private lastSentMoveMs = 0;
+  private lastSentPos: [number, number, number] = [NaN, NaN, NaN];
+  private lastSentRight = true;
+  private lastSentAnim = "";
+  private lastSentPose: string | null = null;
+  private readonly peers = new Map<string, RemoteWorldAvatar>();
+
+  constructor(
+    cb: WorldInstanceCallbacks,
+    baseUrl = resolveConfiguredApiBaseUrl(),
+    wsFactory: (url: string) => WebSocket = (url) => new WebSocket(url)
+  ) {
+    this.cb = cb;
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.wsFactory = wsFactory;
+  }
+
+  private resolveWsUrl(worldSlug: string): string {
+    const slug = encodeURIComponent(worldSlug.trim().toLowerCase() || "ruben_village");
+    if (this.baseUrl) {
+      const wsBase = this.baseUrl.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+      return `${wsBase}/v1/world/ws/${slug}`;
+    }
+    if (typeof window !== "undefined" && window.location) {
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      return `${proto}//${window.location.host}/v1/world/ws/${slug}`;
+    }
+    return `ws://127.0.0.1:8080/v1/world/ws/${slug}`;
+  }
+
+  public getRemotePlayers(): RemoteWorldAvatar[] {
+    return Array.from(this.peers.values());
+  }
+
+  public connect(worldSlug: string, hello: WorldHelloOptions): void {
+    this.disconnect();
+    this.manualClose = false;
+    this.reconnectAttempt = 0;
+    this.worldSlug = worldSlug.trim().toLowerCase() || "ruben_village";
+    this.lastHello = { ...hello };
+    this.openSocket();
+  }
+
+  private openSocket(): void {
+    if (typeof WebSocket === "undefined" && this.wsFactory.toString().includes("new WebSocket")) {
+      return;
+    }
+    const url = this.resolveWsUrl(this.worldSlug);
+    let sock: WebSocket;
+    try {
+      sock = this.wsFactory(url);
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
+    this.ws = sock;
+
+    sock.addEventListener("open", () => {
+      if (this.ws !== sock) return;
+      this.reconnectAttempt = 0;
+      this.connected = true;
+      if (this.lastHello) {
+        this.sendJson({ type: "hello", ...this.lastHello });
+      }
+      this.startPingLoop();
+      this.cb.onConnectionChange?.(true, this.worldSlug, this.channelId);
+    });
+
+    sock.addEventListener("message", (ev: MessageEvent) => {
+      if (this.ws !== sock || typeof ev.data !== "string") return;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(ev.data) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      this.handleServerMessage(parsed);
+    });
+
+    sock.addEventListener("close", (ev: CloseEvent) => {
+      if (this.ws !== sock) return;
+      this.ws = null;
+      this.connected = false;
+      this.stopPingLoop();
+      this.cb.onConnectionChange?.(false, this.worldSlug, this.channelId);
+
+      if (ev.code === 4001) {
+        this.manualClose = true;
+        this.peers.clear();
+        this.cb.onSessionTerminated?.(ev.reason || "session_terminated_by_server");
+        return;
+      }
+      if (!this.manualClose && ev.code !== 1000) {
+        this.scheduleReconnect();
+      }
+    });
+
+    sock.addEventListener("error", () => {
+      // close event handles reconnect cleanly
+    });
+  }
+
+  private handleServerMessage(msg: Record<string, unknown>): void {
+    switch (msg.type) {
+      case "world_snapshot": {
+        this.selfPeerId = String(msg.self_peer_id ?? "");
+        this.worldSlug = String(msg.world_slug ?? this.worldSlug);
+        this.channelId = String(msg.channel_id ?? "ch-1");
+        this.onlineCount = Number(msg.online_count ?? 1);
+        this.peers.clear();
+        const rawList = Array.isArray(msg.players) ? (msg.players as RemoteWorldAvatar[]) : [];
+        const remotes: RemoteWorldAvatar[] = [];
+        for (const av of rawList) {
+          if (av.peer_id && av.peer_id !== this.selfPeerId) {
+            this.peers.set(av.peer_id, av);
+            remotes.push(av);
+          }
+        }
+        this.cb.onSnapshot?.({
+          selfPeerId: this.selfPeerId,
+          worldSlug: this.worldSlug,
+          channelId: this.channelId,
+          onlineCount: this.onlineCount,
+          remotePlayers: remotes,
+        });
+        break;
+      }
+      case "player_join": {
+        const av = msg.avatar as RemoteWorldAvatar | undefined;
+        const count = Number(msg.online_count ?? this.peers.size + 1);
+        this.onlineCount = count;
+        if (av && av.peer_id && av.peer_id !== this.selfPeerId) {
+          this.peers.set(av.peer_id, av);
+          this.cb.onPlayerJoin?.(av, count);
+        }
+        break;
+      }
+      case "player_leave": {
+        const pid = String(msg.peer_id ?? "");
+        const nick = String(msg.nickname ?? "");
+        const count = Number(msg.online_count ?? Math.max(1, this.peers.size));
+        this.onlineCount = count;
+        if (pid) {
+          this.peers.delete(pid);
+          this.cb.onPlayerLeave?.(pid, nick, count);
+        }
+        break;
+      }
+      case "player_move": {
+        const pid = String(msg.peer_id ?? "");
+        if (!pid || pid === this.selfPeerId) break;
+        const pos = (Array.isArray(msg.pos) ? msg.pos : [0, 0, 0]) as [number, number, number];
+        const vel = (Array.isArray(msg.vel) ? msg.vel : [0, 0, 0]) as [number, number, number];
+        const isRight = msg.is_right !== false;
+        const animState = String(msg.anim_state ?? "wait");
+        const poseId = typeof msg.pose_id === "string" ? msg.pose_id : null;
+        const updatedAtMs = Number(msg.updated_at_ms ?? Date.now());
+        const existing = this.peers.get(pid);
+        if (existing) {
+          existing.pos = pos;
+          existing.vel = vel;
+          existing.is_right = isRight;
+          existing.anim_state = animState;
+          existing.pose_id = poseId;
+          existing.updated_at_ms = updatedAtMs;
+        }
+        this.cb.onPlayerMove?.({
+          peer_id: pid,
+          pos,
+          vel,
+          is_right: isRight,
+          anim_state: animState,
+          pose_id: poseId,
+          updated_at_ms: updatedAtMs,
+        });
+        break;
+      }
+      case "player_appearance": {
+        const av = msg.avatar as RemoteWorldAvatar | undefined;
+        if (av && av.peer_id && av.peer_id !== this.selfPeerId) {
+          this.peers.set(av.peer_id, av);
+          this.cb.onPlayerAppearance?.(av);
+        }
+        break;
+      }
+      case "world_chat": {
+        const pid = String(msg.peer_id ?? "");
+        this.cb.onWorldChat?.({
+          peer_id: pid,
+          sender_nick: String(msg.sender_nick ?? "Player"),
+          message: String(msg.message ?? ""),
+          world_slug: String(msg.world_slug ?? this.worldSlug),
+          channel_id: String(msg.channel_id ?? this.channelId),
+          is_self: pid === this.selfPeerId,
+        });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /**
+   * Atomically transfers the player to another town/world over the same persistent WebSocket
+   * (zero reconnect delay when crossing town gates or warping via World Map).
+   */
+  public transferWorld(
+    targetWorldSlug: string,
+    pos?: [number, number, number],
+    channelId?: string
+  ): void {
+    const clean = targetWorldSlug.trim().toLowerCase() || "ruben_village";
+    this.worldSlug = clean;
+    if (this.lastHello) {
+      this.lastHello.pos = pos ?? this.lastHello.pos;
+    }
+    this.lastSentPos = [NaN, NaN, NaN];
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.sendJson({
+        type: "zone_transfer",
+        target_world_slug: clean,
+        pos: pos ?? [0, 0, 0],
+        channel_id: channelId,
+      });
+    } else if (!this.manualClose && this.lastHello) {
+      this.openSocket();
+    }
+  }
+
+  /**
+   * Streams dirty-checked player movement at up to 15 Hz (plus 4s keepalive when idle).
+   */
+  public sendMovement(
+    pos: [number, number, number],
+    vel: [number, number, number],
+    isRight: boolean,
+    animState: string,
+    poseId: string | null = null
+  ): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    const now = Date.now();
+    const dx = pos[0] - this.lastSentPos[0];
+    const dy = pos[1] - this.lastSentPos[1];
+    const dz = pos[2] - this.lastSentPos[2];
+    const distSq = Number.isFinite(dx * dx + dy * dy + dz * dz) ? dx * dx + dy * dy + dz * dz : 1e9;
+    const stateChanged =
+      isRight !== this.lastSentRight ||
+      animState !== this.lastSentAnim ||
+      poseId !== this.lastSentPose;
+    const movedEnough = distSq >= 16; // >= 4 cm
+    const keepaliveDue = now - this.lastSentMoveMs >= MOVE_KEEPALIVE_MS;
+
+    if (!stateChanged && !movedEnough && !keepaliveDue) return false;
+    if (!stateChanged && now - this.lastSentMoveMs < MOVE_MIN_INTERVAL_MS) return false;
+
+    this.lastSentMoveMs = now;
+    this.lastSentPos = [pos[0], pos[1], pos[2]];
+    this.lastSentRight = isRight;
+    this.lastSentAnim = animState;
+    this.lastSentPose = poseId;
+    if (this.lastHello) {
+      this.lastHello.pos = [pos[0], pos[1], pos[2]];
+      this.lastHello.is_right = isRight;
+    }
+
+    return this.sendJson({
+      type: "move",
+      pos,
+      vel,
+      is_right: isRight,
+      anim_state: animState,
+      pose_id: poseId,
+    });
+  }
+
+  public sendAppearance(patch: Partial<WorldHelloOptions>): boolean {
+    if (this.lastHello) {
+      Object.assign(this.lastHello, patch);
+    }
+    return this.sendJson({ type: "appearance", ...patch });
+  }
+
+  public sendTownChat(message: string): boolean {
+    const clean = message.trim();
+    if (!clean) return false;
+    return this.sendJson({ type: "chat", message: clean });
+  }
+
+  private sendJson(payload: Record<string, unknown>): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      this.ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private startPingLoop(): void {
+    this.stopPingLoop();
+    this.pingTimer = setInterval(() => {
+      this.sendJson({ type: "ping", ts: Date.now() });
+    }, 20_000);
+    const maybeUnref = this.pingTimer as unknown as { unref?: () => void };
+    if (typeof maybeUnref.unref === "function") maybeUnref.unref();
+  }
+
+  private stopPingLoop(): void {
+    if (this.pingTimer !== null) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.manualClose || !this.lastHello || this.reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
+      return;
+    }
+    this.reconnectAttempt += 1;
+    const baseMs = Math.min(15_000, 1_000 * Math.pow(2, this.reconnectAttempt - 1));
+    const delayMs = baseMs + Math.floor(Math.random() * 400);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.manualClose && this.lastHello) {
+        this.openSocket();
+      }
+    }, delayMs);
+    const maybeUnref = this.reconnectTimer as unknown as { unref?: () => void };
+    if (typeof maybeUnref.unref === "function") maybeUnref.unref();
+  }
+
+  public disconnect(): void {
+    this.manualClose = true;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.stopPingLoop();
+    if (this.ws) {
+      try {
+        this.ws.close(1000, "client_disconnect");
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+    this.connected = false;
+    this.peers.clear();
+  }
+}
