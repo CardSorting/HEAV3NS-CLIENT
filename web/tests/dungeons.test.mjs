@@ -5,6 +5,13 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  DungeonCombatAudioPlayer,
+  normalizeMobCueRelPath,
+  resolveDamageSoundPath,
+  resolveHeroHitType,
+} from "../src/audio/dungeonAudio.ts";
+import { WorldBgmPlayer } from "../src/audio/worldBgm.ts";
+import {
   buildMobActiveAttackVolumes,
   buildMobHurtSpheres,
   isAttackBoxEnabled,
@@ -17,6 +24,7 @@ import { DungeonQueueState } from "../src/dungeons/dungeonQueueState.ts";
 import {
   computeDungeonRankSummary,
   DungeonRuntimeController,
+  evaluateDungeonClearCond,
   selectNextStageWeighted,
 } from "../src/dungeons/dungeonRuntime.ts";
 import {
@@ -732,20 +740,66 @@ test("LIVE THREE.JS PROOF: DungeonMobVisualManager spawns all Tree of El Stage 0
       `7 mobs must fetch ONLY 3 unique GLB prototypes (got ${fetchedGlbs.length})`
     );
 
-    // Verify cel shader + outline + live KSM bone sampling
+    // 1. ZERO dynamic THREE.PointLights on mobs (prevents WebGL2 NUM_POINT_LIGHTS PBR shader recompiles!)
+    const perf = mgr.getPerformanceStats();
+    assert.equal(perf.pointLightCount, 0, "DungeonMobGroup must contain ZERO THREE.PointLights");
+    assert.equal(perf.mountedMobCount, entered.mobs.length);
+
+    // 2. Shared contact shadow geometry/material across all mobs (1 shared texture, NOT N!)
+    const shadowMeshes = mobGroup.children.filter((c) => !c.name.startsWith("DungeonMob_"));
+    assert.equal(shadowMeshes.length, entered.mobs.length);
+    for (const sm of shadowMeshes) {
+      assert.equal(sm.geometry, shadowMeshes[0].geometry, "All mobs must share 1 static contact shadow geometry");
+      assert.equal(sm.material, shadowMeshes[0].material, "All mobs must share 1 static contact shadow material");
+    }
+
+    // 3. Regular trash mobs skip expensive real-time shadow-map passes (castShadow=false)
     let shadedMeshCount = 0;
     let outlineMeshCount = 0;
     for (const w of mountedWrappers) {
       w.traverse((o) => {
-        if (o.userData?.elswordShaded) shadedMeshCount += 1;
+        if (o.userData?.elswordShaded) {
+          shadedMeshCount += 1;
+          assert.equal(o.castShadow, false, "Non-boss trash mobs must skip shadow-map casting");
+        }
         if (o.userData?.isElswordOutline) outlineMeshCount += 1;
       });
     }
     assert.ok(shadedMeshCount >= 7, "Every mounted mob must be cel-shaded");
     assert.ok(outlineMeshCount >= 4, "Mounted mobs must receive skeleton-bound black-edge outlines");
 
-    const liveBones = mgr.sampleLiveMobBoneHitboxes();
-    assert.ok(liveBones.size >= 4, "Live KSM bone hitbox sampler must bind to cloned skeletons");
+    // 4. Zero-allocation bone hitbox sampler reuses exact Map & per-mob buffers across frames!
+    const liveBones1 = mgr.sampleLiveMobBoneHitboxes();
+    assert.ok(liveBones1.size >= 4, "Live KSM bone hitbox sampler must bind to cloned skeletons");
+    const firstEntryKey = liveBones1.keys().next().value;
+    const firstBufRef = liveBones1.get(firstEntryKey);
+    const liveBones2 = mgr.sampleLiveMobBoneHitboxes();
+    assert.equal(liveBones2, liveBones1, "sampleLiveMobBoneHitboxes must reuse persistent Map (0 allocations)");
+    assert.equal(liveBones2.get(firstEntryKey), firstBufRef, "Per-mob bone buffer must be updated in-place");
+
+    // 5. Shader-uniform hit flash + shared MeshBasicMaterial floor drops (0 PBR compiles on kill!)
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 500);
+    const flashedMobs = entered.mobs.map((m, idx) =>
+      idx === 0 ? { ...m, hitFlashSecs: 0.16 } : m
+    );
+    mgr.update({
+      mobs: flashedMobs,
+      projectiles: [],
+      drops: [
+        { id: 1, kind: "ed", pos: [350, 40, 0], velY: 0, amount: 100, label: "100 ED", collected: false, ageSecs: 0 },
+        { id: 2, kind: "hp_orb", pos: [380, 40, 0], velY: 0, amount: 500, label: "+HP", collected: false, ageSecs: 0 },
+      ],
+      activeCurtainLines: [],
+      segments: stage0Lm.segments,
+      exitPortalPos: null,
+      dt: 0.016,
+      camera: cam,
+    });
+    const fxGroup = scene.getObjectByName("DungeonStageFxGroup");
+    assert.equal(fxGroup.children.length, 2, "2 drops must mount in DungeonStageFxGroup");
+    for (const dm of fxGroup.children) {
+      assert.equal(dm.material.type, "MeshBasicMaterial", "Drops must use lightweight MeshBasicMaterial (0 PBR shader compiles)");
+    }
 
     // Re-spawning after clearAll() must reuse cached prototypes with ZERO extra GLB fetches!
     mgr.clearAll();
@@ -760,6 +814,85 @@ test("LIVE THREE.JS PROOF: DungeonMobVisualManager spawns all Tree of El Stage 0
     globalThis.fetch = prevFetch;
     globalThis.document = prevDoc;
   }
+});
+
+test("DungeonController.syncLiveRunHud performs ZERO overlays.innerHTML wipes across 50 rapid combat hits", { skip: !HAS_STAGED_DUNGEONS }, async () => {
+  let overlayInnerHtmlWrites = 0;
+  const fakeEl = { textContent: "", style: { width: "", background: "" } };
+  function makeStub() {
+    let html = "";
+    return {
+      get innerHTML() {
+        return html;
+      },
+      set innerHTML(v) {
+        html = v;
+        overlayInnerHtmlWrites += 1;
+      },
+      querySelector: () => fakeEl,
+      addEventListener() {},
+    };
+  }
+
+  const mount = makeStub();
+  const overlays = makeStub();
+  const loader = new DungeonLazyAssetLoader("/staging/assets", {
+    fetchImpl: async (url) => {
+      const rel = String(url).replace(/^\/staging\/assets\//, "");
+      const data = loadJson(rel);
+      return { ok: true, status: 200, json: async () => data };
+    },
+  });
+  const ctrl = new DungeonController(
+    mount,
+    overlays,
+    {
+      async onEnterDungeon() {},
+      async onLeaveDungeon() {},
+      onSelectRewardChest() {},
+      onToggleHitboxDebug: () => false,
+      onCloseWindow() {},
+      onLog() {},
+      getOnlineSession: () => null,
+    },
+    { lazyLoader: loader }
+  );
+  await ctrl.ensureLoaded();
+  ctrl.state.startSolo("ruben_tree_of_el");
+  ctrl.state.markDungeonLoaded();
+  const treeDef = loadJson("dungeons/defs/ruben_tree_of_el.json");
+
+  overlayInnerHtmlWrites = 0;
+  for (let i = 0; i < 50; i++) {
+    ctrl.syncLiveRunHud({
+      def: treeDef,
+      stageIdx: 2,
+      subStageIdx: 0,
+      elapsedSecs: 10 + i * 0.08,
+      clearedNodes: ["0:0", "1:0"],
+      goDirection: "none",
+      readiness: "combat_live",
+      spawnGraceRemainingSecs: 0,
+      bossMob: {
+        uid: 99,
+        npcId: 5,
+        name: "Banthus",
+        level: 3,
+        hp: 10000 - i * 150,
+        maxHp: 10000,
+        alive: true,
+        isBoss: true,
+        isSubBoss: false,
+        bossHpLines: 4,
+        superArmor: false,
+      },
+    });
+  }
+  assert.equal(
+    overlayInnerHtmlWrites,
+    1,
+    `50 rapid combat HUD updates must trigger ONLY 1 initial innerHTML mount and 0 per-hit wipes (got ${overlayInnerHtmlWrites})`
+  );
 });
 
 test("Mobs CANNOT target, chase, attack, or damage player while assets are loading or during spawn grace", { skip: !HAS_STAGED_DUNGEONS }, () => {
@@ -1039,4 +1172,264 @@ test("Rank settlement & weighted stage branch helper match Rust core semantics",
   ];
   assert.equal(selectNextStageWeighted(opts, 1, 10)?.next_stage_idx, 2);
   assert.equal(selectNextStageWeighted(opts, 1, 75)?.next_stage_idx, 3);
+});
+
+test("Pass 4: Exhaustive 49-dungeon Boss-Alive Guard, Stage Spawn Parity & Portal Geometry (all 317 stages)", () => {
+  const manifest = loadJson("dungeons_manifest.json");
+  const mobsManifest = loadJson(manifest.mobs_manifest_path);
+  const linemapCache = new Map();
+  const getLm = (rel) => {
+    if (!linemapCache.has(rel)) linemapCache.set(rel, loadJson(rel));
+    return linemapCache.get(rel);
+  };
+
+  // 1. Tree of El end-to-end forensic verification:
+  //    Stage 0 -> Stage 1 (world_381 spiral!) -> Stage 2 (Banthus boss chamber!)
+  const treeDef = loadJson("dungeons/defs/ruben_tree_of_el.json");
+  const rtTree = new DungeonRuntimeController({
+    dungeon: treeDef,
+    mobTemplates: mobsManifest.mobs,
+    playerMaxHp: 12000,
+    playerAtk: 9500,
+    seed: 42,
+  });
+
+  // Stage 1 (world_381): spiral map MUST spawn at authentic linemap.spawn (~1730, 378, -1652),
+  // NOT skipped to leftmost Gate (625) at (~99, 1079, 2466)!
+  const st1Lm = getLm(treeDef.stages[1].world.linemap_path);
+  const st1Enter = rtTree.enterStage(1, 0, st1Lm, { autoReady: true });
+  assert.ok(
+    Math.hypot(
+      st1Enter.spawnPos[0] - st1Lm.spawn[0],
+      st1Enter.spawnPos[1] - st1Lm.spawn[1],
+      st1Enter.spawnPos[2] - st1Lm.spawn[2]
+    ) < 1,
+    "Stage 1 (world_381) must spawn at authentic KOG linemap.spawn, never teleporting to exit Gate"
+  );
+  const gateMob = st1Enter.mobs.find((m) => m.classType === "NCT_THING_GATE");
+  assert.ok(gateMob, "Tree of El Stage 1 must spawn breakable Gate 625");
+  const st1Portal = rtTree.getExitPortalPosition();
+  assert.ok(st1Portal, "Tree of El Stage 1 must resolve an exit portal position");
+  assert.ok(
+    Math.hypot(st1Portal[0] - gateMob.pos[0], st1Portal[2] - gateMob.pos[2]) < 5,
+    "Stage 1 exit portal must sit exactly at Gate 625 anchor, not at max_x"
+  );
+  // Idling at spawn for 2 seconds MUST NOT auto-clear Stage 1!
+  for (let i = 0; i < 40; i++) {
+    const r = rtTree.tick(0.05, makeIdlePose(st1Enter.spawnPos), { heroId: "elsword" });
+    assert.equal(r.subStageCleared, false, "Tree of El Stage 1 must not auto-clear while Gate 625 stands");
+    assert.equal(r.pendingTransition, null);
+  }
+
+  // Stage 2 (Banthus Boss Chamber): MUST spawn Banthus (NPC 5), MUST NEVER auto-clear while idling for 5s!
+  const st2Lm = getLm(treeDef.stages[2].world.linemap_path);
+  const st2Enter = rtTree.enterStage(2, 0, st2Lm, { autoReady: true });
+  const banthus = st2Enter.mobs.find((m) => m.npcId === 5 && m.isBoss);
+  assert.ok(banthus, "Tree of El Stage 2 must spawn Boss Banthus (NPC 5)");
+  for (let i = 0; i < 100; i++) {
+    const r = rtTree.tick(0.05, makeIdlePose(st2Enter.spawnPos), { heroId: "elsword" });
+    assert.equal(r.subStageCleared, false, "Boss stage must NEVER auto-clear while Banthus is alive!");
+    assert.equal(r.pendingTransition, null, "CT_GAME must NEVER fire while Banthus is alive!");
+    assert.ok(r.bossMob && r.bossMob.alive, "Boss HUD telemetry must remain live while Banthus lives");
+  }
+
+  // 2. Sweep ALL 49 dungeons × ALL 317 stages: ZERO boss stages may auto-clear on idle,
+  //    and Secret Dungeon unspawned Luto Gate (593) must NEVER trigger Frame-1 auto-clear!
+  let bossStagesVerified = 0;
+  let totalStagesSwept = 0;
+  for (const entry of manifest.dungeons) {
+    const def = loadJson(entry.def_path);
+    const rt = new DungeonRuntimeController({
+      dungeon: def,
+      mobTemplates: mobsManifest.mobs,
+      playerMaxHp: 12000,
+      playerAtk: 1500,
+      seed: entry.dungeon_id,
+    });
+    for (const st of def.stages) {
+      totalStagesSwept += 1;
+      const lm = getLm(st.world.linemap_path);
+      const entered = rt.enterStage(st.stage_idx, st.sub_stages[0]?.sub_stage_idx ?? 0, lm, {
+        autoReady: true,
+      });
+      const hasBoss = entered.mobs.some((m) => m.isBoss && m.alive);
+      const hasAliveActiveCombat = entered.mobs.some(
+        (m) => m.alive && m.active && m.classType !== "NCT_THING_GATE" && m.classType !== "NCT_THING_BOX"
+      );
+
+      // Tick 1.5s idle at authentic stage spawn
+      let lastRes = null;
+      for (let t = 0; t < 30; t++) {
+        lastRes = rt.tick(0.05, makeIdlePose(entered.spawnPos), { heroId: "elsword" });
+      }
+      if (hasBoss) {
+        bossStagesVerified += 1;
+        assert.equal(
+          lastRes.subStageCleared,
+          false,
+          `${entry.slug} stage ${st.stage_idx} auto-cleared with living Boss!`
+        );
+        assert.notEqual(
+          lastRes.pendingTransition?.kind,
+          "dungeon_clear",
+          `${entry.slug} stage ${st.stage_idx} triggered dungeon_clear with living Boss!`
+        );
+      } else if (hasAliveActiveCombat) {
+        // Non-CC_TIME combat rooms must never auto-clear while mobs are still alive
+        const sub0 = st.sub_stages[0];
+        const isTimedRoom = sub0?.clear_conds.some((c) => c.condition_code === 6);
+        if (!isTimedRoom) {
+          assert.equal(
+            lastRes.subStageCleared,
+            false,
+            `${entry.slug} stage ${st.stage_idx} auto-cleared while combat mobs remained alive!`
+          );
+        }
+      }
+    }
+  }
+  assert.equal(totalStagesSwept, 317, "Must sweep all 317 stages across 49 dungeons");
+  assert.ok(bossStagesVerified >= 45, `Expected >= 45 boss stages verified, got ${bossStagesVerified}`);
+});
+
+test("Pass 4: Authentic DamageSound.lua surface matrix, per-mob SFX & Dungeon BGM deduplication/crossfade", async () => {
+  const manifest = loadJson("dungeons_manifest.json");
+  assert.ok(manifest.sfx_manifest_path, "dungeons_manifest.json must link sfx_manifest_path");
+  const sfxManifest = loadJson(manifest.sfx_manifest_path);
+
+  // 1. Verify exact KOG DamageSound.lua HT_* × HTD_* surface resolution
+  assert.equal(
+    resolveDamageSoundPath(sfxManifest, "HT_SWORD_SLASH", "HTD_MEAT"),
+    "dungeons/sfx/hits/hitslash.wav"
+  );
+  assert.equal(
+    resolveDamageSoundPath(sfxManifest, "HT_SWORD_SLASH", "HTD_WOOD"),
+    "dungeons/sfx/hits/hitwood.wav"
+  );
+  assert.equal(
+    resolveDamageSoundPath(sfxManifest, "HT_SWORD_SLASH", "HTD_METAL"),
+    "dungeons/sfx/hits/hitmetal.wav"
+  );
+  assert.equal(
+    resolveDamageSoundPath(sfxManifest, "HT_SWORD_SLASH", "HTD_STONE"),
+    "dungeons/sfx/hits/hitstone.wav"
+  );
+  assert.equal(
+    resolveDamageSoundPath(sfxManifest, "HT_SPEAR_HIT", "HTD_MEAT"),
+    "dungeons/sfx/hits/hit_spear_meat.wav"
+  );
+  assert.equal(
+    resolveDamageSoundPath(sfxManifest, "HT_KICK_SLASH", "HTD_MEAT"),
+    "dungeons/sfx/hits/kickhit.ogg"
+  );
+  assert.equal(
+    resolveDamageSoundPath(sfxManifest, "HT_ARROW_HIT", "HTD_MEAT"),
+    "dungeons/sfx/hits/hitarrow.wav"
+  );
+
+  // 2. Verify hero hit-type classification & mob cue path normalization
+  assert.equal(resolveHeroHitType("elsword", false, "Z Slash"), "HT_SWORD_SLASH");
+  assert.equal(resolveHeroHitType("elsword", true, "Flame Geyser"), "HT_FIRE2");
+  assert.equal(resolveHeroHitType("ara", false, "X Thrust"), "HT_SPEAR_HIT");
+  assert.equal(resolveHeroHitType("rena", false, "Bow X"), "HT_ARROW_HIT");
+  assert.equal(resolveHeroHitType("rena", false, "Kick Z"), "HT_KICK_SLASH");
+  assert.equal(normalizeMobCueRelPath("Benders_KickSlash.ogg"), "dungeons/sfx/mobs/benders_kickslash.ogg");
+
+  // 3. Verify DungeonRuntimeController emits hitType, defenderHittedType & mobNpcId on real combat impact
+  const mobsManifest = loadJson(manifest.mobs_manifest_path);
+  const treeDef = loadJson("dungeons/defs/ruben_tree_of_el.json");
+  const st0Lm = loadJson(treeDef.stages[0].world.linemap_path);
+  const rt = new DungeonRuntimeController({
+    dungeon: treeDef,
+    mobTemplates: mobsManifest.mobs,
+    playerMaxHp: 12000,
+    playerAtk: 1800,
+    seed: 99,
+  });
+  const entered = rt.enterStage(0, 0, st0Lm, { autoReady: true });
+  const target = entered.mobs[0];
+  const strike = {
+    ...makeIdlePose([target.pos[0] - 60, target.pos[1], target.pos[2]]),
+    anim_clip: "ComboZ1",
+    anim_time: 0.2,
+    anim_loop: false,
+    action_seq: 5,
+    attack_active: true,
+    hit_triggered: true,
+    is_special_active: false,
+    active_action_name: "Slash",
+  };
+  const tickRes = rt.tick(0.016, strike, { heroId: "elsword" });
+  const hit = tickRes.impacts.find((i) => i.target === "mob");
+  assert.ok(hit, "Strike must land on Tree of El mob");
+  assert.equal(hit.hitType, "HT_SWORD_SLASH");
+  assert.ok(hit.defenderHittedType && hit.defenderHittedType.startsWith("HTD_"));
+  assert.equal(hit.mobNpcId, target.npcId);
+
+  // 4. Verify DungeonCombatAudioPlayer loads manifest & enforces mute discipline cleanly in headless Node
+  const audioPlayer = new DungeonCombatAudioPlayer("/staging/assets", {
+    fetchJson: async () => sfxManifest,
+  });
+  const loaded = await audioPlayer.ensureLoaded();
+  assert.equal(loaded.hit_sfx_count, sfxManifest.hit_sfx_count);
+  audioPlayer.setMuted(true);
+  assert.equal(audioPlayer.playHitSound("HT_SWORD_SLASH", "HTD_MEAT", true), false);
+
+  // 5. Verify WorldBgmPlayer.playCustomTrack() deduplicates same-track dungeon stages,
+  //    crossfades cleanly to Boss BGM, and restores Village BGM on exit!
+  const createdDecks = [];
+  const bgm = new WorldBgmPlayer({
+    persistPrefs: false,
+    crossfadeMs: 0,
+    createDeck: (url) => {
+      const deck = {
+        src: url,
+        loop: true,
+        preload: "auto",
+        volume: 0,
+        paused: true,
+        play: () => {
+          deck.paused = false;
+          return Promise.resolve();
+        },
+        pause: () => {
+          deck.paused = true;
+        },
+      };
+      createdDecks.push(deck);
+      return deck;
+    },
+  });
+
+  // Start in Ruben Village
+  bgm.playForZone("ruben_village");
+  assert.equal(createdDecks.length, 1);
+  assert.equal(bgm.getSnapshot().trackId, "ruben_village");
+
+  // Enter Tree of El Stage 0 (music034_stage.ogg) -> switches to authentic dungeon BGM
+  const st0Bgm = `/staging/assets/${treeDef.stages[0].world.bgm_path}`;
+  const st1Bgm = `/staging/assets/${treeDef.stages[1].world.bgm_path}`;
+  const st2Bgm = `/staging/assets/${treeDef.stages[2].world.bgm_path}`;
+  bgm.playCustomTrack(st0Bgm, "Tree of El", "dungeon:ruben_tree_of_el:0");
+  assert.equal(createdDecks.length, 2);
+  assert.equal(bgm.getSnapshot().customUrl, st0Bgm);
+  assert.equal(bgm.getSnapshot().trackId, null);
+  assert.equal(bgm.getSnapshot().trackTitle, "Tree of El");
+
+  // Stage 1 shares the same stage BGM -> MUST deduplicate (no new Audio deck created!)
+  if (st1Bgm === st0Bgm) {
+    bgm.playCustomTrack(st1Bgm, "Tree of El", "dungeon:ruben_tree_of_el:1");
+    assert.equal(createdDecks.length, 2, "Consecutive stages sharing BGM must not restart audio deck");
+  }
+
+  // Stage 2 (Boss Chamber) -> switches to authentic Boss BGM!
+  bgm.playCustomTrack(st2Bgm, "Tree of El — Boss", "dungeon:ruben_tree_of_el:2");
+  assert.equal(bgm.getSnapshot().customUrl, st2Bgm);
+  assert.equal(bgm.getSnapshot().trackTitle, "Tree of El — Boss");
+
+  // Leave dungeon -> restores Village BGM seamlessly!
+  bgm.playForZone("ruben_village");
+  assert.equal(bgm.getSnapshot().trackId, "ruben_village");
+  assert.equal(bgm.getSnapshot().customUrl, null);
+  bgm.dispose();
 });

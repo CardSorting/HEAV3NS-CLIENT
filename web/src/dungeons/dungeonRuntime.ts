@@ -13,6 +13,7 @@
  *   - Zero DOM / Three.js dependencies (100% unit-testable in Node!)
  */
 import type { HitReactionInput, PlayerPose } from "../wasm/coreBridge.ts";
+import { resolveHeroHitType } from "../audio/dungeonAudio.ts";
 import {
   buildFighterHurtbox,
   buildPlayerActiveHitbox,
@@ -58,12 +59,21 @@ export type DungeonReadinessPhase =
 export interface DungeonTickImpactEvent {
   target: "mob" | "player";
   mobUid?: number;
+  mobNpcId?: number;
+  hitType?: string;
+  defenderHittedType?: string;
   damage: number;
   isCrit: boolean;
   isSpecial: boolean;
   pos: [number, number, number];
   label: string;
   killed?: boolean;
+}
+
+export interface DungeonMobSoundCueEvent {
+  mobUid: number;
+  npcId: number;
+  filename: string;
 }
 
 export interface DungeonTickResult {
@@ -77,6 +87,7 @@ export interface DungeonTickResult {
   playerHitFlash: boolean;
   playerCombo: number;
   impacts: DungeonTickImpactEvent[];
+  mobSoundCues: DungeonMobSoundCueEvent[];
   pickedUpDrops: DungeonFloorDrop[];
   subStageCleared: boolean;
   goDirection: DungeonGoDirection;
@@ -136,13 +147,21 @@ export function evaluateDungeonClearCond(
       if (cond.target_npc_ids.length === 0) {
         return !mobs.some((m) => m.alive && m.active && m.tpl.is_combat_npc);
       }
-      return !mobs.some((m) => m.alive && cond.target_npc_ids.includes(m.tpl.npc_id));
+      // Must match at least one spawned mob AND all matching mobs must be dead!
+      // Prevents unspawned optional/secret targets (e.g. Luto Gate 593) from auto-clearing Frame 1.
+      {
+        const matching = mobs.filter((m) => cond.target_npc_ids.includes(m.tpl.npc_id));
+        return matching.length > 0 && matching.every((m) => !m.alive);
+      }
     case 1: // CC_KILL_KEYCODE_NPC
     case 7: // CC_KILL_KEYCODE_NPC_COUNT
-      if (cond.key_codes.length === 0) {
-        return !mobs.some((m) => m.alive && m.spawn.key_code > 0);
+      {
+        const matching =
+          cond.key_codes.length === 0
+            ? mobs.filter((m) => m.spawn.key_code > 0)
+            : mobs.filter((m) => cond.key_codes.includes(m.spawn.key_code));
+        return matching.length > 0 && matching.every((m) => !m.alive);
       }
-      return !mobs.some((m) => m.alive && cond.key_codes.includes(m.spawn.key_code));
     case 2: // CC_KILL_KEYCODE_NPC_ANY
       if (cond.key_codes.length === 0) {
         return mobs.some((m) => !m.alive && m.spawn.key_code > 0);
@@ -334,6 +353,9 @@ export class DungeonRuntimeController {
   private subStageElapsedSecs = 0;
   private subStageCleared = false;
   private matchedNextTarget: DungeonNextStageDef | null = null;
+  private matchedClearCondCode = -1;
+  private gateAnchorPos: [number, number, number] | null = null;
+  private stageSpawnPos: [number, number, number] | null = null;
   private transitionArmedSecs = 0;
   private dungeonCleared = false;
   public scorecard: DungeonClearScorecard | null = null;
@@ -446,6 +468,7 @@ export class DungeonRuntimeController {
     }
 
     const spawnPos = this.resolveSubStagePlayerSpawn(linemap);
+    this.stageSpawnPos = [spawnPos[0], spawnPos[1], spawnPos[2]];
     return {
       spawnPos,
       mobs: this.mobs.map((m) => m.getPose()),
@@ -456,7 +479,7 @@ export class DungeonRuntimeController {
   public enterSubStageInSameWorld(
     subStageIdx: number,
     opts?: { autoReady?: boolean }
-  ): { mobs: LiveDungeonMobPose[] } {
+  ): { spawnPos: [number, number, number] | null; mobs: LiveDungeonMobPose[] } {
     this.clearedNodes.add(`${this.stageIdx}:${this.subStageIdx}`);
     this.readiness = "loading_assets";
     this.spawnGraceRemainingSecs = 0;
@@ -466,10 +489,18 @@ export class DungeonRuntimeController {
     if (opts?.autoReady) {
       this.markStageAssetsReady(true);
     }
-    return { mobs: this.mobs.map((m) => m.getPose()) };
+    const spawnPos = this.stageLineMap ? this.resolveSubStagePlayerSpawn(this.stageLineMap) : null;
+    if (spawnPos) this.stageSpawnPos = [spawnPos[0], spawnPos[1], spawnPos[2]];
+    return { spawnPos, mobs: this.mobs.map((m) => m.getPose()) };
   }
 
   private resolveSubStagePlayerSpawn(linemap: DungeonWorldLineMap): [number, number, number] {
+    // On Stage entry (`subStageIdx === 0`), ALWAYS honor authentic KOG `LineMap.spawn` (`START_POS`)!
+    // Many stages (e.g., Tree of El Stage 1 spiral `world_381`) run right-to-left or vertically from
+    // `linemap.spawn` toward the exit Gate — picking leftmost segment would skip the entire stage!
+    if (this.subStageIdx === 0) {
+      return [linemap.spawn[0], linemap.spawn[1], linemap.spawn[2]];
+    }
     const sub = this.getCurrentSubStage();
     if (sub && sub.main_line_set >= 0) {
       const segs = linemap.segments.filter(
@@ -494,6 +525,8 @@ export class DungeonRuntimeController {
     this.subStageCleared = false;
     this.subStageElapsedSecs = 0;
     this.matchedNextTarget = null;
+    this.matchedClearCondCode = -1;
+    this.gateAnchorPos = null;
     this.transitionArmedSecs = 0;
 
     const sub = this.getCurrentSubStage();
@@ -506,14 +539,37 @@ export class DungeonRuntimeController {
       const isGatePost =
         tpl.enum_name.includes("GATE_POST") || tpl.enum_name.includes("POST_");
       const isClearTarget = sub.clear_conds.some((c) => c.target_npc_ids.includes(sp.npc_id));
+      const isBossNpc = sp.boss_gauge || sp.show_boss_name || sp.show_sub_boss_name;
       if (isGatePost && !isClearTarget) continue;
+      if (tpl.is_invisible_helper && !isClearTarget && !isBossNpc) continue;
 
       const entity = new DungeonMobEntity(this.nextMobUid++, sp, tpl, {
         hpMult: this.mechanics.mobHpMultiplier,
         atkMult: this.mechanics.mobAtkMultiplier,
         enhancedBossSuperArmor: this.mechanics.enhancedBossSuperArmor,
       });
+      // Bosses are ALWAYS active on entry so boss chambers never stall or skip!
+      if (entity.isBoss || entity.isSubBoss) {
+        entity.active = true;
+      }
+      if (entity.isGate && (!this.gateAnchorPos || isClearTarget)) {
+        this.gateAnchorPos = [entity.pos[0], entity.pos[1], entity.pos[2]];
+      }
       this.mobs.push(entity);
+    }
+
+    // Wave-Trigger Guard: If a sub-stage has 0 active combat mobs (e.g. Lua wave-triggered
+    // spawns in Altera Core / Velder), auto-activate its dormant combat mobs so the room
+    // is genuinely playable and NEVER auto-clears empty on Frame 1!
+    const hasActiveCombat = this.mobs.some(
+      (m) => m.alive && m.active && m.tpl.is_combat_npc && !m.isGate && !m.isBox
+    );
+    if (!hasActiveCombat) {
+      for (const m of this.mobs) {
+        if (m.tpl.is_combat_npc && !m.isGate && !m.isBox) {
+          m.active = true;
+        }
+      }
     }
   }
 
@@ -544,11 +600,16 @@ export class DungeonRuntimeController {
     return { minX, maxX, landHeight: lm.land_height };
   }
 
-  /** Computes the exit portal 3D position on `END_LINE_SET` (or rightmost/leftmost edge by `GO_TYPE`). */
+  /** Computes the exit portal 3D position: Priority 1 = destroyed Gate anchor, Priority 2 = `END_LINE_SET`,
+   * Priority 3 = walkable endpoint farthest from stage spawn (or `GO_TYPE` edge). */
   public getExitPortalPosition(): [number, number, number] | null {
     const lm = this.stageLineMap;
     const sub = this.getCurrentSubStage();
     if (!lm || !sub) return null;
+
+    if (this.gateAnchorPos) {
+      return [this.gateAnchorPos[0], this.gateAnchorPos[1], this.gateAnchorPos[2]];
+    }
 
     if (sub.end_line_set >= 0) {
       const endSegs = lm.segments.filter(
@@ -573,11 +634,30 @@ export class DungeonRuntimeController {
       const useStart = seg.start[0] <= seg.end[0];
       return useStart ? [...seg.start] : [...seg.end];
     }
-    const seg = walkable.reduce((a, b) =>
-      Math.max(a.start[0], a.end[0]) >= Math.max(b.start[0], b.end[0]) ? a : b
-    );
-    const useEnd = seg.end[0] >= seg.start[0];
-    return useEnd ? [...seg.end] : [...seg.start];
+    if (sub.go_type === "right") {
+      const seg = walkable.reduce((a, b) =>
+        Math.max(a.start[0], a.end[0]) >= Math.max(b.start[0], b.end[0]) ? a : b
+      );
+      const useEnd = seg.end[0] >= seg.start[0];
+      return useEnd ? [...seg.end] : [...seg.start];
+    }
+
+    // For spiral / vertical / unspecified GO_TYPE stages, place exit at the walkable endpoint
+    // farthest from the player's stage spawn so it is never directly on top of spawn!
+    const ref = this.stageSpawnPos ?? lm.spawn;
+    let bestPt: [number, number, number] = [...walkable[walkable.length - 1].end];
+    let bestDistSq = -1;
+    for (const seg of walkable) {
+      for (const pt of [seg.start, seg.end]) {
+        const dSq =
+          (pt[0] - ref[0]) ** 2 + (pt[1] - ref[1]) ** 2 + (pt[2] - ref[2]) ** 2;
+        if (dSq > bestDistSq) {
+          bestDistSq = dSq;
+          bestPt = [pt[0], pt[1], pt[2]];
+        }
+      }
+    }
+    return bestPt;
   }
 
   /** Selects one of the 4 Dungeon Clear Reward Chests after clear settlement. */
@@ -745,6 +825,7 @@ export class DungeonRuntimeController {
         playerHitFlash: false,
         playerCombo: this.playerCombo,
         impacts: [],
+        mobSoundCues: [],
         pickedUpDrops: [],
         subStageCleared: this.subStageCleared,
         goDirection: "none",
@@ -793,10 +874,11 @@ export class DungeonRuntimeController {
     });
 
     const impacts: DungeonTickImpactEvent[] = [];
+    const mobSoundCues: DungeonMobSoundCueEvent[] = [];
     let playerHitReaction: HitReactionInput | null = null;
     let playerHitFlash = false;
 
-    // 1. Tick all mobs + spawn ranged projectiles (strictly gated by `allowMobTargeting`)
+    // 1. Tick all mobs + spawn ranged projectiles + collect authentic `SOUND_PLAY` cues
     for (const mob of this.mobs) {
       const liveBones = opts?.mobBoneOverrides?.get(mob.uid) ?? null;
       const proj = mob.tick(safeDt, playerPose.pos, segments, bounds, liveBones, {
@@ -804,6 +886,10 @@ export class DungeonRuntimeController {
       });
       if (proj && allowMobTargeting) {
         this.projectiles.push({ id: this.nextProjId++, ...proj });
+      }
+      const cues = mob.drainPendingAttackSoundCues();
+      for (const filename of cues) {
+        mobSoundCues.push({ mobUid: mob.uid, npcId: mob.tpl.npc_id, filename });
       }
     }
 
@@ -817,8 +903,7 @@ export class DungeonRuntimeController {
         if (!mob.alive) continue;
         if (mob.lastPlayerHitKey === hitKey || mob.playerHitCooldown > 0) continue;
 
-        const mobPose = mob.getPose();
-        const contact = testHitboxVsMobHurtSpheres(playerHitbox, mobPose.hurtSpheres);
+        const contact = testHitboxVsMobHurtSpheres(playerHitbox, mob.getHurtSpheres());
         if (!contact.hit) continue;
 
         const hitRes = mob.applyPlayerHit({
@@ -850,6 +935,9 @@ export class DungeonRuntimeController {
           impacts.push({
             target: "mob",
             mobUid: mob.uid,
+            mobNpcId: mob.tpl.npc_id,
+            hitType: resolveHeroHitType(opts?.heroId, playerHitbox.isSpecial, playerHitbox.label),
+            defenderHittedType: mob.tpl.stats.hitted_type || "HTD_MEAT",
             damage: hitRes.damage,
             isCrit: playerHitbox.isSpecial || this.playerCombo % 5 === 0,
             isSpecial: playerHitbox.isSpecial,
@@ -870,11 +958,10 @@ export class DungeonRuntimeController {
         if (winIdx < 0 || !atk || atk.is_ranged) continue;
         if (!mob.canAttackWindowHitPlayer(winIdx)) continue;
 
-        const mobPose = mob.getPose();
         const contact = testMobAttackVsPlayerHurtbox(
           playerHurtbox,
-          mobPose.activeAttackSpheres,
-          mobPose.activeAttackLines
+          mob.getActiveAttackSpheres(),
+          mob.getActiveAttackLines()
         );
         if (!contact.hit) continue;
 
@@ -900,6 +987,9 @@ export class DungeonRuntimeController {
         impacts.push({
           target: "player",
           mobUid: mob.uid,
+          mobNpcId: mob.tpl.npc_id,
+          hitType: atk.hit_type || "HT_DEFAULT",
+          defenderHittedType: "HTD_MEAT",
           damage: dmg,
           isCrit: mob.isBoss,
           isSpecial: mob.isBoss,
@@ -943,6 +1033,8 @@ export class DungeonRuntimeController {
           impacts.push({
             target: "player",
             mobUid: p.sourceMobUid,
+            hitType: p.hitType || "HT_ARROW_HIT",
+            defenderHittedType: "HTD_MEAT",
             damage: p.damage,
             isCrit: false,
             isSpecial: false,
@@ -979,25 +1071,60 @@ export class DungeonRuntimeController {
     }
 
     // 6. Evaluate Sub-Stage Clear Conditions (`CLEAR_COND0..N`)
+    // HARD INVARIANT: A boss chamber can NEVER clear while ANY boss mob is still alive!
     const sub = this.getCurrentSubStage();
+    const anyBossAlive = this.mobs.some((m) => m.alive && m.isBoss);
     let pendingTransition: DungeonTickResult["pendingTransition"] = null;
 
-    if (!this.subStageCleared && sub && !this.dungeonCleared) {
+    if (!this.subStageCleared && sub && !this.dungeonCleared && !anyBossAlive) {
       const conds = sub.clear_conds;
       if (conds.length === 0) {
-        if (!this.mobs.some((m) => m.alive && m.active && m.tpl.is_combat_npc)) {
+        if (!this.mobs.some((m) => m.alive && m.active && m.tpl.is_combat_npc && !m.isGate && !m.isBox)) {
           this.subStageCleared = true;
         }
       } else {
-        for (const c of conds) {
-          if (evaluateDungeonClearCond(c, this.mobs, this.subStageElapsedSecs, playerPose.line_index)) {
+        // Check if at least one declared condition is satisfiable against the live spawned mobs
+        const anyCondSatisfiable = conds.some((c) => {
+          if (c.condition_code === 3 || c.condition_code === 8) {
+            return (
+              c.target_npc_ids.length === 0 ||
+              this.mobs.some((m) => c.target_npc_ids.includes(m.tpl.npc_id))
+            );
+          }
+          if (c.condition_code === 1 || c.condition_code === 7 || c.condition_code === 2) {
+            return (
+              c.key_codes.length === 0 ||
+              this.mobs.some((m) => c.key_codes.includes(m.spawn.key_code))
+            );
+          }
+          return true;
+        });
+
+        if (!anyCondSatisfiable) {
+          // Runtime defense-in-depth fallback: require all bosses & active combat mobs dead
+          const allDead = !this.mobs.some(
+            (m) => m.alive && (m.isBoss || (m.active && m.tpl.is_combat_npc && !m.isGate && !m.isBox))
+          );
+          if (allDead) {
             this.subStageCleared = true;
             this.matchedNextTarget = selectNextStageWeighted(
-              c.next_stages,
+              conds[0].next_stages,
               this.stageIdx,
               this.runSeed + this.stageIdx * 31 + this.subStageIdx
             );
-            break;
+          }
+        } else {
+          for (const c of conds) {
+            if (evaluateDungeonClearCond(c, this.mobs, this.subStageElapsedSecs, playerPose.line_index)) {
+              this.subStageCleared = true;
+              this.matchedClearCondCode = c.condition_code;
+              this.matchedNextTarget = selectNextStageWeighted(
+                c.next_stages,
+                this.stageIdx,
+                this.runSeed + this.stageIdx * 31 + this.subStageIdx
+              );
+              break;
+            }
           }
         }
       }
@@ -1006,40 +1133,52 @@ export class DungeonRuntimeController {
     // Resolve cleared stage/sub-stage transition
     const exitPortalPos = this.subStageCleared && !this.dungeonCleared ? this.getExitPortalPosition() : null;
     if (this.subStageCleared && !this.dungeonCleared) {
-      this.transitionArmedSecs += safeDt;
-      const nextTarget = this.resolveEffectiveNextTarget();
+      // Second hard Boss-Alive lock: NEVER allow dungeon clear while any boss is alive
+      if (anyBossAlive) {
+        this.subStageCleared = false;
+        this.transitionArmedSecs = 0;
+      } else {
+        this.transitionArmedSecs += safeDt;
+        const nextTarget = this.resolveEffectiveNextTarget();
 
-      if (nextTarget.clear_type === 4) {
-        // CT_GAME: Dungeon Cleared! (Brief 0.9s dramatic finish pause before scorecard)
-        if (this.transitionArmedSecs >= 0.9) {
-          this.dungeonCleared = true;
-          this.readiness = "cleared";
-          this.clearedNodes.add(`${this.stageIdx}:${this.subStageIdx}`);
-          this.scorecard = this.buildScorecard();
-          pendingTransition = { kind: "dungeon_clear", scorecard: this.scorecard };
-        }
-      } else if (exitPortalPos) {
-        const portalDist = Math.hypot(
-          playerPose.pos[0] - exitPortalPos[0],
-          playerPose.pos[2] - exitPortalPos[2]
-        );
-        // Trigger transition when player walks into the exit portal (or crosses the cleared gate!)
-        const gateWasTarget = Boolean(
-          sub?.clear_conds.some((c) => c.condition_code === 3) && this.transitionArmedSecs >= 0.65
-        );
-        if (portalDist <= 220 || gateWasTarget) {
-          if (nextTarget.clear_type === 0 && nextTarget.next_stage_idx === this.stageIdx) {
-            pendingTransition = {
-              kind: "sub_stage",
-              nextSubStageIdx: nextTarget.next_sub_stage_idx,
-            };
-          } else {
+        if (nextTarget.clear_type === 4) {
+          // CT_GAME: Dungeon Cleared! (Brief 0.9s dramatic finish pause before scorecard)
+          if (this.transitionArmedSecs >= 0.9) {
+            this.dungeonCleared = true;
+            this.readiness = "cleared";
             this.clearedNodes.add(`${this.stageIdx}:${this.subStageIdx}`);
-            pendingTransition = {
-              kind: "stage",
-              nextStageIdx: nextTarget.next_stage_idx,
-              nextSubStageIdx: nextTarget.next_sub_stage_idx,
-            };
+            this.scorecard = this.buildScorecard();
+            pendingTransition = { kind: "dungeon_clear", scorecard: this.scorecard };
+          }
+        } else if (exitPortalPos) {
+          const portalHorizDist = Math.hypot(
+            playerPose.pos[0] - exitPortalPos[0],
+            playerPose.pos[2] - exitPortalPos[2]
+          );
+          const portalVertDist = Math.abs(playerPose.pos[1] - exitPortalPos[1]);
+          const inPortal = portalHorizDist <= 230 && portalVertDist <= 260;
+          const portalLineCleared = this.matchedClearCondCode === 5;
+          // Destroyed Gate room advances smoothly once player is right at the shattered Gate
+          const clearedGateNearby = Boolean(
+            this.gateAnchorPos &&
+              this.transitionArmedSecs >= 0.75 &&
+              portalHorizDist <= 380 &&
+              portalVertDist <= 280
+          );
+          if (inPortal || portalLineCleared || clearedGateNearby) {
+            if (nextTarget.clear_type === 0 && nextTarget.next_stage_idx === this.stageIdx) {
+              pendingTransition = {
+                kind: "sub_stage",
+                nextSubStageIdx: nextTarget.next_sub_stage_idx,
+              };
+            } else {
+              this.clearedNodes.add(`${this.stageIdx}:${this.subStageIdx}`);
+              pendingTransition = {
+                kind: "stage",
+                nextStageIdx: nextTarget.next_stage_idx,
+                nextSubStageIdx: nextTarget.next_sub_stage_idx,
+              };
+            }
           }
         }
       }
@@ -1062,6 +1201,7 @@ export class DungeonRuntimeController {
       playerHitFlash,
       playerCombo: this.playerCombo,
       impacts,
+      mobSoundCues,
       pickedUpDrops,
       subStageCleared: this.subStageCleared,
       goDirection: this.subStageCleared ? sub?.go_type ?? "right" : "none",

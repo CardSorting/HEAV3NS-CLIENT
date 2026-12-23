@@ -7,6 +7,7 @@
  */
 import "./ui/elswordHud.css";
 import { SkillAudioPlayer } from "./audio/skillAudio";
+import { DungeonCombatAudioPlayer } from "./audio/dungeonAudio";
 import { WorldBgmPlayer, WORLD_BGM_TRACKS, type BgmTrackId } from "./audio/worldBgm";
 import { UiSfxPlayer, getFootstepSurfaceForZone } from "./audio/uiSfx";
 import { BIOME_AMBIENCE_SPECS, BiomeAmbiencePlayer } from "./audio/biomeAmbience";
@@ -142,6 +143,7 @@ async function bootstrap(): Promise<void> {
   let activeDungeonRuntime: DungeonRuntimeController | null = null;
   let dungeonTransitionInFlight = false;
   let lastDungeonHudSync = 0;
+  let lastDungeonImpactFxAt = 0;
   let worldMapRef: WorldMapController | null = null;
   let guildRef: GuildController | null = null;
   let companionRef: CompanionController | null = null;
@@ -437,10 +439,13 @@ async function bootstrap(): Promise<void> {
   const classFactory = createDefaultClassFactory();
   const classSkillFactory = createDefaultClassSkillFactory();
   const skillAudio = new SkillAudioPlayer();
+  const dungeonAudio = new DungeonCombatAudioPlayer("/staging/assets");
   const worldBgm = new WorldBgmPlayer();
   const uiSfx = new UiSfxPlayer();
   uiSfxRef = uiSfx;
   uiSfx.attachAutoUnlock();
+  dungeonAudio.setMuted(uiSfx.isMuted());
+  dungeonAudio.setVolume(uiSfx.getVolume());
   const biomeAmbience = new BiomeAmbiencePlayer();
   biomeAmbience.attachVisibilityHandler();
   const economyLedger = new EconomyLedger(true);
@@ -472,16 +477,19 @@ async function bootstrap(): Promise<void> {
     biomeAmbience.setZone(zoneKey);
     syncAmbUi();
   };
-  window.addEventListener("pointerdown", () => { biomeAmbience.unlockAndStart(); }, { once: true });
-  window.addEventListener("keydown", () => { biomeAmbience.unlockAndStart(); }, { once: true });
+  window.addEventListener("pointerdown", () => { biomeAmbience.unlockAndStart(); dungeonAudio.unlock(); }, { once: true });
+  window.addEventListener("keydown", () => { biomeAmbience.unlockAndStart(); dungeonAudio.unlock(); }, { once: true });
   syncSfxUi();
   syncAmbUi();
   sfxOptMuteBtn?.addEventListener("click", () => {
     uiSfx.toggleMute();
+    dungeonAudio.setMuted(uiSfx.isMuted());
     syncSfxUi();
   });
   sfxOptVolEl?.addEventListener("input", () => {
-    uiSfx.setVolume(Number(sfxOptVolEl.value) / 100);
+    const v = Number(sfxOptVolEl.value) / 100;
+    uiSfx.setVolume(v);
+    dungeonAudio.setVolume(v);
     syncSfxUi();
   });
   ambOptMuteBtn?.addEventListener("click", () => {
@@ -2080,6 +2088,21 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  const playDungeonStageBgm = (
+    rt: DungeonRuntimeController,
+    stageIdx: number,
+    bgmRel?: string | null,
+    isBossStage = false
+  ): void => {
+    const rel = bgmRel || rt.dungeon.bgm_tracks?.[0] || null;
+    if (!rel) return;
+    const title = isBossStage ? `${rt.dungeon.name} — Boss` : rt.dungeon.name;
+    worldBgm.playCustomTrack(`/staging/assets/${rel}`, title, `dungeon:${rt.dungeon.slug}:${stageIdx}`, {
+      gainTrim: isBossStage ? 0.96 : 0.88,
+      fadeMs: 1100,
+    });
+  };
+
   const loadDungeonStageWorld = async (
     rt: DungeonRuntimeController,
     stageIdx: number,
@@ -2089,21 +2112,27 @@ async function bootstrap(): Promise<void> {
     const hooks = getDungeonPrefetchHooks();
     const targetSt =
       rt.dungeon.stages.find((s) => s.stage_idx === stageIdx) ?? rt.dungeon.stages[0];
+    const isBossStage = Boolean(
+      targetSt?.sub_stages.some((sub) => sub.npcs.some((n) => n.boss_gauge || n.show_boss_name))
+    );
+    let stageBossNpcId: number | null = null;
     await pageTransitions.runBuffered(
       {
         kicker: rt.dungeon.name.toUpperCase(),
         title: `Stage ${stageIdx + 1} / ${rt.dungeon.stages.length}`,
-        lore: targetSt?.sub_stages.some((sub) => sub.npcs.some((n) => n.boss_gauge || n.show_boss_name))
-          ? `Boss Chamber — ${rt.dungeon.boss_name}`
-          : undefined,
+        lore: isBossStage ? `Boss Chamber — ${rt.dungeon.boss_name}` : undefined,
         postcardUrl: getPostcardForZone("ruben_village"),
         fadeInMs: 180,
         minHoldMs: 200,
       },
       async () => {
-        const bundle = await dungeonLazyLoader.loadStageBundle(rt.dungeon, stageIdx, hooks);
+        const [bundle] = await Promise.all([
+          dungeonLazyLoader.loadStageBundle(rt.dungeon, stageIdx, hooks),
+          dungeonAudio.ensureLoaded(),
+        ]);
         const st = bundle.stage;
         if (!st?.world) return;
+        playDungeonStageBgm(rt, stageIdx, st.world.bgm_path, isBossStage);
         // Download & parse World GLB + unique Stage Mob Prototypes IN PARALLEL for maximum speed!
         await Promise.all([
           renderer.switchWorldStage(
@@ -2123,6 +2152,8 @@ async function bootstrap(): Promise<void> {
           renderer.dungeonMobs.prefetchMobGlbs(bundle.uniqueMobGlbPaths, true),
         ]);
         const entered = rt.enterStage(stageIdx, subStageIdx, bundle.linemap);
+        stageBossNpcId = entered.mobs.find((m) => m.isBoss)?.npcId ?? null;
+        dungeonAudio.prewarmHitAndMobSfx(entered.mobs.map((m) => m.npcId));
         activeStageWorldId = bundle.linemap.world_id;
         activeStageLineMap = bundle.linemap.segments;
         activeStageSpawn = [...entered.spawnPos];
@@ -2142,6 +2173,9 @@ async function bootstrap(): Promise<void> {
     // ONLY unlock mob targeting after world + linemap + 3D mob rigs & curtain are 100% ready!
     if (activeDungeonRuntime === rt) {
       rt.markStageAssetsReady();
+      if (stageBossNpcId !== null) {
+        dungeonAudio.playMobIntro(stageBossNpcId);
+      }
       void dungeonLazyLoader.prefetchNextStage(rt.dungeon, stageIdx, hooks);
     }
   };
@@ -2155,6 +2189,7 @@ async function bootstrap(): Promise<void> {
         const hooks = getDungeonPrefetchHooks();
         let createdRt: DungeonRuntimeController | null = null;
         let firstStageIdx = 0;
+        let firstStageBossNpcId: number | null = null;
 
         try {
           await pageTransitions.runBuffered(
@@ -2177,10 +2212,11 @@ async function bootstrap(): Promise<void> {
               posePicker.close();
               document.body.classList.add("dungeon-active");
 
-              // Load dungeon def + mobs manifest + skill tree + FX catalog in parallel!
+              // Load dungeon def + mobs manifest + authentic SFX manifest + skill tree + FX catalog in parallel!
               const [def, mobsManifest] = await Promise.all([
                 dungeonLazyLoader.ensureDungeonDef(entry),
                 dungeonLazyLoader.ensureMobsManifest(),
+                dungeonAudio.ensureLoaded(),
                 lazyAssets.ensure("skill_tree"),
                 lazyAssets.ensure("fx_catalog"),
               ]);
@@ -2202,7 +2238,11 @@ async function bootstrap(): Promise<void> {
               const st0 = def.stages[0];
               firstStageIdx = st0?.stage_idx ?? 0;
               const firstSubIdx = st0?.sub_stages[0]?.sub_stage_idx ?? 0;
+              const isStage0Boss = Boolean(
+                st0?.sub_stages.some((sub) => sub.npcs.some((n) => n.boss_gauge || n.show_boss_name))
+              );
               const bundle = await dungeonLazyLoader.loadStageBundle(def, firstStageIdx, hooks);
+              playDungeonStageBgm(rt, firstStageIdx, bundle.stage?.world?.bgm_path, isStage0Boss);
               // Parallelize Stage 0 World GLB + all unique Stage 0 Mob GLB prototype parses!
               const stageTasks: Array<Promise<unknown>> = [
                 renderer.dungeonMobs.prefetchMobGlbs(bundle.uniqueMobGlbPaths, true),
@@ -2228,6 +2268,8 @@ async function bootstrap(): Promise<void> {
               await Promise.all(stageTasks);
 
               const entered = rt.enterStage(firstStageIdx, firstSubIdx, bundle.linemap);
+              firstStageBossNpcId = entered.mobs.find((m) => m.isBoss)?.npcId ?? null;
+              dungeonAudio.prewarmHitAndMobSfx(entered.mobs.map((m) => m.npcId));
               activeStageWorldId = bundle.linemap.world_id;
               activeStageLineMap = bundle.linemap.segments;
               activeStageSpawn = [...entered.spawnPos];
@@ -2269,6 +2311,9 @@ async function bootstrap(): Promise<void> {
         const liveRt = createdRt as DungeonRuntimeController | null;
         if (liveRt && activeDungeonRuntime === liveRt) {
           liveRt.markStageAssetsReady();
+          if (firstStageBossNpcId !== null) {
+            dungeonAudio.playMobIntro(firstStageBossNpcId);
+          }
           void dungeonLazyLoader.prefetchNextStage(liveRt.dungeon, firstStageIdx, hooks);
         }
       },
@@ -3701,23 +3746,53 @@ async function bootstrap(): Promise<void> {
         damageOverlay.flashPlayerHit();
         renderer.triggerImpactFeedback(0.12, true);
       }
+      let impactFxSpawnedThisFrame = 0;
+      let maxMobShakeAmp = 0;
+      let mpGainThisFrame = 0;
       for (const imp of dgRes.impacts) {
-        renderer.skillFx.spawnCombatImpactFx(
-          imp.pos,
-          imp.isSpecial ? "heavy" : "hit",
-          "HT_SWORD_SLASH",
-          pose.is_right
-        );
+        const hitType = imp.hitType ?? "HT_SWORD_SLASH";
+        const defSurf = imp.defenderHittedType ?? "HTD_MEAT";
+        // Authentic KOG DamageSound.lua surface hit SFX + mob hurt/die vocal cues
+        dungeonAudio.playHitSound(hitType, defSurf, imp.isCrit);
+        if (imp.target === "mob" && imp.mobNpcId !== undefined) {
+          if (imp.killed) {
+            dungeonAudio.playMobDie(imp.mobNpcId);
+          } else {
+            dungeonAudio.playMobHurt(imp.mobNpcId);
+          }
+        }
+        // Budget cap: max 2 3D impact FX meshes per frame + 40ms burst throttle so multi-mob AoE hits stay 60+ FPS!
+        if (impactFxSpawnedThisFrame < 2 && (now - lastDungeonImpactFxAt >= 40 || imp.isSpecial)) {
+          renderer.skillFx.spawnCombatImpactFx(
+            imp.pos,
+            imp.isSpecial ? "heavy" : "hit",
+            hitType,
+            pose.is_right
+          );
+          impactFxSpawnedThisFrame += 1;
+          lastDungeonImpactFxAt = now;
+        }
         damageOverlay.spawnAtWorld(
           imp.pos,
-          imp.target === "player" ? `-${imp.damage.toLocaleString()}` : `${imp.damage.toLocaleString()}${imp.isCrit ? "!" : ""}`,
+          imp.target === "player"
+            ? `-${imp.damage.toLocaleString()}`
+            : `${imp.damage.toLocaleString()}${imp.isCrit ? "!" : ""}`,
           imp.target === "player" ? "npc-hit" : imp.isCrit ? "player-crit" : "player-hit",
           renderer.camera
         );
         if (imp.target === "mob") {
-          renderer.triggerImpactFeedback(imp.isSpecial ? 0.12 : 0.045, false);
-          if (!imp.isSpecial) input.queueMpDelta(10);
+          maxMobShakeAmp = Math.max(maxMobShakeAmp, imp.isSpecial ? 0.12 : 0.045);
+          if (!imp.isSpecial) mpGainThisFrame += 10;
         }
+      }
+      for (const cue of dgRes.mobSoundCues) {
+        dungeonAudio.playMobCueFile(cue.filename);
+      }
+      if (maxMobShakeAmp > 0) {
+        renderer.triggerImpactFeedback(maxMobShakeAmp, false);
+      }
+      if (mpGainThisFrame > 0) {
+        input.queueMpDelta(mpGainThisFrame);
       }
       for (const drop of dgRes.pickedUpDrops) {
         damageOverlay.spawnAtWorld(drop.pos, drop.label, "callout", renderer.camera);
@@ -3763,6 +3838,20 @@ async function bootstrap(): Promise<void> {
           dungeonTransitionInFlight = true;
           const rtRef = activeDungeonRuntime;
           const next = rtRef.enterSubStageInSameWorld(tr.nextSubStageIdx);
+          const subBossNpcId = next.mobs.find((m) => m.isBoss)?.npcId ?? null;
+          dungeonAudio.prewarmHitAndMobSfx(next.mobs.map((m) => m.npcId));
+          if (next.spawnPos && pose) {
+            const dMove = Math.hypot(
+              pose.pos[0] - next.spawnPos[0],
+              pose.pos[1] - next.spawnPos[1],
+              pose.pos[2] - next.spawnPos[2]
+            );
+            if (dMove > 900) {
+              activeStageSpawn = [...next.spawnPos];
+              pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+              core.resetHitReaction();
+            }
+          }
           const mobsManifest = dungeonLazyLoader.getCachedMobsManifest();
           const syncPromise = mobsManifest
             ? renderer.dungeonMobs.syncSubStageMobs(next.mobs, mobsManifest.mobs)
@@ -3771,6 +3860,9 @@ async function bootstrap(): Promise<void> {
             .then(() => {
               if (activeDungeonRuntime === rtRef) {
                 rtRef.markStageAssetsReady();
+                if (subBossNpcId !== null) {
+                  dungeonAudio.playMobIntro(subBossNpcId);
+                }
               }
             })
             .finally(() => {

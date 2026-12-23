@@ -101,6 +101,80 @@ class TestDungeonPipelineArtifacts(unittest.TestCase):
         self.assertIn("Lfoot", combo2["disable_attack_boxes"])
         self.assertIn("Rfoot", combo2["disable_attack_boxes"])
 
+    def test_all_317_stages_have_authentic_bgm_on_disk(self) -> None:
+        total_stages = 0
+        missing_bgm = []
+        for d in self.manifest["dungeons"]:
+            dd = json.loads((ASSETS_ROOT / d["def_path"]).read_text(encoding="utf-8"))
+            for st in dd["stages"]:
+                total_stages += 1
+                w = st.get("world") or {}
+                bgm = w.get("bgm_path")
+                if not bgm:
+                    missing_bgm.append((d["slug"], st["stage_idx"], "null"))
+                    continue
+                bp = ASSETS_ROOT / bgm
+                if not bp.exists() or bp.stat().st_size < 1000:
+                    missing_bgm.append((d["slug"], st["stage_idx"], bgm))
+        self.assertEqual(total_stages, 317)
+        self.assertEqual(missing_bgm, [], f"Stages missing authentic BGM on disk: {missing_bgm[:10]}")
+
+    def test_authentic_damage_sound_and_mob_sfx_extracted_on_disk(self) -> None:
+        sfx_rel = self.manifest.get("sfx_manifest_path")
+        self.assertTrue(sfx_rel, "dungeons_manifest.json must reference sfx_manifest_path")
+        sfx_path = ASSETS_ROOT / str(sfx_rel)
+        self.assertTrue(sfx_path.exists(), f"Missing {sfx_path}")
+        sfx = json.loads(sfx_path.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(sfx["hit_sfx_count"], 40)
+        self.assertGreaterEqual(sfx["mob_sfx_count"], 900)
+
+        dst = sfx["damage_sound_table"]
+        for key in ("HT_DEFAULT", "HT_SWORD_SLASH", "HT_SPEAR_HIT", "HT_KICK_SLASH", "HT_ARROW_HIT", "HT_FIRE", "HT_LIGHTNING"):
+            self.assertIn(key, dst, f"Missing DamageSound.lua table {key}")
+
+        # Verify every referenced hit SFX file exists on disk
+        for ht, row in dst.items():
+            for htd, rel in row.items():
+                fp = ASSETS_ROOT / rel
+                self.assertTrue(fp.exists() and fp.stat().st_size > 100, f"Missing hit SFX {ht}/{htd} -> {rel}")
+
+        # Verify Banthus (NPC 5) has authentic vocal/attack cues on disk
+        banthus_sfx = sfx["mob_sfx_by_id"].get("5")
+        self.assertIsNotNone(banthus_sfx, "Banthus (5) must have extracted mob SFX")
+        assert banthus_sfx is not None
+        self.assertGreater(len(banthus_sfx["hurt"]), 0)
+        self.assertGreater(len(banthus_sfx["intro"]), 0)
+        self.assertGreater(len(banthus_sfx["attacks"]), 0)
+        for rel in banthus_sfx["hurt"] + banthus_sfx["die"] + banthus_sfx["intro"]:
+            self.assertTrue((ASSETS_ROOT / rel).exists(), f"Missing mob SFX {rel}")
+
+    def test_boss_clear_conditions_reconciled_across_all_49_dungeons(self) -> None:
+        tree = json.loads((ASSETS_ROOT / "dungeons/defs/ruben_tree_of_el.json").read_text(encoding="utf-8"))
+        stage2 = tree["stages"][-1]
+        cond0 = stage2["sub_stages"][0]["clear_conds"][0]
+        self.assertIn(5, cond0["target_npc_ids"], "Tree of El Stage 2 must target Banthus (5), not legacy typo 134")
+        self.assertNotIn(134, cond0["target_npc_ids"])
+
+        # Across ALL 49 dungeons, no sub-stage may have ALL CC_KILL_NPC_TYPE conditions targeting unspawned IDs
+        broken = []
+        for d in self.manifest["dungeons"]:
+            dd = json.loads((ASSETS_ROOT / d["def_path"]).read_text(encoding="utf-8"))
+            for st in dd["stages"]:
+                for sub in st["sub_stages"]:
+                    conds = sub["clear_conds"]
+                    if not conds:
+                        continue
+                    spawned = {n["npc_id"] for n in sub["npcs"]}
+                    satisfiable = any(
+                        (cc["condition_code"] not in (3, 8))
+                        or (not cc["target_npc_ids"])
+                        or any(nid in spawned for nid in cc["target_npc_ids"])
+                        for cc in conds
+                    )
+                    if not satisfiable:
+                        broken.append((d["slug"], st["stage_idx"], sub["sub_stage_idx"]))
+        self.assertEqual(broken, [], f"Sub-stages with unsatisfiable CC_KILL_NPC_TYPE: {broken}")
+
 
 if __name__ == "__main__":
     unittest.main()

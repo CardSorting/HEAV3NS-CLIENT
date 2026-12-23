@@ -46,6 +46,8 @@ export interface DungeonManifest {
   mobs_with_weapon_attack_lines: number;
   mobs_manifest_path: string;
   mobs_manifest_sha256: string;
+  sfx_manifest_path?: string;
+  sfx_manifest_sha256?: string;
   regions: string[];
   dungeons: DungeonIndexEntry[];
 }
@@ -242,6 +244,13 @@ export interface MobAttackStateDef {
   is_ranged: boolean;
   trigger_range: number;
   cooldown: number;
+  sound_cues?: Array<[number, string]>;
+}
+
+export interface DungeonMobSfxRefs {
+  hurt: string[];
+  die: string[];
+  intro: string[];
 }
 
 export interface DungeonMobTemplate {
@@ -255,6 +264,7 @@ export interface DungeonMobTemplate {
   glb_path: string;
   glb_bytes: number;
   glb_sha256: string;
+  is_invisible_helper?: boolean;
   unit_width: number;
   unit_height: number;
   unit_scale: number;
@@ -288,8 +298,26 @@ export interface DungeonMobTemplate {
   };
   hitboxes: MobKsmHitboxSet;
   attack_states: MobAttackStateDef[];
+  sfx?: DungeonMobSfxRefs;
   clips: Record<string, number>;
   drops: Array<{ item_id: number; rate: number }>;
+}
+
+export interface DungeonMobSfxManifestEntry {
+  hitted_type: string;
+  hurt: string[];
+  die: string[];
+  intro: string[];
+  attacks: Record<string, Array<[number, string]>>;
+}
+
+export interface DungeonSfxManifest {
+  schema_version: number;
+  hit_sfx_count: number;
+  mob_sfx_count: number;
+  damage_sound_table: Record<string, Record<string, string>>;
+  common_sfx: Record<string, string>;
+  mob_sfx_by_id: Record<string, DungeonMobSfxManifestEntry>;
 }
 
 export interface DungeonMobsManifest {

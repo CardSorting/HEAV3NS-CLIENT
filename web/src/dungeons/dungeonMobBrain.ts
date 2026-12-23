@@ -85,6 +85,8 @@ export class DungeonMobEntity {
   private currentAttack: MobAttackStateDef | null = null;
   private attackDuration = 0.8;
   private attackHitSeqFired = new Set<number>();
+  private firedSoundCueIndices = new Set<number>();
+  private pendingAttackSoundCues: string[] = [];
   private rangedFiredForAction = false;
   private patrolOriginX: number;
   private patrolDir: -1 | 1 = 1;
@@ -425,6 +427,18 @@ export class DungeonMobEntity {
     } else if (this.aiState === "attack" && this.currentAttack) {
       const atk = this.currentAttack;
       this.superArmor = atk.super_armor || this.isBoss;
+      // Fire authentic KOG `SOUND_PLAY0..N` cues at their exact animation timestamps
+      const cues = atk.sound_cues;
+      if (cues && cues.length > 0) {
+        for (let i = 0; i < cues.length; i++) {
+          if (this.firedSoundCueIndices.has(i)) continue;
+          const [tCue, filename] = cues[i];
+          if (this.animTime >= tCue) {
+            this.firedSoundCueIndices.add(i);
+            if (filename) this.pendingAttackSoundCues.push(filename);
+          }
+        }
+      }
       const winIdx = this.getActiveAttackWindowIndex();
       if (winIdx >= 0) {
         if (atk.is_ranged) {
@@ -500,6 +514,7 @@ export class DungeonMobEntity {
         if (pickedAttack) {
           this.currentAttack = pickedAttack;
           this.attackHitSeqFired.clear();
+          this.firedSoundCueIndices.clear();
           this.rangedFiredForAction = false;
           const dur = this.clipDuration(pickedAttack.anim_name, 0.85);
           const lastWinEnd =
@@ -561,6 +576,25 @@ export class DungeonMobEntity {
     // Refresh hurtbox spheres (live Three.js bone positions if mounted, else exact KSM rest offsets)
     this.hurtSpheres = buildMobHurtSpheres(this.tpl, this.pos, this.tangent, this.isRight, liveBones);
     return spawnedProjectile;
+  }
+
+  public drainPendingAttackSoundCues(): string[] {
+    if (this.pendingAttackSoundCues.length === 0) return [];
+    const out = this.pendingAttackSoundCues;
+    this.pendingAttackSoundCues = [];
+    return out;
+  }
+
+  public getHurtSpheres(): readonly WorldSphereVolume[] {
+    return this.hurtSpheres;
+  }
+
+  public getActiveAttackSpheres(): readonly WorldSphereVolume[] {
+    return this.activeAttackSpheres;
+  }
+
+  public getActiveAttackLines(): readonly WorldCapsuleVolume[] {
+    return this.activeAttackLines;
   }
 
   public getPose(): LiveDungeonMobPose {

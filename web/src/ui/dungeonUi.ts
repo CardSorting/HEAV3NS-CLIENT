@@ -105,6 +105,10 @@ export class DungeonController {
   private queueDrawerVisible = false;
   private lastOverlayPhase = "";
   private lastQueueDisplaySec = -1;
+  private lastLiveHudStructKey = "";
+  private lastLiveElapsedSec = -1;
+  private lastBossHpRendered = -1;
+  private lastGraceTenthRendered = -1;
   private showcaseHeroWarning: string | null = null;
 
   // Live run HUD state
@@ -298,7 +302,78 @@ export class DungeonController {
       this.activeStageNotice = opts.stageNotice;
       this.stageNoticeTimerSecs = 3.8;
     }
-    this.renderOverlays();
+
+    const phase = this.state?.getSnapshot().phase ?? "";
+    const bossAlive = Boolean(opts.bossMob && opts.bossMob.alive);
+    const structKey = [
+      phase,
+      opts.def.slug,
+      opts.stageIdx,
+      opts.subStageIdx,
+      opts.clearedNodes.length,
+      opts.goDirection,
+      this.activeReadiness,
+      bossAlive ? `${opts.bossMob!.uid}:${opts.bossMob!.superArmor ? 1 : 0}` : "noboss",
+      this.activeStageNotice ?? "",
+      this.showcaseHeroWarning ?? "",
+      this.hitboxDebugOn ? "1" : "0",
+      this.activeScorecard ? "sc" : "",
+    ].join("|");
+
+    // Full DOM rebuild ONLY on structural transitions (stage change, boss spawn/death, GO arrow, notice).
+    // On normal combat hits & timer ticks, surgically patch text/width in-place with ZERO innerHTML wipes!
+    if (structKey !== this.lastLiveHudStructKey) {
+      this.lastLiveHudStructKey = structKey;
+      this.lastLiveElapsedSec = Math.floor(opts.elapsedSecs);
+      this.lastBossHpRendered = bossAlive ? opts.bossMob!.hp : -1;
+      this.lastGraceTenthRendered = Math.round(this.activeSpawnGraceSecs * 10);
+      this.renderOverlays();
+      return;
+    }
+
+    const curSec = Math.floor(opts.elapsedSecs);
+    if (curSec !== this.lastLiveElapsedSec) {
+      this.lastLiveElapsedSec = curSec;
+      const subEl = this.overlays.querySelector?.<HTMLElement>(".dg-live-sub");
+      if (subEl) {
+        subEl.textContent = `Stage ${this.activeStageIdx + 1}/${this.activeDef.stages.length} · Room ${this.activeSubStageIdx + 1} · ${fmtSecs(this.activeElapsedSecs)}`;
+      }
+    }
+
+    if (bossAlive && opts.bossMob && opts.bossMob.hp !== this.lastBossHpRendered) {
+      this.lastBossHpRendered = opts.bossMob.hp;
+      const b = opts.bossMob;
+      const lines = Math.max(1, b.bossHpLines || 3);
+      const hpFrac = Math.max(0, Math.min(1, b.hp / Math.max(1, b.maxHp)));
+      const exactBar = hpFrac * lines;
+      const barIdx = Math.max(0, Math.min(lines - 1, Math.ceil(exactBar) - 1));
+      const barFill = Math.max(0, Math.min(1, exactBar - barIdx)) * 100;
+      const fgColor = BOSS_BAR_COLORS[barIdx % BOSS_BAR_COLORS.length];
+      const bgColor =
+        barIdx > 0 ? BOSS_BAR_COLORS[(barIdx - 1) % BOSS_BAR_COLORS.length] : "#18181b";
+      const fillEl = this.overlays.querySelector?.<HTMLElement>(".dg-boss-fill");
+      if (fillEl) {
+        fillEl.style.width = `${barFill.toFixed(1)}%`;
+        fillEl.style.background = fgColor;
+      }
+      const trackEl = this.overlays.querySelector?.<HTMLElement>(".dg-boss-track");
+      if (trackEl) trackEl.style.background = bgColor;
+      const txtEl = this.overlays.querySelector?.<HTMLElement>(".dg-boss-hp-txt");
+      if (txtEl) txtEl.textContent = `${b.hp.toLocaleString()} / ${b.maxHp.toLocaleString()}`;
+      const multEl = this.overlays.querySelector?.<HTMLElement>(".dg-boss-mult");
+      if (multEl) multEl.textContent = `×${Math.max(1, Math.ceil(exactBar))}`;
+    }
+
+    if (this.activeReadiness === "spawning_grace") {
+      const tenth = Math.round(this.activeSpawnGraceSecs * 10);
+      if (tenth !== this.lastGraceTenthRendered) {
+        this.lastGraceTenthRendered = tenth;
+        const graceEl = this.overlays.querySelector?.<HTMLElement>(".dg-readiness-pill.is-grace");
+        if (graceEl) {
+          graceEl.textContent = `🛡️ Spawn Protection (${this.activeSpawnGraceSecs.toFixed(1)}s) · Attack to Engage`;
+        }
+      }
+    }
   }
 
   public showClearScorecard(scorecard: DungeonClearScorecard): void {
@@ -316,6 +391,9 @@ export class DungeonController {
     this.activeGoDir = "none";
     this.activeStageNotice = null;
     this.stageNoticeTimerSecs = 0;
+    this.lastLiveHudStructKey = "";
+    this.lastLiveElapsedSec = -1;
+    this.lastBossHpRendered = -1;
     this.state?.leaveDungeon();
     this.renderOverlays();
     if (this.mapOpen) this.renderWindow();

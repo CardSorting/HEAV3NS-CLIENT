@@ -53,18 +53,23 @@ pub fn evaluate_clear_condition(
             if rule.target_npc_ids.is_empty() {
                 return !mobs.iter().any(|m| m.alive && m.active && m.is_combat_npc);
             }
-            // All spawned instances of the required target NPC IDs (e.g. Gate or Boss) must be dead
-            !mobs
+            // Must have at least one matching spawned target AND all of them must be dead.
+            // Prevents unspawned optional/secret targets (e.g. Luto Gate 593) from auto-clearing Frame 1.
+            let matching: Vec<_> = mobs
                 .iter()
-                .any(|m| m.alive && rule.target_npc_ids.contains(&m.npc_id))
+                .filter(|m| rule.target_npc_ids.contains(&m.npc_id))
+                .collect();
+            !matching.is_empty() && matching.iter().all(|m| !m.alive)
         }
         ClearConditionKind::KillKeycodeNpc | ClearConditionKind::KillKeycodeNpcCount => {
-            if rule.key_codes.is_empty() {
-                return !mobs.iter().any(|m| m.alive && m.key_code > 0);
-            }
-            !mobs
-                .iter()
-                .any(|m| m.alive && rule.key_codes.contains(&m.key_code))
+            let matching: Vec<_> = if rule.key_codes.is_empty() {
+                mobs.iter().filter(|m| m.key_code > 0).collect()
+            } else {
+                mobs.iter()
+                    .filter(|m| rule.key_codes.contains(&m.key_code))
+                    .collect()
+            };
+            !matching.is_empty() && matching.iter().all(|m| !m.alive)
         }
         ClearConditionKind::KillKeycodeNpcAny => {
             if rule.key_codes.is_empty() {

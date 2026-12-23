@@ -1003,9 +1003,16 @@ def parse_mob_lua(lua_text: str) -> dict[str, Any]:
                     trigger_ranges.get(target_state, 0.0), float(dm.group(1))
                 )
 
-    # Parse all attack states with ATTACK_TIME* / DAMAGE_DATA / DAMAGE_EFFECT
+    # Parse all attack states with ATTACK_TIME* / DAMAGE_DATA / DAMAGE_EFFECT + state SOUND_PLAY* cues
     attack_states: list[dict[str, Any]] = []
     seen_anims: set[str] = set()
+    hurt_sounds: list[str] = []
+    die_sounds: list[str] = []
+    intro_sounds: list[str] = []
+    sound_play_re = re.compile(
+        r'SOUND_PLAY\d*\s*=\s*\{\s*([0-9.]+)\s*,\s*"([^"]+\.(?:ogg|wav))"',
+        re.IGNORECASE,
+    )
     state_re = re.compile(r"^([A-Za-z0-9_]+)\s*=\s*\{", re.M)
     for m in state_re.finditer(txt):
         st_name = m.group(1)
@@ -1018,6 +1025,26 @@ def parse_mob_lua(lua_text: str) -> dict[str, Any]:
         anim_name = am.group(1).strip()
         if not anim_name:
             continue
+
+        state_cues = [
+            (round(float(sm.group(1)), 3), sm.group(2).strip())
+            for sm in sound_play_re.finditer(blk)
+        ]
+        st_low = st_name.lower()
+        anim_low = anim_name.lower()
+        if state_cues:
+            if any(k in st_low or k in anim_low for k in ("die", "dying", "destroy", "break", "broken")):
+                for _, sf in state_cues:
+                    if sf not in die_sounds:
+                        die_sounds.append(sf)
+            elif any(k in st_low or k in anim_low for k in ("damage", "hitted", "down")):
+                for _, sf in state_cues:
+                    if sf not in hurt_sounds:
+                        hurt_sounds.append(sf)
+            elif any(k in st_low or k in anim_low for k in ("start", "ready", "waitstart")):
+                for _, sf in state_cues:
+                    if sf not in intro_sounds:
+                        intro_sounds.append(sf)
 
         atk_pairs: list[tuple[int, float, float]] = []
         for tm in re.finditer(r"ATTACK_TIME(\d*)\s*=\s*\{\s*([0-9.]+)\s*,\s*([0-9.]+)", blk):
@@ -1115,6 +1142,7 @@ def parse_mob_lua(lua_text: str) -> dict[str, Any]:
                 "is_ranged": is_ranged,
                 "trigger_range": round(trig_range, 1),
                 "cooldown": round(state_cooldowns.get(st_name, 2.2 if is_ranged else 1.4), 2),
+                "sound_cues": [[t_s, fn] for t_s, fn in state_cues[:4]],
             }
         )
 
@@ -1139,6 +1167,11 @@ def parse_mob_lua(lua_text: str) -> dict[str, Any]:
         "hitted_type": hitted_type,
         "ai": ai,
         "attack_states": attack_states,
+        "sfx": {
+            "hurt": hurt_sounds[:3],
+            "die": die_sounds[:3],
+            "intro": intro_sounds[:2],
+        },
     }
 
 
@@ -1577,6 +1610,47 @@ def build_dungeon_assets(
                     for nid in cc["target_npc_ids"]:
                         referenced_npc_ids.add(nid)
 
+        # Guarantee 100% stage BGM coverage (if a stage world had no SetBGM, inherit dungeon BGM)
+        if dungeon_bgms:
+            for st in parsed["stages"]:
+                wmeta = st.get("world")
+                if wmeta and not wmeta.get("bgm_path"):
+                    st["world"] = {**wmeta, "bgm_path": dungeon_bgms[0]}
+
+        # Reconcile KOG legacy script CC_KILL_NPC_TYPE typos where ALL clear conditions target
+        # NPC IDs that never spawn in that sub-stage (e.g., Tree of El Stage 2 targeting NUI_PPORU_GIANT_WHITE
+        # [134] when NUI_BENDERS_NORMAL [5] is the actual spawned boss!).
+        for st in parsed["stages"]:
+            for sub in st["sub_stages"]:
+                spawned_ids = {npc["npc_id"] for npc in sub["npcs"]}
+                boss_ids = [
+                    npc["npc_id"]
+                    for npc in sub["npcs"]
+                    if npc.get("boss_gauge") or npc.get("show_boss_name")
+                ]
+                conds = sub["clear_conds"]
+                if not conds:
+                    continue
+                any_satisfiable = False
+                for cc in conds:
+                    code = cc["condition_code"]
+                    if code in (3, 8):
+                        if not cc["target_npc_ids"] or any(nid in spawned_ids for nid in cc["target_npc_ids"]):
+                            any_satisfiable = True
+                            break
+                    else:
+                        any_satisfiable = True
+                        break
+                if not any_satisfiable:
+                    for cc in conds:
+                        if cc["condition_code"] in (3, 8):
+                            if boss_ids:
+                                cc["target_npc_ids"] = sorted(set(boss_ids))
+                            else:
+                                cc["condition"] = "CC_KILL_ALL_ACTIVE_NPC"
+                                cc["condition_code"] = 0
+                                cc["target_npc_ids"] = []
+
         # Fallback boss discovery: last stage last non-gate/non-box mob
         if not boss_npc_id and parsed["stages"]:
             last_st = parsed["stages"][-1]
@@ -1766,9 +1840,110 @@ def build_dungeon_assets(
             "ai": mob_lua["ai"],
             "hitboxes": rig["hitboxes"],
             "attack_states": mob_lua["attack_states"],
+            "sfx": mob_lua["sfx"],
             "clips": rig["clips"],
             "drops": monster_drops_by_npc.get(nid, []),
         }
+
+    # 6b. Extract Authentic KOG DamageSound.lua Hitbox SFX + Per-Mob Combat SFX from KOM archives
+    sfx_hits_dir = out_dir / "dungeons/sfx/hits"
+    sfx_mobs_dir = out_dir / "dungeons/sfx/mobs"
+    sfx_hits_dir.mkdir(parents=True, exist_ok=True)
+    sfx_mobs_dir.mkdir(parents=True, exist_ok=True)
+
+    def _extract_kom_sfx(filename: str, target_dir: pathlib.Path, rel_prefix: str) -> str:
+        entry = idx.get_entry(filename)
+        if entry is None:
+            return ""
+        safe_name = entry.name.lower()
+        out_p = target_dir / safe_name
+        if force or not out_p.exists():
+            raw = idx.read_bytes(entry.name)
+            if not raw:
+                return ""
+            out_p.write_bytes(raw)
+        return f"{rel_prefix}/{safe_name}"
+
+    damage_sound_table: dict[str, dict[str, str]] = {}
+    extracted_hit_sfx: set[str] = set()
+    ds_lua_path = jsc_root / "Elsword/ClientScript/Major/DamageSound.lua"
+    if ds_lua_path.exists():
+        ds_txt = ds_lua_path.read_text(encoding="utf-8-sig", errors="replace")
+        for ht_name, body in re.findall(r"(HT_[A-Z0-9_]+)\s*=\s*\{([^}]*)\}", ds_txt):
+            sub_map: dict[str, str] = {}
+            for htd_name, wav_fn in re.findall(r'(HTD_[A-Z0-9_]+)\s*=\s*"([^"]+)"', body):
+                rel = _extract_kom_sfx(wav_fn, sfx_hits_dir, "dungeons/sfx/hits")
+                if rel:
+                    sub_map[htd_name] = rel
+                    extracted_hit_sfx.add(rel)
+            if sub_map:
+                damage_sound_table[ht_name] = sub_map
+
+    common_sfx: dict[str, str] = {}
+    for key, fn in (
+        ("crit", "Critical_Hit.wav"),
+        ("curtain_hit", "CurtainHit.ogg"),
+        ("ground_hit", "GroundHit.ogg"),
+        ("ground_hit2", "GroundHit2.ogg"),
+        ("sword_crash", "swordcrash.ogg"),
+        ("guard", "Elsword_Guard.ogg"),
+    ):
+        rel = _extract_kom_sfx(fn, sfx_hits_dir, "dungeons/sfx/hits")
+        if rel:
+            common_sfx[key] = rel
+            extracted_hit_sfx.add(rel)
+
+    mob_sfx_by_id: dict[str, dict[str, Any]] = {}
+    extracted_mob_sfx: set[str] = set()
+    for nid_str, mtpl in mob_templates_out.items():
+        atk_map: dict[str, list[list[Any]]] = {}
+        for atk in mtpl.get("attack_states", []):
+            resolved_cues: list[list[Any]] = []
+            for t_s, fn in atk.get("sound_cues", []):
+                rel = _extract_kom_sfx(fn, sfx_mobs_dir, "dungeons/sfx/mobs")
+                if rel:
+                    resolved_cues.append([t_s, rel])
+                    extracted_mob_sfx.add(rel)
+            if resolved_cues:
+                atk_map[atk["state_name"]] = resolved_cues
+        raw_sfx = mtpl.get("sfx", {})
+        hurt_rel = [
+            r for fn in raw_sfx.get("hurt", [])
+            if (r := _extract_kom_sfx(fn, sfx_mobs_dir, "dungeons/sfx/mobs"))
+        ]
+        die_rel = [
+            r for fn in raw_sfx.get("die", [])
+            if (r := _extract_kom_sfx(fn, sfx_mobs_dir, "dungeons/sfx/mobs"))
+        ]
+        intro_rel = [
+            r for fn in raw_sfx.get("intro", [])
+            if (r := _extract_kom_sfx(fn, sfx_mobs_dir, "dungeons/sfx/mobs"))
+        ]
+        for r in hurt_rel + die_rel + intro_rel:
+            extracted_mob_sfx.add(r)
+        mob_sfx_by_id[nid_str] = {
+            "hitted_type": mtpl["stats"]["hitted_type"],
+            "hurt": hurt_rel,
+            "die": die_rel,
+            "intro": intro_rel,
+            "attacks": atk_map,
+        }
+
+    sfx_manifest = {
+        "schema_version": 1,
+        "hit_sfx_count": len(extracted_hit_sfx),
+        "mob_sfx_count": len(extracted_mob_sfx),
+        "damage_sound_table": damage_sound_table,
+        "common_sfx": common_sfx,
+        "mob_sfx_by_id": mob_sfx_by_id,
+    }
+    sfx_manifest_rel = "dungeons/sfx/dungeon_sfx_manifest.json"
+    sfx_manifest_bytes = json.dumps(sfx_manifest, separators=(",", ":")).encode("utf-8")
+    (out_dir / sfx_manifest_rel).write_bytes(sfx_manifest_bytes)
+    print(
+        f"[DUNGEON-EXT] Extracted authentic KOG combat SFX: "
+        f"{len(extracted_hit_sfx)} DamageSound.lua hit SFX + {len(extracted_mob_sfx)} per-mob SFX"
+    )
 
     mobs_manifest = {
         "schema_version": 1,
@@ -1798,6 +1973,10 @@ def build_dungeon_assets(
         "mobs_with_weapon_attack_lines": mobs_with_weapon_lines,
         "mobs_manifest_path": mobs_manifest_rel,
         "mobs_manifest_sha256": _sha256(mobs_manifest_bytes),
+        "sfx_manifest_path": sfx_manifest_rel,
+        "sfx_manifest_sha256": _sha256(sfx_manifest_bytes),
+        "hit_sfx_count": len(extracted_hit_sfx),
+        "mob_sfx_count": len(extracted_mob_sfx),
         "regions": [r[1] for r in regions],
         "dungeons": dungeon_index_entries,
     }

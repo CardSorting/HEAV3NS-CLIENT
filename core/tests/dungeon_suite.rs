@@ -261,3 +261,41 @@ fn clear_conditions_weighted_transitions_and_rank_settlement_are_deterministic()
     assert_eq!(rank_ss.bonus_exp_pct, 35);
     assert_eq!(rank_ss.bonus_ed_pct, 30);
 }
+
+#[test]
+fn cc_kill_npc_type_and_keycode_never_auto_clear_when_zero_targets_spawned() {
+    // Simulates Secret Dungeon Luto Gate (593) or legacy script typo (134) while Boss (5) is alive
+    let mobs = vec![ClearEvalMob {
+        npc_id: 5,
+        key_code: -1,
+        active: true,
+        alive: true,
+        is_combat_npc: true,
+    }];
+
+    let unspawned_luto = ClearConditionRule {
+        kind: ClearConditionKind::KillNpcType,
+        target_npc_ids: vec![593],
+        key_codes: vec![],
+        portal_line_index: -1,
+        clear_time_secs: 0.0,
+        next_stages: vec![],
+    };
+    assert!(
+        !evaluate_clear_condition(&unspawned_luto, &mobs, 5.0, 0),
+        "CC_KILL_NPC_TYPE with 0 spawned matching mobs must NEVER auto-clear"
+    );
+
+    let unspawned_keycode = ClearConditionRule {
+        kind: ClearConditionKind::KillKeycodeNpc,
+        target_npc_ids: vec![],
+        key_codes: vec![9],
+        portal_line_index: -1,
+        clear_time_secs: 0.0,
+        next_stages: vec![],
+    };
+    assert!(
+        !evaluate_clear_condition(&unspawned_keycode, &mobs, 5.0, 0),
+        "CC_KILL_KEYCODE_NPC with 0 spawned matching keycodes must NEVER auto-clear"
+    );
+}

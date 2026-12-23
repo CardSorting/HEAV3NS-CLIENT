@@ -36,6 +36,7 @@ export interface BgmSnapshot {
   trackId: BgmTrackId | null;
   trackTitle: string;
   zoneKey: string;
+  customUrl?: string | null;
   playing: boolean;
   muted: boolean;
   volume: number;
@@ -218,6 +219,7 @@ export class WorldBgmPlayer {
   private readonly listeners = new Set<(snap: BgmSnapshot) => void>();
 
   private activeTrack: BgmTrackSpec | null = null;
+  private activeCustomTrack: { url: string; title: string; gainTrim: number } | null = null;
   private activeDeck: BgmAudioDeck | null = null;
   private fadingOutDeck: BgmAudioDeck | null = null;
   private activeZoneKey = "";
@@ -288,9 +290,10 @@ export class WorldBgmPlayer {
 
   public getSnapshot(): BgmSnapshot {
     return {
-      trackId: this.activeTrack?.id ?? null,
-      trackTitle: this.activeTrack?.title ?? "Silent",
+      trackId: this.activeCustomTrack ? null : this.activeTrack?.id ?? null,
+      trackTitle: this.activeCustomTrack?.title ?? this.activeTrack?.title ?? "Silent",
       zoneKey: this.activeZoneKey,
+      customUrl: this.activeCustomTrack?.url ?? null,
       playing: Boolean(this.activeDeck && !this.activeDeck.paused && !this.muted),
       muted: this.muted,
       volume: this.volume,
@@ -387,6 +390,40 @@ export class WorldBgmPlayer {
   }
 
   /**
+   * Transitions background music smoothly to an authentic external/custom soundtrack URL
+   * (e.g. extracted KOG dungeon stage & boss `.ogg` tracks under `/staging/assets/dungeons/bgm/`).
+   * Deduplicates by URL so consecutive dungeon stages sharing one BGM never restart mid-melody.
+   */
+  public playCustomTrack(
+    url: string,
+    title: string,
+    zoneKey: string,
+    opts?: { gainTrim?: number; fadeMs?: number }
+  ): void {
+    this.activeZoneKey = zoneKey;
+    const normUrl = url.trim();
+    if (!normUrl) return;
+    if (this.lockedTrackId && WORLD_BGM_TRACKS[this.lockedTrackId]) {
+      this.emit();
+      return;
+    }
+
+    const gainTrim = clamp01(opts?.gainTrim ?? 0.9);
+    if (this.activeCustomTrack?.url === normUrl && this.activeDeck) {
+      this.activeCustomTrack = { url: normUrl, title, gainTrim };
+      if (!this.muted && !this.hiddenPaused && this.activeDeck.paused) {
+        this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(null));
+      }
+      this.emit();
+      return;
+    }
+
+    this.activeCustomTrack = { url: normUrl, title, gainTrim };
+    this.activeTrack = null;
+    this.crossfadeToUrl(normUrl, this.getTargetDeckVolume(null), opts?.fadeMs);
+  }
+
+  /**
    * Transitions background music smoothly to the track registered for `zoneKey`.
    * If the resolved track is already active (e.g., Town <-> paired Rest Area),
    * playback continues uninterrupted with zero restart or fade dip.
@@ -403,7 +440,7 @@ export class WorldBgmPlayer {
   }
 
   private transitionToTrack(nextTrack: BgmTrackSpec, fadeMsOverride?: number): BgmTrackSpec {
-    if (this.activeTrack?.id === nextTrack.id && this.activeDeck) {
+    if (!this.activeCustomTrack && this.activeTrack?.id === nextTrack.id && this.activeDeck) {
       if (!this.muted && !this.hiddenPaused && this.activeDeck.paused) {
         this.startDeckPlayback(this.activeDeck, this.getTargetDeckVolume(nextTrack));
       }
@@ -411,6 +448,13 @@ export class WorldBgmPlayer {
       return nextTrack;
     }
 
+    this.activeCustomTrack = null;
+    this.activeTrack = nextTrack;
+    this.crossfadeToUrl(nextTrack.url, this.getTargetDeckVolume(nextTrack), fadeMsOverride);
+    return nextTrack;
+  }
+
+  private crossfadeToUrl(url: string, targetVol: number, fadeMsOverride?: number): void {
     // Re-entrant mid-fade safety: preserve whichever deck is currently loudest as outgoing
     // and release the quieter ghost deck immediately so there are zero jumps or 3-deck pileups.
     const prevActive = this.activeDeck;
@@ -425,15 +469,14 @@ export class WorldBgmPlayer {
     }
     this.fadingOutDeck = outgoingDeck;
 
-    this.activeTrack = nextTrack;
-    const nextDeck = this.createDeck(nextTrack.url);
+    const nextDeck = this.createDeck(url);
     this.activeDeck = nextDeck;
 
     if (!nextDeck) {
       this.releaseDeck(this.fadingOutDeck);
       this.fadingOutDeck = null;
       this.emit();
-      return nextTrack;
+      return;
     }
 
     this.lastError = null;
@@ -444,11 +487,10 @@ export class WorldBgmPlayer {
       this.releaseDeck(this.fadingOutDeck);
       this.fadingOutDeck = null;
       this.emit();
-      return nextTrack;
+      return;
     }
 
     const fadeMs = Math.max(0, fadeMsOverride ?? this.crossfadeMs);
-    const targetVol = this.getTargetDeckVolume(nextTrack);
     // If previous deck wasn't actually playing (e.g. blocked before first gesture), skip crossfade
     // so the new track starts cleanly at full target volume as soon as playback is unlocked.
     if (fadeMs <= 0 || !outgoingDeck || outgoingDeck.paused || this.awaitingGesture) {
@@ -456,7 +498,7 @@ export class WorldBgmPlayer {
       this.fadingOutDeck = null;
       this.startDeckPlayback(nextDeck, targetVol);
       this.emit();
-      return nextTrack;
+      return;
     }
 
     const startPrevVol = clamp01(outgoingDeck.volume);
@@ -507,7 +549,6 @@ export class WorldBgmPlayer {
     }, Math.min(fadeMs, READY_GATE_MAX_WAIT_MS));
 
     this.emit();
-    return nextTrack;
   }
 
   private scheduleFadeTick(fn: () => void): void {
@@ -563,7 +604,7 @@ export class WorldBgmPlayer {
 
   private getTargetDeckVolume(track: BgmTrackSpec | null): number {
     if (this.muted) return 0;
-    const trim = track?.gainTrim ?? 1;
+    const trim = this.activeCustomTrack?.gainTrim ?? track?.gainTrim ?? 1;
     return clamp01(this.volume * trim);
   }
 
