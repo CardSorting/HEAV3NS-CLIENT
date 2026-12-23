@@ -265,6 +265,8 @@ uniform float uRimStrength;
 uniform float uEnableHeightAo;
 uniform float uIsFace;
 uniform vec4 uFaceEyeBounds;
+uniform float uOpacity;
+uniform float uDissolveGlow;
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -359,8 +361,11 @@ void main() {
   vec3 rim = effectiveRimColor * sharpEdge * rimGate * effectiveRimStrength * uRimBoost * awakePulse;
 
   vec3 finalColor = albedo * celLight * hemiShade * heightAo + darkDetailLift + sss + eyeLifeGlow + specular + rim;
+  if (uDissolveGlow > 0.001) {
+    finalColor = mix(finalColor, finalColor * 0.42 + vec3(0.58, 0.88, 1.0), uDissolveGlow * 0.72);
+  }
 
-  gl_FragColor = vec4(finalColor, texel.a);
+  gl_FragColor = vec4(finalColor, texel.a * uOpacity);
   #include <fog_fragment>
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -424,6 +429,7 @@ uniform sampler2D uMap;
 uniform float uAlphaTest;
 uniform vec3 uOutlineColor;
 uniform float uIsFaceOutline;
+uniform float uOpacity;
 
 varying vec2 vUv;
 
@@ -434,7 +440,7 @@ void main() {
   vec3 bodyInk = mix(uOutlineColor, texel.rgb * 0.28, 0.44);
   vec3 faceInk = mix(uOutlineColor * 0.8 + vec3(0.08, 0.03, 0.02), texel.rgb * 0.44 + vec3(0.05, 0.015, 0.01), 0.68);
   vec3 ink = mix(bodyInk, faceInk, uIsFaceOutline);
-  gl_FragColor = vec4(ink, 1.0);
+  gl_FragColor = vec4(ink, uOpacity);
   #include <fog_fragment>
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -492,6 +498,8 @@ function createSingleToonMaterial(
     uEnableHeightAo: { value: enableHeightAo ? 1.0 : 0.0 },
     uIsFace: { value: role === "face" ? 1.0 : 0.0 },
     uFaceEyeBounds: { value: new THREE.Vector4(0.30, 0.70, 0.56, 0.12) },
+    uOpacity: { value: 1.0 },
+    uDissolveGlow: { value: 0.0 },
   };
 
   const toonMat = new THREE.ShaderMaterial({
@@ -505,7 +513,7 @@ function createSingleToonMaterial(
     uniforms: toonUniforms,
   });
   // Deterministic program cache key eliminates redundant WebGL shader recompilations on gear equip!
-  toonMat.customProgramCacheKey = () => "heav3ns_matte_cel_v4";
+  toonMat.customProgramCacheKey = () => "heav3ns_matte_cel_v5";
   toonMat.userData.elswordToonRole = role;
   toonMat.userData.ownsTexture = Boolean(std.map);
 
@@ -521,6 +529,7 @@ function createSingleToonMaterial(
     uOutlineWidth: { value: preset.outlineWidth },
     uOutlineColor: globals.uOutlineColor,
     uIsFaceOutline: { value: role === "face" ? 1.0 : 0.0 },
+    uOpacity: { value: 1.0 },
   };
 
   const outlineMat = new THREE.ShaderMaterial({
@@ -536,7 +545,7 @@ function createSingleToonMaterial(
     fog: true,
     uniforms: outlineUniforms,
   });
-  outlineMat.customProgramCacheKey = () => "heav3ns_black_edge_v4";
+  outlineMat.customProgramCacheKey = () => "heav3ns_black_edge_v5";
 
   const depthMat = new THREE.MeshDepthMaterial({
     depthPacking: THREE.RGBADepthPacking,

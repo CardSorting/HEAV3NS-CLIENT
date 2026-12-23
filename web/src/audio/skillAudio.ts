@@ -24,7 +24,74 @@ export class SkillAudioPlayer {
   private firedMask = 0;
   private skippedMask = 0;
   private readonly recentLog: FiredAudioEvent[] = [];
+  private audioCtx: AudioContext | null = null;
+  private readonly bufferCache = new Map<string, AudioBuffer>();
+  private readonly inflightDecodes = new Map<string, Promise<AudioBuffer | null>>();
+  private readonly failedUrls = new Set<string>();
   public muted = false;
+
+  private getOrCreateAudioContext(): AudioContext | null {
+    if (this.audioCtx) return this.audioCtx;
+    if (typeof window === "undefined") return null;
+    const Ctor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return null;
+    try {
+      this.audioCtx = new Ctor();
+    } catch {
+      this.audioCtx = null;
+    }
+    return this.audioCtx;
+  }
+
+  private loadBuffer(url: string): Promise<AudioBuffer | null> {
+    const cached = this.bufferCache.get(url);
+    if (cached) return Promise.resolve(cached);
+    if (this.failedUrls.has(url)) return Promise.resolve(null);
+    const pending = this.inflightDecodes.get(url);
+    if (pending) return pending;
+    const ctx = this.getOrCreateAudioContext();
+    if (!ctx || typeof fetch !== "function") return Promise.resolve(null);
+
+    const task = fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .then((ab) => ctx.decodeAudioData(ab))
+      .then((decoded) => {
+        if (this.bufferCache.size >= 120) {
+          const oldest = this.bufferCache.keys().next().value;
+          if (oldest) this.bufferCache.delete(oldest);
+        }
+        this.bufferCache.set(url, decoded);
+        return decoded;
+      })
+      .catch(() => {
+        this.failedUrls.add(url);
+        return null;
+      })
+      .finally(() => {
+        this.inflightDecodes.delete(url);
+      });
+    this.inflightDecodes.set(url, task);
+    return task;
+  }
+
+  private playBuffer(ctx: AudioContext, buf: AudioBuffer, volume: number): void {
+    try {
+      const src = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      src.buffer = buf;
+      gain.gain.value = volume;
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore headless audio environment limits
+    }
+  }
 
   setActiveCharacterProfile(profile: CharacterRuntimeProfile): void {
     this.activeProfile = profile;
@@ -57,9 +124,25 @@ export class SkillAudioPlayer {
 
   private playCue(cue: CharacterAudioCue): void {
     if (this.muted || !cue.url) return;
+    const vol = cue.isVoice ? 0.56 : 0.42;
+    const ctx = this.getOrCreateAudioContext();
+    if (ctx) {
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => undefined);
+      }
+      const cached = this.bufferCache.get(cue.url);
+      if (cached) {
+        this.playBuffer(ctx, cached, vol);
+        return;
+      }
+      void this.loadBuffer(cue.url).then((buf) => {
+        if (buf && !this.muted) this.playBuffer(ctx, buf, vol);
+      });
+      return;
+    }
     try {
       const audio = new Audio(cue.url);
-      audio.volume = cue.isVoice ? 0.56 : 0.42;
+      audio.volume = vol;
       void audio.play().catch(() => {
         // Ignore browser autoplay policy rejection before first user gesture
       });

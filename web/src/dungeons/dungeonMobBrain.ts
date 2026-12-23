@@ -180,6 +180,7 @@ export class DungeonMobEntity {
     knockbackX: number;
     knockbackY: number;
     attackerIsRight: boolean;
+    attackerPos?: readonly [number, number, number];
   }): { applied: boolean; damage: number; killed: boolean } {
     if (!this.alive) return { applied: false, damage: 0, killed: false };
 
@@ -204,6 +205,20 @@ export class DungeonMobEntity {
     this.hitFlashSecs = 0.16;
     this.kdGauge = res.newKdGauge;
 
+    // Resolve knockback push direction strictly along THIS mob's local 2.5D rail tangent
+    // (away from attackerPos when known), preventing reversed-rail/spiral sign inversions!
+    let pushDir: 1 | -1 = opts.attackerIsRight ? 1 : -1;
+    let faceDir: boolean | null = null;
+    if (opts.attackerPos) {
+      const alongDot =
+        (opts.attackerPos[0] - this.pos[0]) * this.tangent[0] +
+        (opts.attackerPos[2] - this.pos[2]) * this.tangent[2];
+      if (Math.abs(alongDot) > 14) {
+        pushDir = alongDot > 0 ? -1 : 1;
+        faceDir = alongDot > 0;
+      }
+    }
+
     if (this.hp <= 0) {
       this.alive = false;
       this.superArmor = false;
@@ -212,14 +227,35 @@ export class DungeonMobEntity {
       this.activeAttackSpheres = [];
       this.activeAttackLines = [];
       if (!this.isStationary) {
-        this.velRail = (opts.attackerIsRight ? 1 : -1) * 220;
-        this.velY = 340;
+        this.velRail = pushDir * 210;
+        this.velY = this.onGround ? 300 : Math.max(this.velY, 220);
         this.onGround = false;
       } else {
         this.velRail = 0;
         this.velY = 0;
       }
-      this.setState("dead", ["Die", "DyingFront", "DyingLandFront", "Dying", "Break", "Open"], false, 1.2);
+      this.setState(
+        "dead",
+        [
+          "Die",
+          "Dying",
+          "DyingFront",
+          "DyingLandFront",
+          "DyingBack",
+          "Break",
+          "Open",
+          "DamageDownFront",
+          "DamageDownBack",
+          "DamageAirDownLanding",
+          "DamageAirDown",
+          "DamageBigFront",
+          "DamageBig",
+          "DamageSmall",
+          "Damage",
+        ],
+        false,
+        1.35
+      );
       return { applied: true, damage: res.damage, killed: true };
     }
 
@@ -227,31 +263,48 @@ export class DungeonMobEntity {
       this.currentAttack = null;
       this.attackActiveNow = false;
       this.superArmor = false;
-      this.isRight = !opts.attackerIsRight;
-      const pushDir = opts.attackerIsRight ? 1 : -1;
+      if (faceDir !== null) {
+        this.isRight = faceDir;
+      }
 
       if (res.triggeredKnockdown) {
-        this.velRail = pushDir * Math.min(460, Math.max(260, opts.knockbackX * 0.58));
-        this.velY = Math.min(720, Math.max(500, opts.knockbackY * 0.58));
+        this.velRail = pushDir * Math.min(460, Math.max(240, opts.knockbackX * 0.56));
+        this.velY = Math.min(720, Math.max(480, opts.knockbackY * 0.56));
         this.onGround = false;
         this.setState(
           "knockdown",
-          ["DamageDownFront", "DamageAirDown", "DamageBigFront", "DamageBig"],
+          ["DamageDownFront", "DamageDownBack", "DamageAirDown", "DamageBigFront", "DamageBig"],
           false,
           0.95
         );
       } else if (res.effectiveReaction === "launch") {
-        this.velRail = pushDir * Math.min(320, Math.max(140, opts.knockbackX * 0.38));
-        this.velY = Math.min(960, Math.max(760, opts.knockbackY * 0.72));
+        this.velRail = pushDir * Math.min(320, Math.max(130, opts.knockbackX * 0.36));
+        this.velY = Math.min(920, Math.max(720, opts.knockbackY * 0.68));
         this.onGround = false;
-        this.setState("launch", ["DamageAirUp", "DamageAir", "DamageBigFront", "DamageSmall"], false, 0.7);
+        this.setState(
+          "launch",
+          ["DamageAirUp", "DamageAirSmall", "DamageAir", "DamageBigFront", "DamageSmall"],
+          false,
+          0.7
+        );
+      } else if (!this.onGround && !this.tpl.ai.fly_unit) {
+        // Air-Juggle Preservation: hitting an already-airborne mob keeps it in smooth ballistic
+        // launch physics instead of switching to grounded hitstun & snapping Y to the floor!
+        this.velRail = pushDir * Math.min(240, Math.max(95, opts.knockbackX * 0.3));
+        this.velY = Math.max(this.velY, 340);
+        this.setState(
+          "launch",
+          ["DamageAirSmall", "DamageAirUp", "DamageAir", "DamageBigFront", "DamageSmall"],
+          false,
+          0.6
+        );
       } else {
-        this.velRail = pushDir * Math.min(240, Math.max(75, opts.knockbackX * 0.28));
+        this.velRail = pushDir * Math.min(220, Math.max(70, opts.knockbackX * 0.26));
         this.setState(
           "hitstun",
           res.effectiveReaction === "heavy"
-            ? ["DamageBigFront", "DamageBig", "DamageSmallFront", "DamageSmall"]
-            : ["DamageSmallFront", "DamageSmall", "DamageBig"],
+            ? ["DamageBigFront", "DamageBig", "DamageSmallFront", "DamageSmall", "Damage"]
+            : ["DamageSmallFront", "DamageSmall", "Damage", "DamageBig"],
           false,
           res.effectiveReaction === "heavy" ? 0.42 : 0.32
         );
@@ -727,7 +780,8 @@ export class DungeonMobEntity {
 
     // Ground & LineMap rail stepping (or hover altitude for flying bats/bees/harpies)
     if (this.aiState !== "launch" && this.aiState !== "knockdown") {
-      const step = this.stepAlongRail(segments, desiredRailDs, bounds, !this.tpl.ai.fly_unit);
+      const canSnapFloor = !this.tpl.ai.fly_unit && this.onGround;
+      const step = this.stepAlongRail(segments, desiredRailDs, bounds, canSnapFloor);
       if (step.hitWall && this.aiState === "patrol") {
         this.patrolDir = this.patrolDir > 0 ? -1 : 1;
       }
@@ -735,6 +789,14 @@ export class DungeonMobEntity {
         const targetY = Math.max(step.floorY + 85, this.flyHomeY);
         this.pos[1] += (targetY - this.pos[1]) * Math.min(1, dt * 4);
         this.onGround = false;
+      } else if (!this.onGround) {
+        this.velY = Math.max(-MAX_FALL_SPEED, this.velY - GRAVITY * dt);
+        this.pos[1] += this.velY * dt;
+        if (this.pos[1] <= step.floorY && this.velY <= 0) {
+          this.pos[1] = step.floorY;
+          this.velY = 0;
+          this.onGround = true;
+        }
       } else {
         this.onGround = true;
       }

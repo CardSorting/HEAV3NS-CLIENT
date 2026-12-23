@@ -955,6 +955,7 @@ export class DungeonRuntimeController {
           knockbackX: playerHitbox.knockbackX,
           knockbackY: playerHitbox.knockbackY,
           attackerIsRight: playerPose.is_right,
+          attackerPos: playerPose.pos,
         });
 
         if (hitRes.applied) {

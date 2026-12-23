@@ -39,6 +39,9 @@ export interface TitleMenuCallbacks {
 export interface TitleMenuSnapshot {
   visible: boolean;
   starting: boolean;
+  ready: boolean;
+  pendingStart: boolean;
+  bootError: string | null;
   scene: TitleSceneId;
   rosterCount: number;
   serverStatus: "local" | "connecting" | "online";
@@ -49,6 +52,9 @@ export class TitleMenuController {
   private readonly cb: TitleMenuCallbacks;
   private visible = false;
   private starting = false;
+  private ready = true;
+  private pendingStart = false;
+  private bootError: string | null = null;
   private activeScene: TitleSceneId = "campus";
   private rosterCount = 0;
   private serverStatus: "local" | "connecting" | "online" = "local";
@@ -84,10 +90,31 @@ export class TitleMenuController {
     return {
       visible: this.visible,
       starting: this.starting,
+      ready: this.ready,
+      pendingStart: this.pendingStart,
+      bootError: this.bootError,
       scene: this.activeScene,
       rosterCount: this.rosterCount,
       serverStatus: this.serverStatus,
     };
+  }
+
+  public setReady(ready: boolean): void {
+    this.ready = ready;
+    if (ready) {
+      this.bootError = null;
+    }
+    this.syncDom();
+    if (ready && this.pendingStart && this.visible && !this.starting) {
+      this.pendingStart = false;
+      void this.triggerStart();
+    }
+  }
+
+  public setBootError(message: string | null): void {
+    this.bootError = message;
+    this.pendingStart = false;
+    this.syncDom();
   }
 
   public setRosterCount(count: number): void {
@@ -140,7 +167,18 @@ export class TitleMenuController {
 
   public async triggerStart(): Promise<void> {
     if (!this.visible || this.starting) return;
+    if (this.bootError) {
+      if (typeof window !== "undefined") window.location.reload();
+      return;
+    }
+    if (!this.ready) {
+      this.pendingStart = true;
+      this.cb.onClickSfx?.();
+      this.syncDom();
+      return;
+    }
     this.starting = true;
+    this.pendingStart = false;
     this.stopAutoRotate();
     this.cb.onStartSfx?.();
 
@@ -250,6 +288,27 @@ export class TitleMenuController {
         this.rosterCount === 1
           ? "1 Hero Ready"
           : `${this.rosterCount} Heroes Ready`;
+    }
+    const startBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-tm-start]");
+    if (startBtn) {
+      startBtn.classList.toggle("is-preparing", !this.ready && !this.bootError);
+      startBtn.classList.toggle("is-error", Boolean(this.bootError));
+      const mainLabel = startBtn.querySelector<HTMLElement>(".h3-tm-start-text b");
+      const subLabel = startBtn.querySelector<HTMLElement>(".h3-tm-start-text small");
+      if (mainLabel && subLabel) {
+        if (this.bootError) {
+          mainLabel.textContent = "UNABLE TO ENTER · RETRY";
+          subLabel.textContent = this.bootError;
+        } else if (!this.ready) {
+          mainLabel.textContent = this.pendingStart ? "ENTERING SANCTUARY..." : "PREPARING REALM...";
+          subLabel.textContent = this.pendingStart
+            ? "OPENING CHARACTER SANCTUARY AS SOON AS READY"
+            : "SYNCHRONIZING REALM · CLICK TO ENTER";
+        } else {
+          mainLabel.textContent = "TOUCH TO START";
+          subLabel.textContent = "CLICK ANYWHERE · PRESS ENTER";
+        }
+      }
     }
     const srvEl = this.rootEl.querySelector<HTMLElement>("[data-tm-server]");
     if (srvEl) {

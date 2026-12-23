@@ -84,7 +84,6 @@ import { PosePickerUi } from "./ui/posePickerUi";
 import { PvpArenaController } from "./ui/pvpUi";
 import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
 import { PageTransitionController } from "./ui/pageTransitions";
-import { SplashScreenController } from "./ui/splashScreen";
 import { TitleMenuController } from "./ui/titleMenu";
 import { WorldMapController } from "./ui/worldMapUi";
 import { DungeonController } from "./ui/dungeonUi";
@@ -116,7 +115,7 @@ import { WasmCoreBridge, type PlayerPose } from "./wasm/coreBridge";
 const bootStart = performance.now();
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const splash = new SplashScreenController(document.getElementById("el-splash"), undefined, bootStart);
+let titleMenuRef: TitleMenuController | null = null;
 const pageTransitions = new PageTransitionController(
   document.getElementById("el-zone-transition")
 );
@@ -888,49 +887,7 @@ async function bootstrap(): Promise<void> {
     void returnToLobbyBuffered();
   });
 
-  lobby.setPoseController(poseController);
-  splash.setStageActive("wasm", "Synchronizing celestial realm...");
-  splash.setStageActive("manifests", "Charting realms and sanctuaries...");
-  splash.setStageActive("lobby", "Gathering heroes and emotes...");
-
-  const wasmPromise = WasmCoreBridge.load("/wasm/elsword_client_core.wasm").then((c) => {
-    splash.setStageDone("wasm", "Realm synchronized");
-    return c;
-  });
-  const manifestsPromise = Promise.all([
-    loadVerifiedManifest("/staging/assets"),
-    combatFrameData.loadFromUrl("/staging/assets/combat_framedata_manifest.json"),
-  ]).then(([m]) => {
-    splash.setStageDone("manifests", "Realms charted");
-    return m;
-  });
-  const lobbyAndPosePromise = Promise.all([
-    lobby.load("/staging/assets"),
-    poseController.loadManifest("/staging/assets"),
-  ]).then(([lm, pm]) => {
-    splash.setStageDone("lobby", "Heroes standing by");
-    return [lm, pm] as const;
-  });
-
-  const [core, manifest, [lobbyManifest, poseManifest]] = await Promise.all([
-    wasmPromise,
-    manifestsPromise,
-    lobbyAndPosePromise,
-  ]);
-  coreRef = core;
-
-  // Hydrate CharacterFactory with all 8 extracted KOM heroes
-  characterFactory.loadManifest(lobbyManifest, "/staging/assets");
-
-  // Resolve initial selected roster hero via CharacterFactory (zero blind Elsword preload!)
-  const initialSelected = lobby.state?.getSelectedCharacter();
-  activeSecondClassId = initialSelected?.secondClassId;
-  const initialProfile = characterFactory.create(
-    initialSelected?.characterId ?? lobbyManifest.characters[0]?.id ?? "elsword"
-  );
-  activeCharacterProfile = initialProfile;
-
-  // Blue Archive–inspired Initial Title Menu shown right after Splash and before Character Select Lobby
+  // Open Blue Archive–inspired Initial Title Menu immediately on Frame 0 (zero broken splash overlay!)
   const titleMenu = new TitleMenuController(document.getElementById("el-title-menu"), {
     onStart: () => {
       onTitleScreen = false;
@@ -953,19 +910,44 @@ async function bootstrap(): Promise<void> {
     onOpenServer: () => hud.toggleWindow("win-server"),
     onOpenHelp: () => hud.toggleWindow("win-help"),
   });
-  titleMenu.setRosterCount(lobby.state?.roster.length ?? 0);
+  titleMenuRef = titleMenu;
+  titleMenu.setReady(false);
+  titleMenu.open();
   worldBgm.subscribe(() => titleMenu.syncMuteButton());
 
-  // Wait for the initial hero sanctuary to finish its first render before smoothly dissolving Splash Screen!
-  splash.setStageActive("stage", "Opening the Sanctuary gates...");
+  lobby.setPoseController(poseController);
+
+  const wasmPromise = WasmCoreBridge.load("/wasm/elsword_client_core.wasm");
+  const manifestsPromise = Promise.all([
+    loadVerifiedManifest("/staging/assets"),
+    combatFrameData.loadFromUrl("/staging/assets/combat_framedata_manifest.json"),
+  ]).then(([m]) => m);
+  const lobbyAndPosePromise = Promise.all([
+    lobby.load("/staging/assets"),
+    poseController.loadManifest("/staging/assets"),
+  ]).then(([lm, pm]) => [lm, pm] as const);
+
+  const [core, manifest, [lobbyManifest, poseManifest]] = await Promise.all([
+    wasmPromise,
+    manifestsPromise,
+    lobbyAndPosePromise,
+  ]);
+  coreRef = core;
+
+  // Hydrate CharacterFactory with all 8 extracted KOM heroes
+  characterFactory.loadManifest(lobbyManifest, "/staging/assets");
+
+  // Resolve initial selected roster hero via CharacterFactory (zero blind Elsword preload!)
+  const initialSelected = lobby.state?.getSelectedCharacter();
+  activeSecondClassId = initialSelected?.secondClassId;
+  const initialProfile = characterFactory.create(
+    initialSelected?.characterId ?? lobbyManifest.characters[0]?.id ?? "elsword"
+  );
+  activeCharacterProfile = initialProfile;
+
+  titleMenu.setRosterCount(lobby.state?.roster.length ?? 0);
   await lobby.waitForInitialStageReady();
-  splash.setStageDone("stage", "Welcome to HEAV3NS");
-  titleMenu.open();
-  await splash.dismissBuffered({
-    minVisibleMs: 1250,
-    readyHoldMs: 360,
-    fadeMs: 980,
-  });
+  titleMenu.setReady(true);
 
   inventory.setActiveHero(initialProfile.id);
   poseController.setActiveHeroAndClass(initialProfile.id, initialSelected?.secondClassId);
@@ -3311,7 +3293,7 @@ async function bootstrap(): Promise<void> {
     npcDialog,
     poseCount: poseManifest?.total_poses ?? 0,
     lobbyCharacterCount: lobbyManifest.character_count,
-    getSplashSnapshot: () => splash.getSnapshot(),
+    getTitleMenuSnapshot: () => titleMenu.getSnapshot(),
     getLazyTelemetry: () => lazyAssets.getTelemetry(),
     releasePolicy: INITIAL_RELEASE_POLICY,
     getPose: () => pose,
@@ -3340,7 +3322,7 @@ async function bootstrap(): Promise<void> {
     getActiveWorldKey: () => renderer.getActiveWorldKey(),
     getRenderTelemetry: () => renderer.getTelemetry(),
     setQualityTier: (tier?: "high" | "balanced" | "mobile-lite") => renderer.setQualityTier(tier),
-    splash,
+    titleMenu,
     bgm: worldBgm,
     lazyAssets,
     hud,
@@ -3835,6 +3817,14 @@ async function bootstrap(): Promise<void> {
         exitPortalPos: dgRes.exitPortalPos,
         dt,
         camera: renderer.camera,
+        onMobDissolve: (posCm, isBoss) => {
+          renderer.skillFx.spawnCombatImpactFx(
+            posCm,
+            isBoss ? "knockdown" : "air_juggle",
+            "HT_KICK_SLASH",
+            true
+          );
+        },
       });
 
       if (
@@ -3984,6 +3974,6 @@ async function bootstrap(): Promise<void> {
 bootstrap().catch((err) => {
   bootBadge.textContent = "ERROR";
   bootBadge.className = "el-status-pill";
-  splash.setError("Unable to enter HEAV3NS right now. Please try again.");
+  titleMenuRef?.setBootError("Unable to enter HEAV3NS right now. Please try again.");
   console.error(err);
 });

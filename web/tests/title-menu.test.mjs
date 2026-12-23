@@ -21,20 +21,22 @@ test("title menu assets exist as valid non-trivial WebP files on disk", () => {
   }
 });
 
-test("index.html positions #el-title-menu cleanly between #el-splash and #el-lobby-root with zero legacy leaks", () => {
+test("index.html boots directly into #el-title-menu (zero broken #el-splash overlay) with zero legacy leaks", () => {
   const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
-  const splashIdx = html.indexOf('id="el-splash"');
+  assert.equal(html.includes('id="el-splash"'), false, "broken first #el-splash loading screen must be removed");
+  assert.ok(html.includes('class="title-menu-active mobile-ui"'), "body must start directly in title-menu-active");
   const titleIdx = html.indexOf('id="el-title-menu"');
   const lobbyIdx = html.indexOf('id="el-lobby-root"');
-  assert.ok(splashIdx > 0 && titleIdx > splashIdx && lobbyIdx > titleIdx);
+  assert.ok(titleIdx > 0 && lobbyIdx > titleIdx);
 
   const section = html.slice(titleIdx, html.indexOf('id="viewport"'));
+  assert.ok(section.includes('class="h3-title-menu is-open"'), "#el-title-menu must be visible on first paint");
   assert.ok(section.includes("TOUCH TO START"));
   assert.ok(section.includes("HEAV3NS"));
   assert.doesNotMatch(section, /\b(Elsword|Elrios|Ruben|K-Ching|Cobo|WASM|WebGL|x2\.exe)\b/i);
 });
 
-test("TitleMenuController manages open, scene switching, roster/server state, and clean start handoff", async () => {
+test("TitleMenuController manages open, deferred ready handoff, scene switching, and clean start", async () => {
   let started = 0;
   let sfx = 0;
   const ctrl = new TitleMenuController(null, {
@@ -50,15 +52,24 @@ test("TitleMenuController manages open, scene switching, roster/server state, an
   ctrl.setRosterCount(5);
   ctrl.setServerStatus("online");
   ctrl.setScene("horizon");
+  ctrl.setReady(false);
   ctrl.open();
 
   const snap = ctrl.getSnapshot();
   assert.equal(snap.visible, true);
+  assert.equal(snap.ready, false);
   assert.equal(snap.scene, "horizon");
   assert.equal(snap.rosterCount, 5);
   assert.equal(snap.serverStatus, "online");
 
+  // Clicking before ready queues entry instead of dropping input or starting prematurely
   await ctrl.triggerStart();
+  assert.equal(ctrl.getSnapshot().pendingStart, true);
+  assert.equal(started, 0);
+
+  // Becoming ready immediately completes the queued start handoff
+  ctrl.setReady(true);
+  await new Promise((r) => setTimeout(r, 700));
   assert.equal(ctrl.isVisible(), false);
   assert.equal(started, 1);
   assert.equal(sfx, 1);

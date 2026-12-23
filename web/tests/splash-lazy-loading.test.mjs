@@ -93,26 +93,25 @@ test("SplashScreenController switches dual key-art backdrop scenes until dismiss
   splash.dispose();
 });
 
-test("Splash screen prevents leaking technical internals and removes all Elsword references", () => {
+test("Startup shell prevents leaking technical internals and removes all Elsword references", () => {
   const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
-  const mainTs = fs.readFileSync(path.join(WEB_DIR, "src", "main.ts"), "utf8");
   const manifest = fs.readFileSync(path.join(WEB_DIR, "public", "manifest.webmanifest"), "utf8");
 
   const titleMatch = html.match(/<title>([\s\S]*?)<\/title>/i);
   assert.ok(titleMatch, "index.html must include <title>");
   assert.equal(titleMatch[1].trim(), "HEAV3NS", "document title must not mention Elsword or runtime internals");
 
-  const splashStart = html.indexOf('<div id="el-splash"');
+  const titleStart = html.indexOf('<div id="el-title-menu"');
   const canvasStart = html.indexOf('<canvas id="viewport"');
-  assert.ok(splashStart > 0 && canvasStart > splashStart, "must locate #el-splash markup block");
-  const splashBlock = html.slice(splashStart, canvasStart);
+  assert.ok(titleStart > 0 && canvasStart > titleStart, "must locate #el-title-menu markup block");
+  const startupBlock = html.slice(titleStart, canvasStart);
 
   const forbiddenSplashRe =
     /\b(?:elsword|elrios|wasm|webassembly|webgl2?|x2\.exe|ec-client|manifest|manifests|frame-data|2\.5d|3d\s+hero|3d\s+lobby|kom|glb|staging)\b/i;
 
   assert.ok(
-    !forbiddenSplashRe.test(splashBlock),
-    `#el-splash markup leaked internal or Elsword text: ${splashBlock.match(forbiddenSplashRe)?.[0]}`
+    !forbiddenSplashRe.test(startupBlock),
+    `#el-title-menu markup leaked internal or Elsword text: ${startupBlock.match(forbiddenSplashRe)?.[0]}`
   );
   assert.ok(
     !forbiddenSplashRe.test(manifest),
@@ -129,21 +128,6 @@ test("Splash screen prevents leaking technical internals and removes all Elsword
     );
   }
   splash.dispose();
-
-  // Verify every splash.setStageActive / setStageDone / setError call in main.ts leaks zero internals
-  const splashCalls = [...mainTs.matchAll(/splash\.(?:setStageActive|setStageDone|setError)\(([^)]*)\)/g)];
-  assert.ok(splashCalls.length >= 8, `expected >= 8 splash status calls in main.ts, got ${splashCalls.length}`);
-  for (const m of splashCalls) {
-    // Inspect message argument (2nd arg for setStage*, 1st arg for setError)
-    const argsStr = m[1];
-    const msgPart = m[0].includes("setError")
-      ? argsStr
-      : argsStr.slice(argsStr.indexOf(",") + 1);
-    assert.ok(
-      !forbiddenSplashRe.test(msgPart),
-      `main.ts splash call leaked internal or Elsword text: ${m[0]}`
-    );
-  }
 
   // Verify error sanitizer scrubs raw technical errors before displaying to players
   for (const leaky of [
@@ -383,27 +367,22 @@ test("LazyAssetManager runs idle prefetches sequentially by priority and promote
   mgr.dispose();
 });
 
-test("index.html embeds zero-FOUC #el-splash shell, bespoke WebP splash art, and lazy-loads offscreen HUD images", () => {
+test("index.html embeds zero-FOUC #el-title-menu shell (no broken #el-splash), bespoke WebP art, and lazy-loads offscreen HUD images", () => {
   const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
   const css = fs.readFileSync(path.join(WEB_DIR, "src", "ui", "elswordHud.css"), "utf8");
-  assert.ok(html.includes('id="el-splash"'), "index.html must include #el-splash overlay");
-  assert.ok(html.includes('id="el-splash-bar-fill"'), "index.html must include splash progress bar");
-  assert.ok(html.includes('id="el-splash-stages"'), "index.html must include splash stage chips");
-  assert.ok(html.includes('id="el-splash-retry"'), "index.html must include splash error retry button");
-  assert.ok(html.includes('id="el-splash-scene-name"'), "index.html must include splash backdrop scene label");
-  assert.ok(html.includes('id="el-splash-tip"'), "index.html must include splash world tip whisper");
-  assert.ok(html.includes("z-index: 9500"), "splash z-index must sit above lobby/modals and below mobile portrait lock (99999)");
-  assert.ok(html.includes("/splash/splash-keyart-sky.webp"), "index.html must preload primary sky-sanctum key art");
-  assert.ok(html.includes("/splash/splash-crest.webp"), "index.html must preload celestial crest artwork");
+  assert.equal(html.includes('id="el-splash"'), false, "broken first #el-splash overlay must not exist in index.html");
+  assert.ok(html.includes('id="el-title-menu"'), "index.html must boot directly into #el-title-menu");
+  assert.ok(html.includes("z-index: 9000"), "title menu z-index must sit above lobby/modals and below portrait lock");
+  assert.ok(html.includes("/title/title_daylight_campus.webp"), "index.html must preload primary title campus key art");
+  assert.ok(html.includes("/splash/splash-keyart-sky.webp"), "index.html must preload secondary sky-sanctum key art");
+  assert.ok(css.includes("/title/title_daylight_campus.webp"), "CSS must reference title campus key art");
   assert.ok(css.includes("/splash/splash-keyart-sky.webp"), "CSS must reference sky-sanctum key art");
-  assert.ok(css.includes("/splash/splash-keyart-portal.webp"), "CSS must reference starlight gate key art");
-  assert.ok(css.includes("/splash/splash-crest.webp"), "CSS must reference celestial crest artwork");
 
   for (const assetName of ["splash-keyart-sky.webp", "splash-keyart-portal.webp", "splash-crest.webp"]) {
     const assetPath = path.join(WEB_DIR, "public", "splash", assetName);
-    assert.ok(fs.existsSync(assetPath), `splash artwork must exist: ${assetPath}`);
+    assert.ok(fs.existsSync(assetPath), `artwork must exist: ${assetPath}`);
     const buf = fs.readFileSync(assetPath);
-    assert.ok(buf.byteLength > 10_000, `splash artwork must be non-trivial WebP: ${assetName}`);
+    assert.ok(buf.byteLength > 10_000, `artwork must be non-trivial WebP: ${assetName}`);
     assert.equal(buf.subarray(0, 4).toString("ascii"), "RIFF", `${assetName} must start with RIFF header`);
     assert.equal(buf.subarray(8, 12).toString("ascii"), "WEBP", `${assetName} must be valid WEBP container`);
   }

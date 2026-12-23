@@ -247,7 +247,23 @@ export class ElswordRenderer {
     window.addEventListener("resize", () => this.handleViewportResize());
   }
 
+  private cachedCanvasRect: { left: number; top: number; width: number; height: number } | null = null;
+
+  private getCachedCanvasRect(): { left: number; top: number; width: number; height: number } {
+    if (!this.cachedCanvasRect) {
+      const r = this.renderer.domElement.getBoundingClientRect();
+      this.cachedCanvasRect = {
+        left: r.left,
+        top: r.top,
+        width: r.width > 0 ? r.width : window.innerWidth || 1280,
+        height: r.height > 0 ? r.height : window.innerHeight || 720,
+      };
+    }
+    return this.cachedCanvasRect;
+  }
+
   private handleViewportResize(): void {
+    this.cachedCanvasRect = null;
     this.deviceCaps.viewportWidth = window.innerWidth;
     this.deviceCaps.viewportHeight = window.innerHeight;
     this.deviceCaps.devicePixelRatio = window.devicePixelRatio || 1;
@@ -280,6 +296,12 @@ export class ElswordRenderer {
     }
     this.boutiqueCachedSafeRect = null;
     this.boutiqueLastRectPollMs = 0;
+    this.cachedCanvasRect = {
+      left: 0,
+      top: 0,
+      width: window.innerWidth || 1280,
+      height: window.innerHeight || 720,
+    };
     this.camera.updateProjectionMatrix();
   }
 
@@ -1009,7 +1031,8 @@ export class ElswordRenderer {
     if (!this.playerRoot) {
       return { x: 0, y: 0, headY: 0, footY: 0, charHeightPx: 0, radiusPx: 120, visible: false };
     }
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    // Use cached viewport rect (updated on resize) — ZERO per-frame `getBoundingClientRect()` forced reflows!
+    const rect = this.getCachedCanvasRect();
     if (rect.width <= 0 || rect.height <= 0) {
       return { x: 0, y: 0, headY: 0, footY: 0, charHeightPx: 0, radiusPx: 120, visible: false };
     }
@@ -1056,9 +1079,9 @@ export class ElswordRenderer {
     return this.companions.getActivePetHold();
   }
 
-  /** Projects the active 3D Pet Companion's head/body into viewport CSS pixels. */
+  /** Projects the active 3D Pet Companion's head/body into viewport CSS pixels (zero per-frame reflows). */
   public getPetScreenAnchor(): PetScreenAnchor {
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.getCachedCanvasRect() as DOMRect;
     return this.companions.getPetScreenAnchor(this.camera, rect);
   }
 

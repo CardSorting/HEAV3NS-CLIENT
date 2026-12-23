@@ -21,6 +21,11 @@ export class SkillHotbarWidget implements HudWidget {
   private swapBtn!: HTMLButtonElement;
   private awakeBtn!: HTMLButtonElement;
   private readonly skillBtns: HTMLButtonElement[] = [];
+  private readonly skillCdEls: Array<HTMLSpanElement | null> = [];
+  private readonly lastCdText: string[] = [];
+  private readonly lastOom: boolean[] = [];
+  private readonly lastOnCd: boolean[] = [];
+  private lastCombatLine = "";
   private slotToPlayable: number[] = [1, 2, 3, 4, 5, 6, 7, 8];
   private clipToSkillName = new Map<string, string>();
   private combatActionsEnabled = true;
@@ -49,10 +54,18 @@ export class SkillHotbarWidget implements HudWidget {
     this.awakeBtn.onclick = () => ctx.callbacks.onAwake();
 
     this.skillBtns.length = 0;
+    this.skillCdEls.length = 0;
+    this.lastCdText.length = 0;
+    this.lastOom.length = 0;
+    this.lastOnCd.length = 0;
     for (let slot = 1; slot <= 8; slot++) {
       const btn = $<HTMLButtonElement>(`btn-sk-${slot}`);
       btn.onclick = () => ctx.callbacks.onSkill(slot);
       this.skillBtns.push(btn);
+      this.skillCdEls.push(btn.querySelector(".skill-cd") as HTMLSpanElement | null);
+      this.lastCdText.push("");
+      this.lastOom.push(false);
+      this.lastOnCd.push(false);
     }
 
     this.syncSkillBarDisplay("A");
@@ -137,28 +150,46 @@ export class SkillHotbarWidget implements HudWidget {
   public update(pose: PlayerPose, _dt: number): void {
     if (!this.mountedDom) return;
     if (!this.combatActionsEnabled) {
-      this.combatLine.textContent = "🔒 Visuals Only · Z/X & Skills Disabled";
+      const locked = "🔒 Visuals Only · Z/X & Skills Disabled";
+      if (this.lastCombatLine !== locked) {
+        this.lastCombatLine = locked;
+        this.combatLine.textContent = locked;
+      }
       return;
     }
     const mappedName = this.clipToSkillName.get(pose.anim_clip) ?? pose.active_action_name;
     const stateLabel = mappedName
       ? `${mappedName}${pose.attack_active ? " [HIT]" : ""}`
       : pose.anim_clip;
-    this.combatLine.textContent = `${stateLabel} · ${pose.hit_count} Hits`;
+    const nextLine = `${stateLabel} · ${pose.hit_count} Hits`;
+    if (nextLine !== this.lastCombatLine) {
+      this.lastCombatLine = nextLine;
+      this.combatLine.textContent = nextLine;
+    }
 
     for (let i = 0; i < this.skillBtns.length; i++) {
       const btn = this.skillBtns[i];
       const playableIdx = (this.slotToPlayable[i] ?? 0) - 1;
       const cd = playableIdx >= 0 ? (pose.cooldowns[playableIdx] ?? 0) : 0;
       const cost = Number(btn.dataset.cost ?? "0");
-      const cdEl = btn.querySelector(".skill-cd") as HTMLSpanElement | null;
-      if (cd > 0.05) {
-        btn.classList.add("on-cd");
-        if (cdEl) cdEl.textContent = `${cd.toFixed(1)}s`;
-      } else {
-        btn.classList.remove("on-cd");
+      const onCd = cd > 0.05;
+      if (onCd !== this.lastOnCd[i]) {
+        this.lastOnCd[i] = onCd;
+        btn.classList.toggle("on-cd", onCd);
       }
-      btn.classList.toggle("oom", cd <= 0.05 && pose.mp + 0.01 < cost);
+      if (onCd) {
+        const cdStr = `${cd.toFixed(1)}s`;
+        if (cdStr !== this.lastCdText[i]) {
+          this.lastCdText[i] = cdStr;
+          const cdEl = this.skillCdEls[i];
+          if (cdEl) cdEl.textContent = cdStr;
+        }
+      }
+      const oom = !onCd && pose.mp + 0.01 < cost;
+      if (oom !== this.lastOom[i]) {
+        this.lastOom[i] = oom;
+        btn.classList.toggle("oom", oom);
+      }
     }
   }
 }

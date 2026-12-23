@@ -34,6 +34,7 @@ export class StatusPlateWidget implements HudWidget {
   private buffAwakening!: HTMLDivElement;
   private buffAwakeningSec!: HTMLSpanElement;
 
+  private statusPlateEl: HTMLElement | null = null;
   private maxHp = 11250;
   private curHp = 11250;
   private wosBalance = -35;
@@ -41,6 +42,19 @@ export class StatusPlateWidget implements HudWidget {
   private supportsArmageddonBuff = true;
   private clipToSkillName = new Map<string, string>();
   private mountedDom = false;
+
+  // Dirty-checking cache so 60 FPS `update()` performs ZERO redundant DOM writes or SVG data-URI decodes!
+  private lastHpPctStr = "";
+  private lastHpTextStr = "";
+  private lastMpPctStr = "";
+  private lastMpTextStr = "";
+  private lastSpecialActive: boolean | null = null;
+  private lastInsetTopStr = "";
+  private lastAwakeSec = -1;
+  private lastBeadLitCount = -1;
+  private lastArmageddonSec = -1;
+  private lastArmageddonHyper: boolean | null = null;
+  private damageFlashRaf: number | null = null;
 
   public mount(ctx: HudContext): void {
     this.ctx = ctx;
@@ -51,7 +65,8 @@ export class StatusPlateWidget implements HudWidget {
       ctx.bus.on("unit:selected", ({ unit }) => this.applyUnitInfo(unit))
     );
 
-    if (!document.getElementById("el-status")) {
+    this.statusPlateEl = document.getElementById("el-status");
+    if (!this.statusPlateEl) {
       this.mountedDom = false;
       return;
     }
@@ -153,11 +168,19 @@ export class StatusPlateWidget implements HudWidget {
     const hpPct = Math.max(0, Math.min(100, (this.curHp / Math.max(1, this.maxHp)) * 100));
     this.hpFill.style.width = `${hpPct.toFixed(1)}%`;
     this.hpText.textContent = `${this.curHp.toLocaleString()} / ${this.maxHp.toLocaleString()}`;
-    if (this.curHp < prev) {
-      const plate = document.getElementById("el-status");
-      if (plate) {
-        plate.classList.remove("el-hp-damaged");
-        void plate.offsetWidth;
+    if (this.curHp < prev && this.statusPlateEl) {
+      const plate = this.statusPlateEl;
+      plate.classList.remove("el-hp-damaged");
+      // Schedule class re-add on next animation frame instead of forcing a synchronous `offsetWidth` reflow!
+      if (this.damageFlashRaf !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this.damageFlashRaf);
+      }
+      if (typeof requestAnimationFrame === "function") {
+        this.damageFlashRaf = requestAnimationFrame(() => {
+          this.damageFlashRaf = null;
+          plate.classList.add("el-hp-damaged");
+        });
+      } else {
         plate.classList.add("el-hp-damaged");
       }
     }
@@ -169,42 +192,76 @@ export class StatusPlateWidget implements HudWidget {
 
   public update(pose: PlayerPose, _dt: number): void {
     if (!this.mountedDom) return;
-    const hpPct = Math.max(0, Math.min(100, (this.curHp / this.maxHp) * 100));
-    const mpPct = Math.max(0, Math.min(100, (pose.mp / pose.max_mp) * 100));
-    this.hpFill.style.width = `${hpPct.toFixed(1)}%`;
-    this.hpText.textContent = `${Math.round(this.curHp).toLocaleString()} / ${this.maxHp.toLocaleString()}`;
-    this.mpFill.style.width = `${mpPct.toFixed(1)}%`;
-    this.mpFill.classList.toggle("active", pose.is_special_active);
-    this.mpText.textContent = `${Math.round(pose.mp)} / ${Math.round(pose.max_mp)}`;
-
-    const awakePct = pose.awakened_secs > 0 ? (pose.awakened_secs / 30.0) * 100 : 100;
-    const insetTop = Math.max(0, Math.min(100, 100 - awakePct));
-    this.rageFill.style.clipPath = `inset(${insetTop.toFixed(1)}% 0 0 0)`;
-
-    if (pose.awakened_secs > 0) {
-      this.ctx.bus.emit("awakening:active", undefined);
-      this.awakeBadge.style.display = "inline-block";
-      this.awakeBadge.textContent = `AWAKENED ${pose.awakened_secs.toFixed(0)}s`;
-      this.buffAwakening.classList.add("active");
-      this.buffAwakeningSec.textContent = `${Math.ceil(pose.awakened_secs)}s`;
-      const lit = Math.ceil((pose.awakened_secs / 30.0) * 3);
-      this.beads.forEach((b, i) => {
-        b.src = createAstralCoreGemUri(i < lit, i);
-      });
-    } else {
-      this.awakeBadge.style.display = "none";
-      this.buffAwakening.classList.remove("active");
-      this.beads.forEach((b, i) => {
-        b.src = createAstralCoreGemUri(true, i);
-      });
+    const hpPctStr = `${Math.max(0, Math.min(100, (this.curHp / this.maxHp) * 100)).toFixed(1)}%`;
+    if (hpPctStr !== this.lastHpPctStr) {
+      this.lastHpPctStr = hpPctStr;
+      this.hpFill.style.width = hpPctStr;
+    }
+    const hpTextStr = `${Math.round(this.curHp).toLocaleString()} / ${this.maxHp.toLocaleString()}`;
+    if (hpTextStr !== this.lastHpTextStr) {
+      this.lastHpTextStr = hpTextStr;
+      this.hpText.textContent = hpTextStr;
     }
 
-    if (pose.armageddon_secs > 0 && this.supportsArmageddonBuff) {
-      this.buffArmageddon.classList.add("active");
-      this.buffArmageddon.classList.toggle("hyper", pose.awakened_secs > 0);
-      this.buffArmageddonSec.textContent = `${Math.ceil(pose.armageddon_secs)}s`;
-    } else {
-      this.buffArmageddon.classList.remove("active");
+    const mpPctStr = `${Math.max(0, Math.min(100, (pose.mp / pose.max_mp) * 100)).toFixed(1)}%`;
+    if (mpPctStr !== this.lastMpPctStr) {
+      this.lastMpPctStr = mpPctStr;
+      this.mpFill.style.width = mpPctStr;
+    }
+    if (pose.is_special_active !== this.lastSpecialActive) {
+      this.lastSpecialActive = pose.is_special_active;
+      this.mpFill.classList.toggle("active", pose.is_special_active);
+    }
+    const mpTextStr = `${Math.round(pose.mp)} / ${Math.round(pose.max_mp)}`;
+    if (mpTextStr !== this.lastMpTextStr) {
+      this.lastMpTextStr = mpTextStr;
+      this.mpText.textContent = mpTextStr;
+    }
+
+    const awakePct = pose.awakened_secs > 0 ? (pose.awakened_secs / 30.0) * 100 : 100;
+    const insetTopStr = `inset(${Math.max(0, Math.min(100, 100 - awakePct)).toFixed(1)}% 0 0 0)`;
+    if (insetTopStr !== this.lastInsetTopStr) {
+      this.lastInsetTopStr = insetTopStr;
+      this.rageFill.style.clipPath = insetTopStr;
+    }
+
+    const awakeCeil = pose.awakened_secs > 0 ? Math.ceil(pose.awakened_secs) : 0;
+    const desiredBeadLit = awakeCeil > 0 ? Math.ceil((pose.awakened_secs / 30.0) * 3) : 3;
+    if (awakeCeil > 0) {
+      this.ctx.bus.emit("awakening:active", undefined);
+    }
+    if (awakeCeil !== this.lastAwakeSec) {
+      this.lastAwakeSec = awakeCeil;
+      if (awakeCeil > 0) {
+        this.awakeBadge.style.display = "inline-block";
+        this.awakeBadge.textContent = `AWAKENED ${pose.awakened_secs.toFixed(0)}s`;
+        this.buffAwakening.classList.add("active");
+        this.buffAwakeningSec.textContent = `${awakeCeil}s`;
+      } else {
+        this.awakeBadge.style.display = "none";
+        this.buffAwakening.classList.remove("active");
+      }
+    }
+    // Only regenerate & reassign Astral Core SVG data URIs when lit count actually changes (0 decodes/frame steady-state!)
+    if (desiredBeadLit !== this.lastBeadLitCount) {
+      this.lastBeadLitCount = desiredBeadLit;
+      for (let i = 0; i < this.beads.length; i++) {
+        this.beads[i].src = createAstralCoreGemUri(i < desiredBeadLit, i);
+      }
+    }
+
+    const armaCeil = pose.armageddon_secs > 0 && this.supportsArmageddonBuff ? Math.ceil(pose.armageddon_secs) : 0;
+    const armaHyper = pose.awakened_secs > 0;
+    if (armaCeil !== this.lastArmageddonSec || armaHyper !== this.lastArmageddonHyper) {
+      this.lastArmageddonSec = armaCeil;
+      this.lastArmageddonHyper = armaHyper;
+      if (armaCeil > 0) {
+        this.buffArmageddon.classList.add("active");
+        this.buffArmageddon.classList.toggle("hyper", armaHyper);
+        this.buffArmageddonSec.textContent = `${armaCeil}s`;
+      } else {
+        this.buffArmageddon.classList.remove("active");
+      }
     }
 
     if (!this.walkedNotified && (pose.anim_clip === "Walk" || pose.anim_clip === "Dash")) {

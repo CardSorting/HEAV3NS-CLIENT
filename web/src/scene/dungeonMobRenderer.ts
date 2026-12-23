@@ -50,7 +50,23 @@ interface TintedShaderRef {
   origR: number;
   origG: number;
   origB: number;
+  origTransparent: boolean;
+  origDepthWrite: boolean;
 }
+
+interface ClampedRootBone {
+  bone: THREE.Object3D;
+  restX: number;
+  restY: number;
+  restZ: number;
+  maxXZ: number;
+  minYOffset: number;
+  maxYOffset: number;
+}
+
+const DEATH_HOLD_SECS = 0.42;
+const DEATH_DISSOLVE_SECS = 0.78;
+const DEATH_TOTAL_SECS = DEATH_HOLD_SECS + DEATH_DISSOLVE_SECS;
 
 interface MountedMobRig {
   uid: number;
@@ -58,12 +74,19 @@ interface MountedMobRig {
   glbPath: string;
   wrapper: THREE.Group;
   model: THREE.Object3D;
+  baseScale: number;
   shadow: THREE.Mesh;
+  shadowBaseScale: number;
   hpGroup: THREE.Group;
   hpBg: THREE.Mesh;
   hpFill: THREE.Mesh;
   tintedMaterials: TintedShaderRef[];
+  outlineMaterials: THREE.ShaderMaterial[];
+  clampedRootBones: ClampedRootBone[];
   lastTintMode: 0 | 1 | 2;
+  lastOpacity: number;
+  lastDissolveGlow: number;
+  dissolveBurstFired: boolean;
   lastHpRatio: number;
   settledDead: boolean;
   mixer: THREE.AnimationMixer | null;
@@ -80,6 +103,18 @@ interface MountedMobRig {
     radius: number;
   }>;
   boneOverrideBuf: LiveMobBoneOverrides;
+}
+
+export interface MountedMobRigDiagnostics {
+  uid: number;
+  visible: boolean;
+  settledDead: boolean;
+  opacity: number;
+  dissolveGlow: number;
+  shadowVisible: boolean;
+  shadowScale: number;
+  activeClip: string;
+  rootBoneMaxDeltaXZ: number;
 }
 
 export interface DungeonMobRendererPerfStats {
@@ -202,6 +237,37 @@ export class DungeonMobVisualManager {
       activeProjectileMeshes: this.projMeshes.size,
       activeDropMeshes: this.dropMeshes.size,
     };
+  }
+
+  /** Test/QA helper to inspect live rig dissolve opacity & Bip01 root-motion lock invariants. */
+  public getMountedRigDiagnostics(uid: number): MountedMobRigDiagnostics | null {
+    const rig = this.mounted.get(uid);
+    if (!rig) return null;
+    let maxDeltaXZ = 0;
+    for (const rb of rig.clampedRootBones) {
+      const d = Math.hypot(rb.bone.position.x - rb.restX, rb.bone.position.z - rb.restZ);
+      if (d > maxDeltaXZ) maxDeltaXZ = d;
+    }
+    return {
+      uid: rig.uid,
+      visible: rig.wrapper.visible,
+      settledDead: rig.settledDead,
+      opacity: rig.lastOpacity,
+      dissolveGlow: rig.lastDissolveGlow,
+      shadowVisible: rig.shadow.visible,
+      shadowScale: rig.shadow.scale.x,
+      activeClip: rig.activeClip,
+      rootBoneMaxDeltaXZ: maxDeltaXZ,
+    };
+  }
+
+  /** Registers an in-memory prototype (used by automated Three.js unit tests without HTTP fetch). */
+  public registerPrototypeForTests(
+    glbPath: string,
+    scene: THREE.Object3D,
+    animations: THREE.AnimationClip[]
+  ): void {
+    this.putPrototypeCache(glbPath, { glbPath, scene, animations });
   }
 
   public setHitboxDebugVisible(visible: boolean): void {
@@ -474,12 +540,13 @@ export class DungeonMobVisualManager {
       });
 
       const tintedMaterials: TintedShaderRef[] = [];
+      const outlineMaterials: THREE.ShaderMaterial[] = [];
       const isHeavyElite = pose.isBoss || pose.isSubBoss;
       // Bosses & Mini-Bosses keep full ink outlines & real-time directional shadows; regular trash mobs
       // render crisp cel shading without doubled outline SkinnedMeshes (halves GPU bone-skinning draw calls!).
       for (const m of clonedMeshes) {
         const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-        applyElswordCharacterShader(
+        const outlineObj = applyElswordCharacterShader(
           m,
           this.shaderGlobals,
           `${m.name} ${mat?.name ?? ""}`,
@@ -496,10 +563,50 @@ export class DungeonMobVisualManager {
               origR: uCol.r,
               origG: uCol.g,
               origB: uCol.b,
+              origTransparent: Boolean(sh.transparent),
+              origDepthWrite: Boolean(sh.depthWrite),
             });
           }
         }
+        if (outlineObj) {
+          const omats = Array.isArray(outlineObj.material)
+            ? outlineObj.material
+            : [outlineObj.material];
+          for (const om of omats) {
+            if ((om as THREE.ShaderMaterial)?.uniforms?.uOpacity) {
+              outlineMaterials.push(om as THREE.ShaderMaterial);
+            }
+          }
+        }
       }
+
+      // Locate Bip01 / Bip01_Root / Bip01_Footsteps so KAC root-motion jumps in Damage*/Dying clips
+      // NEVER visually teleport mobs 1–22 meters away from their authoritative 2.5D rail position!
+      const clampedRootBones: ClampedRootBone[] = [];
+      clonedModel.traverse((obj) => {
+        const low = obj.name.toLowerCase();
+        if (low === "bip01" || low === "bip01_root" || low === "bone_root") {
+          clampedRootBones.push({
+            bone: obj,
+            restX: obj.position.x,
+            restY: obj.position.y,
+            restZ: obj.position.z,
+            maxXZ: 14,
+            minYOffset: -68,
+            maxYOffset: 95,
+          });
+        } else if (low.startsWith("bip01_footsteps")) {
+          clampedRootBones.push({
+            bone: obj,
+            restX: obj.position.x,
+            restY: obj.position.y,
+            restZ: obj.position.z,
+            maxXZ: 18,
+            minYOffset: -55,
+            maxYOffset: 75,
+          });
+        }
+      });
 
       const scale = Math.max(0.4, pose.unitScale || 1.0);
       clonedModel.scale.setScalar(scale);
@@ -521,7 +628,9 @@ export class DungeonMobVisualManager {
       hpGroup.visible = pose.showGage && !pose.isBoss;
       wrapper.add(hpGroup);
 
+      const shadowBaseScale = Math.max(0.72, Math.min(2.6, pose.unitWidth * this.worldScale * scale * 1.15));
       const shadow = this.createSharedContactShadow();
+      shadow.scale.setScalar(shadowBaseScale);
       this.root.add(shadow);
       this.root.add(wrapper);
 
@@ -588,12 +697,19 @@ export class DungeonMobVisualManager {
         glbPath: pose.glbPath,
         wrapper,
         model: clonedModel,
+        baseScale: scale,
         shadow,
+        shadowBaseScale,
         hpGroup,
         hpBg,
         hpFill,
         tintedMaterials,
+        outlineMaterials,
+        clampedRootBones,
         lastTintMode: 0,
+        lastOpacity: 1.0,
+        lastDissolveGlow: 0.0,
+        dissolveBurstFired: false,
         lastHpRatio: -1,
         settledDead: false,
         mixer,
@@ -683,14 +799,18 @@ export class DungeonMobVisualManager {
     if (!forceRestart && rig.activeClip === resolved) return;
     const next = rig.actions.get(resolved);
     if (!next) return;
-    // Fast O(1) path for repeated hitstun flinches on the same clip (zero full action-map scan!)
-    if (rig.activeClip === resolved) {
+    // Non-looping combat/hitstun/death clips snap immediately with ZERO fading-out `Wait` fight!
+    if (!loop) {
+      for (const act of rig.actions.values()) {
+        if (act !== next && act.isRunning()) act.stop();
+      }
       next.reset();
       next.enabled = true;
       next.setEffectiveWeight(1.0);
-      next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
-      next.clampWhenFinished = !loop;
+      next.setLoop(THREE.LoopOnce, 1);
+      next.clampWhenFinished = true;
       next.play();
+      rig.activeClip = resolved;
       return;
     }
     const prev = rig.actions.get(rig.activeClip);
@@ -700,15 +820,62 @@ export class DungeonMobVisualManager {
     next.reset();
     next.enabled = true;
     next.setEffectiveWeight(1.0);
-    next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
-    next.clampWhenFinished = !loop;
+    next.setLoop(THREE.LoopRepeat, Infinity);
+    next.clampWhenFinished = false;
     if (prev && prev !== next) {
-      prev.fadeOut(loop ? 0.08 : 0.025);
-      next.fadeIn(loop ? 0.08 : 0.025).play();
+      prev.fadeOut(0.08);
+      next.fadeIn(0.08).play();
     } else {
       next.play();
     }
     rig.activeClip = resolved;
+  }
+
+  private clampRigRootMotion(rig: MountedMobRig): void {
+    const bones = rig.clampedRootBones;
+    for (let i = 0; i < bones.length; i++) {
+      const rb = bones[i];
+      const pos = rb.bone.position;
+      const dx = pos.x - rb.restX;
+      const dz = pos.z - rb.restZ;
+      const xz = Math.hypot(dx, dz);
+      if (xz > rb.maxXZ) {
+        const k = rb.maxXZ / xz;
+        pos.x = rb.restX + dx * k;
+        pos.z = rb.restZ + dz * k;
+      }
+      const dy = pos.y - rb.restY;
+      if (dy < rb.minYOffset) pos.y = rb.restY + rb.minYOffset;
+      else if (dy > rb.maxYOffset) pos.y = rb.restY + rb.maxYOffset;
+    }
+  }
+
+  private applyRigDissolve(rig: MountedMobRig, opacity: number, dissolveGlow: number): void {
+    if (
+      Math.abs(opacity - rig.lastOpacity) < 0.004 &&
+      Math.abs(dissolveGlow - rig.lastDissolveGlow) < 0.004
+    ) {
+      return;
+    }
+    rig.lastOpacity = opacity;
+    rig.lastDissolveGlow = dissolveGlow;
+    const isFading = opacity < 0.995;
+
+    for (let i = 0; i < rig.tintedMaterials.length; i++) {
+      const ref = rig.tintedMaterials[i];
+      const uOp = ref.mat.uniforms.uOpacity;
+      if (uOp) uOp.value = opacity;
+      const uGl = ref.mat.uniforms.uDissolveGlow;
+      if (uGl) uGl.value = dissolveGlow;
+      ref.mat.transparent = isFading ? true : ref.origTransparent;
+      ref.mat.depthWrite = isFading ? false : ref.origDepthWrite;
+    }
+    for (let i = 0; i < rig.outlineMaterials.length; i++) {
+      const om = rig.outlineMaterials[i];
+      if (om.uniforms.uOpacity) om.uniforms.uOpacity.value = opacity;
+      om.transparent = isFading;
+      om.depthWrite = !isFading;
+    }
   }
 
   private applyRigTint(rig: MountedMobRig, mode: 0 | 1 | 2): void {
@@ -737,10 +904,16 @@ export class DungeonMobVisualManager {
     }
   }
 
-  private applyRigPose(rig: MountedMobRig, pose: LiveDungeonMobPose, dt: number): void {
-    if (!pose.alive && pose.animTime >= 1.15) {
+  private applyRigPose(
+    rig: MountedMobRig,
+    pose: LiveDungeonMobPose,
+    dt: number,
+    onMobDissolve?: (posCm: [number, number, number], isBoss: boolean) => void
+  ): void {
+    if (!pose.alive && pose.animTime >= DEATH_TOTAL_SECS) {
       if (!rig.settledDead) {
         rig.settledDead = true;
+        this.applyRigDissolve(rig, 0, 0);
         rig.wrapper.visible = false;
         rig.shadow.visible = false;
         rig.hpGroup.visible = false;
@@ -760,17 +933,50 @@ export class DungeonMobVisualManager {
       rig.activeActionSeq = pose.actionSeq;
       this.playRigClip(rig, pose.animClip, pose.animLoop, restarted);
     }
-    rig.mixer?.update(dt);
+    if (rig.mixer) {
+      rig.mixer.update(dt);
+      this.clampRigRootMotion(rig);
+    }
 
-    rig.wrapper.position.set(wx, wy, wz);
+    // Smooth authentic death collapse + astral spirit dissolve (ZERO abrupt blink-out!)
+    let opacity = 1.0;
+    let dissolveGlow = 0.0;
+    let spiritLiftM = 0;
+    if (!pose.alive) {
+      if (pose.animTime >= DEATH_HOLD_SECS) {
+        const fadeT = Math.max(0, Math.min(1, (pose.animTime - DEATH_HOLD_SECS) / DEATH_DISSOLVE_SECS));
+        opacity = Math.max(0, 1 - fadeT * fadeT);
+        dissolveGlow = Math.sin(fadeT * Math.PI);
+        spiritLiftM = fadeT * 0.14;
+        const shrinkY = rig.baseScale * (1 - fadeT * 0.16);
+        const shrinkXZ = rig.baseScale * (1 - fadeT * 0.08);
+        rig.model.scale.set(shrinkXZ, shrinkY, shrinkXZ);
+        if (!rig.dissolveBurstFired) {
+          rig.dissolveBurstFired = true;
+          onMobDissolve?.([pose.pos[0], pose.pos[1] + 55, pose.pos[2]], pose.isBoss || pose.isSubBoss);
+        }
+      } else {
+        rig.model.scale.setScalar(rig.baseScale);
+      }
+    } else {
+      rig.dissolveBurstFired = false;
+      if (Math.abs(rig.model.scale.x - rig.baseScale) > 0.001) {
+        rig.model.scale.setScalar(rig.baseScale);
+      }
+    }
+    this.applyRigDissolve(rig, opacity, dissolveGlow);
+
+    rig.wrapper.position.set(wx, wy + spiritLiftM, wz);
     rig.wrapper.rotation.y = yaw;
     rig.wrapper.visible = true;
     // Do NOT force `updateMatrixWorld(true)` per mob here — Three.js's single render pass updates
     // all bone world matrices once cleanly each frame (eliminating 2× bone recursion overhead!).
 
-    rig.shadow.visible = pose.alive;
-    if (pose.alive) {
+    const shadowOpacity = pose.alive ? 1.0 : opacity;
+    rig.shadow.visible = shadowOpacity > 0.03;
+    if (rig.shadow.visible) {
       rig.shadow.position.set(wx, wy + 0.025, wz);
+      rig.shadow.scale.setScalar(Math.max(0.05, rig.shadowBaseScale * shadowOpacity));
     }
 
     const showBar = pose.alive && pose.showGage && !pose.isBoss;
@@ -798,6 +1004,7 @@ export class DungeonMobVisualManager {
     exitPortalPos: [number, number, number] | null;
     dt: number;
     camera: THREE.Camera;
+    onMobDissolve?: (posCm: [number, number, number], isBoss: boolean) => void;
   }): void {
     const { dt, camera } = opts;
 
@@ -805,7 +1012,7 @@ export class DungeonMobVisualManager {
       const pose = opts.mobs[i];
       const rig = this.mounted.get(pose.uid);
       if (!rig) continue;
-      this.applyRigPose(rig, pose, dt);
+      this.applyRigPose(rig, pose, dt, opts.onMobDissolve);
       if (rig.hpGroup.visible) {
         rig.hpGroup.quaternion.copy(camera.quaternion);
       }

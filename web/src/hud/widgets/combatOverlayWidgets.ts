@@ -28,6 +28,8 @@ export class ComboCounterWidget implements HudWidget {
   private lastHitCount = 0;
   private comboChain = 0;
   private comboDecay = 0;
+  private lastRank: "C" | "B" | "A" | "S" | "" = "";
+  private readonly digitSpans: HTMLSpanElement[] = [];
   private mountedDom = false;
 
   public mount(ctx: HudContext): void {
@@ -41,21 +43,34 @@ export class ComboCounterWidget implements HudWidget {
     this.comboDigits = $<HTMLDivElement>("el-combo-digits");
     this.comboRank = $<HTMLImageElement>("el-combo-rank");
     this.comboBarFill = $<HTMLDivElement>("el-combo-bar-fill");
+    this.comboBarFill.style.transformOrigin = "left center";
   }
 
   private renderComboDigits(count: number): void {
     const str = String(count);
-    this.comboDigits.innerHTML = "";
-    for (const ch of str) {
+    // Reuse pooled digit <span> nodes in-place (ZERO innerHTML wipes & ZERO DOM allocations per hit!)
+    while (this.digitSpans.length < str.length) {
       const span = document.createElement("span");
       span.className = "h3-combo-digit";
-      span.textContent = ch;
       this.comboDigits.appendChild(span);
+      this.digitSpans.push(span);
+    }
+    for (let i = 0; i < this.digitSpans.length; i++) {
+      const span = this.digitSpans[i];
+      if (i < str.length) {
+        if (span.style.display === "none") span.style.display = "";
+        if (span.textContent !== str[i]) span.textContent = str[i];
+      } else if (span.style.display !== "none") {
+        span.style.display = "none";
+      }
     }
     const rank: "C" | "B" | "A" | "S" =
       count >= 12 ? "S" : count >= 7 ? "A" : count >= 4 ? "B" : "C";
-    this.comboRank.src = createComboRankBadgeUri(rank);
-    this.comboRank.alt = `Rank ${rank}`;
+    if (rank !== this.lastRank) {
+      this.lastRank = rank;
+      this.comboRank.src = createComboRankBadgeUri(rank);
+      this.comboRank.alt = `Rank ${rank}`;
+    }
   }
 
   public update(pose: PlayerPose, dt: number): void {
@@ -70,7 +85,9 @@ export class ComboCounterWidget implements HudWidget {
     }
     if (this.comboDecay > 0) {
       this.comboDecay = Math.max(0, this.comboDecay - dt);
-      this.comboBarFill.style.width = `${((this.comboDecay / 3.5) * 132).toFixed(1)}px`;
+      const frac = Math.max(0, Math.min(1, this.comboDecay / 3.5));
+      // Compositor-only transform avoids per-frame layout width recalculation!
+      this.comboBarFill.style.transform = `scaleX(${frac.toFixed(3)})`;
       if (this.comboDecay === 0) {
         this.comboChain = 0;
         this.comboBox.classList.remove("show");
@@ -156,6 +173,8 @@ export class MinimapWidget implements HudWidget {
   private mmImg: HTMLImageElement | null = null;
   private minX = RUBEN_MIN_X;
   private maxX = RUBEN_MAX_X;
+  private lastLeftPct = "";
+  private lastFacingLeft: boolean | null = null;
 
   public mount(ctx: HudContext): void {
     this.ctx = ctx;
@@ -182,8 +201,16 @@ export class MinimapWidget implements HudWidget {
   public update(pose: PlayerPose, _dt: number): void {
     const span = Math.max(1, this.maxX - this.minX);
     const normX = Math.max(0, Math.min(1, (pose.pos[0] - this.minX) / span));
-    this.mmMarker.style.left = `${(6 + normX * 88).toFixed(1)}%`;
-    this.mmMarker.classList.toggle("left", !pose.is_right);
+    const leftPct = `${(6 + normX * 88).toFixed(1)}%`;
+    if (leftPct !== this.lastLeftPct) {
+      this.lastLeftPct = leftPct;
+      this.mmMarker.style.left = leftPct;
+    }
+    const facingLeft = !pose.is_right;
+    if (facingLeft !== this.lastFacingLeft) {
+      this.lastFacingLeft = facingLeft;
+      this.mmMarker.classList.toggle("left", facingLeft);
+    }
     this.ctx.bus.emit("pos:updated", {
       x: pose.pos[0],
       y: pose.pos[1],

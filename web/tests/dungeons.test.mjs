@@ -1774,3 +1774,295 @@ test("Pass 6: Zero mob hit-teleportation across spiral & multi-platform stages +
   assert.equal(fxMgr.getActiveFxCount(), 0);
   assert.equal(fxMgr.getImpactPoolDiagnostics().allocations, 6);
 });
+
+test("Pass 7: Smooth mob death shader dissolve (0 blink-out), Bip01 root-motion teleport lock, air-juggle preservation, and zero-reflow HUD hot-path", async () => {
+  const { createShaderGlobals } = await import("../src/scene/characterShaders.ts");
+  const { DungeonMobVisualManager } = await import("../src/scene/dungeonMobRenderer.ts");
+  const { DungeonMobEntity } = await import("../src/dungeons/dungeonMobBrain.ts");
+
+  // Provide minimal headless `document.createElement("canvas")` shim for createContactShadowMesh in Node
+  const origDocument = globalThis.document;
+  if (!globalThis.document) {
+    globalThis.document = {
+      createElement: () => ({ width: 128, height: 128, getContext: () => null }),
+    };
+  }
+
+  try {
+    const manifest = loadJson("dungeons_manifest.json");
+    const mobsManifest = loadJson(manifest.mobs_manifest_path);
+
+    // 1. Verify mobs without a `Die` clip (like NUI_CHICKEN [618] & NUI_THIEF_THIN_ZERO [201])
+    //    select a real collapse clip (`DamageDownFront` / `DamageBig`) on death instead of `Wait`!
+    for (const npcId of ["201", "618", "28"]) {
+      const tpl = mobsManifest.mobs[npcId];
+      assert.ok(tpl, `Missing template ${npcId}`);
+      const ent = new DungeonMobEntity(
+        900 + Number(npcId),
+        {
+          npc_id: Number(npcId),
+          key_code: 0,
+          active: true,
+          show_gage: true,
+          boss_gauge: false,
+          show_boss_name: false,
+          show_sub_boss_name: false,
+          boss_hp_lines: 1,
+          level: 5,
+          pos: [1000, 0, 0],
+          is_right: false,
+          no_drop: false,
+        },
+        tpl
+      );
+      const killRes = ent.applyPlayerHit({
+        attackerAtk: 999999,
+        skillMult: 10,
+        awakened: true,
+        comboCount: 1,
+        attackKdValue: 10,
+        reactionType: "heavy",
+        knockbackX: 250,
+        knockbackY: 0,
+        attackerIsRight: true,
+        attackerPos: [920, 0, 0],
+      });
+      assert.equal(killRes.killed, true);
+      assert.notEqual(
+        ent.animClip.toLowerCase(),
+        "wait",
+        `NPC ${npcId} (${tpl.enum_name}) must play a death/collapse clip instead of Wait!`
+      );
+    }
+
+    // 2. Verify air-juggle preservation: hitting a launched mob with a normal `flinch` attack
+    //    MUST keep it airborne instead of teleport-snapping Y down to floorY!
+    const seg = {
+      line_num: 0,
+      start: [0, 0, 0],
+      end: [2000, 0, 0],
+      line_type: 0,
+      before_line: -1,
+      next_line: -1,
+      line_set: 0,
+    };
+    const bounds = { minX: 0, maxX: 2000, landHeight: -400 };
+    const thiefTpl = mobsManifest.mobs["201"];
+    const airMob = new DungeonMobEntity(
+      950,
+      {
+        npc_id: 201,
+        key_code: 0,
+        active: true,
+        show_gage: true,
+        boss_gauge: false,
+        show_boss_name: false,
+        show_sub_boss_name: false,
+        boss_hp_lines: 1,
+        level: 5,
+        pos: [600, 0, 0],
+        is_right: false,
+        no_drop: false,
+      },
+      thiefTpl
+    );
+    // Launch mob into the air
+    airMob.applyPlayerHit({
+      attackerAtk: 40,
+      skillMult: 1,
+      awakened: false,
+      comboCount: 1,
+      attackKdValue: 5,
+      reactionType: "launch",
+      knockbackX: 160,
+      knockbackY: 820,
+      attackerIsRight: true,
+      attackerPos: [520, 0, 0],
+    });
+    for (let i = 0; i < 10; i++) {
+      airMob.tick(0.016, [520, 0, 0], [seg], bounds);
+    }
+    const yBeforeAirHit = airMob.pos[1];
+    assert.ok(yBeforeAirHit > 55, `Expected mob launched >55cm above floor, got ${yBeforeAirHit}`);
+
+    // Strike airborne mob with normal Z `flinch` -> MUST stay airborne (ZERO snap to Y=0!)
+    airMob.applyPlayerHit({
+      attackerAtk: 40,
+      skillMult: 1,
+      awakened: false,
+      comboCount: 2,
+      attackKdValue: 5,
+      reactionType: "flinch",
+      knockbackX: 100,
+      knockbackY: 0,
+      attackerIsRight: true,
+      attackerPos: [520, 0, 0],
+    });
+    airMob.tick(0.016, [520, 0, 0], [seg], bounds);
+    assert.ok(
+      airMob.pos[1] > yBeforeAirHit - 15,
+      `Airborne hit snapped mob to floor! yBefore=${yBeforeAirHit.toFixed(1)}, yAfter=${airMob.pos[1].toFixed(1)}`
+    );
+
+    // 3. Live Three.js DungeonMobVisualManager test:
+    //    (a) Bip01 root-motion lock clamps +220cm/+1640cm KAC jumps to <= 14cm XZ!
+    //    (b) Death smoothly dissolves opacity 1.0 -> mid -> 0.0 + shrinks shadow + fires 1 dissolve burst!
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const globals = createShaderGlobals();
+    const mgr = new DungeonMobVisualManager(scene, globals, 4, 0.01);
+
+    const protoScene = new THREE.Group();
+    const rootScale = new THREE.Group();
+    rootScale.name = "Elsword_Root";
+    rootScale.scale.setScalar(0.01);
+    const bip01 = new THREE.Object3D();
+    bip01.name = "Bip01";
+    bip01.position.set(0, 86, 0);
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(40, 80, 40),
+      new THREE.MeshStandardMaterial({ color: 0xffffff })
+    );
+    mesh.name = "MobBody";
+    bip01.add(mesh);
+    rootScale.add(bip01);
+    protoScene.add(rootScale);
+
+    // Extreme KAC root-motion clip mimicking Banthus Dying (+1845cm X, +1642cm Y)
+    const dyingClip = new THREE.AnimationClip("Dying", 1.2, [
+      new THREE.VectorKeyframeTrack("Bip01.position", [0, 0.5, 1.2], [0, 86, 0, 950, 900, 40, 1845, 1728, 57]),
+    ]);
+    const dmgClip = new THREE.AnimationClip("DamageDownFront", 1.0, [
+      new THREE.VectorKeyframeTrack("Bip01.position", [0, 0.5, 1.0], [0, 86, 0, 220, 40, 25, 220, 32, 25]),
+    ]);
+    mgr.registerPrototypeForTests("dungeons/mobs/test_banthus.glb", protoScene, [dmgClip, dyingClip]);
+
+    const makePose = (overrides = {}) => ({
+      uid: 777,
+      npcId: 5,
+      name: "Banthus",
+      classType: "NCT_MONSTER",
+      level: 5,
+      pos: [1000, 0, 0],
+      tangent: [1, 0, 0],
+      isRight: false,
+      onGround: true,
+      aiState: "hitstun",
+      animClip: "DamageDownFront",
+      animLoop: false,
+      animTime: 0.45,
+      actionSeq: 2,
+      hp: 500,
+      maxHp: 1000,
+      alive: true,
+      active: true,
+      isBoss: true,
+      isSubBoss: false,
+      bossHpLines: 1,
+      showGage: true,
+      keyCode: 0,
+      superArmor: false,
+      invulnerable: false,
+      hitFlashSecs: 0.12,
+      kdGauge: 20,
+      unitScale: 1.0,
+      unitWidth: 90,
+      unitHeight: 170,
+      glbPath: "dungeons/mobs/test_banthus.glb",
+      attackActive: false,
+      hurtSpheres: [],
+      activeAttackSpheres: [],
+      activeAttackLines: [],
+      ...overrides,
+    });
+
+    await mgr.syncSubStageMobs([makePose()], {});
+
+    // Step through extreme +220cm DamageDownFront root motion -> Bip01 XZ MUST stay clamped <= 14.01cm!
+    mgr.update({
+      mobs: [makePose({ animClip: "DamageDownFront", animTime: 0.5 })],
+      projectiles: [],
+      drops: [],
+      activeCurtainLines: [],
+      segments: [],
+      exitPortalPos: null,
+      dt: 0.5,
+      camera,
+    });
+    const hitDiag = mgr.getMountedRigDiagnostics(777);
+    assert.ok(hitDiag && hitDiag.visible, "Alive mob rig must be visible");
+    assert.ok(
+      hitDiag.rootBoneMaxDeltaXZ <= 14.05,
+      `Bip01 XZ root-motion escaped clamp (${hitDiag.rootBoneMaxDeltaXZ.toFixed(1)}cm) — visual teleport!`
+    );
+    assert.equal(hitDiag.opacity, 1.0);
+
+    // Kill mob and step through smooth dissolve timeline (0.10s -> 0.40s -> 0.75s -> 1.05s -> 1.25s)
+    let dissolveBursts = 0;
+    const stepDead = (animTime, dt) => {
+      mgr.update({
+        mobs: [
+          makePose({
+            alive: false,
+            hp: 0,
+            aiState: "dead",
+            animClip: "Dying",
+            animTime,
+            actionSeq: 3,
+            hitFlashSecs: 0,
+          }),
+        ],
+        projectiles: [],
+        drops: [],
+        activeCurtainLines: [],
+        segments: [],
+        exitPortalPos: null,
+        dt,
+        camera,
+        onMobDissolve: () => {
+          dissolveBursts += 1;
+        },
+      });
+      return mgr.getMountedRigDiagnostics(777);
+    };
+
+    const dHold = stepDead(0.25, 0.25);
+    assert.equal(dHold.visible, true);
+    assert.equal(dHold.opacity, 1.0, "During initial collapse hold (0..0.42s), opacity remains 1.0");
+    assert.ok(dHold.rootBoneMaxDeltaXZ <= 14.05, "Even +1845cm Dying clip must stay clamped <= 14cm XZ!");
+    assert.equal(dissolveBursts, 0);
+
+    const dMid = stepDead(0.75, 0.5);
+    assert.equal(dMid.visible, true);
+    assert.ok(dMid.opacity > 0.35 && dMid.opacity < 0.92, `Expected smooth mid-dissolve opacity, got ${dMid.opacity}`);
+    assert.ok(dMid.dissolveGlow > 0.3, `Expected luminous dissolve glow at mid-fade, got ${dMid.dissolveGlow}`);
+    assert.ok(dMid.shadowScale < dHold.shadowScale, "Contact shadow must shrink smoothly during death dissolve");
+    assert.equal(dissolveBursts, 1, "Astral dissolve burst must fire once at dissolve onset");
+
+    const dLate = stepDead(1.08, 0.33);
+    assert.equal(dLate.visible, true);
+    assert.ok(dLate.opacity > 0.01 && dLate.opacity < dMid.opacity, `Expected monotonic fade-out, got ${dLate.opacity}`);
+    assert.equal(dissolveBursts, 1);
+
+    const dSettled = stepDead(1.25, 0.17);
+    assert.equal(dSettled.settledDead, true);
+    assert.equal(dSettled.visible, false);
+    assert.equal(dSettled.opacity, 0);
+    assert.equal(dSettled.shadowVisible, false);
+
+    // 4. Static anti-regression checks for zero per-frame layout reflows in HUD & renderer
+    const statusSrc = fs.readFileSync(path.resolve(__dirname, "../src/hud/widgets/statusPlateWidget.ts"), "utf8");
+    assert.equal(/\.offsetWidth\b/.test(statusSrc), false, "StatusPlateWidget must NOT call forced-reflow .offsetWidth");
+    assert.ok(statusSrc.includes("lastBeadLitCount"), "StatusPlateWidget must dirty-check Astral Core gem SVG URIs");
+
+    const hotbarSrc = fs.readFileSync(path.resolve(__dirname, "../src/hud/widgets/hotbarWidgets.ts"), "utf8");
+    assert.ok(hotbarSrc.includes("skillCdEls"), "SkillHotbarWidget must cache .skill-cd elements instead of querySelector every frame");
+
+    const rendererSrc = fs.readFileSync(path.resolve(__dirname, "../src/scene/renderer.ts"), "utf8");
+    assert.ok(rendererSrc.includes("cachedCanvasRect"), "ElswordRenderer must cache canvas rect instead of calling getBoundingClientRect() twice every frame");
+  } finally {
+    if (!origDocument) {
+      delete globalThis.document;
+    }
+  }
+});

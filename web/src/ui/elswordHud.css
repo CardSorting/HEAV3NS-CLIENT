@@ -12110,7 +12110,8 @@ body.skill-tree-open #el-fov-whisper {
   opacity: 0.85;
 }
 
-body.splash-active > :not(#el-splash):not(#el-rotate-hint) {
+body.splash-active > :not(#el-splash):not(#el-rotate-hint),
+body.title-menu-active > :not(#el-title-menu):not(#el-rotate-hint):not(#win-server):not(#win-help) {
   pointer-events: none !important;
 }
 
