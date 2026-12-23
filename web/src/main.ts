@@ -46,7 +46,7 @@ import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
 import { OnlineServiceClient } from "./net/onlineServiceClient";
 import { OnlineSyncBridge } from "./net/onlineSyncBridge";
-import { resolveStagingAssetBaseUrl } from "./net/cdnAssetUrl";
+import { installCdnAssetFetchInterceptor, resolveCdnAssetUrl, resolveStagingAssetBaseUrl } from "./net/cdnAssetUrl";
 import {
   PlatformBillingBridge,
   bindNativeAppLifecycle,
@@ -54,7 +54,6 @@ import {
   triggerNativeHaptic,
 } from "./net/iapBridge";
 import { WorldInstanceClient } from "./net/worldInstanceClient";
-import { ProductionWsTransport } from "./net/wsTransport";
 import { IdlePoseController } from "./poses/idlePoseController";
 import {
   combatFrameData,
@@ -133,13 +132,10 @@ const pageTransitions = new PageTransitionController(
   document.getElementById("el-zone-transition")
 );
 const bootBadge = $<HTMLSpanElement>("boot-badge");
-const netBadge = $<HTMLButtonElement>("net-badge");
+const netBadge = $<HTMLSpanElement>("net-badge");
 const poseLine = $<HTMLSpanElement>("pose-line");
 const perfLine = $<HTMLSpanElement>("perf-line");
-const netStats = $<HTMLDivElement>("net-stats");
 const clipBar = $<HTMLDivElement>("clip-bar");
-const inpUser = $<HTMLInputElement>("inp-user");
-const inpPass = $<HTMLInputElement>("inp-pass");
 const inpChat = $<HTMLInputElement>("inp-chat");
 
 async function bootstrap(): Promise<void> {
@@ -178,6 +174,8 @@ async function bootstrap(): Promise<void> {
   let activeCharacterProfile: CharacterRuntimeProfile | null = null;
   let activeSecondClassId: string | undefined;
 
+  const stagingAssetBase = resolveStagingAssetBaseUrl();
+  installCdnAssetFetchInterceptor();
   const input = new InputController();
   const touchControls = new MobileTouchControls(input);
   const viewportEl = $<HTMLCanvasElement>("viewport");
@@ -455,7 +453,7 @@ async function bootstrap(): Promise<void> {
   const classFactory = createDefaultClassFactory();
   const classSkillFactory = createDefaultClassSkillFactory();
   const skillAudio = new SkillAudioPlayer();
-  const dungeonAudio = new DungeonCombatAudioPlayer("/staging/assets");
+  const dungeonAudio = new DungeonCombatAudioPlayer(stagingAssetBase);
   const worldBgm = new WorldBgmPlayer();
   const uiSfx = new UiSfxPlayer();
   uiSfxRef = uiSfx;
@@ -827,7 +825,7 @@ async function bootstrap(): Promise<void> {
       setAmbienceZone(enterZone);
       setStageHeaderLabels(getWorldDisplayName(enterZone), getWorldDisplayName(enterZone), enterZone);
       uiSfx.play("warp");
-      const cutinOverride = char.cutinImage ? `/staging/assets/${char.cutinImage}` : undefined;
+      const cutinOverride = char.cutinImage ? `${stagingAssetBase}/${char.cutinImage}` : undefined;
       hud.applyCharacterProfile(profile, char.nickname, char.classTitle, char.level, cutinOverride);
       pvpArenaRef?.setFighterIdentity(char.nickname, char.classTitle, {
         pvpEligible,
@@ -855,9 +853,6 @@ async function bootstrap(): Promise<void> {
         "system"
       );
     },
-    onOpenServerModal() {
-      hud.toggleWindow("win-server");
-    },
     getHeroEquipped(heroId) {
       return inventory.state.getEquippedForHero(heroId);
     },
@@ -873,8 +868,8 @@ async function bootstrap(): Promise<void> {
   lazyAssets.register(
     "gear_manifest",
     async () => {
-      const gm = await renderer.loadGearManifest("/staging/assets");
-      if (gm) lobby.setGearManifest(gm, "/staging/assets");
+      const gm = await renderer.loadGearManifest(stagingAssetBase);
+      if (gm) lobby.setGearManifest(gm, stagingAssetBase);
       return gm;
     },
     "3D Gear & Costume Manifest"
@@ -935,7 +930,6 @@ async function bootstrap(): Promise<void> {
       worldBgm.unlockPlayback();
     },
     onToggleMute: () => worldBgm.toggleMute(),
-    onOpenServer: () => hud.toggleWindow("win-server"),
     onOpenHelp: () => hud.toggleWindow("win-help"),
   });
   titleMenuRef = titleMenu;
@@ -945,7 +939,6 @@ async function bootstrap(): Promise<void> {
 
   lobby.setPoseController(poseController);
 
-  const stagingAssetBase = resolveStagingAssetBaseUrl();
   const wasmPromise = WasmCoreBridge.load("/wasm/elsword_client_core.wasm");
   const manifestsPromise = Promise.all([
     loadVerifiedManifest(stagingAssetBase),
@@ -1552,12 +1545,12 @@ async function bootstrap(): Promise<void> {
     async ensureCatalogSources() {
       const dungeonPromise = cachedDungeonEquipManifest
         ? Promise.resolve(cachedDungeonEquipManifest)
-        : fetch("/staging/assets/dungeon_equip_manifest.json")
+        : fetch(`${stagingAssetBase}/dungeon_equip_manifest.json`)
             .then((r) => (r.ok ? (r.json() as Promise<DungeonEquipManifest>) : null))
             .catch(() => null);
       const crystalPromise = cachedCrystalFillerManifest
         ? Promise.resolve(cachedCrystalFillerManifest)
-        : fetch("/staging/assets/crystal_fillers_manifest.json")
+        : fetch(`${stagingAssetBase}/crystal_fillers_manifest.json`)
             .then((r) => (r.ok ? (r.json() as Promise<CrystalFillerManifest>) : null))
             .catch(() => null);
       const [csManifest, gearManifest, compManifest, dungeonManifest, crystalManifest] = await Promise.all([
@@ -1579,7 +1572,7 @@ async function bootstrap(): Promise<void> {
         companions: compManifest,
         dungeonEquip: dungeonManifest,
         crystalFillers: crystalManifest,
-        baseUrl: "/staging/assets",
+        baseUrl: stagingAssetBase,
       };
     },
     getActiveHeroId: () => activeCharacterProfile?.id ?? "elsword",
@@ -1896,7 +1889,7 @@ async function bootstrap(): Promise<void> {
   lazyAssets.register(
     "fx_catalog",
     async () => {
-      const fxm = await renderer.loadSkillEffects("/staging/assets", null);
+      const fxm = await renderer.loadSkillEffects(stagingAssetBase, null);
       loadedFxManifest = fxm;
       return fxm;
     },
@@ -1907,11 +1900,11 @@ async function bootstrap(): Promise<void> {
     "skill_tree",
     async () => {
       const stManifest = await skillTree.load(
-        "/staging/assets",
+        stagingAssetBase,
         activeCharacterProfile?.id ?? initialProfile.id,
         activeSecondClassId
       );
-      classFactory.loadManifests(stManifest, lobbyManifest, "/staging/assets");
+      classFactory.loadManifests(stManifest, lobbyManifest, stagingAssetBase);
       applyLiveEquippedSlots(skillTree.getActiveEquipSnapshot());
       return stManifest;
     },
@@ -1920,7 +1913,7 @@ async function bootstrap(): Promise<void> {
 
   lazyAssets.register(
     "cash_shop",
-    async () => cashShop.ensureLoaded("/staging/assets"),
+    async () => cashShop.ensureLoaded(stagingAssetBase),
     "Cash Shop & Fashion Index"
   );
 
@@ -1939,46 +1932,25 @@ async function bootstrap(): Promise<void> {
   hud.appendChat(`[BOOT] HEAV3NS ready in ${bootMs} ms`, "system");
 
   const onlineService = new OnlineServiceClient();
-  const net = new ProductionWsTransport(core, {
-    onStatus(state, detail) {
-      netBadge.textContent = state === "online" ? "ONLINE" : state === "connecting" ? "CONNECTING" : "OFFLINE";
+  const syncOnlineStatusUi = (state: "online" | "connecting" | "offline") => {
+    if (netBadge) {
+      netBadge.textContent = state === "online" ? "ONLINE" : state === "connecting" ? "SYNC" : "OFFLINE";
       netBadge.className =
         state === "online"
           ? "el-status-pill ok"
           : state === "connecting"
             ? "el-status-pill warn"
             : "el-status-pill";
-      touchControls.syncNetworkState(state);
-      lobby.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "disconnected");
-      titleMenu.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "local");
-      hud.appendChat(`[STATUS] ${detail}`, "system");
-    },
-    onLog: (msg) => hud.appendChat(msg, "system"),
-    onUnitSelected(u) {
-      hud.setUnitInfo(u);
-    },
-    onChat(sender, message) {
-      hud.appendChat(`[${sender}]: ${message}`, "normal");
-    },
-    onUdpEvent(ev) {
-      hud.appendChat(`[UDP] ${JSON.stringify(ev)}`, "system");
-    },
-    onStats(tx, rx, udp) {
-      netStats.innerHTML = `TX: <b>${tx}</b> | RX: <b>${rx}</b> | UDP: <b>${udp}</b>`;
-    },
-    onSessionTerminated(reason) {
-      onlineService.handleExternalRevocation(reason);
-      onlineSyncRef?.stopLiveStreams();
-      hud.appendChat(
-        `[SECURITY] Online session terminated by server (${reason}). Please sign in again.`,
-        "system"
-      );
-    },
-  });
+    }
+    touchControls.syncNetworkState(state);
+    lobby.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "disconnected");
+    titleMenu.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "local");
+  };
+  syncOnlineStatusUi("connecting");
 
   const onlineSync = new OnlineSyncBridge(onlineService, {
     collectPatch: () => ({
-      selected_unit_uid: net.activeUnit?.unit_uid,
+      selected_unit_uid: onlineService.account?.user_uid,
       selected_client_uid: lobby.state?.selectedUid || undefined,
       inventory_json: {
         ed: inventory.state.ed,
@@ -2002,15 +1974,15 @@ async function bootstrap(): Promise<void> {
       );
     },
     onRemoteChat: (sender, message, worldSlug) => {
-      if (!net.activeUnit && !worldClient.connected) {
+      if (!worldClient.connected) {
         const prefix = worldSlug && worldSlug !== activeOnlineWorldSlug ? `[${worldSlug}] ` : "";
         hud.appendChat(`${prefix}[${sender}]: ${message}`, "normal");
       }
     },
     onSessionInvalidated: (reason) => {
-      net.disconnect();
       worldClient.disconnect();
       renderer.remotePlayers.clearAll();
+      syncOnlineStatusUi(onlineService.serverReachable ? "online" : "offline");
       titleAuthModalRef?.setSessionState(null, null, onlineService.serverReachable);
       titleAuthModalRef?.showSessionExpiredBanner(reason);
       titleMenu.setAuthState("required", null);
@@ -2027,7 +1999,7 @@ async function bootstrap(): Promise<void> {
       nickname: sel?.nickname ?? activeCharacterProfile?.name ?? "Adventurer",
       hero_id: sel?.characterId ?? activeCharacterProfile?.id ?? "elsword",
       second_class_id: sel?.secondClassId ?? "",
-      unit_uid: net.activeUnit?.unit_uid ?? 0,
+      unit_uid: onlineService.account?.user_uid ?? 0,
       level: sel?.level ?? 65,
       guild_name: g?.name ?? null,
       guild_emblem: g?.emblem ?? null,
@@ -2159,7 +2131,6 @@ async function bootstrap(): Promise<void> {
       onSignIn: (username, password) => onlineSync.loginAccount(username, password),
       onSignUp: (username, password) => onlineSync.registerAccount(username, password),
       onSignOut: async (revokeAll) => {
-        net.disconnect();
         worldClient.disconnect();
         renderer.remotePlayers.clearAll();
         await onlineSync.logoutAndBroadcast(revokeAll);
@@ -2183,7 +2154,6 @@ async function bootstrap(): Promise<void> {
       onDeleteAccount: async (confirmUsername) => {
         const res = await onlineService.deleteAccount(confirmUsername, "user_requested_in_app");
         if (res.ok) {
-          net.disconnect();
           worldClient.disconnect();
           onlineSync.stopLiveStreams();
           renderer.remotePlayers.clearAll();
@@ -2199,18 +2169,18 @@ async function bootstrap(): Promise<void> {
             onlineService.profile?.revision ?? null,
             true
           );
-          titleMenu.setServerStatus("online");
+          syncOnlineStatusUi("online");
           titleMenu.setAuthState("authenticated", onlineService.account.username);
           worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
           return true;
         }
-        titleMenu.setServerStatus(onlineService.serverReachable ? "online" : "local");
+        syncOnlineStatusUi(onlineService.serverReachable ? "online" : "offline");
         titleMenu.setAuthState("required", null);
         return onlineService.serverReachable;
       },
       onAuthenticatedProceed: (account, enterImmediately) => {
         titleAuthModal.setSessionState(account, onlineService.profile?.revision ?? null, true);
-        titleMenu.setServerStatus("online");
+        syncOnlineStatusUi("online");
         titleMenu.setAuthState("authenticated", account.username);
         worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
         if (enterImmediately && titleMenu.isVisible()) {
@@ -2230,16 +2200,16 @@ async function bootstrap(): Promise<void> {
         onlineService.profile?.revision ?? null,
         true
       );
-      titleMenu.setServerStatus("online");
+      syncOnlineStatusUi("online");
       titleMenu.setAuthState("authenticated", onlineService.account.username);
       worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
     } else if (onlineService.serverReachable) {
       titleAuthModal.setSessionState(null, null, true);
-      titleMenu.setServerStatus("online");
+      syncOnlineStatusUi("online");
       titleMenu.setAuthState("required", null);
     } else {
       titleAuthModal.setSessionState(null, null, false);
-      titleMenu.setServerStatus("local");
+      syncOnlineStatusUi("offline");
       titleMenu.setAuthState("required", null);
     }
   });
@@ -2263,7 +2233,7 @@ async function bootstrap(): Promise<void> {
         ];
         await renderer.switchWorldStage(
           stage.slug,
-          `/staging/assets/${stage.glb_path}`,
+          `${stagingAssetBase}/${stage.glb_path}`,
           stageLineMap.segments,
           {
             atmosphere: {
@@ -2311,7 +2281,7 @@ async function bootstrap(): Promise<void> {
             winKills: match.winKills,
             playerMaxHp: stats.maxHp,
           });
-          await renderer.epicNpc.spawn(match.epicNpc, "/staging/assets");
+          await renderer.epicNpc.spawn(match.epicNpc, stagingAssetBase);
           activeEpicBrain = brain;
           const initialNpcPose = brain.getPose();
           renderer.epicNpc.update(initialNpcPose, 0.016);
@@ -2340,7 +2310,7 @@ async function bootstrap(): Promise<void> {
         const lm = worldData.linemap;
         await renderer.switchWorldStage(
           "ruben_village",
-          `/staging/assets/${manifest.artifacts.ruben_village.path}`,
+          `${stagingAssetBase}/${manifest.artifacts.ruben_village.path}`,
           lm.segments,
           {
             atmosphere: {
@@ -2360,7 +2330,7 @@ async function bootstrap(): Promise<void> {
         activeStageLandHeight = -400;
         pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
         setStageHeaderLabels("Sylphwood Haven", "Sylphwood", "ruben_village");
-        hud.setMinimapWorld(488, 5644, "/staging/assets/ui/minimap_ruben.png", "Sylphwood Haven");
+        hud.setMinimapWorld(488, 5644, `${stagingAssetBase}/ui/minimap_ruben.png`, "Sylphwood Haven");
         worldMapRef?.setActiveSlug("ruben_village");
         worldBgm.playForZone("ruben_village");
         setAmbienceZone("ruben_village");
@@ -2379,10 +2349,11 @@ async function bootstrap(): Promise<void> {
         hud.appendChat(msg, "system");
       },
       getOnlineSession() {
-        if (!net.activeUnit) return null;
-        return { username: inpUser.value.trim(), unitUid: net.activeUnit.unit_uid };
+        if (!onlineService.account) return null;
+        return { username: onlineService.account.username, unitUid: onlineService.account.user_uid };
       },
-    }
+    },
+    stagingAssetBase
   );
   pvpArenaRef = pvpArena;
   lazyAssets.register(
@@ -2394,7 +2365,7 @@ async function bootstrap(): Promise<void> {
   // Restored Singular-Difficulty Elsword Dungeons: Factory Pattern, 3-Tier Lazy Loader,
   // Spatial World Map, Full Combat HUD + Auto-Rotating Skills & Anti-Targeting Readiness Gate (F)
   const dungeonFactory = createDefaultDungeonFactory();
-  const dungeonLazyLoader = new DungeonLazyAssetLoader("/staging/assets");
+  const dungeonLazyLoader = new DungeonLazyAssetLoader(stagingAssetBase);
   const getDungeonPrefetchHooks = (): DungeonPrefetchHooks => ({
     prefetchWorldGlb: (worldKey, glbUrl) => renderer.prefetchWorldGlb(worldKey, glbUrl),
     prefetchMobGlbs: (glbPaths) => renderer.dungeonMobs.prefetchMobGlbs(glbPaths),
@@ -2435,7 +2406,7 @@ async function bootstrap(): Promise<void> {
     const rel = bgmRel || rt.dungeon.bgm_tracks?.[0] || null;
     if (!rel) return;
     const title = isBossStage ? `${rt.dungeon.name} — Boss` : rt.dungeon.name;
-    worldBgm.playCustomTrack(`/staging/assets/${rel}`, title, `dungeon:${rt.dungeon.slug}:${stageIdx}`, {
+    worldBgm.playCustomTrack(`${stagingAssetBase}/${rel}`, title, `dungeon:${rt.dungeon.slug}:${stageIdx}`, {
       gainTrim: isBossStage ? 0.96 : 0.88,
       fadeMs: 1100,
     });
@@ -2479,7 +2450,7 @@ async function bootstrap(): Promise<void> {
           await Promise.all([
             renderer.switchWorldStage(
               `dungeon_w_${st.world_id}`,
-              `/staging/assets/${st.world.glb_path}`,
+              `${stagingAssetBase}/${st.world.glb_path}`,
               bundle.linemap.segments,
               {
                 isArena: true,
@@ -2606,7 +2577,7 @@ async function bootstrap(): Promise<void> {
                 stageTasks.push(
                   renderer.switchWorldStage(
                     `dungeon_w_${bundle.stage.world_id}`,
-                    `/staging/assets/${bundle.stage.world.glb_path}`,
+                    `${stagingAssetBase}/${bundle.stage.world.glb_path}`,
                     bundle.linemap.segments,
                     {
                       isArena: true,
@@ -2714,13 +2685,13 @@ async function bootstrap(): Promise<void> {
         hud.appendChat(msg, "system");
       },
       getOnlineSession() {
-        if (!net.activeUnit) return null;
-        return { username: inpUser.value.trim(), unitUid: net.activeUnit.unit_uid };
+        if (!onlineService.account) return null;
+        return { username: onlineService.account.username, unitUid: onlineService.account.user_uid };
       },
       getPrefetchHooks: getDungeonPrefetchHooks,
     },
     {
-      assetBase: "/staging/assets",
+      assetBase: stagingAssetBase,
       lazyLoader: dungeonLazyLoader,
       factory: dungeonFactory,
     }
@@ -2803,7 +2774,7 @@ async function bootstrap(): Promise<void> {
   const fetchWorldLineMapCached = async (world: WorldStageEntry): Promise<WorldLineMapData> => {
     const cached = worldLineMapCache.get(world.slug);
     if (cached) return cached;
-    const resp = await fetch(`/staging/assets/${world.linemap_path}`);
+    const resp = await fetch(`${stagingAssetBase}/${world.linemap_path}`);
     if (!resp.ok) {
       throw new Error(`Failed to fetch LineMap ${world.linemap_path} (${resp.status})`);
     }
@@ -2821,7 +2792,7 @@ async function bootstrap(): Promise<void> {
       const target = worldMapRef?.state.getWorldBySlug(nextSlug);
       if (!target) continue;
       void fetchWorldLineMapCached(target).catch(() => {});
-      void renderer.prefetchWorldGlb(target.slug, `/staging/assets/${target.glb_path}`);
+      void renderer.prefetchWorldGlb(target.slug, `${stagingAssetBase}/${target.glb_path}`);
     }
   };
 
@@ -2899,7 +2870,7 @@ async function bootstrap(): Promise<void> {
           if (seq !== zoneTransitionSeq || !isCurrent()) return false;
           const { meshCount, fromCache } = await renderer.switchWorldStage(
             world.slug,
-            `/staging/assets/${world.glb_path}`,
+            `${stagingAssetBase}/${world.glb_path}`,
             lm.segments,
             {
               isArena: false,
@@ -2942,7 +2913,7 @@ async function bootstrap(): Promise<void> {
           hud.setMinimapWorld(
             lm.metrics.min_x,
             lm.metrics.max_x,
-            `/staging/assets/${world.minimap_path}`,
+            `${stagingAssetBase}/${world.minimap_path}`,
             getWorldDisplayName(world.slug, world.name)
           );
           worldMapRef?.setActiveSlug(world.slug);
@@ -3002,15 +2973,19 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  const worldMap = new WorldMapController($<HTMLDivElement>("worlds-mount"), {
-    onTravel: (world) => travelToWorldEntry(world),
-    onLog(msg) {
-      hud.appendChat(msg, "system");
+  const worldMap = new WorldMapController(
+    $<HTMLDivElement>("worlds-mount"),
+    {
+      onTravel: (world) => travelToWorldEntry(world),
+      onLog(msg) {
+        hud.appendChat(msg, "system");
+      },
+      onClose() {
+        hud.closeWindows();
+      },
     },
-    onClose() {
-      hud.closeWindows();
-    },
-  });
+    stagingAssetBase
+  );
   worldMapRef = worldMap;
   lazyAssets.register(
     "worlds_manifest",
@@ -3111,7 +3086,8 @@ async function bootstrap(): Promise<void> {
           cashShop.openToCompanion(kind, companionId);
         });
       },
-    }
+    },
+    stagingAssetBase
   );
   companionRef = companionCtrl;
   companionState.onChange(() => {
@@ -3182,7 +3158,7 @@ async function bootstrap(): Promise<void> {
       }
     } else {
       try {
-        const epicResp = await fetch("/staging/assets/pvp_epic_npcs_manifest.json");
+        const epicResp = await fetch(`${stagingAssetBase}/pvp_epic_npcs_manifest.json`);
         if (epicResp.ok) {
           const epicManifest = (await epicResp.json()) as EpicNpcManifest;
           spec = epicManifest.epic_npcs.find((n) => n.id === partnerId) ?? null;
@@ -3193,7 +3169,7 @@ async function bootstrap(): Promise<void> {
     }
 
     if (!spec || expectedSeq !== zoneTransitionSeq) return;
-    await renderer.epicNpc.spawn(spec, "/staging/assets");
+    await renderer.epicNpc.spawn(spec, stagingAssetBase);
     if (expectedSeq !== zoneTransitionSeq) return;
     sparringEpicPose = {
       npcId: spec.id,
@@ -3247,13 +3223,13 @@ async function bootstrap(): Promise<void> {
             lore: getLoreForZone(stage.slug, room.roomNumber),
           },
           async (isCurrent) => {
-            const lmResp = await fetch(`/staging/assets/${stage.linemap_path}`);
+            const lmResp = await fetch(`${stagingAssetBase}/${stage.linemap_path}`);
             if (seq !== zoneTransitionSeq || !isCurrent()) return;
             if (!lmResp.ok) throw new Error(`Missing Sparring LineMap (${lmResp.status})`);
             const stageLm = (await lmResp.json()) as PvpStageLineMap;
             await renderer.switchWorldStage(
               `sparring_${stage.slug}`,
-              `/staging/assets/${stage.glb_path}`,
+              `${stagingAssetBase}/${stage.glb_path}`,
               stageLm.segments,
               {
                 isArena: false,
@@ -3289,7 +3265,7 @@ async function bootstrap(): Promise<void> {
             hud.setMinimapWorld(
               minX,
               maxX,
-              stage.thumbnail_path ? `/staging/assets/${stage.thumbnail_path}` : "/staging/assets/pvp/ui/minimap_arena.png",
+              stage.thumbnail_path ? `${stagingAssetBase}/${stage.thumbnail_path}` : `${stagingAssetBase}/pvp/ui/minimap_arena.png`,
               `Scene · ${stage.name}`
             );
             if (guildHallBannerEl) guildHallBannerEl.hidden = true;
@@ -3311,7 +3287,7 @@ async function bootstrap(): Promise<void> {
 
             if (startSfxPath && typeof Audio !== "undefined") {
               try {
-                const audio = new Audio(`/staging/assets/${startSfxPath}`);
+                const audio = new Audio(resolveCdnAssetUrl(`/staging/assets/${startSfxPath}`));
                 audio.volume = 0.65;
                 void audio.play().catch(() => {});
               } catch {
@@ -3355,7 +3331,8 @@ async function bootstrap(): Promise<void> {
     onClose() {
       hud.closeWindows();
     },
-  });
+  },
+  stagingAssetBase);
   sparringRef = sparringCtrl;
   sparringCtrl.setPlayerProfile(initialProfile, inventory.state.getAllEquipped());
   lazyAssets.register(
@@ -3479,7 +3456,7 @@ async function bootstrap(): Promise<void> {
   };
   input.onToggleWindow = (winId) => {
     if (isDungeonLocked()) return;
-    if (inLobby && winId !== "win-server") return;
+    if (inLobby) return;
     if (
       winId === "win-skill" &&
       (!INITIAL_RELEASE_POLICY.combatActionsEnabled ||
@@ -3504,35 +3481,6 @@ async function bootstrap(): Promise<void> {
     hud.closeTopWindow();
   };
 
-  $<HTMLButtonElement>("btn-connect").onclick = () => {
-    const user = inpUser.value.trim();
-    const pass = inpPass.value;
-    void onlineSync.loginAndHydrate(user, pass).then((authed) => {
-      if (authed) {
-        worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
-        onlineSync.startPresenceLoop(() => {
-          const sel = lobby.state?.getSelectedCharacter();
-          if (!sel) return null;
-          return {
-            unit_uid: net.activeUnit?.unit_uid ?? 1,
-            nickname: sel.nickname,
-            hero_id: sel.characterId,
-            second_class_id: sel.secondClassId ?? "",
-            world_slug: activeOnlineWorldSlug,
-            pos: pose?.pos ?? [0, 0, 0],
-            is_right: pose?.is_right ?? true,
-          };
-        });
-      }
-    });
-    net.connectAndLogin(user, pass);
-  };
-  $<HTMLButtonElement>("btn-bf").onclick = () => {
-    net.joinRubenBattleField();
-  };
-  $<HTMLButtonElement>("btn-udp").onclick = () => {
-    net.connectUdpTunnel();
-  };
   const sendFriendlyChat = (rawText: string) => {
     const rawMsg = rawText.trim();
     if (!rawMsg) return;
@@ -3642,7 +3590,8 @@ async function bootstrap(): Promise<void> {
         return;
       }
       if (lowerCmd === "/logout") {
-        net.disconnect();
+        worldClient.disconnect();
+        renderer.remotePlayers.clearAll();
         void onlineSync.logoutAndBroadcast(false).then(() => {
           hud.appendChat("[ONLINE] Logged out cleanly.", "system");
         });
@@ -3650,9 +3599,10 @@ async function bootstrap(): Promise<void> {
         return;
       }
       if (lowerCmd === "/revoke-all") {
-        net.disconnect();
+        worldClient.disconnect();
+        renderer.remotePlayers.clearAll();
         void onlineSync.logoutAndBroadcast(true).then(() => {
-          hud.appendChat("[SECURITY] Revoked all active sessions & tunnels across devices.", "system");
+          hud.appendChat("[SECURITY] Revoked all active sessions across devices.", "system");
         });
         inpChat.value = "";
         return;
@@ -3692,8 +3642,6 @@ async function bootstrap(): Promise<void> {
         if (matched) {
           hud.appendChat(`[POSE] Performed ${rawMsg}`, "system");
           inpChat.value = "";
-        } else if (net.sendChat(rawMsg)) {
-          inpChat.value = "";
         } else {
           const speaker = lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "You";
           hud.appendChat(`[${speaker}]: ${rawMsg}`, "normal");
@@ -3709,11 +3657,7 @@ async function bootstrap(): Promise<void> {
       sparringRef.state.postRoomChat(expandedMsg);
       sparringRef.handlePlayerChatMessage(activeSpeaker, expandedMsg);
     }
-    if (net.sendChat(expandedMsg)) {
-      worldClient.sendTownChat(expandedMsg);
-      uiSfx.play("chatPop");
-      inpChat.value = "";
-    } else if (worldClient.connected) {
+    if (worldClient.connected) {
       worldClient.sendTownChat(expandedMsg);
       uiSfx.play("chatPop");
       hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal");
@@ -3839,7 +3783,6 @@ async function bootstrap(): Promise<void> {
     hud,
     input,
     touchControls,
-    net,
     renderer,
     skillAudio,
     skillTree,
@@ -3864,7 +3807,6 @@ async function bootstrap(): Promise<void> {
   let frames = 0;
   let fps = 0;
   let fpsWindow = lastT;
-  let lastNetSync = 0;
 
   function frame(now: number): void {
     const dt = Math.min((now - lastT) / 1000, 0.05);
@@ -4461,26 +4403,6 @@ async function bootstrap(): Promise<void> {
           ? "run"
           : "wait";
       worldClient.sendMovement(pose.pos, pose.vel, pose.is_right, animState, null);
-    }
-
-    if (now - lastNetSync >= 200) {
-      lastNetSync = now;
-      if (net.inBattleField) {
-        net.sendBattleFieldPos(pose.pos[0], pose.pos[1], pose.pos[2]);
-      }
-      if (net.activeUnit) {
-        net.sendUdp({
-          cmd: "BroadcastPose",
-          unit_uid: net.activeUnit.unit_uid,
-          now_state: pose.udp_state,
-          sub_state: 0,
-          pos: pose.pos,
-          line_index: pose.line_index,
-          hp: net.activeUnit.total_hp,
-          mp: pose.mp,
-          is_right: pose.is_right,
-        });
-      }
     }
 
     frames += 1;

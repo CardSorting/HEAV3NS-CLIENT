@@ -20,7 +20,7 @@
     <style>
       /* Critical first-paint Title Menu guard (zero FOUC, zero flicker, zero background leak) */
       html, body { background: #dff3ff; margin: 0; padding: 0; overflow: hidden; }
-      body.title-menu-active > :not(#el-title-menu):not(#el-rotate-hint):not(#win-server):not(#win-help) {
+      body.title-menu-active > :not(#el-title-menu):not(#el-rotate-hint):not(#win-help) {
         visibility: hidden;
         pointer-events: none;
       }
@@ -60,7 +60,7 @@
         <button type="button" class="h3-tm-pill h3-tm-ico h3-tm-settings-gear" data-tm-account-settings title="Account Settings" aria-label="Account Settings" hidden>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
-        <button type="button" class="h3-tm-pill h3-tm-status" data-tm-server data-status="connecting" title="Server Connection">◐ SYNC</button>
+        <span class="h3-tm-pill h3-tm-status" data-tm-server data-status="connecting" aria-label="Online Status">◐ SYNC</span>
         <button type="button" class="h3-tm-pill h3-tm-ico" data-tm-mute title="Mute Music" aria-label="Toggle Music">🔊</button>
         <button type="button" class="h3-tm-pill h3-tm-ico" data-tm-help title="Controls &amp; Options" aria-label="Controls and Options">?</button>
       </div>
@@ -512,11 +512,11 @@
           <span id="boot-badge" class="el-status-pill warn">BOOT</span>
         </div>
         <div class="el-mm-head-actions">
-          <button id="net-badge" class="el-status-pill" title="Open Server Connection (O)">OFFLINE</button>
+          <span id="net-badge" class="el-status-pill" aria-label="Online Status">SYNC</span>
         </div>
       </div>
       <div class="el-mm-canvas">
-        <img class="el-mm-img" src="/staging/assets/ui/minimap_ruben.png" alt="Sylphwood Haven Minimap" loading="lazy" decoding="async" />
+        <img class="el-mm-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Sylphwood Haven Minimap" loading="lazy" decoding="async" />
         <div id="el-mm-marker" class="el-mm-marker"></div>
       </div>
       <div class="el-mm-footer">
@@ -960,20 +960,6 @@
                 <kbd class="hub-tile-kbd">P</kbd>
               </button>
 
-              <button class="hub-tile" data-dock-theme="net" data-mob-win="win-server" type="button" title="Server / Community Network (O)" aria-label="Server Network">
-                <span class="hub-tile-medallion" aria-hidden="true">
-                  <svg viewBox="0 0 28 28" fill="none">
-                    <circle cx="14" cy="14" r="9.5" fill="url(#hubNetG)" stroke="#cffafe" stroke-width="1.4"/>
-                    <ellipse cx="14" cy="14" rx="4.4" ry="9.3" stroke="#ecfeff" stroke-width="1.2" stroke-opacity="0.82"/>
-                    <path d="M5 11.2H23M5 16.8H23" stroke="#ecfeff" stroke-width="1.2" stroke-opacity="0.82"/>
-                    <defs><linearGradient id="hubNetG" x1="5" y1="5" x2="23" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#0e7490"/></linearGradient></defs>
-                  </svg>
-                </span>
-                <span class="hub-tile-name">Server Network</span>
-                <span class="hub-tile-desc">Live Bridge</span>
-                <kbd class="hub-tile-kbd">O</kbd>
-              </button>
-
               <button class="hub-tile" data-dock-theme="opts" data-mob-win="win-help" type="button" title="Key Config &amp; Options (H)" aria-label="Options">
                 <span class="hub-tile-medallion" aria-hidden="true">
                   <svg viewBox="0 0 28 28" fill="none">
@@ -1061,27 +1047,6 @@
 
     <!-- FLOATING PANEL: Swappable Hero & Class Idle Pose Picker (B / Studio Pose) -->
     <div id="pose-picker-mount" class="pp-mount"></div>
-
-    <!-- FLOATING WINDOW: Community & Production Server Connection (O / N) -->
-    <div id="win-server" class="el-window el-win-server" role="dialog" aria-modal="true" aria-label="Production Rust Server">
-      <div class="el-win-head">
-        <span>HEAV3NS Online Server</span>
-        <button class="el-win-close" data-close="win-server" aria-label="Close Server Connection">×</button>
-      </div>
-      <div class="el-win-body">
-        <div class="el-win-note">Live KNC DES-CBC + HMAC-MD5-80 + CKTDNUDP WebSocket bridge</div>
-        <div class="el-win-row">
-          <input id="inp-user" value="heav3ns_browser_p1" placeholder="username" aria-label="Username" />
-          <input id="inp-pass" type="password" value="Phase1Proof!2026" placeholder="password" aria-label="Password" />
-        </div>
-        <div class="el-win-row">
-          <button id="btn-connect" class="el-btn">Connect &amp; Login</button>
-          <button id="btn-bf" class="el-btn sec">Join BattleField</button>
-          <button id="btn-udp" class="el-btn sec">UDP Sync</button>
-        </div>
-        <div id="net-stats" class="el-win-note" style="margin-top:10px;">TX: <b>0</b> | RX: <b>0</b> | UDP: <b>0</b></div>
-      </div>
-    </div>
 
     <!-- FLOATING WINDOW: Authentic Key Config & Options (H / F1) -->
     <div id="win-help" class="el-window el-win-help" role="dialog" aria-modal="true" aria-label="Key Config and Options">

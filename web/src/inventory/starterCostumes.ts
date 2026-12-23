@@ -16,6 +16,7 @@
  *     by real Common-Tier (`2★`) 3D drops so unequipping costumes or uncovering with a Wish
  *     drop immediately reveals genuine 3D armor & weapons with zero placeholder fallbacks.
  */
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import { ACCESSORY_SLOT_IDS, type EquipSlotId, type InventoryItem } from "./types.ts";
 
 export type StarterCostumeSlot =
@@ -441,7 +442,7 @@ export function buildStarterCostumeEquipped(
       productId: piece.itemId,
       tab: "costume",
       name: `${set.setName} ${piece.pieceLabel}`,
-      icon: piece.icon,
+      icon: resolveCdnAssetUrl(piece.icon),
       qty: 1,
       desc: set.themeDesc,
       equipSlot: piece.slot,
@@ -597,7 +598,7 @@ export function buildStarterEquipmentEquipped(
       productId: piece.itemId,
       tab: "equip",
       name: `${set.setName} ${piece.pieceLabel}`,
-      icon: piece.icon,
+      icon: resolveCdnAssetUrl(piece.icon),
       qty: 1,
       desc: set.themeDesc,
       equipSlot: piece.slot,

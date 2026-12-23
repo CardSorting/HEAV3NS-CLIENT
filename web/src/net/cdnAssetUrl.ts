@@ -94,3 +94,46 @@ export function resolveStagingAssetBaseUrl(fallback = "/staging/assets"): string
   const cdnBase = getAssetCdnBaseUrl();
   return cdnBase || fallback;
 }
+
+let fetchInterceptorInstalled = false;
+
+/**
+ * Installs a transparent browser `window.fetch` rewrite so any module, Three.js loader,
+ * or legacy `/staging/assets/...` or offloaded public-media path automatically resolves
+ * against the active Cloudflare R2 CDN (`https://.../v1/assets/...`) in production builds.
+ * Safe no-op in Node tests and in local dev when no CDN base URL is configured.
+ */
+export function installCdnAssetFetchInterceptor(): void {
+  if (fetchInterceptorInstalled) return;
+  if (typeof globalThis.fetch !== "function" || typeof globalThis.window === "undefined") return;
+  fetchInterceptorInstalled = true;
+  const origFetch = globalThis.fetch.bind(globalThis);
+  const rewrittenFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const cdnBase = getAssetCdnBaseUrl();
+    if (!cdnBase) return origFetch(input, init);
+    if (typeof input === "string") {
+      const next = resolveCdnAssetUrl(input, cdnBase);
+      if (next !== input) return origFetch(next, init);
+    } else if (input instanceof URL) {
+      if (input.origin === globalThis.window.location.origin) {
+        const next = resolveCdnAssetUrl(input.pathname + input.search, cdnBase);
+        if (next !== input.pathname + input.search) return origFetch(next, init);
+      }
+    } else if (typeof Request !== "undefined" && input instanceof Request) {
+      try {
+        const parsed = new URL(input.url);
+        if (parsed.origin === globalThis.window.location.origin) {
+          const rel = parsed.pathname + parsed.search;
+          const next = resolveCdnAssetUrl(rel, cdnBase);
+          if (next !== rel) {
+            return origFetch(new Request(next, input), init);
+          }
+        }
+      } catch {
+        // Ignore unparseable request URLs
+      }
+    }
+    return origFetch(input, init);
+  };
+  globalThis.fetch = rewrittenFetch as typeof globalThis.fetch;
+}

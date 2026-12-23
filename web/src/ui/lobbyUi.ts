@@ -25,7 +25,6 @@ export interface LobbyCallbacks {
   onModeChanged?: (mode: LobbyScreenMode) => void;
   getHeroEquipped?: (heroId: string) => Partial<Record<EquipSlotId, InventoryItem>>;
   loadGearManifest?: () => Promise<GearManifest | null>;
-  onOpenServerModal: () => void;
   onLog: (msg: string) => void;
 }
 
@@ -450,9 +449,6 @@ export class LobbyController {
       },
       onStartGame: (char) => {
         void this.enterWorld(char);
-      },
-      onOpenServerModal: () => {
-        this.cb.onOpenServerModal();
       },
     }, this.enteringWorld, this.createMobileTab, {
       enabled: this.outfitPreviewEnabled,

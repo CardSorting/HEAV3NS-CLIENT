@@ -264,9 +264,9 @@ test("Unified HUD consolidates desktop & mobile onto bottom-center chat, large j
   const hubHtml = html.slice(hubStart, hubEnd);
 
   const hubThemes = [...hubHtml.matchAll(/data-dock-theme="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(hubThemes.length, 15, `Expected 15 illustrated tiles in #win-hub showcase, got ${hubThemes.length}`);
-  assert.equal(new Set(hubThemes).size, 15, "Every #win-hub tile must have a unique data-dock-theme");
-  assert.equal((hubHtml.match(/<svg\b/g) ?? []).length, 15, "Every #win-hub tile must include a unique inline SVG illustration");
+  assert.equal(hubThemes.length, 14, `Expected 14 illustrated tiles in #win-hub showcase, got ${hubThemes.length}`);
+  assert.equal(new Set(hubThemes).size, 14, "Every #win-hub tile must have a unique data-dock-theme");
+  assert.equal((hubHtml.match(/<svg\b/g) ?? []).length, 14, "Every #win-hub tile must include a unique inline SVG illustration");
   assert.ok(hubHtml.includes('data-mob-win="win-dungeons"'), "#win-hub must include Singular Dungeons tile");
 
   // Required feature hooks and PvP/Skill-Tree isolation attributes remain intact across dock + #win-hub
@@ -285,11 +285,12 @@ test("Unified HUD consolidates desktop & mobile onto bottom-center chat, large j
     'data-mob-win="win-guild"',
     'data-mob-win="win-skill"',
     'data-mob-win="win-pvp"',
-    'data-mob-win="win-server"',
     'data-mob-win="win-help"',
   ]) {
     assert.ok(combinedNavHtml.includes(requiredAttr), `Quick dock + #win-hub must include ${requiredAttr}`);
   }
+  assert.equal(html.includes('id="win-server"'), false, "custom server connection modal #win-server must be removed");
+  assert.equal(combinedNavHtml.includes('data-mob-win="win-server"'), false, "Server Network hub tile must be removed");
   // Strict zero duplicate DOM IDs between dock and #win-hub
   const allIds = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(new Set(allIds).size, allIds.length, "index.html must contain zero duplicate element/SVG IDs");

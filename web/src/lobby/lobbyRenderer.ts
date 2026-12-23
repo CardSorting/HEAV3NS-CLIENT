@@ -47,7 +47,6 @@ export interface LobbyDomActions {
   onPlayReadyPose: () => void;
   onToggleOutfitPreview?: () => void;
   onStartGame: (char: SavedLobbyCharacter) => void;
-  onOpenServerModal: () => void;
 }
 
 export interface LobbyOutfitBadgeState {
@@ -397,9 +396,9 @@ export function renderLobbyChrome(
               ? `<button type="button" class="lob-nav-btn" data-action="go-select">← Roster (${state.roster.length}/${MAX_CHARACTER_SLOTS})</button>`
               : ""
           }
-          <button type="button" class="lob-srv-pill ${statusCls}" data-action="open-server">
+          <span class="lob-srv-pill ${statusCls}" aria-label="Online Status">
             ● ${statusLabel}
-          </button>
+          </span>
         </div>
       </header>
 
@@ -536,9 +535,9 @@ export function renderLobbyChrome(
           <span class="lob-title">CHARACTER SELECT</span>
         </div>
         <div class="lob-top-actions">
-          <button type="button" class="lob-srv-pill ${statusCls}" data-action="open-server">
+          <span class="lob-srv-pill ${statusCls}" aria-label="Online Status">
             ● ${statusLabel}
-          </button>
+          </span>
         </div>
       </header>
 
@@ -693,8 +692,5 @@ export function renderLobbyChrome(
       const sel = state.getSelectedCharacter();
       if (sel) actions.onStartGame(sel);
     };
-  });
-  chromeEl.querySelectorAll<HTMLElement>('[data-action="open-server"]').forEach((el) => {
-    el.onclick = () => actions.onOpenServerModal();
   });
 }

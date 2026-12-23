@@ -652,7 +652,6 @@ export class WindowManagerWidget implements HudWidget {
     "win-bag",
     "win-skill",
     "win-shop",
-    "win-server",
     "win-help",
   ] as const;
 
@@ -660,7 +659,6 @@ export class WindowManagerWidget implements HudWidget {
     this.ctx = ctx;
 
     $<HTMLButtonElement>("btn-toggle-rail").onclick = () => ctx.callbacks.onToggleRail();
-    $<HTMLButtonElement>("net-badge").onclick = () => this.toggleWindow("win-server");
 
     document.querySelectorAll<HTMLButtonElement>(".el-win-close[data-close]").forEach((btn) => {
       btn.onclick = () => this.closeTopWindow();

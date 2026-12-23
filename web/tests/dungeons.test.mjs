@@ -2085,7 +2085,6 @@ test("Pass 7: Smooth mob death shader dissolve (0 blink-out), Bip01 root-motion 
     "win-sparring",
     "win-pvp",
     "win-hub",
-    "win-server",
     "win-help",
   ]) {
     wm.toggleWindow(blocked);

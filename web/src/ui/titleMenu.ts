@@ -35,7 +35,6 @@ export interface TitleMenuCallbacks {
   onUnlockAudio?: () => void;
   isMuted?: () => boolean;
   isAwaitingGesture?: () => boolean;
-  onOpenServer?: () => void;
   onOpenHelp?: () => void;
   onStartSfx?: () => void;
   onClickSfx?: () => void;
@@ -314,8 +313,6 @@ export class TitleMenuController {
       }
       if (target.closest("[data-tm-server]")) {
         e.stopPropagation();
-        this.cb.onClickSfx?.();
-        this.cb.onOpenServer?.();
         return;
       }
       if (target.closest("[data-tm-help]")) {

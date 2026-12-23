@@ -42,9 +42,11 @@ function argVal(flag, fallback) {
 }
 
 const BUCKET = argVal("--bucket", "heav3ns-r2-public");
-const CONCURRENCY = Math.max(1, Math.min(12, Number.parseInt(argVal("--concurrency", "6"), 10) || 6));
+const CONCURRENCY = Math.max(1, Math.min(24, Number.parseInt(argVal("--concurrency", "10"), 10) || 10));
+const PREFIX_FILTER = argVal("--prefix", "");
 const FORCE = process.argv.includes("--force");
 const DRY_RUN = process.argv.includes("--dry-run");
+const LOCAL_WRANGLER_BIN = path.join(SERVER_CF_DIR, "node_modules/.bin/wrangler");
 
 function guessContentType(filePath) {
   const ext = path.extname(filePath).toLowerCase();
@@ -102,11 +104,12 @@ function uploadObject(item) {
     delete env.CLOUDFLARE_API_TOKEN;
 
     const cwd = fs.existsSync(SERVER_CF_DIR) ? SERVER_CF_DIR : ROOT;
+    const cmd = "wrangler";
+    const baseArgs = [];
     const child = spawn(
-      "npx",
+      cmd,
       [
-        "--yes",
-        "wrangler",
+        ...baseArgs,
         "r2",
         "object",
         "put",
@@ -136,6 +139,9 @@ async function main() {
   if (fs.existsSync(STAGING_DIR)) {
     walkFiles(STAGING_DIR, "", files);
   }
+  const filteredFiles = PREFIX_FILTER
+    ? files.filter((f) => f.key === PREFIX_FILTER || f.key.startsWith(PREFIX_FILTER))
+    : files;
 
   let cache = {};
   if (!FORCE && fs.existsSync(CACHE_PATH)) {
@@ -146,9 +152,9 @@ async function main() {
     }
   }
 
-  const totalBytes = files.reduce((s, f) => s + f.size, 0);
+  const totalBytes = filteredFiles.reduce((s, f) => s + f.size, 0);
   const pending = [];
-  for (const f of files) {
+  for (const f of filteredFiles) {
     const digest = sha256File(f.full);
     f.digest = digest;
     if (FORCE || cache[`${BUCKET}:${f.key}`] !== digest) {
@@ -157,7 +163,7 @@ async function main() {
   }
 
   console.log(
-    `[sync-r2-assets] Bucket=${BUCKET} | Total=${files.length} files (${(totalBytes / 1048576).toFixed(2)} MB) | Pending=${pending.length} | Concurrency=${CONCURRENCY}`
+    `[sync-r2-assets] Bucket=${BUCKET} | Total=${filteredFiles.length} files (${(totalBytes / 1048576).toFixed(2)} MB) | Pending=${pending.length} | Concurrency=${CONCURRENCY}${PREFIX_FILTER ? ` | Prefix=${PREFIX_FILTER}` : ""}`
   );
 
   if (DRY_RUN || pending.length === 0) {
@@ -175,7 +181,15 @@ async function main() {
       const idx = nextIdx;
       nextIdx += 1;
       const item = pending[idx];
-      await uploadObject(item);
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await uploadObject(item);
+          break;
+        } catch (err) {
+          if (attempt === 3) throw err;
+          await new Promise((r) => setTimeout(r, 500 * attempt));
+        }
+      }
       cache[`${BUCKET}:${item.key}`] = item.digest;
       uploaded += 1;
       uploadedBytes += item.size;

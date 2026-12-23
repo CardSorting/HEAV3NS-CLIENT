@@ -124,9 +124,6 @@ export class InputController {
         } else if (e.code === "KeyF") {
           this.onInteractNpc?.();
           return;
-        } else if (e.code === "KeyO") {
-          this.onToggleWindow?.("win-server");
-          return;
         } else if (e.code === "KeyH") {
           this.onToggleWindow?.("win-help");
           return;
