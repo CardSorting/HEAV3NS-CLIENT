@@ -30,6 +30,8 @@ export const MAX_DISTINCT_BURST_MESSAGES = 5;
 export interface ChatBubbleEntry {
   readonly id: number;
   readonly sender: string;
+  readonly replyTo?: string;
+  readonly isSelf: boolean;
   readonly avatarChar: string;
   readonly senderHue: number;
   readonly text: string;
@@ -40,6 +42,12 @@ export interface ChatBubbleEntry {
   repeatCount: number;
   ageSecs: number;
   remainingSecs: number;
+}
+
+export interface PushMessageOptions {
+  isSelf?: boolean;
+  showOverhead?: boolean;
+  replyTo?: string;
 }
 
 export interface PushMessageResult {
@@ -249,28 +257,32 @@ export class ChatBubbleEngine {
    * Pushes a player chat message with deterministic duplicate-burst coalescing & rate guarding.
    * Returns `null` if the message is empty or rejected by the burst rate guard.
    */
-  public pushMessage(line: string): PushMessageResult | null {
+  public pushMessage(line: string, options?: PushMessageOptions): PushMessageResult | null {
     const parsed = parseChatLine(line);
     if (!parsed) return null;
+    const isSelf = options?.isSelf !== false;
+    const showOverhead = options?.showOverhead ?? isSelf;
 
     // 1. Coalesce identical rapid-fire duplicate from the same speaker within 1.2s
     const latestHead = this.headStack[this.headStack.length - 1];
     const latestFeed = this.feed[this.feed.length - 1];
+    const coalesceTarget = showOverhead ? latestHead : latestFeed;
     if (
-      latestHead &&
-      latestHead.sender === parsed.sender &&
-      latestHead.text === parsed.text &&
-      latestHead.ageSecs <= DUPLICATE_COALESCE_WINDOW_SECS + 1e-6
+      coalesceTarget &&
+      coalesceTarget.sender === parsed.sender &&
+      coalesceTarget.isSelf === isSelf &&
+      coalesceTarget.text === parsed.text &&
+      coalesceTarget.ageSecs <= DUPLICATE_COALESCE_WINDOW_SECS + 1e-6
     ) {
-      latestHead.repeatCount += 1;
-      latestHead.remainingSecs = latestHead.durationSecs;
-      latestHead.ageSecs = 0;
-      if (latestFeed && latestFeed.id === latestHead.id) {
-        latestFeed.repeatCount = latestHead.repeatCount;
+      coalesceTarget.repeatCount += 1;
+      coalesceTarget.remainingSecs = coalesceTarget.durationSecs;
+      coalesceTarget.ageSecs = 0;
+      if (showOverhead && latestFeed && latestFeed.id === coalesceTarget.id) {
+        latestFeed.repeatCount = coalesceTarget.repeatCount;
         latestFeed.ageSecs = 0;
       }
       this.feedIdleSecs = 0;
-      return { entry: latestHead, coalesced: true };
+      return { entry: coalesceTarget, coalesced: true };
     }
 
     // 2. Sliding-window burst guard: max 5 distinct messages per 3.0s
@@ -291,8 +303,10 @@ export class ChatBubbleEngine {
     const entry: ChatBubbleEntry = {
       id: this.nextId++,
       sender: parsed.sender,
+      replyTo: options?.replyTo ? sanitizeChatMessage(options.replyTo, 28) : undefined,
+      isSelf,
       avatarChar: firstChar.toUpperCase(),
-      senderHue: hashSenderHue(parsed.sender),
+      senderHue: hashSenderHue(options?.replyTo || parsed.sender),
       text: parsed.text,
       isEmojiOnly: isEmojiOnlyMessage(parsed.text),
       mood,
@@ -308,9 +322,11 @@ export class ChatBubbleEngine {
       this.feed.shift();
     }
 
-    this.headStack.push({ ...entry });
-    while (this.headStack.length > MAX_HEAD_BUBBLES) {
-      this.headStack.shift();
+    if (showOverhead) {
+      this.headStack.push({ ...entry });
+      while (this.headStack.length > MAX_HEAD_BUBBLES) {
+        this.headStack.shift();
+      }
     }
 
     this.feedIdleSecs = 0;

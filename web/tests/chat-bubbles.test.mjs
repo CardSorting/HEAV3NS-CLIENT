@@ -181,3 +181,41 @@ test("computeOverheadBubbleLayout & hasLayoutChanged provide zero-overshoot trac
   const hidden = computeOverheadBubbleLayout({ x: 640, headY: 300, visible: false }, size, viewport, state, 1 / 60);
   assert.equal(hidden.visible, false);
 });
+
+test("ChatBubbleEngine keeps remote speakers in the feed without hijacking the local player overhead head bubble", () => {
+  const engine = new ChatBubbleEngine();
+  const mine = engine.pushMessage("[bozoegg]: hey!", { isSelf: true, showOverhead: true });
+  assert.ok(mine);
+  assert.equal(mine.entry.isSelf, true);
+  assert.equal(engine.getFeed().length, 1);
+  assert.equal(engine.getHeadStack().length, 1);
+
+  const remote = engine.pushMessage("[sylvie]: can you see me?", {
+    isSelf: false,
+    showOverhead: false,
+    replyTo: "sylvie",
+  });
+  assert.ok(remote);
+  assert.equal(remote.entry.isSelf, false);
+  assert.equal(remote.entry.sender, "sylvie");
+  assert.equal(remote.entry.replyTo, "sylvie");
+  assert.equal(engine.getFeed().length, 2);
+  // Remote message must NOT appear above the local player's head!
+  assert.equal(engine.getHeadStack().length, 1);
+  assert.equal(engine.getHeadStack()[0].sender, "bozoegg");
+
+  // Private whispers stay in the feed with replyTo hue and never hijack overhead bubbles
+  const dm = engine.pushMessage("[From sylvie]: party up?", {
+    isSelf: false,
+    showOverhead: false,
+    replyTo: "sylvie",
+  });
+  assert.ok(dm);
+  assert.equal(dm.entry.senderHue, remote.entry.senderHue);
+  assert.equal(engine.getHeadStack().length, 1);
+
+  // Relog / sign-out clears feed & overhead bubbles completely
+  engine.clear();
+  assert.equal(engine.getFeed().length, 0);
+  assert.equal(engine.getHeadStack().length, 0);
+});

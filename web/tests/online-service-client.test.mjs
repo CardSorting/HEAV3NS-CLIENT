@@ -612,3 +612,40 @@ test("WorldInstanceClient tracks multi-tenant realms, 20 Hz delta batches, strea
   assert.equal(wc.getRemotePlayers().length, 0);
   wc.disconnect();
 });
+
+test("RemotePlayerManager resolves canonical R2 hero field GLBs at 1.0x meter scale with frustumCulled=false", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const src = fs.readFileSync(
+    path.resolve(process.cwd(), "web/src/scene/remotePlayerManager.ts"),
+    "utf8"
+  );
+
+  // Must use real lobby/field_<hero>.glb paths (never non-existent characters/*_field_rig.glb)
+  for (const hero of ["elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"]) {
+    assert.ok(
+      src.includes(`${hero}: "lobby/field_${hero}.glb"`),
+      `missing canonical field GLB mapping for ${hero}`
+    );
+  }
+  assert.equal(src.includes("_field_rig.glb"), false, "stale _field_rig.glb path must be removed");
+
+  // Must route GLB URLs through resolveCdnAssetUrl for production R2 delivery
+  assert.ok(src.includes("resolveCdnAssetUrl("));
+
+  // Must NOT apply double worldScale (0.01) to already-meter-scaled hero field GLBs
+  assert.equal(
+    src.includes(".scale.setScalar(this.worldScale)"),
+    false,
+    "remote hero GLBs are already in meters and must not be scaled by worldScale (0.01)"
+  );
+
+  // Must prevent skinned-mesh frustum culling & shared-geometry disposal bugs
+  assert.ok(src.includes("obj.frustumCulled = false;"));
+  assert.ok(src.includes("this.loader.parseAsync(buf.slice(0)"));
+  assert.equal(src.includes("SkeletonUtils.clone"), false);
+  assert.ok(src.includes("applyElswordCharacterShader(mesh, this.shaderGlobals, mesh.name"));
+  assert.ok(src.includes("enableOutline: true"));
+  assert.ok(src.includes("hashSenderHue(avatar.nickname)"));
+  assert.ok(src.includes("ent.avatar.pose_id"));
+});

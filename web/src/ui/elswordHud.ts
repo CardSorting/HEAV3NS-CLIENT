@@ -199,8 +199,27 @@ export class ElswordHud {
     }
   }
 
-  public appendChat(line: string, category: ChatCategory = "system"): void {
-    this.bus.emit("chat:append", { line, category });
+  public appendChat(
+    line: string,
+    category: ChatCategory = "system",
+    options?: { isSelf?: boolean; replyTo?: string }
+  ): void {
+    this.bus.emit("chat:append", {
+      line,
+      category,
+      isSelf: options?.isSelf,
+      replyTo: options?.replyTo,
+    });
+  }
+
+  public prefillWhisper(targetNickname: string): void {
+    this.getWidget<import("../hud/widgets/utilityWidgets.ts").ChatWidget>("chatBox")?.prefillWhisper(
+      targetNickname
+    );
+  }
+
+  public clearChat(): void {
+    this.getWidget<import("../hud/widgets/utilityWidgets.ts").ChatWidget>("chatBox")?.clearChat();
   }
 
   public setChatOpen(open: boolean): boolean {

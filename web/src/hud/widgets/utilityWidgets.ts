@@ -137,16 +137,18 @@ export class ChatWidget implements HudWidget {
           this.suggestionsBlurTimer = null;
         }
         this.engine.setInputFocused(true);
+        this.chatBox?.classList.add("is-input-focused");
         this.syncFeedDimState(false);
         this.syncSuggestionsVisibility();
       };
       const onBlur = () => {
         this.engine.setInputFocused(false);
-        // Brief delay lets taps on suggestion chips fire cleanly before hiding
+        // Brief delay lets taps on suggestion chips or speaker whisper links fire cleanly before hiding
         this.suggestionsBlurTimer = setTimeout(() => {
+          this.chatBox?.classList.remove("is-input-focused");
           if (this.suggestionsEl) this.suggestionsEl.hidden = true;
           this.suggestionsBlurTimer = null;
-        }, 140);
+        }, 160);
       };
       const onInput = () => {
         this.syncSuggestionsVisibility();
@@ -186,7 +188,9 @@ export class ChatWidget implements HudWidget {
     }
 
     this.unsubs.push(
-      ctx.bus.on("chat:append", ({ line, category }) => this.appendChat(line, category))
+      ctx.bus.on("chat:append", ({ line, category, isSelf, replyTo }) =>
+        this.appendChat(line, category, { isSelf, replyTo })
+      )
     );
     document.getElementById("btn-mobile-chat")?.classList.toggle("active", this.visible);
   }
@@ -212,6 +216,29 @@ export class ChatWidget implements HudWidget {
     onQuickCmd?: (cmd: string) => void;
   }): void {
     this.quickHandlers = handlers;
+  }
+
+  public prefillWhisper(targetNickname: string): void {
+    const clean = targetNickname.trim();
+    if (!clean) return;
+    if (!this.visible) this.setOpen(true);
+    if (this.chatInput) {
+      this.chatInput.value = `/w ${clean} `;
+      this.chatInput.focus();
+      const len = this.chatInput.value.length;
+      this.chatInput.setSelectionRange?.(len, len);
+    }
+  }
+
+  public clearChat(): void {
+    this.engine.clear();
+    this.chatLog?.replaceChildren();
+    this.feedBubbleEls.clear();
+    this.headBubbleStackEl?.replaceChildren();
+    this.headBubbleStackEl?.classList.remove("has-bubbles", "visible");
+    this.headBubbleEls.clear();
+    this.headSmoothState = null;
+    this.lastAppliedLayout = null;
   }
 
   public stopSpeech(): void {
@@ -415,11 +442,32 @@ export class ChatWidget implements HudWidget {
   }
 
   private createFeedBubbleDom(entry: ChatBubbleEntry, category: ChatCategory = "normal"): HTMLElement {
+    if (category === "presence") {
+      const row = document.createElement("div");
+      row.dataset.cat = category;
+      row.dataset.bubbleId = String(entry.id);
+      row.className = "imvu-presence-pill";
+      row.style.setProperty("--sender-hue", String(entry.senderHue));
+      const dot = document.createElement("span");
+      dot.className = "imvu-presence-dot";
+      const txt = document.createElement("span");
+      txt.textContent = entry.text;
+      row.append(dot, txt);
+      return row;
+    }
+
     const row = document.createElement("div");
     row.dataset.cat = category;
     row.dataset.bubbleId = String(entry.id);
     row.dataset.mood = entry.mood;
-    row.className = entry.isEmojiOnly ? "imvu-bubble is-emoji-only" : "imvu-bubble";
+    row.dataset.self = entry.isSelf ? "1" : "0";
+    row.className = [
+      "imvu-bubble",
+      entry.isEmojiOnly ? "is-emoji-only" : "",
+      category === "whisper" ? "is-whisper" : entry.isSelf ? "is-self" : "is-remote",
+    ]
+      .filter(Boolean)
+      .join(" ");
     row.style.setProperty("--sender-hue", String(entry.senderHue));
 
     const avatar = document.createElement("span");
@@ -430,9 +478,40 @@ export class ChatWidget implements HudWidget {
     const content = document.createElement("div");
     content.className = "imvu-bubble-content";
 
-    const nameEl = document.createElement("span");
-    nameEl.className = "imvu-sender";
-    nameEl.textContent = entry.sender;
+    const nameRow = document.createElement("div");
+    nameRow.className = "imvu-sender-row";
+
+    const whisperTarget = !entry.isSelf ? entry.replyTo || entry.sender : "";
+    if (whisperTarget) {
+      const nameBtn = document.createElement("button");
+      nameBtn.type = "button";
+      nameBtn.className = "imvu-sender is-clickable";
+      nameBtn.textContent = entry.sender;
+      nameBtn.title = `Tap to whisper ${whisperTarget}`;
+      nameBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.prefillWhisper(whisperTarget);
+      });
+      nameRow.appendChild(nameBtn);
+    } else {
+      const nameEl = document.createElement("span");
+      nameEl.className = "imvu-sender";
+      nameEl.textContent = entry.sender;
+      nameRow.appendChild(nameEl);
+    }
+
+    if (category === "whisper") {
+      const dmTag = document.createElement("span");
+      dmTag.className = "imvu-dm-badge";
+      dmTag.textContent = "DM";
+      nameRow.appendChild(dmTag);
+    }
+    if (entry.isSelf && category !== "whisper") {
+      const selfTag = document.createElement("span");
+      selfTag.className = "imvu-self-badge";
+      selfTag.textContent = "YOU";
+      nameRow.appendChild(selfTag);
+    }
 
     const textEl = document.createElement("span");
     textEl.className = "imvu-text";
@@ -460,7 +539,7 @@ export class ChatWidget implements HudWidget {
       reactBar.appendChild(btn);
     }
 
-    content.append(nameEl, textEl, reactBar);
+    content.append(nameRow, textEl, reactBar);
     row.append(avatar, content);
     this.syncRepeatBadge(textEl, entry.repeatCount);
     return row;
@@ -513,13 +592,29 @@ export class ChatWidget implements HudWidget {
     }
   }
 
-  public appendChat(line: string, category: ChatCategory = "system"): void {
-    // Only float friendly player & guild chat bubbles on screen — keep technical/system logs out of view!
-    if (category !== "normal" && category !== "guild") {
+  public appendChat(
+    line: string,
+    category: ChatCategory = "system",
+    options?: boolean | { isSelf?: boolean; replyTo?: string }
+  ): void {
+    // Render player chat, guild chat, private whispers, and town presence pills (suppress technical boot/debug logs)
+    if (
+      category !== "normal" &&
+      category !== "guild" &&
+      category !== "whisper" &&
+      category !== "presence"
+    ) {
       return;
     }
 
-    const pushed = this.engine.pushMessage(line);
+    const opts = typeof options === "boolean" ? { isSelf: options } : (options ?? {});
+    const isSelf = opts.isSelf !== false;
+    const showOverhead = isSelf && (category === "normal" || category === "guild");
+    const pushed = this.engine.pushMessage(line, {
+      isSelf,
+      showOverhead,
+      replyTo: opts.replyTo,
+    });
     if (!pushed) return;
     const { entry, coalesced } = pushed;
 

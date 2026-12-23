@@ -14,7 +14,12 @@ export type HudWidgetId =
   | "chatBox"
   | "windowManager";
 
-export type ChatCategory = "normal" | "system" | "combat" | "guild";
+export type ChatCategory = "normal" | "system" | "combat" | "guild" | "whisper" | "presence";
+
+export interface ChatAppendOptions {
+  isSelf?: boolean;
+  replyTo?: string;
+}
 
 export interface HudCallbacks {
   onSkill: (slot: number) => void;
@@ -27,7 +32,12 @@ export interface HudCallbacks {
 }
 
 export interface HudEventMap {
-  "chat:append": { line: string; category: ChatCategory };
+  "chat:append": {
+    line: string;
+    category: ChatCategory;
+    isSelf?: boolean;
+    replyTo?: string;
+  };
   "combo:updated": { chain: number };
   "skill:specialActive": { clip: string; actionName: string };
   "awakening:active": undefined;

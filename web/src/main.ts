@@ -157,6 +157,25 @@ async function bootstrap(): Promise<void> {
   const isDungeonLocked = (): boolean =>
     Boolean(activeDungeonRuntime) ||
     (typeof document !== "undefined" && document.body.classList.contains("dungeon-active"));
+  const DEFAULT_HERO_NAMES = new Set([
+    "elsword",
+    "aisha",
+    "rena",
+    "raven",
+    "eve",
+    "chung",
+    "ara",
+    "elesis",
+  ]);
+  const resolveOnlineDisplayName = (charNickname?: string | null): string => {
+    const acct = onlineServiceRef?.account?.username?.trim() || "";
+    const raw = (charNickname ?? "").trim();
+    if (!raw || DEFAULT_HERO_NAMES.has(raw.toLowerCase())) {
+      return acct || raw || activeCharacterProfile?.name || "Adventurer";
+    }
+    return raw;
+  };
+
   let worldMapRef: WorldMapController | null = null;
   let guildRef: GuildController | null = null;
   let companionRef: CompanionController | null = null;
@@ -168,6 +187,8 @@ async function bootstrap(): Promise<void> {
   let photoModeRef: PhotoModeController | null = null;
   let wishCtrlRef: WishController | null = null;
   let topUpModalRef: TopUpModalController | null = null;
+  let worldClientRef: WorldInstanceClient | null = null;
+  let buildWorldHelloRef: (() => import("./net/worldInstanceClient").WorldHelloOptions) | null = null;
   let cmdPaletteRef: CommandPaletteController | null = null;
   let coreRef: WasmCoreBridge | null = null;
   let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
@@ -850,6 +871,31 @@ async function bootstrap(): Promise<void> {
 
       const displayEnterZone = getWorldDisplayName(enterZone);
       const displayHeroNick = sanitizeBrandText(char.nickname);
+
+      // Connect to the live shared town ONLY once the player actually enters the world with a real hero & spawn pos
+      // (prevents ghost peers spawning at [0,0,0] while still on the Title Screen or Character Select Lobby!).
+      if (worldClientRef && onlineServiceRef?.isAuthenticated()) {
+        if (!worldClientRef.connected && buildWorldHelloRef) {
+          worldClientRef.connect(enterZone, buildWorldHelloRef());
+        } else if (worldClientRef.connected) {
+          renderer.remotePlayers.syncSnapshot(worldClientRef.getRemotePlayers());
+          worldClientRef.sendAppearance({
+            nickname: resolveOnlineDisplayName(char.nickname),
+            hero_id: char.characterId,
+            second_class_id: char.secondClassId,
+            level: char.level,
+            guild_name: guildRef?.state.guild?.name ?? null,
+            guild_emblem: guildRef?.state.guild?.emblem ?? null,
+            mount_id: companionState.getSelectedMount()?.id ?? null,
+            pet_id: companionState.getActivePet()?.id ?? null,
+          });
+          if (pose) {
+            worldClientRef.sendMovement(pose.pos, pose.vel, pose.is_right, "wait", null);
+          }
+          worldClientRef.requestSyncSnapshot();
+        }
+      }
+
       hud.appendChat(
         `[REALM] ${getTimeOfDayGreeting(new Date().getHours(), displayHeroNick, displayEnterZone)}`,
         "system"
@@ -889,6 +935,11 @@ async function bootstrap(): Promise<void> {
         postSettleMs: 160,
       },
       async () => {
+        // Leave live town cleanly when returning to Character Select so no frozen ghost remains for other players
+        if (worldClientRef?.connected) {
+          worldClientRef.disconnect();
+          renderer.remotePlayers.clearAll();
+        }
         posePickerRef?.close();
         hud.closeWindows();
         lobby.openScreen("select");
@@ -1990,12 +2041,13 @@ async function bootstrap(): Promise<void> {
     onRemoteChat: (sender, message, worldSlug) => {
       if (!worldClient.connected) {
         const prefix = worldSlug && worldSlug !== activeOnlineWorldSlug ? `[${worldSlug}] ` : "";
-        hud.appendChat(`${prefix}[${sender}]: ${message}`, "normal");
+        hud.appendChat(`${prefix}[${sender}]: ${message}`, "normal", { isSelf: false });
       }
     },
     onSessionInvalidated: (reason) => {
       worldClient.disconnect();
       renderer.remotePlayers.clearAll();
+      hud.clearChat();
       syncOnlineStatusUi(onlineService.serverReachable ? "online" : "offline");
       titleAuthModalRef?.setSessionState(null, null, onlineService.serverReachable);
       titleAuthModalRef?.showSessionExpiredBanner(reason);
@@ -2010,19 +2062,24 @@ async function bootstrap(): Promise<void> {
     const g = guildRef?.state.guild;
     return {
       token: onlineService.getToken() || undefined,
-      nickname: sel?.nickname ?? activeCharacterProfile?.name ?? "Adventurer",
+      nickname: resolveOnlineDisplayName(sel?.nickname),
       hero_id: sel?.characterId ?? activeCharacterProfile?.id ?? "elsword",
       second_class_id: sel?.secondClassId ?? "",
       unit_uid: onlineService.account?.user_uid ?? 0,
       level: sel?.level ?? 65,
       guild_name: g?.name ?? null,
       guild_emblem: g?.emblem ?? null,
-      pos: (pose?.pos ? [...pose.pos] : [0, 0, 0]) as [number, number, number],
+      pos: (pose?.pos ? [...pose.pos] : [...activeStageSpawn]) as [number, number, number],
       is_right: pose?.is_right ?? true,
       mount_id: companionState.getSelectedMount()?.id ?? null,
       pet_id: companionState.getActivePet()?.id ?? null,
     };
   };
+  buildWorldHelloRef = buildWorldHello;
+
+  renderer.remotePlayers.setOnSelectPeer((avatar) => {
+    hud.prefillWhisper(avatar.nickname);
+  });
 
   const worldClient = new WorldInstanceClient({
     onSnapshot: ({ realmId, worldSlug, channelId, generationEpoch, onlineCount, remotePlayers }) => {
@@ -2033,20 +2090,25 @@ async function bootstrap(): Promise<void> {
         "system"
       );
     },
-    onPlayerJoin: (avatar, onlineCount) => {
+    onPlayerJoin: (avatar) => {
       renderer.remotePlayers.upsertPlayer(avatar);
-      hud.appendChat(
-        `[TOWN] ${avatar.nickname} entered ${getWorldDisplayName(avatar.world_slug, avatar.world_slug)} (${onlineCount} online).`,
-        "system"
-      );
+      hud.appendChat(`[${avatar.nickname}]: ${avatar.nickname} joined`, "presence", {
+        isSelf: false,
+      });
     },
-    onPlayerLeave: (peerId, nickname, onlineCount) => {
+    onPlayerLeave: (peerId, nickname) => {
       renderer.remotePlayers.removePlayer(peerId);
       if (nickname) {
-        hud.appendChat(`[TOWN] ${nickname} left the area (${onlineCount} online).`, "system");
+        hud.appendChat(`[${nickname}]: ${nickname} left`, "presence", { isSelf: false });
       }
     },
     onPlayerMove: (delta) => {
+      if (!renderer.remotePlayers.hasPlayer(delta.peer_id)) {
+        const known = worldClient.getRemotePlayers().find((p) => p.peer_id === delta.peer_id);
+        if (known) {
+          renderer.remotePlayers.upsertPlayer(known);
+        }
+      }
       renderer.remotePlayers.applyMovement(delta);
     },
     onPlayerAppearance: (avatar) => {
@@ -2055,14 +2117,25 @@ async function bootstrap(): Promise<void> {
     onWorldChat: (msg) => {
       if (!msg.is_self) {
         renderer.remotePlayers.showChatBubble(msg.peer_id, msg.message);
-        hud.appendChat(`[${msg.sender_nick}]: ${msg.message}`, "normal");
+        hud.appendChat(`[${msg.sender_nick}]: ${msg.message}`, "normal", {
+          isSelf: false,
+          replyTo: msg.sender_nick,
+        });
       }
     },
     onWorldWhisper: (msg) => {
       if (msg.is_self) {
-        hud.appendChat(`[WHISPER -> peer]: ${msg.message}`, "system");
+        const target = worldClient.getRemotePlayers().find((p) => p.peer_id === msg.to_peer_id);
+        const targetLabel = target?.nickname ?? "player";
+        hud.appendChat(`[To ${targetLabel}]: ${msg.message}`, "whisper", {
+          isSelf: true,
+          replyTo: targetLabel,
+        });
       } else {
-        hud.appendChat(`[WHISPER from ${msg.from_nick}]: ${msg.message}`, "system");
+        hud.appendChat(`[From ${msg.from_nick}]: ${msg.message}`, "whisper", {
+          isSelf: false,
+          replyTo: msg.from_nick,
+        });
       }
     },
     onStreamGap: (gap) => {
@@ -2077,6 +2150,7 @@ async function bootstrap(): Promise<void> {
 
   onlineServiceRef = onlineService;
   onlineSyncRef = onlineSync;
+  worldClientRef = worldClient;
 
   // Dual-Store Native IAP Billing Bridge (StoreKit 2 + Google Play Billing v7) & Treasury Modal
   const billingBridge = new PlatformBillingBridge(onlineService);
@@ -2153,6 +2227,7 @@ async function bootstrap(): Promise<void> {
       onSignOut: async (revokeAll) => {
         worldClient.disconnect();
         renderer.remotePlayers.clearAll();
+        hud.clearChat();
         await onlineSync.logoutAndBroadcast(revokeAll);
         titleMenu.setAuthState("required", null);
       },
@@ -2177,6 +2252,7 @@ async function bootstrap(): Promise<void> {
           worldClient.disconnect();
           onlineSync.stopLiveStreams();
           renderer.remotePlayers.clearAll();
+          hud.clearChat();
           titleMenu.setAuthState("required", null);
         }
         return res;
@@ -2191,7 +2267,9 @@ async function bootstrap(): Promise<void> {
           );
           syncOnlineStatusUi("online");
           titleMenu.setAuthState("authenticated", onlineService.account.username);
-          worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
+          if (!onTitleScreen && !inLobby && !worldClient.connected) {
+            worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
+          }
           return true;
         }
         syncOnlineStatusUi(onlineService.serverReachable ? "online" : "offline");
@@ -2199,10 +2277,14 @@ async function bootstrap(): Promise<void> {
         return onlineService.serverReachable;
       },
       onAuthenticatedProceed: (account, enterImmediately) => {
+        // Fresh login/relog always begins with a clean chat feed (server persists logs for admin audit only)
+        hud.clearChat();
         titleAuthModal.setSessionState(account, onlineService.profile?.revision ?? null, true);
         syncOnlineStatusUi("online");
         titleMenu.setAuthState("authenticated", account.username);
-        worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
+        if (!onTitleScreen && !inLobby && !worldClient.connected) {
+          worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
+        }
         if (enterImmediately && titleMenu.isVisible()) {
           void titleMenu.triggerStart();
         }
@@ -2222,7 +2304,9 @@ async function bootstrap(): Promise<void> {
       );
       syncOnlineStatusUi("online");
       titleMenu.setAuthState("authenticated", onlineService.account.username);
-      worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
+      if (!onTitleScreen && !inLobby && !worldClient.connected) {
+        worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
+      }
     } else if (onlineService.serverReachable) {
       titleAuthModal.setSessionState(null, null, true);
       syncOnlineStatusUi("online");
@@ -3675,16 +3759,15 @@ async function bootstrap(): Promise<void> {
           hud.appendChat(`[POSE] Performed ${rawMsg}`, "system");
           inpChat.value = "";
         } else {
-          const speaker = lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "You";
-          hud.appendChat(`[${speaker}]: ${rawMsg}`, "normal");
+          const speaker = resolveOnlineDisplayName(lobby.state?.getSelectedCharacter()?.nickname);
+          hud.appendChat(`[${speaker}]: ${rawMsg}`, "normal", { isSelf: true });
           inpChat.value = "";
         }
       });
       return;
     }
     const expandedMsg = expandEmojiShortcodes(rawMsg);
-    const activeSpeaker =
-      lobby.state?.getSelectedCharacter()?.nickname ?? activeCharacterProfile?.name ?? "You";
+    const activeSpeaker = resolveOnlineDisplayName(lobby.state?.getSelectedCharacter()?.nickname);
     if (sparringRef?.state.getActiveRoom()) {
       sparringRef.state.postRoomChat(expandedMsg);
       sparringRef.handlePlayerChatMessage(activeSpeaker, expandedMsg);
@@ -3692,7 +3775,7 @@ async function bootstrap(): Promise<void> {
     if (worldClient.connected) {
       worldClient.sendTownChat(expandedMsg);
       uiSfx.play("chatPop");
-      hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal");
+      hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal", { isSelf: true });
       inpChat.value = "";
     } else if (onlineService.isAuthenticated()) {
       uiSfx.play("chatPop");
@@ -3701,11 +3784,11 @@ async function bootstrap(): Promise<void> {
         message: expandedMsg,
         world_slug: activeOnlineWorldSlug,
       });
-      hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal");
+      hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal", { isSelf: true });
       inpChat.value = "";
     } else {
       uiSfx.play("chatPop");
-      hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal");
+      hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal", { isSelf: true });
       inpChat.value = "";
     }
     // Replika-style 3D Avatar Auto-Reaction: wave, laugh, dance, or sit in sync with natural chat cues!
@@ -4434,7 +4517,10 @@ async function bootstrap(): Promise<void> {
         : Math.hypot(pose.vel[0], pose.vel[2]) > 15
           ? "run"
           : "wait";
-      worldClient.sendMovement(pose.pos, pose.vel, pose.is_right, animState, null);
+      const curClip = renderer.getActiveClipName();
+      const isLocomotionClip = !curClip || /^(wait2?|idle|walk|dash|jump|dashjump)/i.test(curClip);
+      const syncedPoseClip = animState === "wait" && !isLocomotionClip ? curClip : null;
+      worldClient.sendMovement(pose.pos, pose.vel, pose.is_right, animState, syncedPoseClip);
     }
 
     frames += 1;

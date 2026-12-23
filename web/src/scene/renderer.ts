@@ -505,6 +505,10 @@ export class ElswordRenderer {
     return this.activeWorldKey;
   }
 
+  public getActiveClipName(): string {
+    return this.activeClip;
+  }
+
   public setWorldPortals(portals: readonly WorldPortalPoint[]): void {
     this.worldPortals.setPortals(portals);
     this.pinnedWorldKeys.clear();
