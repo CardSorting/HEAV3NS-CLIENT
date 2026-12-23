@@ -38,7 +38,7 @@ test("shouldCacheBustAssetPath targets mutable manifests & WASM while keeping im
   assert.equal(shouldCacheBustAssetPath("/wasm/elsword_client_core.wasm"), true);
   assert.equal(shouldCacheBustAssetPath("/staging/assets/fx_manifest.json"), true);
   assert.equal(
-    shouldCacheBustAssetPath("https://api.heav3ns.com/v1/assets/hero_fx_manifest.json"),
+    shouldCacheBustAssetPath("https://play.onjoysword.top/v1/assets/hero_fx_manifest.json"),
     true
   );
   assert.equal(shouldCacheBustAssetPath("/asset-cdn-manifest.json"), true);

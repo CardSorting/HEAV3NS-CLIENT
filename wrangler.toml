@@ -1,7 +1,10 @@
 # [LAYER: INFRASTRUCTURE]
-# Cloudflare Workers Static Assets configuration for HEAV3NS Client (`play.onjoysword.top`).
-# Disables legacy *.workers.dev subdomain so the custom domain is the sole canonical origin.
+# Unified single-domain Cloudflare Worker for HEAV3NS (`https://play.onjoysword.top`).
+# Serves static client assets directly from Cloudflare Static Assets CDN while routing
+# API, WebSocket, SSE, health, and R2 asset endpoints to `heav3ns-edge-fabric` over a
+# zero-hop Service Binding. Legacy `*.workers.dev` is disabled (`workers_dev = false`).
 name = "heav3ns-client"
+main = "cloudflare/client-edge.mjs"
 compatibility_date = "2026-11-01"
 workers_dev = false
 
@@ -11,3 +14,16 @@ routes = [
 
 [assets]
 directory = "web/dist"
+binding = "ASSETS"
+run_worker_first = [
+  "/v1/*",
+  "/api/*",
+  "/health",
+  "/healthz",
+  "/readyz",
+  "/internal/*",
+]
+
+[[services]]
+binding = "EDGE_FABRIC"
+service = "heav3ns-edge-fabric"

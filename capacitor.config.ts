@@ -53,8 +53,6 @@ const config: CapacitorMobileConfig = {
     allowNavigation: [
       "play.onjoysword.top",
       "*.onjoysword.top",
-      "api.heav3ns.com",
-      "*.heav3ns.com",
     ],
   },
   ios: {

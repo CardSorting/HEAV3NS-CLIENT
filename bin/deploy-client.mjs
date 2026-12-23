@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** [LAYER: UI] */
 // Non-interactive HEAV3NS Client build, compliance check & Cloudflare Workers Custom Domain deploy
-// (builds lean R2-backed web/dist against https://api.heav3ns.com and deploys to https://play.onjoysword.top).
+// (builds lean R2-backed web/dist and deploys unified single-origin https://play.onjoysword.top).
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
