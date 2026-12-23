@@ -304,3 +304,129 @@ test("OnlineServiceClient enforces epoch fencing, single-flight dedup, 409 self-
   assert.equal(wishCalls, 1);
   assert.equal(client.profile?.revision, 10);
 });
+
+test("OnlineSyncBridge drains offline outbox FIFO with stable Idempotency-Keys & respects ADR-0012 retry semantics", async () => {
+  const seenKeys = [];
+  let csAttempts = 0;
+  let containmentCalls = 0;
+
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const hdrs = init.headers ?? {};
+    if (u.endsWith("/v1/auth/login")) {
+      return Response.json({
+        ok: true,
+        token: "hv_tok_outbox",
+        account: {
+          account_id: "acc_ob",
+          user_uid: 10100,
+          username: "outbox_hero",
+          status: "active",
+          platform_role: "player",
+        },
+        profile: {
+          account_id: "acc_ob",
+          user_uid: 10100,
+          username: "outbox_hero",
+          selected_unit_uid: null,
+          selected_client_uid: null,
+          kching_balance: 50000,
+          characters: [],
+          inventory_json: {},
+          cashshop_json: {},
+          economy_json: {},
+          companions_json: {},
+          skills_json: {},
+          poses_json: {},
+          worlds_favorites: ["velder_village"],
+          revision: 1,
+          updated_at: "2026-12-22T00:00:00Z",
+        },
+      });
+    }
+    if (u.endsWith("/v1/cashshop/purchase")) {
+      const body = JSON.parse(String(init.body ?? "{}"));
+      if (body.item_id === "containment_blocked_item") {
+        containmentCalls += 1;
+        return Response.json(
+          {
+            ok: false,
+            classification: "containment",
+            retryable: false,
+            error: { code: "service_unavailable", message: "kill-switch active" },
+          },
+          { status: 503 }
+        );
+      }
+      csAttempts += 1;
+      seenKeys.push(hdrs["Idempotency-Key"]);
+      // First attempt returns retryable 409 settlement_in_flight -> client MUST retry once with SAME key
+      if (csAttempts === 1) {
+        return Response.json(
+          {
+            ok: false,
+            retryable: true,
+            error: { code: "settlement_in_flight", message: "in flight" },
+          },
+          { status: 409 }
+        );
+      }
+      return Response.json({
+        ok: true,
+        tx_id: "tx_ob_1",
+        receipt_hash: "b".repeat(64),
+        kching_balance: 49500,
+        revision: 2,
+      });
+    }
+    if (u.endsWith("/v1/economy/wish")) {
+      seenKeys.push(hdrs["Idempotency-Key"]);
+      return Response.json({
+        ok: true,
+        tx_id: "tx_ob_wish_1",
+        receipt_hash: "c".repeat(64),
+        revision: 3,
+        drops: [{ pull_index: 1, rarity: 4, reward_id: "velder_r4" }],
+      });
+    }
+    return Response.json({ ok: true });
+  };
+
+  const client = new OnlineServiceClient("http://127.0.0.1:8080", mockFetch, "");
+  let revokedReason = "";
+  const bridge = new OnlineSyncBridge(client, {
+    collectPatch: () => ({}),
+    onSessionInvalidated: (r) => {
+      revokedReason = r;
+    },
+  });
+
+  // Queue 2 mutations while offline (not authenticated yet)
+  await bridge.settleOrQueueCashShopPurchase("velder_wings", 500, 1, "idem-offline-cs-1");
+  await bridge.settleOrQueueGachaWish("velder_standard", 1, "idem-offline-wish-1");
+  assert.equal(bridge.getOutboxLength(), 2);
+
+  // Login -> automatically drains outbox in FIFO order (and retries transient 409 with SAME Idempotency-Key!)
+  const loggedIn = await bridge.loginAndHydrate("outbox_hero", "Pass!2026");
+  assert.equal(loggedIn, true);
+  // Wait briefly for async drainOutbox fired inside loginAndHydrate
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(bridge.getOutboxLength(), 0);
+  assert.deepEqual(seenKeys, [
+    "idem-offline-cs-1",
+    "idem-offline-cs-1",
+    "idem-offline-wish-1",
+  ]);
+  assert.equal(client.profile?.revision, 3);
+
+  // Containment kill-switch (503 classification=containment, retryable=false) MUST NOT retry!
+  const blocked = await client.purchaseCashShopItem("containment_blocked_item", 100, 1, "idem-ks");
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.classification, "containment");
+  assert.equal(containmentCalls, 1, "kill-switch 503 must never be blindly retried");
+
+  // External security termination (CloseFrame 4001) clears session & fires onSessionInvalidated
+  client.handleExternalRevocation("account_contained");
+  assert.equal(client.isAuthenticated(), false);
+  assert.equal(revokedReason, "account_contained");
+});

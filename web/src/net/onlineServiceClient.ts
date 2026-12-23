@@ -1,12 +1,14 @@
 /**
  * Typed HTTP + Bearer Session + SSE Client for `HEAV3NS-SERVER` (`onlineServiceClient.ts`).
  *
- * Implements GALXAI's Epoch-Fenced Auth & Single-Flight SWR Client Invariants:
- * - Monotonic `authEpoch` fencing: login/logout/revoke-all/401 bumps `authEpoch` so stale in-flight
- *   responses can NEVER overwrite newer authenticated or logged-out state.
+ * Implements GALXAI & HEAV3NS-SERVER Zenith Client Invariants:
+ * - Monotonic `authEpoch` fencing (stale login/restore/sync responses can never overwrite newer state).
  * - In-flight Single-Flight deduplication on `registerOrLogin` and `syncProfileState`.
  * - Optimistic `expected_revision` CAS + automatic `409 Conflict` server-profile self-healing.
- * - Server-authoritative idempotent Cash Shop & Gacha Wish settlement (`Idempotency-Key`).
+ * - Server-authoritative idempotent Cash Shop & Gacha Wish settlement (`Idempotency-Key`) with
+ *   bounded single jittered retry ONLY on retryable `503 capacity` or `409 settlement_in_flight`.
+ * - Complete endpoint parity: Auth, `revoke-all`, Cloud Profile, 16-Slot Roster, Cash Shop,
+ *   Gacha Wish, Guilds, Sparring/RP Rooms, Presence, Chat, and `Last-Event-ID`/`stream.gap` SSE.
  */
 
 export interface OnlineBootstrapInfo {
@@ -91,11 +93,50 @@ export interface OnlineSettlementResult {
   ok: boolean;
   tx_id?: string;
   receipt_hash?: string;
+  work_status?: string;
   deduplicated?: boolean;
   kching_balance?: number;
   revision?: number;
   drops?: Array<{ pull_index: number; rarity: number; reward_id: string }>;
+  classification?: string;
+  retryable?: boolean;
+  retry_after_secs?: number;
   error?: string;
+}
+
+export interface OnlineGuildRecord {
+  guild_id: string;
+  name: string;
+  emblem: string;
+  tagline: string;
+  notice: string;
+  level: number;
+  honor_exp: number;
+  max_members: number;
+  members: Array<{
+    account_id: string;
+    user_uid: number;
+    nickname: string;
+    hero_id: string;
+    second_class_id: string;
+    grade: string;
+    online: boolean;
+  }>;
+}
+
+export interface OnlineSparringRoomRecord {
+  room_id: string;
+  room_code: string;
+  channel_id: string;
+  mode: string;
+  theme: string;
+  mood: string;
+  title: string;
+  scenario: string;
+  stage_slug: string;
+  host_account_id: string;
+  host_nickname: string;
+  max_players: number;
 }
 
 export interface OnlinePresencePeer {
@@ -123,6 +164,7 @@ export interface OnlineAuthResult {
 }
 
 export interface OnlineEventMessage {
+  id?: string;
   event: string;
   data: Record<string, unknown>;
 }
@@ -151,7 +193,7 @@ function safeWriteToken(token: string): void {
   }
 }
 
-function generateIdempotencyKey(prefix: string): string {
+export function generateIdempotencyKey(prefix: string): string {
   const rand =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID().replace(/-/g, "")
@@ -172,6 +214,41 @@ export function resolveConfiguredAssetBaseUrl(fallback = "/staging/assets"): str
   return trimmed || fallback;
 }
 
+interface ParsedServerError {
+  message: string;
+  code?: string;
+  classification?: string;
+  retryable: boolean;
+  retryAfterSecs?: number;
+}
+
+function parseServerError(
+  status: number,
+  headers: Headers,
+  body: Record<string, unknown>
+): ParsedServerError {
+  const rawErr = body.error;
+  const code =
+    typeof rawErr === "object" && rawErr !== null && "code" in rawErr
+      ? String((rawErr as { code?: unknown }).code ?? "")
+      : undefined;
+  const message =
+    typeof rawErr === "string"
+      ? rawErr
+      : typeof rawErr === "object" && rawErr !== null && "message" in rawErr
+        ? String((rawErr as { message?: unknown }).message ?? `HTTP ${status}`)
+        : `HTTP ${status}`;
+  const classification =
+    typeof body.classification === "string" ? body.classification : undefined;
+  const retryAfterHdr = Number(headers.get("retry-after") ?? "");
+  const retryAfterSecs = Number.isFinite(retryAfterHdr) && retryAfterHdr > 0 ? retryAfterHdr : undefined;
+  const retryable =
+    body.retryable === true ||
+    (status === 503 && classification !== "containment") ||
+    (status === 409 && code === "settlement_in_flight");
+  return { message, code, classification, retryable, retryAfterSecs };
+}
+
 export class OnlineServiceClient {
   public readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
@@ -184,6 +261,7 @@ export class OnlineServiceClient {
   public account: OnlineAccountSummary | null = null;
   public profile: OnlineProfileBundle | null = null;
   public onProfileHealed?: (profile: OnlineProfileBundle) => void;
+  public onSessionInvalidated?: (reason: string) => void;
 
   constructor(
     baseUrl = resolveConfiguredApiBaseUrl(),
@@ -213,12 +291,34 @@ export class OnlineServiceClient {
     safeWriteToken(this.token);
   }
 
+  /**
+   * Immediately clears local session state and bumps `authEpoch` when notified of external
+   * revocation (e.g., KNC WebSocket `CloseFrame 4001` or sibling tab logout broadcast).
+   */
+  public handleExternalRevocation(reason: string): void {
+    const wasAuthed = Boolean(this.token || this.account);
+    this.setToken("");
+    this.account = null;
+    this.profile = null;
+    if (wasAuthed) {
+      this.onSessionInvalidated?.(reason);
+    }
+  }
+
   private headers(withAuth = true, extra?: Record<string, string>): Record<string, string> {
     const h: Record<string, string> = { "Content-Type": "application/json", ...(extra ?? {}) };
     if (withAuth && this.token) {
       h.Authorization = `Bearer ${this.token}`;
     }
     return h;
+  }
+
+  private checkAuthStatus(status: number, reason: string): boolean {
+    if (status === 401 || status === 403) {
+      this.handleExternalRevocation(reason);
+      return true;
+    }
+    return false;
   }
 
   public async probeBootstrap(): Promise<OnlineBootstrapInfo | null> {
@@ -258,11 +358,7 @@ export class OnlineServiceClient {
         return { ok: false, error: "Session epoch superseded." };
       }
       if (!resp.ok) {
-        if (resp.status === 401 || resp.status === 403) {
-          this.setToken("");
-          this.account = null;
-          this.profile = null;
-        }
+        this.checkAuthStatus(resp.status, `session_restore_http_${resp.status}`);
         return { ok: false, error: `HTTP ${resp.status}` };
       }
       const data = (await resp.json()) as {
@@ -406,10 +502,7 @@ export class OnlineServiceClient {
           body: JSON.stringify(patch),
         });
         if (startedEpoch !== this.authEpoch) return null;
-        if (resp.status === 401 || resp.status === 403) {
-          this.setToken("");
-          this.account = null;
-          this.profile = null;
+        if (this.checkAuthStatus(resp.status, `profile_sync_http_${resp.status}`)) {
           return null;
         }
         if (resp.status === 409) {
@@ -447,6 +540,82 @@ export class OnlineServiceClient {
     }
   }
 
+  private async executeIdempotentSettlement(
+    path: string,
+    payload: Record<string, unknown>,
+    idempotencyKey: string,
+    maxRetries = 1
+  ): Promise<OnlineSettlementResult> {
+    if (!this.token) return { ok: false, error: "Not authenticated." };
+    const startedEpoch = this.authEpoch;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      try {
+        const resp = await this.fetchImpl(`${this.baseUrl}${path}`, {
+          method: "POST",
+          headers: this.headers(true, { "Idempotency-Key": idempotencyKey }),
+          body: JSON.stringify(payload),
+        });
+        const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+        if (startedEpoch !== this.authEpoch) {
+          return { ok: false, error: "Session epoch superseded." };
+        }
+        if (this.checkAuthStatus(resp.status, `settlement_http_${resp.status}`)) {
+          return { ok: false, error: `HTTP ${resp.status}`, retryable: false };
+        }
+        if (!resp.ok || raw.ok !== true) {
+          const parsed = parseServerError(resp.status, resp.headers, raw);
+          // Bounded single retry ONLY for retryable 503 capacity or 409 settlement_in_flight
+          // (never retries containment kill-switches or payload_mismatch!).
+          if (parsed.retryable && attempt < maxRetries) {
+            const delayMs = Math.min(400, Math.max(40, (parsed.retryAfterSecs ?? 0.1) * 100));
+            await new Promise((r) => setTimeout(r, delayMs));
+            continue;
+          }
+          return {
+            ok: false,
+            error: parsed.message,
+            classification: parsed.classification,
+            retryable: parsed.retryable,
+            retry_after_secs: parsed.retryAfterSecs,
+          };
+        }
+
+        const result: OnlineSettlementResult = {
+          ok: true,
+          tx_id: typeof raw.tx_id === "string" ? raw.tx_id : undefined,
+          receipt_hash:
+            typeof raw.receipt_hash === "string"
+              ? raw.receipt_hash
+              : resp.headers.get("x-heav3ns-work-sha256") ?? undefined,
+          work_status: resp.headers.get("x-heav3ns-work-status") ?? undefined,
+          deduplicated: Boolean(raw.deduplicated),
+          kching_balance:
+            typeof raw.kching_balance === "number" ? raw.kching_balance : undefined,
+          revision: typeof raw.revision === "number" ? raw.revision : undefined,
+          drops: Array.isArray(raw.drops)
+            ? (raw.drops as OnlineSettlementResult["drops"])
+            : undefined,
+        };
+        if (this.profile) {
+          this.profile = {
+            ...this.profile,
+            kching_balance: result.kching_balance ?? this.profile.kching_balance,
+            revision: result.revision ?? this.profile.revision,
+          };
+        }
+        return result;
+      } catch {
+        if (attempt < maxRetries) {
+          await new Promise((r) => setTimeout(r, 80));
+          continue;
+        }
+        return { ok: false, retryable: true, error: "Server unreachable." };
+      }
+    }
+    return { ok: false, retryable: true, error: "Settlement retry budget exhausted." };
+  }
+
   /**
    * Server-authoritative idempotent Cash Shop settlement (`Idempotency-Key` protected).
    */
@@ -456,42 +625,12 @@ export class OnlineServiceClient {
     quantity = 1,
     idempotencyKey?: string
   ): Promise<OnlineSettlementResult> {
-    if (!this.token) return { ok: false, error: "Not authenticated." };
-    const startedEpoch = this.authEpoch;
     const idem = idempotencyKey?.trim() || generateIdempotencyKey("cs");
-    try {
-      const resp = await this.fetchImpl(`${this.baseUrl}/v1/cashshop/purchase`, {
-        method: "POST",
-        headers: this.headers(true, { "Idempotency-Key": idem }),
-        body: JSON.stringify({ item_id: itemId, price_kc: priceKc, quantity }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as Omit<OnlineSettlementResult, "error"> & {
-        error?: { message?: string } | string;
-      };
-      if (startedEpoch !== this.authEpoch) {
-        return { ok: false, error: "Session epoch superseded." };
-      }
-      if (!resp.ok || !data.ok) {
-        const msg =
-          typeof data.error === "string"
-            ? data.error
-            : data.error?.message ?? `HTTP ${resp.status}`;
-        return { ok: false, error: msg };
-      }
-      if (this.profile && typeof data.kching_balance === "number") {
-        this.profile = {
-          ...this.profile,
-          kching_balance: data.kching_balance,
-          revision: data.revision ?? this.profile.revision,
-        };
-      }
-      return {
-        ...data,
-        error: typeof data.error === "string" ? data.error : data.error?.message,
-      };
-    } catch {
-      return { ok: false, error: "Server unreachable." };
-    }
+    return this.executeIdempotentSettlement(
+      "/v1/cashshop/purchase",
+      { item_id: itemId, price_kc: priceKc, quantity },
+      idem
+    );
   }
 
   /**
@@ -502,37 +641,28 @@ export class OnlineServiceClient {
     count: 1 | 10 = 1,
     idempotencyKey?: string
   ): Promise<OnlineSettlementResult> {
-    if (!this.token) return { ok: false, error: "Not authenticated." };
-    const startedEpoch = this.authEpoch;
     const idem = idempotencyKey?.trim() || generateIdempotencyKey("wish");
+    return this.executeIdempotentSettlement(
+      "/v1/economy/wish",
+      { banner_id: bannerId, count },
+      idem
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 16-Slot Character Roster
+  // ---------------------------------------------------------------------------
+  public async listCharacters(): Promise<OnlineCharacterUnit[]> {
+    if (!this.token) return [];
     try {
-      const resp = await this.fetchImpl(`${this.baseUrl}/v1/economy/wish`, {
-        method: "POST",
-        headers: this.headers(true, { "Idempotency-Key": idem }),
-        body: JSON.stringify({ banner_id: bannerId, count }),
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/roster/characters`, {
+        headers: this.headers(true),
       });
-      const data = (await resp.json().catch(() => ({}))) as Omit<OnlineSettlementResult, "error"> & {
-        error?: { message?: string } | string;
-      };
-      if (startedEpoch !== this.authEpoch) {
-        return { ok: false, error: "Session epoch superseded." };
-      }
-      if (!resp.ok || !data.ok) {
-        const msg =
-          typeof data.error === "string"
-            ? data.error
-            : data.error?.message ?? `HTTP ${resp.status}`;
-        return { ok: false, error: msg };
-      }
-      if (this.profile && typeof data.revision === "number") {
-        this.profile = { ...this.profile, revision: data.revision };
-      }
-      return {
-        ...data,
-        error: typeof data.error === "string" ? data.error : data.error?.message,
-      };
+      if (!resp.ok) return [];
+      const data = (await resp.json()) as { ok?: boolean; characters?: OnlineCharacterUnit[] };
+      return data.ok && Array.isArray(data.characters) ? data.characters : [];
     } catch {
-      return { ok: false, error: "Server unreachable." };
+      return [];
     }
   }
 
@@ -557,23 +687,171 @@ export class OnlineServiceClient {
     }
   }
 
-  public async listGuilds(): Promise<unknown[]> {
+  public async deleteCharacter(unitUid: number): Promise<boolean> {
+    if (!this.token) return false;
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/roster/characters/${unitUid}`, {
+        method: "DELETE",
+        headers: this.headers(true),
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  public async selectCharacter(unitUid: number): Promise<OnlineCharacterUnit | null> {
+    if (!this.token) return null;
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/roster/select`, {
+        method: "PUT",
+        headers: this.headers(true),
+        body: JSON.stringify({ unit_uid: unitUid }),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { ok?: boolean; character?: OnlineCharacterUnit };
+      return data.ok ? data.character ?? null : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Guilds & Sparring / RP Rooms
+  // ---------------------------------------------------------------------------
+  public async listGuilds(): Promise<OnlineGuildRecord[]> {
     try {
       const resp = await this.fetchImpl(`${this.baseUrl}/v1/guilds`);
       if (!resp.ok) return [];
-      const data = (await resp.json()) as { ok?: boolean; guilds?: unknown[] };
+      const data = (await resp.json()) as { ok?: boolean; guilds?: OnlineGuildRecord[] };
       return data.ok && Array.isArray(data.guilds) ? data.guilds : [];
     } catch {
       return [];
     }
   }
 
-  public async listSparringRooms(): Promise<unknown[]> {
+  public async createGuild(input: {
+    name: string;
+    emblem?: string;
+    tagline?: string;
+    nickname: string;
+    hero_id: string;
+    second_class_id: string;
+  }): Promise<OnlineGuildRecord | null> {
+    if (!this.token) return null;
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/guilds`, {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify(input),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { ok?: boolean; guild?: OnlineGuildRecord };
+      return data.ok ? data.guild ?? null : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async joinGuild(
+    guildId: string,
+    input: { nickname: string; hero_id: string; second_class_id: string }
+  ): Promise<OnlineGuildRecord | null> {
+    if (!this.token) return null;
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/guilds/${encodeURIComponent(guildId)}/join`, {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify(input),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { ok?: boolean; guild?: OnlineGuildRecord };
+      return data.ok ? data.guild ?? null : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async leaveGuild(guildId: string): Promise<boolean> {
+    if (!this.token) return false;
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/guilds/${encodeURIComponent(guildId)}/leave`, {
+        method: "POST",
+        headers: this.headers(true),
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  public async listSparringRooms(): Promise<OnlineSparringRoomRecord[]> {
     try {
       const resp = await this.fetchImpl(`${this.baseUrl}/v1/sparring/rooms`);
       if (!resp.ok) return [];
-      const data = (await resp.json()) as { ok?: boolean; rooms?: unknown[] };
+      const data = (await resp.json()) as { ok?: boolean; rooms?: OnlineSparringRoomRecord[] };
       return data.ok && Array.isArray(data.rooms) ? data.rooms : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async createSparringRoom(input: {
+    host_nickname: string;
+    host_hero_id: string;
+    title: string;
+    scenario?: string;
+    mode?: string;
+    theme?: string;
+    mood?: string;
+    stage_slug?: string;
+    max_players?: number;
+  }): Promise<OnlineSparringRoomRecord | null> {
+    if (!this.token) return null;
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/sparring/rooms`, {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify(input),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { ok?: boolean; room?: OnlineSparringRoomRecord };
+      return data.ok ? data.room ?? null : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async appendSparringChronicle(
+    roomId: string,
+    input: { sender: string; kind?: string; text: string }
+  ): Promise<boolean> {
+    if (!this.token) return false;
+    try {
+      const resp = await this.fetchImpl(
+        `${this.baseUrl}/v1/sparring/rooms/${encodeURIComponent(roomId)}/chronicle`,
+        {
+          method: "POST",
+          headers: this.headers(true),
+          body: JSON.stringify(input),
+        }
+      );
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Presence, Chat & Resilient SSE
+  // ---------------------------------------------------------------------------
+  public async listPresence(worldSlug?: string): Promise<OnlinePresencePeer[]> {
+    try {
+      const q = worldSlug ? `?world_slug=${encodeURIComponent(worldSlug)}` : "";
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/presence${q}`);
+      if (!resp.ok) return [];
+      const data = (await resp.json()) as { ok?: boolean; peers?: OnlinePresencePeer[] };
+      return data.ok && Array.isArray(data.peers) ? data.peers : [];
     } catch {
       return [];
     }
@@ -597,6 +875,9 @@ export class OnlineServiceClient {
         headers: this.headers(true),
         body: JSON.stringify(input),
       });
+      if (this.checkAuthStatus(resp.status, `presence_http_${resp.status}`)) {
+        return [];
+      }
       if (!resp.ok) return [];
       const data = (await resp.json()) as { ok?: boolean; peers?: OnlinePresencePeer[] };
       return data.ok && Array.isArray(data.peers) ? data.peers : [];
@@ -618,6 +899,9 @@ export class OnlineServiceClient {
         headers: this.headers(true),
         body: JSON.stringify(input),
       });
+      if (this.checkAuthStatus(resp.status, `chat_http_${resp.status}`)) {
+        return false;
+      }
       return resp.ok;
     } catch {
       return false;
@@ -626,7 +910,8 @@ export class OnlineServiceClient {
 
   public subscribeEvents(
     topic: string,
-    onEvent: (msg: OnlineEventMessage) => void
+    onEvent: (msg: OnlineEventMessage) => void,
+    onGap?: () => void
   ): () => void {
     if (typeof EventSource === "undefined") {
       return () => {};
@@ -637,14 +922,25 @@ export class OnlineServiceClient {
       "chat.message",
       "presence.update",
       "guild.created",
+      "guild.member_joined",
       "sparring.room_created",
+      "sparring.member_joined",
       "sparring.chronicle",
+      "stream.gap",
     ];
     for (const evName of eventTypes) {
       es.addEventListener(evName, (evt: MessageEvent) => {
         try {
           const parsed = JSON.parse(String(evt.data ?? "{}")) as Record<string, unknown>;
-          onEvent({ event: evName, data: parsed });
+          if (evName === "stream.gap") {
+            onGap?.();
+            return;
+          }
+          onEvent({
+            id: typeof evt.lastEventId === "string" && evt.lastEventId ? evt.lastEventId : undefined,
+            event: evName,
+            data: parsed,
+          });
         } catch {
           // ignore malformed SSE payload
         }

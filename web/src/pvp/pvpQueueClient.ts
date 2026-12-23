@@ -10,6 +10,7 @@
  * Fails gracefully to local practice matchmaking when the browser client is running
  * offline without a live `127.0.0.1:8080` session.
  */
+import { resolveConfiguredApiBaseUrl } from "../net/onlineServiceClient.ts";
 import type { PvpMatchType } from "./types.ts";
 
 export interface EnqueueResponse {
@@ -34,7 +35,10 @@ export class PvpQueueClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
 
-  constructor(baseUrl = "", fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)) {
+  constructor(
+    baseUrl = resolveConfiguredApiBaseUrl(),
+    fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)
+  ) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.fetchImpl = fetchImpl;
   }

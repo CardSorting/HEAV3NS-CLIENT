@@ -1310,6 +1310,9 @@ async function bootstrap(): Promise<void> {
     return { nonCompanionItems, unlockedCount: compItems.length };
   };
 
+  let activeOnlineWorldSlug = "ruben_village";
+  let onlineSyncRef: OnlineSyncBridge | null = null;
+
   // Modular Modern Gacha & 3D Dress-Up Boutique Cash Shop (M) — Strictly Lazy-Loaded on Open!
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {
     onDeliverToBag(items) {
@@ -1318,9 +1321,22 @@ async function bootstrap(): Promise<void> {
         hud.addPurchasedBagItems(nonCompanionItems);
         uiSfx.play("purchase");
       }
+      if (onlineSyncRef && items.length > 0) {
+        for (const it of items) {
+          void onlineSyncRef.settleOrQueueCashShopPurchase(
+            String(it.productId ?? it.name ?? "atelier_item"),
+            0,
+            Math.max(1, it.qty ?? 1)
+          );
+        }
+        onlineSyncRef.scheduleProfileSync();
+      }
     },
     onBuyAndEquip(items) {
       const { nonCompanionItems, unlockedCount } = unlockDeliveredCompanions(items);
+      if (onlineSyncRef) {
+        onlineSyncRef.scheduleProfileSync();
+      }
       if (nonCompanionItems.length === 0) {
         return { addedCount: unlockedCount, equippedCount: unlockedCount, skippedReasons: [] };
       }
@@ -1904,6 +1920,14 @@ async function bootstrap(): Promise<void> {
     onStats(tx, rx, udp) {
       netStats.innerHTML = `TX: <b>${tx}</b> | RX: <b>${rx}</b> | UDP: <b>${udp}</b>`;
     },
+    onSessionTerminated(reason) {
+      onlineService.handleExternalRevocation(reason);
+      onlineSyncRef?.stopLiveStreams();
+      hud.appendChat(
+        `[SECURITY] Online session terminated by server (${reason}). Please sign in again.`,
+        "system"
+      );
+    },
   });
 
   const onlineSync = new OnlineSyncBridge(onlineService, {
@@ -1918,14 +1942,27 @@ async function bootstrap(): Promise<void> {
         wallet: economyLedger.getWallet(),
       },
       companions_json: companionState.getSnapshot() as unknown as Record<string, unknown>,
+      worlds_favorites: [activeOnlineWorldSlug],
     }),
-    onRemoteChat: (sender, message) => {
+    onHydrateProfile: (profile) => {
+      hud.appendChat(
+        `[CLOUD] Synced profile rev ${profile.revision} (K-Ching=${profile.kching_balance.toLocaleString()}, Roster=${profile.characters.length}/16).`,
+        "system"
+      );
+    },
+    onRemoteChat: (sender, message, worldSlug) => {
       if (!net.activeUnit) {
-        hud.appendChat(`[${sender}]: ${message}`, "normal");
+        const prefix = worldSlug && worldSlug !== activeOnlineWorldSlug ? `[${worldSlug}] ` : "";
+        hud.appendChat(`${prefix}[${sender}]: ${message}`, "normal");
       }
+    },
+    onSessionInvalidated: (reason) => {
+      net.disconnect();
+      hud.appendChat(`[SECURITY] Session ended (${reason}) — switched to local mode.`, "system");
     },
     onStatusLog: (line) => hud.appendChat(line, "system"),
   });
+  onlineSyncRef = onlineSync;
   companionState.onChange(() => onlineSync.scheduleProfileSync());
   void onlineSync.initializeAutoConnect();
 
@@ -2631,6 +2668,7 @@ async function bootstrap(): Promise<void> {
             getWorldDisplayName(world.slug, world.name)
           );
           worldMapRef?.setActiveSlug(world.slug);
+          activeOnlineWorldSlug = world.slug;
           worldBgm.playForZone(world.slug);
           setAmbienceZone(world.slug);
           uiSfx.play("warp");
@@ -2756,6 +2794,14 @@ async function bootstrap(): Promise<void> {
     },
     onGuildChatMessage(sender, text) {
       hud.appendChat(`[GUILD] ${sender}: ${text}`, "guild");
+      if (onlineService.isAuthenticated()) {
+        void onlineService.sendOnlineChat({
+          sender_nick: sender,
+          message: text,
+          world_slug: activeOnlineWorldSlug,
+          channel: "guild",
+        });
+      }
     },
     onLog(msg) {
       hud.appendChat(msg, "system");
@@ -3190,7 +3236,7 @@ async function bootstrap(): Promise<void> {
             nickname: sel.nickname,
             hero_id: sel.characterId,
             second_class_id: sel.secondClassId ?? "",
-            world_slug: "ruben_village",
+            world_slug: activeOnlineWorldSlug,
             pos: pose?.pos ?? [0, 0, 0],
             is_right: pose?.is_right ?? true,
           };
@@ -3234,6 +3280,43 @@ async function bootstrap(): Promise<void> {
               : `[MOUNT] ${res.reason ?? "Unable to mount."}`,
             "system"
           );
+        });
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/online") {
+        const d = onlineSync.getDiagnostics();
+        hud.appendChat(
+          `[ONLINE] reachable=${d.serverReachable} auth=${d.authenticated} user=${d.username ?? "guest"} rev=${d.revision ?? 0} epoch=${d.authEpoch} outbox=${d.outboxLength} world=${activeOnlineWorldSlug}`,
+          "system"
+        );
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/sync") {
+        void onlineSync.drainOutbox().then(() => onlineSync.flushProfileSync()).then((p) => {
+          hud.appendChat(
+            p
+              ? `[ONLINE] Cloud profile synced (rev ${p.revision}).`
+              : "[ONLINE] Sync queued or offline mode active.",
+            "system"
+          );
+        });
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/logout") {
+        net.disconnect();
+        void onlineSync.logoutAndBroadcast(false).then(() => {
+          hud.appendChat("[ONLINE] Logged out cleanly.", "system");
+        });
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/revoke-all") {
+        net.disconnect();
+        void onlineSync.logoutAndBroadcast(true).then(() => {
+          hud.appendChat("[SECURITY] Revoked all active sessions & tunnels across devices.", "system");
         });
         inpChat.value = "";
         return;
@@ -3298,7 +3381,7 @@ async function bootstrap(): Promise<void> {
       void onlineService.sendOnlineChat({
         sender_nick: activeSpeaker,
         message: expandedMsg,
-        world_slug: "ruben_village",
+        world_slug: activeOnlineWorldSlug,
       });
       hud.appendChat(`[${activeSpeaker}]: ${expandedMsg}`, "normal");
       inpChat.value = "";

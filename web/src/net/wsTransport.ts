@@ -12,13 +12,20 @@ export interface NetCallbacks {
   onChat(sender: string, message: string): void;
   onUdpEvent(ev: UdpEvent): void;
   onStats(tx: number, rx: number, udp: number): void;
+  /** Fired when HEAV3NS-SERVER SessionContextBridge terminates the tunnel (CloseFrame 4001). */
+  onSessionTerminated?(reason: string): void;
 }
+
+const MAX_AUTO_RECONNECT_ATTEMPTS = 6;
 
 export class ProductionWsTransport {
   private tcpWs: WebSocket | null = null;
   private udpWs: WebSocket | null = null;
   private heartbeatTimer: number | null = null;
   private udpKeepaliveTimer: number | null = null;
+  private reconnectTimer: number | null = null;
+  private reconnectAttempt = 0;
+  private manualDisconnect = false;
   private pendingCreds: { username: string; password: string } | null = null;
   public userUid = 0;
   public activeUnit: UnitSummary | null = null;
@@ -47,10 +54,12 @@ export class ProductionWsTransport {
 
   async connectAndLogin(username: string, password: string): Promise<void> {
     this.disconnect();
+    this.manualDisconnect = false;
+    this.reconnectAttempt = 0;
     this.core.reset();
     this.pendingCreds = { username, password };
     this.cb.onStatus("connecting", "Connecting to /v1/tcp-tunnel/9300...");
-    this.cb.onLog(`[NET] Ensuring local account '${username}' via POST /v1/login/register (idempotent)...`);
+    this.cb.onLog(`[NET] Ensuring account '${username}' via POST /v1/login/register (idempotent)...`);
 
     // Best-effort registration on HEAV3NS-SERVER (409 already exists is completely fine)
     try {
@@ -63,12 +72,17 @@ export class ProductionWsTransport {
       // Ignore if server handles auto-provision or offline
     }
 
+    this.openTcpSocket();
+  }
+
+  private openTcpSocket(): void {
     const wsUrl = `${this.wsBaseUrl()}/v1/tcp-tunnel/9300`;
     const ws = new WebSocket(wsUrl);
     ws.binaryType = "arraybuffer";
     this.tcpWs = ws;
 
     ws.addEventListener("open", () => {
+      this.reconnectAttempt = 0;
       this.cb.onLog(`[TCP] WebSocket open -> ${wsUrl} (awaiting KNC 0x0001 SA handshake)`);
     });
 
@@ -84,13 +98,50 @@ export class ProductionWsTransport {
     });
 
     ws.addEventListener("close", (ev) => {
+      this.stopTimers();
+      // HEAV3NS-SERVER SessionContextBridge sends CloseFrame 4001 on containment / revoke-all / supersede
+      if (ev.code === 4001) {
+        const reason = ev.reason || "session_terminated_by_server";
+        this.cb.onLog(`[TCP] Session terminated by server (4001: ${reason}) — auto-reconnect halted.`);
+        this.cb.onStatus("disconnected", `Session ended (${reason})`);
+        this.manualDisconnect = true;
+        this.pendingCreds = null;
+        if (this.udpWs) {
+          this.udpWs.close();
+          this.udpWs = null;
+        }
+        this.cb.onSessionTerminated?.(reason);
+        return;
+      }
+
       this.cb.onLog(`[TCP] Closed (code=${ev.code})`);
       this.cb.onStatus("disconnected", `Closed (${ev.code})`);
-      this.stopTimers();
+
+      if (
+        !this.manualDisconnect &&
+        ev.code !== 1000 &&
+        this.pendingCreds &&
+        this.reconnectAttempt < MAX_AUTO_RECONNECT_ATTEMPTS
+      ) {
+        this.reconnectAttempt += 1;
+        const baseMs = Math.min(15_000, 1_000 * Math.pow(2, this.reconnectAttempt - 1));
+        const jitterMs = Math.floor(Math.random() * 400);
+        const delayMs = baseMs + jitterMs;
+        this.cb.onLog(
+          `[TCP] Scheduling reconnect attempt ${this.reconnectAttempt}/${MAX_AUTO_RECONNECT_ATTEMPTS} in ${delayMs}ms...`
+        );
+        this.reconnectTimer = window.setTimeout(() => {
+          this.reconnectTimer = null;
+          if (!this.manualDisconnect && this.pendingCreds) {
+            this.core.reset();
+            this.openTcpSocket();
+          }
+        }, delayMs);
+      }
     });
 
     ws.addEventListener("error", () => {
-      this.cb.onLog("[TCP] WebSocket error — is local elsword-rust running on 127.0.0.1:8080?");
+      this.cb.onLog("[TCP] WebSocket error — checking HEAV3NS-SERVER availability...");
     });
   }
 
@@ -307,13 +358,18 @@ export class ProductionWsTransport {
   }
 
   disconnect(): void {
+    this.manualDisconnect = true;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.stopTimers();
     if (this.tcpWs) {
-      this.tcpWs.close();
+      this.tcpWs.close(1000, "client_disconnect");
       this.tcpWs = null;
     }
     if (this.udpWs) {
-      this.udpWs.close();
+      this.udpWs.close(1000, "client_disconnect");
       this.udpWs = null;
     }
     this.inBattleField = false;

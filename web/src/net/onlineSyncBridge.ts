@@ -1,16 +1,22 @@
 /**
- * Debounced Cloud Profile & Live Presence Synchronization Bridge (`onlineSyncBridge.ts`).
+ * Resilient Cloud Profile, Offline Outbox Queue, Cross-Tab BroadcastChannel & Live Presence Bridge
+ * (`onlineSyncBridge.ts`).
  *
- * Bridges `OnlineServiceClient` with `HEAV3NS-CLIENT` pure state stores so player
- * progression (roster, economy, companions, poses, world favorites) syncs seamlessly
- * to `HEAV3NS-SERVER` when online while falling back cleanly to localStorage when offline.
+ * Bridges `OnlineServiceClient` with `HEAV3NS-CLIENT` pure state stores:
+ * - Durable local offline outbox (`heav3ns_sync_outbox_v1`, max 64 entries) with stable
+ *   `Idempotency-Key`s so offline purchases, wishes, and profile patches drain automatically in FIFO
+ *   order upon reconnect with zero double-charges.
+ * - Cross-tab `BroadcastChannel("heav3ns_online_sync_v1")` synchronizing logout, revoke-all,
+ *   and authoritative profile revisions across sibling browser tabs.
+ * - Automatic `409 Conflict` server-profile self-healing & `stream.gap` SSE re-hydration.
  */
-import type {
-  OnlineEventMessage,
-  OnlinePresencePeer,
-  OnlineProfileBundle,
-  OnlineProfilePatch,
-  OnlineServiceClient,
+import {
+  generateIdempotencyKey,
+  type OnlineEventMessage,
+  type OnlinePresencePeer,
+  type OnlineProfileBundle,
+  type OnlineProfilePatch,
+  type OnlineServiceClient,
 } from "./onlineServiceClient.ts";
 
 export interface SyncBridgeCallbacks {
@@ -18,7 +24,78 @@ export interface SyncBridgeCallbacks {
   onHydrateProfile?: (profile: OnlineProfileBundle) => void;
   onRemoteChat?: (sender: string, message: string, worldSlug: string) => void;
   onPresencePeers?: (peers: OnlinePresencePeer[]) => void;
+  onSessionInvalidated?: (reason: string) => void;
   onStatusLog?: (line: string) => void;
+}
+
+export type OutboxEntry =
+  | {
+      id: string;
+      kind: "cashshop_purchase";
+      idempotencyKey: string;
+      itemId: string;
+      priceKc: number;
+      quantity: number;
+      createdAtMs: number;
+    }
+  | {
+      id: string;
+      kind: "gacha_wish";
+      idempotencyKey: string;
+      bannerId: string;
+      count: 1 | 10;
+      createdAtMs: number;
+    }
+  | {
+      id: string;
+      kind: "profile_patch";
+      patch: OnlineProfilePatch;
+      createdAtMs: number;
+    };
+
+export interface SyncBridgeDiagnostics {
+  serverReachable: boolean;
+  authenticated: boolean;
+  username: string | null;
+  revision: number | null;
+  authEpoch: number;
+  outboxLength: number;
+  sseActive: boolean;
+}
+
+const OUTBOX_STORAGE_KEY = "heav3ns_sync_outbox_v1";
+const MAX_OUTBOX_ITEMS = 64;
+const BROADCAST_CHANNEL_NAME = "heav3ns_online_sync_v1";
+
+function loadOutboxFromStorage(): OutboxEntry[] {
+  try {
+    if (typeof globalThis !== "undefined" && "localStorage" in globalThis && globalThis.localStorage) {
+      const raw = globalThis.localStorage.getItem(OUTBOX_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as OutboxEntry[]).slice(0, MAX_OUTBOX_ITEMS) : [];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [];
+}
+
+function saveOutboxToStorage(entries: OutboxEntry[]): void {
+  try {
+    if (typeof globalThis !== "undefined" && "localStorage" in globalThis && globalThis.localStorage) {
+      if (entries.length === 0) {
+        globalThis.localStorage.removeItem(OUTBOX_STORAGE_KEY);
+      } else {
+        globalThis.localStorage.setItem(
+          OUTBOX_STORAGE_KEY,
+          JSON.stringify(entries.slice(0, MAX_OUTBOX_ITEMS))
+        );
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export class OnlineSyncBridge {
@@ -28,18 +105,258 @@ export class OnlineSyncBridge {
   private presenceTimer: ReturnType<typeof setInterval> | null = null;
   private unsubscribeSse: (() => void) | null = null;
   private pendingPatch: OnlineProfilePatch | null = null;
+  private outbox: OutboxEntry[] = [];
+  private drainingOutbox = false;
+  private channel: BroadcastChannel | null = null;
+  private onlineListenerBound = false;
   private readonly debounceMs: number;
 
   constructor(client: OnlineServiceClient, cb: SyncBridgeCallbacks, debounceMs = 1200) {
     this.client = client;
     this.cb = cb;
     this.debounceMs = debounceMs;
+    this.outbox = loadOutboxFromStorage();
+
     this.client.onProfileHealed = (healed) => {
       this.cb.onHydrateProfile?.(healed);
+      this.broadcastCrossTab({ type: "profile_rev", revision: healed.revision });
       this.cb.onStatusLog?.(
         `[ONLINE] Reconciled profile revision conflict -> server rev ${healed.revision}.`
       );
     };
+    this.client.onSessionInvalidated = (reason) => {
+      this.stopLiveStreams();
+      this.cb.onSessionInvalidated?.(reason);
+      this.cb.onStatusLog?.(`[ONLINE] Session invalidated (${reason}).`);
+    };
+
+    this.initCrossTabChannel();
+    this.bindBrowserOnlineRecovery();
+  }
+
+  private initCrossTabChannel(): void {
+    if (typeof BroadcastChannel === "undefined") return;
+    try {
+      this.channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+      const maybeUnref = this.channel as unknown as { unref?: () => void };
+      if (typeof maybeUnref.unref === "function") {
+        maybeUnref.unref();
+      }
+      this.channel.onmessage = (ev: MessageEvent) => {
+        const msg = ev.data as { type?: string; revision?: number; reason?: string } | null;
+        if (!msg || typeof msg.type !== "string") return;
+        if (msg.type === "auth_logout" || msg.type === "auth_revoke_all") {
+          this.stopLiveStreams();
+          this.client.handleExternalRevocation(msg.reason ?? msg.type);
+        } else if (
+          msg.type === "profile_rev" &&
+          typeof msg.revision === "number" &&
+          this.client.profile &&
+          msg.revision > this.client.profile.revision
+        ) {
+          void this.client.restoreSession().then((res) => {
+            if (res.ok && res.profile) {
+              this.cb.onHydrateProfile?.(res.profile);
+            }
+          });
+        }
+      };
+    } catch {
+      this.channel = null;
+    }
+  }
+
+  private broadcastCrossTab(payload: Record<string, unknown>): void {
+    try {
+      this.channel?.postMessage(payload);
+    } catch {
+      // ignore closed channel
+    }
+  }
+
+  private bindBrowserOnlineRecovery(): void {
+    if (this.onlineListenerBound) return;
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      this.onlineListenerBound = true;
+      window.addEventListener("online", () => {
+        this.cb.onStatusLog?.("[ONLINE] Network restored — draining offline sync outbox...");
+        void this.drainOutbox();
+      });
+    }
+  }
+
+  public getOutboxLength(): number {
+    return this.outbox.length;
+  }
+
+  public getDiagnostics(): SyncBridgeDiagnostics {
+    return {
+      serverReachable: this.client.serverReachable,
+      authenticated: this.client.isAuthenticated(),
+      username: this.client.account?.username ?? null,
+      revision: this.client.profile?.revision ?? null,
+      authEpoch: this.client.getAuthEpoch(),
+      outboxLength: this.outbox.length,
+      sseActive: this.unsubscribeSse !== null,
+    };
+  }
+
+  private pushOutbox(entry: OutboxEntry): void {
+    if (this.outbox.length >= MAX_OUTBOX_ITEMS) {
+      this.outbox.shift();
+    }
+    this.outbox.push(entry);
+    saveOutboxToStorage(this.outbox);
+  }
+
+  /**
+   * Executes a server-authoritative Cash Shop purchase if online, or queues it in the durable
+   * idempotent outbox if offline so it settles cleanly upon reconnection without double-charging.
+   */
+  public async settleOrQueueCashShopPurchase(
+    itemId: string,
+    priceKc: number,
+    quantity = 1,
+    idempotencyKey = generateIdempotencyKey("cs")
+  ): Promise<boolean> {
+    if (!this.client.isAuthenticated()) {
+      this.pushOutbox({
+        id: idempotencyKey,
+        kind: "cashshop_purchase",
+        idempotencyKey,
+        itemId,
+        priceKc,
+        quantity,
+        createdAtMs: Date.now(),
+      });
+      return false;
+    }
+    const res = await this.client.purchaseCashShopItem(itemId, priceKc, quantity, idempotencyKey);
+    if (res.ok) {
+      if (res.revision) {
+        this.broadcastCrossTab({ type: "profile_rev", revision: res.revision });
+      }
+      return true;
+    }
+    if (res.retryable) {
+      this.pushOutbox({
+        id: idempotencyKey,
+        kind: "cashshop_purchase",
+        idempotencyKey,
+        itemId,
+        priceKc,
+        quantity,
+        createdAtMs: Date.now(),
+      });
+    }
+    return false;
+  }
+
+  public async settleOrQueueGachaWish(
+    bannerId: string,
+    count: 1 | 10 = 1,
+    idempotencyKey = generateIdempotencyKey("wish")
+  ): Promise<boolean> {
+    if (!this.client.isAuthenticated()) {
+      this.pushOutbox({
+        id: idempotencyKey,
+        kind: "gacha_wish",
+        idempotencyKey,
+        bannerId,
+        count,
+        createdAtMs: Date.now(),
+      });
+      return false;
+    }
+    const res = await this.client.castGachaWish(bannerId, count, idempotencyKey);
+    if (res.ok) {
+      if (res.revision) {
+        this.broadcastCrossTab({ type: "profile_rev", revision: res.revision });
+      }
+      return true;
+    }
+    if (res.retryable) {
+      this.pushOutbox({
+        id: idempotencyKey,
+        kind: "gacha_wish",
+        idempotencyKey,
+        bannerId,
+        count,
+        createdAtMs: Date.now(),
+      });
+    }
+    return false;
+  }
+
+  /**
+   * Drains persisted offline mutations in strict FIFO order using their original `Idempotency-Key`s.
+   */
+  public async drainOutbox(): Promise<number> {
+    if (this.drainingOutbox || !this.client.isAuthenticated() || this.outbox.length === 0) {
+      return 0;
+    }
+    this.drainingOutbox = true;
+    let drained = 0;
+    try {
+      while (this.outbox.length > 0 && this.client.isAuthenticated()) {
+        const head = this.outbox[0];
+        let succeeded = false;
+        let stopDraining = false;
+
+        if (head.kind === "cashshop_purchase") {
+          const res = await this.client.purchaseCashShopItem(
+            head.itemId,
+            head.priceKc,
+            head.quantity,
+            head.idempotencyKey
+          );
+          if (res.ok) {
+            succeeded = true;
+          } else if (res.retryable) {
+            stopDraining = true;
+          } else {
+            // Non-retryable validation/conflict error: drop poisonous head so queue never wedges
+            succeeded = true;
+          }
+        } else if (head.kind === "gacha_wish") {
+          const res = await this.client.castGachaWish(
+            head.bannerId,
+            head.count,
+            head.idempotencyKey
+          );
+          if (res.ok) {
+            succeeded = true;
+          } else if (res.retryable) {
+            stopDraining = true;
+          } else {
+            succeeded = true;
+          }
+        } else if (head.kind === "profile_patch") {
+          const synced = await this.client.syncProfileState({
+            ...head.patch,
+            expected_revision: this.client.profile?.revision,
+          });
+          if (synced) {
+            succeeded = true;
+          } else {
+            stopDraining = true;
+          }
+        }
+
+        if (stopDraining) break;
+        if (succeeded) {
+          this.outbox.shift();
+          saveOutboxToStorage(this.outbox);
+          drained += 1;
+        }
+      }
+      if (drained > 0) {
+        this.cb.onStatusLog?.(`[ONLINE] Drained ${drained} queued offline mutation(s) cleanly.`);
+      }
+    } finally {
+      this.drainingOutbox = false;
+    }
+    return drained;
   }
 
   public async initializeAutoConnect(): Promise<boolean> {
@@ -54,6 +371,7 @@ export class OnlineSyncBridge {
       if (restored.ok && restored.profile) {
         this.cb.onHydrateProfile?.(restored.profile);
         this.startLiveStreams();
+        void this.drainOutbox();
         this.cb.onStatusLog?.(
           `[ONLINE] Session restored for '${restored.account?.username ?? "player"}' (rev ${restored.profile.revision}).`
         );
@@ -73,24 +391,48 @@ export class OnlineSyncBridge {
       this.cb.onHydrateProfile?.(res.profile);
     }
     this.startLiveStreams();
+    void this.drainOutbox();
     this.cb.onStatusLog?.(
       `[ONLINE] Authenticated '${res.account?.username ?? username}' (uid=${res.account?.user_uid ?? 0}).`
     );
     return true;
   }
 
+  public async logoutAndBroadcast(revokeAll = false): Promise<void> {
+    this.stopLiveStreams();
+    if (revokeAll) {
+      await this.client.revokeAllSessions();
+      this.broadcastCrossTab({ type: "auth_revoke_all", reason: "sibling_tab_revoke_all" });
+    } else {
+      await this.client.logout();
+      this.broadcastCrossTab({ type: "auth_logout", reason: "sibling_tab_logout" });
+    }
+  }
+
   public startLiveStreams(topic = "global:chat"): void {
     this.stopLiveStreams();
-    this.unsubscribeSse = this.client.subscribeEvents(topic, (msg: OnlineEventMessage) => {
-      if (msg.event === "chat.message") {
-        const sender = String(msg.data.sender_nick ?? "Player");
-        const message = String(msg.data.message ?? "");
-        const worldSlug = String(msg.data.world_slug ?? "ruben_village");
-        if (message) {
-          this.cb.onRemoteChat?.(sender, message, worldSlug);
+    this.unsubscribeSse = this.client.subscribeEvents(
+      topic,
+      (msg: OnlineEventMessage) => {
+        if (msg.event === "chat.message") {
+          const sender = String(msg.data.sender_nick ?? "Player");
+          const message = String(msg.data.message ?? "");
+          const worldSlug = String(msg.data.world_slug ?? "ruben_village");
+          if (message) {
+            this.cb.onRemoteChat?.(sender, message, worldSlug);
+          }
         }
+      },
+      () => {
+        // stream.gap received from GameStreamHubDO -> resync authoritative state
+        this.cb.onStatusLog?.("[ONLINE] SSE stream gap detected — refreshing cloud state...");
+        void this.client.restoreSession().then((res) => {
+          if (res.ok && res.profile) {
+            this.cb.onHydrateProfile?.(res.profile);
+          }
+        });
       }
-    });
+    );
   }
 
   public startPresenceLoop(
@@ -145,7 +487,21 @@ export class OnlineSyncBridge {
       expected_revision: this.client.profile?.revision,
     };
     this.pendingPatch = null;
-    return this.client.syncProfileState(merged);
+    const synced = await this.client.syncProfileState(merged);
+    if (synced) {
+      this.broadcastCrossTab({ type: "profile_rev", revision: synced.revision });
+      return synced;
+    }
+    // Queue patch for durable retry if network dropped transiently
+    if (this.client.isAuthenticated()) {
+      this.pushOutbox({
+        id: generateIdempotencyKey("prof"),
+        kind: "profile_patch",
+        patch: merged,
+        createdAtMs: Date.now(),
+      });
+    }
+    return null;
   }
 
   public stopLiveStreams(): void {
@@ -160,6 +516,18 @@ export class OnlineSyncBridge {
     if (this.syncTimer !== null) {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
+    }
+  }
+
+  public dispose(): void {
+    this.stopLiveStreams();
+    if (this.channel) {
+      try {
+        this.channel.close();
+      } catch {
+        // ignore already closed
+      }
+      this.channel = null;
     }
   }
 }
