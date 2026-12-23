@@ -379,8 +379,8 @@ test("all 8 heroes start equipped with the unified 6-piece Winter Atelier Item M
 
       const iconRel = item.icon.replace(/^\/staging\/assets\//, "");
       assert.ok(
-        iconRel.endsWith(".png") || iconRel.endsWith(".webp"),
-        `${heroId} ${slot} icon must be a valid extracted PNG or WebP (${iconRel})`
+        iconRel.startsWith("cashshop_recreated/") && iconRel.endsWith(".webp"),
+        `${heroId} ${slot} icon must be recreated studio WebP (${iconRel})`
       );
       assert.ok(fs.existsSync(path.join(assetsRoot, iconRel)), `Missing icon: ${iconRel}`);
     }
@@ -401,10 +401,10 @@ test("all 8 heroes start equipped with the unified 6-piece Winter Atelier Item M
     }
   }
 
-  // Legacy cashshop_recreated/*.webp URLs self-heal cleanly to live cashshop/*.png
+  // Recreated studio WebP URLs remain preserved through resolveInventoryIconUrl
   assert.equal(
     resolveInventoryIconUrl("/staging/assets/cashshop_recreated/cashshop/hq_shop_elsword_cash_hair260a.webp"),
-    "/staging/assets/cashshop/hq_shop_elsword_cash_hair260a.png"
+    "/staging/assets/cashshop_recreated/cashshop/hq_shop_elsword_cash_hair260a.webp"
   );
 
   // Starter package pieces remain freely unequippable & re-equippable (zero ID collision with combat armor)

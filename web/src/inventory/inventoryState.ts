@@ -404,9 +404,7 @@ export class InventoryState {
       const tab: Exclude<InventoryTab, "all" | "accessory"> = isCostumeSlot ? "costume" : d.tab;
       const stats = slot ? defaultStatsForSlot(slot) : undefined;
 
-      const normalizedIcon = resolveCdnAssetUrl(
-        (d.icon || "").replace(/\/cashshop_recreated\/cashshop\/([^/?#]+)\.webp(\b|$)/i, "/cashshop/$1.png$2")
-      );
+      const normalizedIcon = resolveCdnAssetUrl(d.icon || "");
       const inserted = this.insertIntoBag({
         id: d.id,
         productId: d.productId,

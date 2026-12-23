@@ -81,18 +81,14 @@ function escapeHtml(s: string): string {
 
 /**
  * Normalizes any item icon URL for live rendering in the Item Bag:
- *   1. Self-heals legacy `cashshop_recreated/cashshop/<name>.webp` paths from older saves
- *      to the canonical R2-hosted `cashshop/<name>.png` icons.
- *   2. Rewrites `/staging/assets/...` and offloaded `/cashshop/...` paths through
+ *   1. Rewrites `/staging/assets/...` and offloaded `/cashshop/...` paths through
  *      `resolveCdnAssetUrl(...)` so `<img>` tags always stream from Cloudflare R2 in production.
+ *   2. Preserves recreated 256×256 studio WebPs (`cashshop_recreated/*.webp`) and
+ *      dungeon equip WebPs (`dungeon_equip/icons/*.webp`) untouched.
  */
 export function resolveInventoryIconUrl(rawIcon: string): string {
   if (!rawIcon) return rawIcon;
-  const healed = rawIcon.replace(
-    /\/cashshop_recreated\/cashshop\/([^/?#]+)\.webp(\b|$)/i,
-    "/cashshop/$1.png$2"
-  );
-  return resolveCdnAssetUrl(healed);
+  return resolveCdnAssetUrl(rawIcon);
 }
 
 function slotLabel(slot?: EquipSlotId): string {
