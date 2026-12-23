@@ -810,9 +810,9 @@ async function bootstrap(): Promise<void> {
         void initInitialWorldPortals?.("ruben_village", worldData.linemap);
       }
 
-      // Lazily preload active hero's 3D skill FX only when combat is enabled; gear manifest stays lazy
+      // Preload active hero's 3D skill FX & shared base FX when combat is enabled so first cast never drops FX
       if (combatEnabled) {
-        void renderer.preloadHeroSkillEffects(profile.id);
+        await renderer.preloadHeroSkillEffects(profile.id);
       }
       if (profile.capabilities.supportsGearManifestSwap) {
         await lazyAssets.ensure("gear_manifest");
@@ -2377,7 +2377,7 @@ async function bootstrap(): Promise<void> {
       lazyAssets.ensure("fx_catalog"),
     ]);
     if (activeCharacterProfile) {
-      void renderer.preloadHeroSkillEffects(activeCharacterProfile.id);
+      await renderer.preloadHeroSkillEffects(activeCharacterProfile.id);
       if (skillTree.isLoaded()) {
         // ALWAYS sync the currently active hero & 2nd-job class into SkillTree so dynamic skills
         // never stay stale from a previous character or town fallback!

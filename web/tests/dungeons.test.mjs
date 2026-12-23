@@ -2102,15 +2102,16 @@ test("Pass 7: Smooth mob death shader dissolve (0 blink-out), Bip01 root-motion 
   );
   assert.match(
     cssSrc,
-    /\.dg-clear-card\.dg-clear-ceremony[\s\S]*?width:\s*min\(980px,\s*94vw\)/,
-    "Dungeon Clear Ceremony modal must be large (up to 980px / 94vw)"
+    /\.dg-clear-card\.dg-clear-minimal[\s\S]*?width:\s*min\(360px,\s*90vw\)/,
+    "Dungeon Clear modal must be compressed to a minimal compact card (<= 360px)"
   );
 
   const uiSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/dungeonUi.ts"), "utf8");
-  assert.ok(uiSrc.includes("dg-clear-ceremony"), "DungeonController must render ceremonial clear modal");
-  assert.ok(uiSrc.includes("dg-rank-medallion"), "DungeonController must render giant rank medallion");
-  assert.ok(uiSrc.includes("dg-clear-rays"), "DungeonController must render victory cathedral rays");
-  assert.ok(uiSrc.includes("VICTORY · DUNGEON CLEARED"), "DungeonController must render ceremonial victory header");
+  assert.ok(uiSrc.includes("dg-clear-minimal"), "DungeonController must render compressed minimal clear modal");
+  assert.ok(uiSrc.includes("dg-rank-medallion"), "DungeonController must render rank medallion");
+  assert.ok(uiSrc.includes("data-dg-replay") && uiSrc.includes("data-dg-leave"), "DungeonController must render Re-Run and Return to Village buttons");
+  assert.equal(uiSrc.includes("dg-chest-section"), false, "Minimal dungeon clear modal must omit chest picker bloat");
+  assert.equal(uiSrc.includes("COMBAT EVALUATION"), false, "Minimal dungeon clear modal must omit evaluation grid bloat");
 });
 
 test("AAA Anime Gacha Dungeon Campaign Atlas: all 10 painted WebP maps exist on disk, landmark alignment & pedagogical wayfinder", async () => {

@@ -271,7 +271,7 @@ def build_assets(kom_dir: pathlib.Path, script_dir: pathlib.Path, out_dir: pathl
     print(f"Extracted {ui_manifest['sprite_count']} original Elsword UI sprites to {out_dir / 'ui'}")
 
     # 2c. Extract authentic 3D Elsword skill effect GLBs + voice/SFX audio (zero placeholder geometry)
-    fx_manifest, fx_manifest_bytes = extract_skill_fx_and_sfx(idx, out_dir, load_with_prov)
+    fx_manifest, fx_manifest_bytes = extract_skill_fx_and_sfx(idx, out_dir, load_with_prov, script_dir=script_dir)
     print(
         f"Extracted {fx_manifest['fx_count']} real 3D skill effect GLBs + "
         f"{fx_manifest['sfx_count']} authentic OGG skill audio clips"

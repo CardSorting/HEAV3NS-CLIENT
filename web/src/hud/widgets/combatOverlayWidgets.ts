@@ -5,6 +5,7 @@
  *   - `MinimapWidget`: Top-right Ruben Village minimap live player marker
  */
 import { getHeroPortraitUrl } from "../../branding/brandIdentity.ts";
+import { resolveCdnAssetUrl } from "../../net/cdnAssetUrl.ts";
 import type { CharacterRuntimeProfile } from "../../characters/types.ts";
 import { createComboRankBadgeUri } from "../../icons/celestialStarterIcons.ts";
 import type { EquippedSlotInfo } from "../../ui/skillTreeUi.ts";
@@ -148,10 +149,9 @@ export class CutinWidget implements HudWidget {
         clip: pose.anim_clip,
         actionName: displayName,
       });
-      this.cutinArt.src =
-        !this.hasCustomCutinByClip && this.customCutinUrl
-          ? this.customCutinUrl
-          : getHeroPortraitUrl(this.activeHeroId);
+      const rawCutinSrc =
+        this.customCutinUrl || getHeroPortraitUrl(this.activeHeroId);
+      this.cutinArt.src = resolveCdnAssetUrl(rawCutinSrc);
       this.cutinTitle.textContent = `${displayName}!`;
       this.cutinBox.classList.add("show");
       this.cutinTimer = 1.25;

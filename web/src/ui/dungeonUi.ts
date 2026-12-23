@@ -1133,129 +1133,27 @@ export class DungeonController {
       }
     }
 
-    // 4. Ceremonial Full-Scale Dungeon Clear & Victory Treasure Selection Modal
+    // 4. Minimal Dungeon Clear Modal (Rank, Time, Re-Run & Return to Village)
     if (this.activeScorecard) {
       const sc = this.activeScorecard;
       const gradeKey = sc.overallGrade.toLowerCase();
-      const chestPicked = sc.selectedChestIndex !== null;
-      const rankTitle =
-        sc.overallGrade === "SS"
-          ? "CELESTIAL PERFECTION"
-          : sc.overallGrade === "S"
-            ? "SUPREME TRIUMPH"
-            : sc.overallGrade === "A"
-              ? "VALIANT VICTORY"
-              : sc.overallGrade === "B"
-                ? "HONORED CLEAR"
-                : "DUNGEON CONQUERED";
-      const lootChips =
-        sc.itemsLooted.length > 0
-          ? sc.itemsLooted
-              .map((item) => `<span class="dg-loot-chip">✦ ${esc(item)}</span>`)
-              .join("")
-          : `<span class="dg-loot-chip is-muted">Select a Victory Chest below to claim your Relic</span>`;
 
       parts.push(`
-        <div class="dg-modal-backdrop dg-clear-backdrop" role="dialog" aria-modal="true" aria-label="Dungeon Clear Victory Ceremony">
-          <div class="dg-clear-rays" aria-hidden="true"></div>
-          <div class="dg-clear-embers" aria-hidden="true">
-            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-          </div>
-          <div class="dg-clear-card dg-clear-ceremony">
-            <div class="dg-ceremony-crest" aria-hidden="true">
-              <span class="dg-crest-wing"></span>
-              <span class="dg-crest-star">✦ VICTORY · DUNGEON CLEARED ✦</span>
-              <span class="dg-crest-wing"></span>
-            </div>
-
-            <div class="dg-clear-hero">
-              <div class="dg-clear-hero-text">
-                <div class="dg-clear-rank-subtitle">${rankTitle}</div>
-                <h2 class="dg-clear-title">${esc(sc.dungeonName)}</h2>
-                <div class="dg-clear-stats-bar">
-                  <div class="dg-stat-pill"><span>⏱ TIME</span><b>${fmtSecs(sc.clearTimeSecs)}</b></div>
-                  <div class="dg-stat-pill"><span>🔥 MAX COMBO</span><b>${sc.maxCombo.toLocaleString()}</b></div>
-                  <div class="dg-stat-pill"><span>⚔️ DEFEATED</span><b>${sc.totalKills.toLocaleString()}</b></div>
-                  <div class="dg-stat-pill"><span>🗺️ STAGES</span><b>${sc.stagesCleared}</b></div>
-                </div>
-              </div>
-              <div class="dg-rank-medallion dg-rank-${esc(gradeKey)}" aria-label="Final Rank ${esc(sc.overallGrade)}">
-                <div class="dg-rank-ring" aria-hidden="true"></div>
+        <div class="dg-modal-backdrop dg-clear-backdrop" role="dialog" aria-modal="true" aria-label="Dungeon Clear">
+          <div class="dg-clear-card dg-clear-minimal">
+            <div class="dg-clear-min-row">
+              <div class="dg-rank-medallion dg-rank-${esc(gradeKey)}" aria-label="Rank ${esc(sc.overallGrade)}">
                 <span class="dg-rank-letter">${esc(sc.overallGrade)}</span>
                 <span class="dg-rank-cap">RANK</span>
               </div>
-            </div>
-
-            <div class="dg-ceremony-grid">
-              <div class="dg-ceremony-panel">
-                <div class="dg-panel-heading">COMBAT EVALUATION</div>
-                <div class="dg-grade-row">
-                  <div class="dg-grade-tile">
-                    <span class="dg-grade-lbl">COMBO</span>
-                    <b class="dg-grade-val dg-gv-${esc(sc.comboGrade.toLowerCase())}">${esc(sc.comboGrade)}</b>
-                  </div>
-                  <div class="dg-grade-tile">
-                    <span class="dg-grade-lbl">TECHNICAL</span>
-                    <b class="dg-grade-val dg-gv-${esc(sc.technicalGrade.toLowerCase())}">${esc(sc.technicalGrade)}</b>
-                  </div>
-                  <div class="dg-grade-tile">
-                    <span class="dg-grade-lbl">CLEAR TIME</span>
-                    <b class="dg-grade-val dg-gv-${esc(sc.timeGrade.toLowerCase())}">${esc(sc.timeGrade)}</b>
-                  </div>
-                  <div class="dg-grade-tile">
-                    <span class="dg-grade-lbl">SURVIVAL</span>
-                    <b class="dg-grade-val dg-gv-${esc(sc.damagedGrade.toLowerCase())}">${esc(sc.damagedGrade)}</b>
-                  </div>
-                </div>
-              </div>
-
-              <div class="dg-ceremony-panel">
-                <div class="dg-panel-heading">VICTORY SPOILS</div>
-                <div class="dg-reward-totals">
-                  <div class="dg-reward-tile is-exp">
-                    <span class="dg-rew-lbl">EXPERIENCE</span>
-                    <b class="dg-rew-val">+${sc.totalExp.toLocaleString()} <span>EXP</span></b>
-                    <small>Base ${sc.baseExp.toLocaleString()} + Rank Bonus ${sc.bonusExp.toLocaleString()}</small>
-                  </div>
-                  <div class="dg-reward-tile is-ed">
-                    <span class="dg-rew-lbl">GOLD HARVEST</span>
-                    <b class="dg-rew-val">+${sc.totalEd.toLocaleString()} <span>ED</span></b>
-                    <small>Base ${sc.baseEd.toLocaleString()} + Rank Bonus ${sc.bonusEd.toLocaleString()}</small>
-                  </div>
-                </div>
-                <div class="dg-loot-strip">${lootChips}</div>
+              <div class="dg-clear-min-time">
+                <span class="dg-clear-min-lbl">CLEAR TIME</span>
+                <b class="dg-clear-min-val">${fmtSecs(sc.clearTimeSecs)}</b>
               </div>
             </div>
-
-            <div class="dg-chest-section">
-              <div class="dg-chest-title${chestPicked ? " is-claimed" : ""}">
-                ${chestPicked ? "✦ VICTORY TREASURE CLAIMED! ✦" : "✦ CHOOSE YOUR VICTORY TREASURE CHEST ✦"}
-              </div>
-              <div class="dg-chests">
-                ${sc.chests
-                  .map((c) => {
-                    const isPicked = sc.selectedChestIndex === c.index;
-                    const isUnpickedOther = chestPicked && !isPicked;
-                    const rarityCls = `is-${esc(c.rarity)}`;
-                    return `
-                    <button type="button" class="dg-chest${c.opened ? " opened" : ""}${isPicked ? " is-picked" : ""}${isUnpickedOther ? " is-dimmed" : ""} ${rarityCls}" data-dg-chest="${c.index}" ${chestPicked ? "disabled" : ""}>
-                      <div class="dg-chest-glow" aria-hidden="true"></div>
-                      <div class="dg-chest-ico">${c.opened ? "✨" : "🎁"}</div>
-                      <div class="dg-chest-lbl">${c.opened ? esc(c.itemName) : `Victory Chest #${c.index + 1}`}</div>
-                      ${
-                        c.opened
-                          ? `<div class="dg-chest-sub">+${c.edBonus.toLocaleString()} ED · +${c.expBonus.toLocaleString()} EXP</div>`
-                          : `<div class="dg-chest-cta">TAP TO UNSEAL</div>`
-                      }
-                    </button>`;
-                  })
-                  .join("")}
-              </div>
-            </div>
-
-            <div class="dg-ceremony-actions">
-              <button type="button" class="dg-btn dg-btn-ceremony-replay" data-dg-replay>↻ Run Dungeon Again</button>
-              <button type="button" class="dg-btn dg-btn-ceremony-exit" data-dg-leave>✦ Return to Village</button>
+            <div class="dg-clear-min-actions">
+              <button type="button" class="dg-btn dg-btn-ceremony-replay" data-dg-replay>↻ Re-Run</button>
+              <button type="button" class="dg-btn dg-btn-ceremony-exit" data-dg-leave>Return to Village</button>
             </div>
           </div>
         </div>

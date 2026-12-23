@@ -110,6 +110,11 @@ const CORE_COMBAT_FX_KEYS = [
   "flame_geyser_land",
 ] as const;
 
+const CROSS_HERO_FX_DEPS: Readonly<Record<string, readonly string[]>> = {
+  elsword: ["rena_aero_tornado_01"],
+  elesis: ["aisha_fireball_big", "el_sonic_blade_01", "el_sonic_blade_02"],
+};
+
 export interface FxManifestLoadOptions {
   /** If provided, preloads only this hero's FX GLBs + universal combat FX. */
   preloadHeroId?: string | null;
@@ -389,10 +394,19 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     await this.loadFxKeys(CORE_COMBAT_FX_KEYS);
   }
 
-  /** Preloads only the FX GLBs belonging to `heroId` plus core combat impact FX. */
+  /** Preloads all shared base FX GLBs plus the active hero's dedicated & cross-hero FX GLBs. */
   public async preloadHeroFx(heroId: string): Promise<void> {
     const normHero = heroId.trim().toLowerCase();
     const keys = new Set<string>(CORE_COMBAT_FX_KEYS);
+    // Always include all 15 base fx_manifest.json GLBs (shared across combos, Awakening, Elsword & Elesis)
+    if (this.manifest?.fx) {
+      for (const baseKey of Object.keys(this.manifest.fx)) {
+        keys.add(baseKey);
+      }
+    }
+    for (const depKey of CROSS_HERO_FX_DEPS[normHero] ?? []) {
+      keys.add(depKey);
+    }
     for (const [key, meta] of this.templateCatalog.entries()) {
       if (meta.hero === normHero) {
         keys.add(key);
@@ -845,6 +859,19 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     const tmpl = resolveKogTemplet(this.manifest, templetName, Boolean(opts.awakened), opts.hyperName);
     if (!tmpl) return;
 
+    if (!this.templates.has(tmpl.fx_key) && this.templateCatalog.has(tmpl.fx_key)) {
+      const requestedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const clonedPos = opts.pos.clone();
+      void this.ensureTemplate(tmpl.fx_key).then((loaded) => {
+        if (!loaded) return;
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (now - requestedAt <= 450) {
+          this.spawnTemplet(templetName, { ...opts, pos: clonedPos });
+        }
+      });
+      return;
+    }
+
     const blending = tmpl.blend === "normal" ? THREE.NormalBlending : THREE.AdditiveBlending;
     const passes = Math.max(1, Math.min(2, tmpl.draw_count));
     const initColor = tmpl.initial_color;
@@ -862,6 +889,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       anchor.add(obj);
 
       const timeScale = (opts.timeScale ?? 1.0) * (tmpl.ani_speed || 1.0);
+      const playReps = tmpl.loop ? Infinity : Math.max(1, tmpl.play_count || 1);
       let mixer: THREE.AnimationMixer | null = null;
       if (tpl.animations.length > 0) {
         mixer = new THREE.AnimationMixer(obj);
@@ -870,7 +898,10 @@ export class SkillFxManager implements SkillFxRuntimeHost {
             ? tpl.animations.find((a) => a.name.toLowerCase() !== "wait") ?? tpl.animations[0]
             : tpl.animations[0];
         const action = mixer.clipAction(primaryClip);
-        action.setLoop(tmpl.loop ? THREE.LoopRepeat : THREE.LoopOnce, tmpl.loop ? Infinity : 1);
+        action.setLoop(
+          tmpl.loop || playReps > 1 ? THREE.LoopRepeat : THREE.LoopOnce,
+          playReps
+        );
         action.clampWhenFinished = !tmpl.loop;
         action.timeScale = timeScale;
         action.play();
@@ -878,7 +909,8 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       }
 
       const maxColorT = tmpl.color_fades.reduce((mx, f) => Math.max(mx, f.to), 0);
-      const animDur = tpl.duration > 0 ? tpl.duration / Math.max(0.1, timeScale) : 0.5;
+      const animReps = tmpl.loop ? 1 : Math.min(4, Math.max(1, tmpl.play_count || 1));
+      const animDur = tpl.duration > 0 ? (tpl.duration * animReps) / Math.max(0.1, timeScale) : 0.5;
       const isMovingProj =
         Boolean(opts.vel) &&
         Math.hypot(opts.vel![0], opts.vel![1], opts.vel![2]) > 1.0;
@@ -922,6 +954,18 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   }
 
   spawnRaw(key: string, opts: SpawnRawOptions): void {
+    if (!this.templates.has(key) && this.templateCatalog.has(key)) {
+      const requestedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const clonedPos = opts.pos.clone();
+      void this.ensureTemplate(key).then((loaded) => {
+        if (!loaded) return;
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (now - requestedAt <= 450) {
+          this.spawnRaw(key, { ...opts, pos: clonedPos });
+        }
+      });
+      return;
+    }
     const blending = opts.blending ?? THREE.AdditiveBlending;
     const built = this.createMeshClone(key, opts.tint ?? 0xffffff, opts.opacity ?? 0.9, blending);
     if (!built) return;
@@ -1043,8 +1087,8 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       handler.onActionStart(proxyHost, initCtx);
       proxyActive = false;
       if (deferred.length > 0) {
-        if (usedExplicitSchedule) {
-          // Handler already owns its schedule — flush immediate wind-up FX right away
+        if (usedExplicitSchedule || pose.anim_time >= impactDelay) {
+          // Handler already owns its schedule or elapsed time already passed ATTACK_TIME0 — flush immediately
           for (const fn of deferred) fn(initCtx);
         } else {
           this.scheduleAt(pose.action_seq, impactDelay, (liveCtx) => {
@@ -1092,16 +1136,21 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     }
 
     const timeline = this.manifest?.skill_timelines?.[pose.anim_clip];
+    const traceStart = timeline?.slash_trace?.[0] ?? 0.1;
+    const traceEnd = timeline?.slash_trace?.[1] ?? Number.POSITIVE_INFINITY;
     const inSkillTrace =
       !pose.anim_loop &&
       (this.fxMode === "elsword-kog-registry"
-        ? (Boolean(timeline?.slash_trace) && pose.anim_time >= (timeline!.slash_trace![0] ?? 0.1)) ||
-          (pose.anim_clip.startsWith("SK_") && pose.anim_time >= 0.08)
+        ? (Boolean(timeline?.slash_trace) &&
+            pose.anim_time >= traceStart &&
+            pose.anim_time <= traceEnd) ||
+          (pose.anim_clip.startsWith("SK_") && pose.anim_time >= 0.08 && pose.anim_time <= 0.85)
         : (pose.is_special_active ||
             pose.anim_clip.startsWith("SP") ||
             pose.anim_clip.startsWith("SI_") ||
             pose.anim_clip.startsWith("SK_")) &&
-          pose.anim_time >= 0.08);
+          pose.anim_time >= 0.08 &&
+          pose.anim_time <= 0.95);
     const inComboTrace =
       !pose.anim_loop &&
       (pose.anim_clip.startsWith("Combo") ||

@@ -154,6 +154,8 @@ export class ElswordRenderer {
   private camInit = false;
   private shakeAmp = 0;
   private shakeTimer = 0;
+  private skillCamPulseSecs = 0;
+  private skillCamPulsePeak = 0;
   private boutiqueActive = false;
   private boutiqueZoom: "full" | "closeup" = "full";
   private boutiqueYawOffset = 0.28;
@@ -1137,6 +1139,12 @@ export class ElswordRenderer {
 
   private resolveClipName(desired: string, loop: boolean): string | null {
     if (desired && this.actions.has(desired)) return desired;
+    if (desired) {
+      const lower = desired.toLowerCase();
+      for (const key of this.actions.keys()) {
+        if (key.toLowerCase() === lower) return key;
+      }
+    }
     if (loop) {
       if (this.actions.has("Wait")) return "Wait";
       if (this.actions.has("Wait2")) return "Wait2";
@@ -1189,10 +1197,16 @@ export class ElswordRenderer {
         next.time = Math.min(startTime, next.getClip().duration);
       }
     }
-    const fade = customFade !== undefined ? customFade : loop ? 0.08 : 0.025;
+    const fade = customFade !== undefined ? customFade : loop ? 0.08 : 0.02;
+    const isSkillAction =
+      !loop &&
+      (resolved.startsWith("SP") ||
+        resolved.startsWith("SI_") ||
+        resolved.startsWith("SK_") ||
+        resolved === "BoostPower");
     if (prev && prev !== next) {
-      if (!loop && prev.loop === THREE.LoopOnce) {
-        // Snap cleanly from one combat/skill clip to the next at full 1.0 weight with zero blend lag
+      if (isSkillAction || (!loop && prev.loop === THREE.LoopOnce)) {
+        // Snap cleanly into skills and chained combat clips at full 1.0 weight with zero rubbery blend lag
         prev.stop();
         next.play();
       } else {
@@ -1212,7 +1226,20 @@ export class ElswordRenderer {
     const wz = -pose.pos[2] * this.worldScale; // LH -> RH
     const yaw = compute25DCharacterYaw(pose.tangent, pose.is_right);
 
+    // Resolve ground-conformed renderY upfront so skill FX, ground impacts & hero feet stay 100% coplanar on slopes/platforms
+    const conform = this.groundConformer.resolveVisualFootY(
+      wx,
+      wy,
+      wz,
+      pose.on_ground,
+      this.visualFootOffsetY,
+      dt
+    );
+    this.visualFootOffsetY = conform.nextOffsetY;
+    const renderY = conform.renderY;
+
     let poseHandledClip = false;
+    let actionJustRestarted = false;
     const hasRiderClip = this.actions.has("Ride_1");
     const mountRideActive = this.companions.wantsMountActive(
       hasRiderClip,
@@ -1236,8 +1263,8 @@ export class ElswordRenderer {
         }
       }
     } else {
-      // Swappable Hero & Class Idle Pose / Emote / 3D Studio Pose State Machine
-      if (this.poseController && !this.overrideClip) {
+      // Swappable Hero & Class Idle Pose / Emote State Machine — strictly bypassed while any active attack/skill is running!
+      if (this.poseController && !this.overrideClip && pose.anim_loop) {
         const isIdleWasm =
           pose.on_ground &&
           !pose.in_hitstun &&
@@ -1273,37 +1300,45 @@ export class ElswordRenderer {
       if (!poseHandledClip) {
         const rawDesired = this.overrideClip ?? pose.anim_clip;
         const desiredClip = this.resolveClipName(rawDesired, Boolean(this.overrideClip) || pose.anim_loop);
-        if (desiredClip) {
-          if (this.overrideClip) {
-            this.playClip(desiredClip, true, false);
-          } else if (!pose.anim_loop) {
-            const restarted = pose.action_seq !== this.activeActionSeq || desiredClip !== this.activeClip;
-            if (restarted) {
-              this.activeActionSeq = pose.action_seq;
+        if (this.overrideClip) {
+          if (desiredClip) this.playClip(desiredClip, true, false);
+        } else if (!pose.anim_loop) {
+          const restarted = pose.action_seq !== this.activeActionSeq || (Boolean(desiredClip) && desiredClip !== this.activeClip);
+          if (restarted) {
+            this.activeActionSeq = pose.action_seq;
+            actionJustRestarted = true;
+            if (desiredClip) {
               this.playClip(desiredClip, false, true, pose.anim_time, pose.anim_speed || 1.0);
-              if (!pose.in_hitstun) {
-                this.skillFx.onActionStart(pose, wx, wy, wz, yaw);
-                this.onActionStarted?.(desiredClip);
-                this.springRig.triggerImpulse(-2.4, 0.65, 0.75);
+            }
+            if (!pose.in_hitstun) {
+              this.skillFx.onActionStart(pose, wx, renderY, wz, yaw);
+              this.onActionStarted?.(desiredClip ?? pose.anim_clip);
+              this.springRig.triggerImpulse(-2.4, 0.65, 0.75);
+              if (pose.is_special_active) {
+                this.skillCamPulseSecs = 0.36;
+                this.skillCamPulsePeak = 3.6;
               }
             }
-          } else {
-            this.playClip(desiredClip, true, false, 0, 1.0);
           }
+        } else if (desiredClip) {
+          this.playClip(desiredClip, true, false, 0, 1.0);
         }
       }
     }
 
     this.springRig.preMixerRestore();
     if (this.mixer) {
-      this.mixer.update(hitstopActive ? 0 : dt);
+      this.mixer.update(hitstopActive || actionJustRestarted ? 0 : dt);
       // Keep one-shot combat/skill KAC clip tightly synchronized to Rust state machine clip-time (respecting ANIM_START_TIME & ANIM_SPEED)
-      if (!hitstopActive && !this.hitstunClip && !this.overrideClip && !poseHandledClip && !pose.anim_loop && this.activeClip === pose.anim_clip) {
+      if (!hitstopActive && !this.hitstunClip && !this.overrideClip && !poseHandledClip && !pose.anim_loop && this.activeClip) {
         const act = this.actions.get(this.activeClip);
         if (act) {
           act.timeScale = pose.anim_speed || 1.0;
-          if (Math.abs(act.time - pose.anim_time) > 0.03) {
-            act.time = Math.min(pose.anim_time, act.getClip().duration);
+          const maxTime = Math.max(0, act.getClip().duration - 0.001);
+          const targetTime = Math.min(pose.anim_time, maxTime);
+          if (Math.abs(act.time - targetTime) > 0.045) {
+            act.time = targetTime;
+            this.mixer.update(0);
           }
         }
       }
@@ -1326,17 +1361,6 @@ export class ElswordRenderer {
     }
     this.prevCamNormal.x = nx;
     this.prevCamNormal.z = nz;
-
-    const conform = this.groundConformer.resolveVisualFootY(
-      wx,
-      wy,
-      wz,
-      pose.on_ground,
-      this.visualFootOffsetY,
-      dt
-    );
-    this.visualFootOffsetY = conform.nextOffsetY;
-    const renderY = conform.renderY;
 
     // Update 3D Pet Follower & Riding Mount in lockstep with player rail pose
     const rideState = this.companions.update(
@@ -1436,7 +1460,7 @@ export class ElswordRenderer {
     }
 
     if (pose.hit_triggered) {
-      this.skillFx.onHitTriggered(pose, wx, wy, wz, yaw);
+      this.skillFx.onHitTriggered(pose, wx, renderY, wz, yaw);
     }
     if (pose.camera_shake > 0) {
       this.shakeAmp = Math.max(this.shakeAmp, pose.camera_shake * 0.24);
@@ -1512,8 +1536,14 @@ export class ElswordRenderer {
         isPvp: isArena || this.pvpCombatActive,
         isBoutique: false,
       });
-      if (Math.abs(this.camera.fov - rig.fovDeg) > 0.01) {
-        this.camera.fov = rig.fovDeg;
+      if (this.skillCamPulseSecs > 0) {
+        this.skillCamPulseSecs = Math.max(0, this.skillCamPulseSecs - dt);
+      }
+      const pulseRatio = this.skillCamPulseSecs > 0 ? this.skillCamPulseSecs / 0.36 : 0;
+      const skillFovDip = this.skillCamPulsePeak * Math.sin(pulseRatio * Math.PI);
+      const targetFov = Math.max(24, rig.fovDeg - skillFovDip);
+      if (Math.abs(this.camera.fov - targetFov) > 0.01) {
+        this.camera.fov = targetFov;
         this.camera.updateProjectionMatrix();
       }
       const mountCamDist = !isArena && !this.pvpCombatActive && rideState.active ? 1.1 : 0;

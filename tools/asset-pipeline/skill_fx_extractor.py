@@ -85,6 +85,7 @@ def extract_skill_fx_and_sfx(
     idx: KomIndex,
     out_dir: pathlib.Path,
     record_prov: Callable[[str], bytes],
+    script_dir: pathlib.Path | None = None,
 ) -> tuple[dict, bytes]:
     """Exports all real animated 3D skill FX GLBs, SlashTrace textures, 25 OGG clips, and KOG script tables."""
     fx_dir = out_dir / "fx"
@@ -162,9 +163,10 @@ def extract_skill_fx_and_sfx(
         ogg_to_key[ogg_name.lower()] = key
 
     # Compile authentic KOG ClientScript definitions (zero hardcoded guesses!)
-    templets = parse_xmesh_templets()
-    effect_sets = parse_effect_sets()
-    skill_timelines = parse_swordman_timelines()
+    major_dir = (script_dir / "Major") if script_dir is not None else None
+    templets = parse_xmesh_templets(major_dir) if major_dir else parse_xmesh_templets()
+    effect_sets = parse_effect_sets(major_dir) if major_dir else parse_effect_sets()
+    skill_timelines = parse_swordman_timelines(major_dir) if major_dir else parse_swordman_timelines()
     for clip_meta in skill_timelines.values():
         resolved_sounds = []
         for s in clip_meta.get("sounds", []):
