@@ -46,6 +46,7 @@ import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
 import { OnlineServiceClient } from "./net/onlineServiceClient";
 import { OnlineSyncBridge } from "./net/onlineSyncBridge";
+import { resolveStagingAssetBaseUrl } from "./net/cdnAssetUrl";
 import {
   PlatformBillingBridge,
   bindNativeAppLifecycle,
@@ -63,6 +64,7 @@ import { CombatDamageOverlay } from "./pvp/damageNumbers";
 import { EpicNpcBrain } from "./pvp/epicNpc/epicNpcBrain";
 import type { EpicNpcEntry, EpicNpcManifest, EpicNpcPose } from "./pvp/epicNpc/types";
 import {
+  createFallbackRubenLineMap,
   fetchVerifiedArtifact,
   loadVerifiedManifest,
   sampleRootMotionX,
@@ -188,7 +190,6 @@ async function bootstrap(): Promise<void> {
   renderer.companions.attachState(companionState, (heroId, clips) => {
     renderer.registerExternalClips(heroId, clips);
   });
-  void renderer.companions.ensureManifest();
 
   let inLobby = true;
   let onTitleScreen = true;
@@ -919,6 +920,9 @@ async function bootstrap(): Promise<void> {
     onOpenAuth: () => {
       titleAuthModalRef?.open({ enterOnSuccess: false });
     },
+    onOpenAccountSettings: () => {
+      titleAuthModalRef?.openSettings();
+    },
     isAuthModalOpen: () => Boolean(titleAuthModalRef?.isOpen()),
     onStartSfx: () => {
       uiSfx.unlock();
@@ -941,14 +945,17 @@ async function bootstrap(): Promise<void> {
 
   lobby.setPoseController(poseController);
 
+  const stagingAssetBase = resolveStagingAssetBaseUrl();
   const wasmPromise = WasmCoreBridge.load("/wasm/elsword_client_core.wasm");
   const manifestsPromise = Promise.all([
-    loadVerifiedManifest("/staging/assets"),
-    combatFrameData.loadFromUrl("/staging/assets/combat_framedata_manifest.json"),
+    loadVerifiedManifest(stagingAssetBase),
+    combatFrameData
+      .loadFromUrl(`${stagingAssetBase}/combat_framedata_manifest.json`)
+      .catch(() => null),
   ]).then(([m]) => m);
   const lobbyAndPosePromise = Promise.all([
-    lobby.load("/staging/assets"),
-    poseController.loadManifest("/staging/assets"),
+    lobby.load(stagingAssetBase),
+    poseController.loadManifest(stagingAssetBase).catch(() => null),
   ]).then(([lm, pm]) => [lm, pm] as const);
 
   const [core, manifest, [lobbyManifest, poseManifest]] = await Promise.all([
@@ -959,7 +966,7 @@ async function bootstrap(): Promise<void> {
   coreRef = core;
 
   // Hydrate CharacterFactory with all 8 extracted KOM heroes
-  characterFactory.loadManifest(lobbyManifest, "/staging/assets");
+  characterFactory.loadManifest(lobbyManifest, stagingAssetBase);
 
   // Resolve initial selected roster hero via CharacterFactory (zero blind Elsword preload!)
   const initialSelected = lobby.state?.getSelectedCharacter();
@@ -1853,9 +1860,22 @@ async function bootstrap(): Promise<void> {
   lazyAssets.register(
     "world_ruben",
     async () => {
+      if (!manifest.artifacts.ruben_village.path || !manifest.artifacts.ruben_village_linemap.path) {
+        const lm = createFallbackRubenLineMap();
+        renderer.buildLineMapOverlay(lm.segments);
+        rubenWorldMeshes = 0;
+        rubenLinemap = lm;
+        if (!pose) {
+          activeStageWorldId = lm.world_id;
+          activeStageLineMap = lm.segments;
+          activeStageSpawn = [...lm.spawn];
+          pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+        }
+        return { worldMeshes: 0, linemap: lm };
+      }
       const [worldBuf, linemapBuf] = await Promise.all([
-        fetchVerifiedArtifact(manifest.artifacts.ruben_village),
-        fetchVerifiedArtifact(manifest.artifacts.ruben_village_linemap),
+        fetchVerifiedArtifact(manifest.artifacts.ruben_village, stagingAssetBase),
+        fetchVerifiedArtifact(manifest.artifacts.ruben_village_linemap, stagingAssetBase),
       ]);
       const lm = JSON.parse(new TextDecoder().decode(linemapBuf)) as LineMapData;
       const worldMeshes = await renderer.loadWorldGlb(worldBuf);
@@ -1993,8 +2013,8 @@ async function bootstrap(): Promise<void> {
       renderer.remotePlayers.clearAll();
       titleAuthModalRef?.setSessionState(null, null, onlineService.serverReachable);
       titleAuthModalRef?.showSessionExpiredBanner(reason);
-      titleMenu.setAuthState(onlineService.serverReachable ? "required" : "offline_guest", null);
-      hud.appendChat(`[SECURITY] Session ended (${reason}) — switched to local mode.`, "system");
+      titleMenu.setAuthState("required", null);
+      hud.appendChat(`[SECURITY] Session ended (${reason}) — please sign in again.`, "system");
     },
     onStatusLog: (line) => hud.appendChat(line, "system"),
   });
@@ -2143,7 +2163,7 @@ async function bootstrap(): Promise<void> {
         worldClient.disconnect();
         renderer.remotePlayers.clearAll();
         await onlineSync.logoutAndBroadcast(revokeAll);
-        titleMenu.setAuthState(onlineService.serverReachable ? "required" : "offline_guest", null);
+        titleMenu.setAuthState("required", null);
       },
       onRestorePurchases: async () => {
         const res = await billingBridge.restorePurchases();
@@ -2167,15 +2187,26 @@ async function bootstrap(): Promise<void> {
           worldClient.disconnect();
           onlineSync.stopLiveStreams();
           renderer.remotePlayers.clearAll();
-          titleMenu.setAuthState(onlineService.serverReachable ? "required" : "offline_guest", null);
+          titleMenu.setAuthState("required", null);
         }
         return res;
       },
-      onContinueOffline: (enterImmediately) => {
-        titleMenu.setAuthState("offline_guest", null);
-        if (enterImmediately && titleMenu.isVisible()) {
-          void titleMenu.triggerStart();
+      onRetryConnection: async () => {
+        const restored = await onlineSync.initializeAutoConnect();
+        if (restored && onlineService.account) {
+          titleAuthModal.setSessionState(
+            onlineService.account,
+            onlineService.profile?.revision ?? null,
+            true
+          );
+          titleMenu.setServerStatus("online");
+          titleMenu.setAuthState("authenticated", onlineService.account.username);
+          worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
+          return true;
         }
+        titleMenu.setServerStatus(onlineService.serverReachable ? "online" : "local");
+        titleMenu.setAuthState("required", null);
+        return onlineService.serverReachable;
       },
       onAuthenticatedProceed: (account, enterImmediately) => {
         titleAuthModal.setSessionState(account, onlineService.profile?.revision ?? null, true);
@@ -2187,7 +2218,8 @@ async function bootstrap(): Promise<void> {
         }
       },
       onClickSfx: () => uiSfx.play("click"),
-    }
+    },
+    document.getElementById("el-account-settings-modal")
   );
   titleAuthModalRef = titleAuthModal;
 
@@ -2208,7 +2240,7 @@ async function bootstrap(): Promise<void> {
     } else {
       titleAuthModal.setSessionState(null, null, false);
       titleMenu.setServerStatus("local");
-      titleMenu.setAuthState("offline_guest", null);
+      titleMenu.setAuthState("required", null);
     }
   });
 

@@ -29,6 +29,60 @@ export interface LobbyCallbacks {
   onLog: (msg: string) => void;
 }
 
+function createFallbackLobbyManifest(): LobbyManifest {
+  const heroes: Array<{
+    id: string;
+    unitClass: number;
+    unitClassKey: string;
+    name: string;
+    title: string;
+    weaponLabel: string;
+    accent: string;
+    paths: string[];
+  }> = [
+    { id: "elsword", unitClass: 1, unitClassKey: "UC_ELSWORD_SWORDMAN", name: "Vael", title: "Radiant Vanguard", weaponLabel: "Solar Claymore", accent: "#ef4444", paths: ["Lord Knight", "Rune Slayer", "Infinity Sword"] },
+    { id: "aisha", unitClass: 2, unitClassKey: "UC_ARME_VIOLET_MAGE", name: "Lyra", title: "Starweaver Mage", weaponLabel: "Astral Staff", accent: "#a855f7", paths: ["Elemental Master", "Void Princess", "Dimension Witch"] },
+    { id: "rena", unitClass: 3, unitClassKey: "UC_LIRE_ELVEN_RANGER", name: "Sylva", title: "Windborne Ranger", weaponLabel: "Sylph Bow", accent: "#22c55e", paths: ["Wind Sneaker", "Grand Archer", "Night Watcher"] },
+    { id: "raven", unitClass: 4, unitClassKey: "UC_RAVEN_FIGHTER", name: "Kael", title: "Eclipse Blade", weaponLabel: "Obsidian Katana", accent: "#64748b", paths: ["Blade Master", "Reckless Fist", "Veteran Commander"] },
+    { id: "eve", unitClass: 5, unitClassKey: "UC_EVE_EXOTIC_GEAR", name: "Seraph", title: "Celestial Sovereign", weaponLabel: "Aether Drones", accent: "#38bdf8", paths: ["Code: Nemesis", "Code: Empress", "Code: Battle Seraph"] },
+    { id: "chung", unitClass: 6, unitClassKey: "UC_CHUNG_IRON_CANNON", name: "Orin", title: "Aegis Guardian", weaponLabel: "Aether Cannon", accent: "#0ea5e9", paths: ["Iron Paladin", "Deadly Chaser", "Tactical Trooper"] },
+    { id: "ara", unitClass: 7, unitClassKey: "UC_ARA_MARTIAL_ARTIST", name: "Hana", title: "Lotus Lancer", weaponLabel: "Spirit Spear", accent: "#f97316", paths: ["Sakra Devanam", "Yama Raja", "Asura"] },
+    { id: "elesis", unitClass: 8, unitClassKey: "UC_ELESIS_KNIGHT", name: "Astrid", title: "Crimson Valkyrie", weaponLabel: "Flare Claymore", accent: "#dc2626", paths: ["Grand Master", "Blazing Heart", "Crimson Avenger"] },
+  ];
+  return {
+    schema_version: 1,
+    character_count: heroes.length,
+    glb_count: 0,
+    sharedBackgrounds: {},
+    characters: heroes.map((h) => ({
+      id: h.id,
+      unitClass: h.unitClass,
+      unitClassKey: h.unitClassKey,
+      name: h.name,
+      title: h.title,
+      weaponLabel: h.weaponLabel,
+      accent: h.accent,
+      difficulty: 2,
+      stats: { attack: 80, speed: 80, range: 75, defense: 75 },
+      paths: h.paths,
+      summary: `${h.name} — ${h.title} of Astralyn.`,
+      playableInField: true,
+      lobbyGlb: "",
+      lobbyGlbBytes: 0,
+      lobbyGlbSha256: "",
+      fieldGlb: "",
+      fieldGlbBytes: 0,
+      cutinImage: "",
+      bones: 0,
+      waitClip: "Wait",
+      readyClip: "Wait",
+      bgImage: "",
+      buttonImage: "",
+      buttonOverImage: "",
+    })),
+  };
+}
+
 export class LobbyController {
   private readonly rootEl: HTMLElement;
   private readonly cb: LobbyCallbacks;
@@ -54,11 +108,13 @@ export class LobbyController {
 
   public async load(baseUrl = "/staging/assets"): Promise<LobbyManifest> {
     this.baseUrl = baseUrl;
-    const resp = await fetch(`${baseUrl}/lobby_manifest.json`);
-    if (!resp.ok) {
-      throw new Error(`Missing lobby_manifest.json (${resp.status})`);
+    let manifest: LobbyManifest;
+    try {
+      const resp = await fetch(`${baseUrl}/lobby_manifest.json`);
+      manifest = resp.ok ? ((await resp.json()) as LobbyManifest) : createFallbackLobbyManifest();
+    } catch {
+      manifest = createFallbackLobbyManifest();
     }
-    const manifest = (await resp.json()) as LobbyManifest;
     this.state = new LobbyState(manifest, true);
 
     // Mount persistent backdrop + 3D stage canvas + dynamic UI chrome container

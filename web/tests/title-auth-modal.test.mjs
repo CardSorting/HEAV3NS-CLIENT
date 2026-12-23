@@ -125,12 +125,19 @@ test("TitleAuthModalController enforces validation, 409 duplicate hint, 429 coun
       };
     },
     onSignOut: async () => {},
-    onContinueOffline: () => {},
+    onRetryConnection: async () => true,
     onAuthenticatedProceed: (acc, enterImmediately) => {
       proceededUser = acc.username;
       enteredNow = enterImmediately;
     },
   });
+
+  // Separate Account Settings modal stays closed while signed out (redirects to sign-in instead)
+  assert.equal(modal.isSettingsOpen(), false);
+  modal.openSettings();
+  assert.equal(modal.isSettingsOpen(), false);
+  assert.equal(modal.isOpen(), true);
+  modal.close();
 
   // 1. Signup validation rejects password mismatch without hitting server
   modal.open({ mode: "signup", enterOnSuccess: true });
@@ -164,10 +171,18 @@ test("TitleAuthModalController enforces validation, 409 duplicate hint, 429 coun
   assert.equal(proceededUser, "taken_hero");
   assert.equal(enteredNow, true);
 
+  // 5. Once authenticated, openSettings() opens the separate Account Settings modal & closeSettings() closes it
+  modal.openSettings();
+  assert.equal(modal.isSettingsOpen(), true);
+  assert.equal(modal.isOpen(), true);
+  modal.closeSettings();
+  assert.equal(modal.isSettingsOpen(), false);
+  assert.equal(modal.isOpen(), false);
+
   modal.dispose();
 });
 
-test("TitleMenuController enforces Auth Gate when required and unlocks on authentication or offline_guest", async () => {
+test("TitleMenuController enforces online-only Auth Gate when required and unlocks only on authentication", async () => {
   let authRequiredHits = 0;
   let startedHits = 0;
 
@@ -236,22 +251,45 @@ test("OnlineServiceClient explicit login() does NOT auto-register on 401 and reg
   assert.equal(regRes.requestId, "req_reg_429");
 });
 
-test("Title Screen HTML & CSS enforce mobile-first large focus touch targets (>=48px) and zero legacy leaks", () => {
+test("Title Screen HTML & CSS enforce mobile-first large focus touch targets (>=48px), online-only flow, and separate Account Settings modal", () => {
   const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
   const css = fs.readFileSync(path.join(WEB_DIR, "src/ui/elswordHud.css"), "utf8");
 
   assert.ok(html.includes('id="el-title-auth-modal"'));
+  assert.ok(html.includes('id="el-account-settings-modal"'));
   assert.ok(html.includes("data-tm-account"));
+  assert.ok(html.includes("data-tm-account-settings"));
   assert.ok(html.includes('data-auth-tab="signin"'));
   assert.ok(html.includes('data-auth-tab="signup"'));
   assert.ok(html.includes("data-auth-toggle-pw"));
-  assert.ok(html.includes("data-auth-offline"));
+  assert.ok(html.includes("data-auth-open-settings"));
+  assert.ok(html.includes("data-auth-retry-connection"));
+  assert.equal(html.includes("data-auth-offline"), false, "local offline bypass must be removed for online-only mode");
   assert.ok(html.includes("data-auth-revoke-all"));
+
+  // Auxiliary/destructive actions must live inside #el-account-settings-modal, NOT inside #el-title-auth-modal's main account view
+  const authModalHtml = html.slice(
+    html.indexOf('id="el-title-auth-modal"'),
+    html.indexOf('id="el-account-settings-modal"')
+  );
+  const settingsModalHtml = html.slice(
+    html.indexOf('id="el-account-settings-modal"'),
+    html.indexOf('id="el-topup-modal"')
+  );
+  assert.equal(authModalHtml.includes("data-auth-signout"), false, "Sign Out must not sit on main login-success view");
+  assert.equal(authModalHtml.includes("data-auth-revoke-all"), false, "Sign Out All must not sit on main login-success view");
+  assert.equal(authModalHtml.includes("data-auth-restore"), false, "Restore Purchases must not sit on main login-success view");
+  assert.equal(authModalHtml.includes("data-auth-delete-toggle"), false, "Delete Account must not sit on main login-success view");
+  assert.ok(settingsModalHtml.includes("data-auth-signout"));
+  assert.ok(settingsModalHtml.includes("data-auth-revoke-all"));
+  assert.ok(settingsModalHtml.includes("data-auth-restore"));
+  assert.ok(settingsModalHtml.includes("data-auth-delete-toggle"));
 
   // Mobile-first large focus touch targets & iOS no-zoom 16px input font
   assert.ok(css.includes(".h3-auth-tab {\n  min-height: 52px;"));
   assert.ok(css.includes("min-height: 54px;") && css.includes("font-size: 16px;"));
   assert.ok(css.includes(".h3-auth-primary-btn {\n  width: 100%;\n  min-height: 56px;"));
+  assert.ok(css.includes(".h3-auth-settings-btn {") && css.includes("width: 48px;\n  height: 48px;"));
   assert.ok(css.includes("env(safe-area-inset-bottom)"));
   assert.ok(css.includes("touch-action: manipulation;"));
 });

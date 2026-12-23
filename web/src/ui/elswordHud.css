@@ -21354,6 +21354,52 @@ body.photo-mode-active .h3-atmo-grade {
   font-weight: 700;
 }
 .h3-auth-notice[hidden] { display: none; }
+.h3-auth-settings-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  border: 1.5px solid #cbe0f4;
+  background: #ffffff;
+  color: #1e4068;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.h3-auth-settings-btn:hover {
+  background: #eef6ff;
+  border-color: #0284c7;
+  color: #0284c7;
+}
+.h3-auth-settings-btn:focus-visible {
+  outline: 3px solid rgba(14, 165, 233, 0.55);
+  outline-offset: 2px;
+}
+.h3-tm-settings-gear[hidden] { display: none; }
+.h3-auth-retry-btn { width: 100%; }
+.h3-settings-backdrop { z-index: 9550; }
+.h3-settings-section,
+.h3-settings-danger-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.h3-settings-danger-zone {
+  padding-top: 12px;
+  border-top: 1.5px solid #fecaca;
+}
+.h3-settings-kicker {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #476582;
+}
+.h3-settings-kicker.is-danger { color: #b91c1c; }
+.h3-settings-row-btn { width: 100%; }
 
 /* Mobile-First Astralyn Treasury (Dual-Store IAP, 1:1 Conversion & Loot Box Odds Disclosure) */
 .h3-topup-backdrop {

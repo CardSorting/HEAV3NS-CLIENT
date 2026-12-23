@@ -72,6 +72,18 @@ function leanR2AssetOffloadPlugin() {
       if (rewritten === code) return null;
       return { code: rewritten, map: null };
     },
+    generateBundle(_options: unknown, bundle: Record<string, { type: string; source?: string | Uint8Array }>) {
+      if (!leanEnabled) return;
+      for (const [fileName, asset] of Object.entries(bundle)) {
+        if (asset.type !== "asset" || !fileName.endsWith(".css") || typeof asset.source !== "string") {
+          continue;
+        }
+        asset.source = asset.source.replace(cssUrlRe, (_m, q, assetPath) => {
+          const quote = q || "";
+          return `url(${quote}${cdnBase}/public${assetPath}${quote})`;
+        });
+      }
+    },
     closeBundle() {
       if (!leanEnabled) return;
       const distDir = path.resolve(__dirname, "dist");

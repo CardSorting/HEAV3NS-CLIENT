@@ -28,13 +28,15 @@ export interface TitleAuthModalCallbacks {
   onSignOut: (revokeAll: boolean) => Promise<void>;
   onRestorePurchases?: () => Promise<{ ok: boolean; message: string }>;
   onDeleteAccount?: (confirmUsername: string) => Promise<{ ok: boolean; error?: string }>;
-  onContinueOffline: (enterImmediately: boolean) => void;
+  onRetryConnection?: () => Promise<boolean>;
+  onContinueOffline?: (enterImmediately: boolean) => void;
   onAuthenticatedProceed: (account: OnlineAccountSummary, enterImmediately: boolean) => void;
   onClickSfx?: () => void;
 }
 
 export interface TitleAuthModalSnapshot {
   open: boolean;
+  settingsOpen: boolean;
   mode: TitleAuthModalMode;
   submitting: boolean;
   countdownSecs: number;
@@ -52,9 +54,11 @@ const SVG_EYE_OFF =
 
 export class TitleAuthModalController {
   private readonly rootEl: HTMLElement | null;
+  private readonly settingsEl: HTMLElement | null;
   private readonly cb: TitleAuthModalCallbacks;
 
   private openState = false;
+  private settingsOpenState = false;
   private mode: TitleAuthModalMode = "signin";
   private submitting = false;
   private enterOnSuccess = false;
@@ -69,12 +73,25 @@ export class TitleAuthModalController {
   private countdownTimer: ReturnType<typeof setInterval> | null = null;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
-  constructor(rootEl: HTMLElement | null, cb: TitleAuthModalCallbacks) {
+  constructor(
+    rootEl: HTMLElement | null,
+    cb: TitleAuthModalCallbacks,
+    settingsEl?: HTMLElement | null
+  ) {
     this.rootEl = rootEl;
+    this.settingsEl =
+      settingsEl !== undefined
+        ? settingsEl
+        : typeof document !== "undefined" && rootEl
+          ? document.getElementById("el-account-settings-modal")
+          : null;
     this.cb = cb;
     this.onKeyDownBound = (e: KeyboardEvent) => {
-      if (!this.openState) return;
-      if (e.key === "Escape") {
+      if (e.key !== "Escape") return;
+      if (this.settingsOpenState) {
+        e.preventDefault();
+        this.closeSettings();
+      } else if (this.openState) {
         e.preventDefault();
         this.close();
       }
@@ -83,16 +100,22 @@ export class TitleAuthModalController {
       window.addEventListener("keydown", this.onKeyDownBound);
     }
     this.bindEvents();
+    this.bindSettingsEvents();
     this.syncDom();
   }
 
   public isOpen(): boolean {
-    return this.openState;
+    return this.openState || this.settingsOpenState;
+  }
+
+  public isSettingsOpen(): boolean {
+    return this.settingsOpenState;
   }
 
   public getSnapshot(): TitleAuthModalSnapshot {
     return {
       open: this.openState,
+      settingsOpen: this.settingsOpenState,
       mode: this.mode,
       submitting: this.submitting,
       countdownSecs: this.countdownSecs,
@@ -173,6 +196,35 @@ export class TitleAuthModalController {
       this.rootEl.classList.remove("is-open");
       this.rootEl.hidden = true;
       this.rootEl.setAttribute("aria-hidden", "true");
+    }
+  }
+
+  public openSettings(): void {
+    if (!this.account) {
+      this.open({ mode: "signin", enterOnSuccess: false });
+      return;
+    }
+    this.close();
+    this.settingsOpenState = true;
+    this.deletePanelOpen = false;
+    this.lastError = null;
+    this.accountNotice = null;
+    if (this.settingsEl) {
+      this.settingsEl.hidden = false;
+      this.settingsEl.classList.add("is-open");
+      this.settingsEl.setAttribute("aria-hidden", "false");
+    }
+    this.syncDom();
+  }
+
+  public closeSettings(): void {
+    if (!this.settingsOpenState) return;
+    this.settingsOpenState = false;
+    this.deletePanelOpen = false;
+    if (this.settingsEl) {
+      this.settingsEl.classList.remove("is-open");
+      this.settingsEl.hidden = true;
+      this.settingsEl.setAttribute("aria-hidden", "true");
     }
   }
 
@@ -294,6 +346,7 @@ export class TitleAuthModalController {
       this.deletePanelOpen = false;
       this.mode = "signin";
       this.accountNotice = "Your Astralyn account has been permanently deleted.";
+      this.closeSettings();
       return { ok: true };
     } finally {
       this.submitting = false;
@@ -389,11 +442,15 @@ export class TitleAuthModalController {
         return;
       }
 
-      if (target.closest("[data-auth-offline]")) {
+      if (target.closest("[data-auth-retry-connection]")) {
         this.cb.onClickSfx?.();
-        const shouldEnter = this.enterOnSuccess;
-        this.close();
-        this.cb.onContinueOffline(shouldEnter);
+        void this.handleRetryConnection();
+        return;
+      }
+
+      if (target.closest("[data-auth-open-settings]")) {
+        this.cb.onClickSfx?.();
+        this.openSettings();
         return;
       }
 
@@ -405,38 +462,6 @@ export class TitleAuthModalController {
           this.cb.onAuthenticatedProceed(acc, true);
         }
         return;
-      }
-
-      if (target.closest("[data-auth-signout]")) {
-        this.cb.onClickSfx?.();
-        void this.handleSignOut(false);
-        return;
-      }
-
-      if (target.closest("[data-auth-revoke-all]")) {
-        this.cb.onClickSfx?.();
-        void this.handleSignOut(true);
-        return;
-      }
-
-      if (target.closest("[data-auth-restore]")) {
-        this.cb.onClickSfx?.();
-        void this.handleRestorePurchases();
-        return;
-      }
-
-      if (target.closest("[data-auth-delete-toggle]")) {
-        this.cb.onClickSfx?.();
-        this.deletePanelOpen = !this.deletePanelOpen;
-        this.lastError = null;
-        this.syncDom();
-        return;
-      }
-
-      if (target.closest("[data-auth-delete-submit]")) {
-        this.cb.onClickSfx?.();
-        const confirmInp = this.rootEl?.querySelector<HTMLInputElement>("[data-auth-delete-confirm]");
-        void this.submitDeleteAccount(confirmInp?.value ?? "");
       }
     });
 
@@ -459,6 +484,67 @@ export class TitleAuthModalController {
     });
   }
 
+  private bindSettingsEvents(): void {
+    if (!this.settingsEl) return;
+    this.settingsEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      if (target === this.settingsEl || target.closest("[data-settings-close]")) {
+        this.cb.onClickSfx?.();
+        this.closeSettings();
+        return;
+      }
+      if (target.closest("[data-auth-signout]")) {
+        this.cb.onClickSfx?.();
+        void this.handleSignOut(false);
+        return;
+      }
+      if (target.closest("[data-auth-revoke-all]")) {
+        this.cb.onClickSfx?.();
+        void this.handleSignOut(true);
+        return;
+      }
+      if (target.closest("[data-auth-restore]")) {
+        this.cb.onClickSfx?.();
+        void this.handleRestorePurchases();
+        return;
+      }
+      if (target.closest("[data-auth-delete-toggle]")) {
+        this.cb.onClickSfx?.();
+        this.deletePanelOpen = !this.deletePanelOpen;
+        this.lastError = null;
+        this.syncDom();
+        return;
+      }
+      if (target.closest("[data-auth-delete-submit]")) {
+        this.cb.onClickSfx?.();
+        const confirmInp = this.settingsEl?.querySelector<HTMLInputElement>(
+          "[data-auth-delete-confirm]"
+        );
+        void this.submitDeleteAccount(confirmInp?.value ?? "");
+      }
+    });
+  }
+
+  private async handleRetryConnection(): Promise<void> {
+    if (this.submitting || !this.cb.onRetryConnection) return;
+    this.submitting = true;
+    this.lastError = null;
+    this.syncDom();
+    try {
+      const ok = await this.cb.onRetryConnection();
+      this.serverReachable = ok;
+      if (!ok) {
+        this.lastError = classifyAuthError({ offline: true }, "login");
+      }
+    } finally {
+      this.submitting = false;
+      this.syncDom();
+    }
+  }
+
   private async handleSignOut(revokeAll: boolean): Promise<void> {
     if (this.submitting) return;
     this.submitting = true;
@@ -471,6 +557,7 @@ export class TitleAuthModalController {
       this.mode = "signin";
       this.lastError = null;
       this.accountNotice = null;
+      this.closeSettings();
     } finally {
       this.submitting = false;
       this.syncDom();
@@ -592,7 +679,7 @@ export class TitleAuthModalController {
       }
     }
 
-    // Populate Account & Session Sheet
+    // Populate Account Sheet (misclick-safe) & Separate Account Settings Modal
     if (isAccountView && this.account) {
       const nameEl = this.rootEl.querySelector<HTMLElement>("[data-auth-acc-name]");
       const metaEl = this.rootEl.querySelector<HTMLElement>("[data-auth-acc-meta]");
@@ -601,22 +688,45 @@ export class TitleAuthModalController {
         const revTag = this.profileRevision ? ` · Cloud Rev ${this.profileRevision}` : "";
         metaEl.textContent = `UID #${this.account.user_uid}${revTag}`;
       }
-      const delPanel = this.rootEl.querySelector<HTMLElement>("[data-auth-delete-panel]");
+    }
+
+    if (this.settingsEl) {
+      const subEl = this.settingsEl.querySelector<HTMLElement>("[data-settings-subtitle]");
+      if (subEl && this.account) {
+        subEl.textContent = `@${this.account.username} · Manage sessions, purchases, and account privacy.`;
+      }
+      const delPanel = this.settingsEl.querySelector<HTMLElement>("[data-auth-delete-panel]");
       if (delPanel) delPanel.hidden = !this.deletePanelOpen;
-      const delToggle = this.rootEl.querySelector<HTMLButtonElement>("[data-auth-delete-toggle]");
+      const delToggle = this.settingsEl.querySelector<HTMLButtonElement>("[data-auth-delete-toggle]");
       if (delToggle) {
         delToggle.setAttribute("aria-expanded", String(this.deletePanelOpen));
         delToggle.textContent = this.deletePanelOpen ? "Cancel Account Deletion" : "Delete Account";
       }
-      const delHint = this.rootEl.querySelector<HTMLElement>("[data-auth-delete-hint]");
-      if (delHint) {
+      const delHint = this.settingsEl.querySelector<HTMLElement>("[data-auth-delete-hint]");
+      if (delHint && this.account) {
         delHint.textContent = `Type "${this.account.username}" to permanently erase your Astralyn account and sign out all devices.`;
+      }
+      const sNotice = this.settingsEl.querySelector<HTMLElement>("[data-settings-notice]");
+      if (sNotice) {
+        sNotice.hidden = !this.accountNotice;
+        if (this.accountNotice) sNotice.textContent = this.accountNotice;
+      }
+      const sErr = this.settingsEl.querySelector<HTMLElement>("[data-settings-error]");
+      if (sErr) {
+        sErr.hidden = !this.lastError || !this.settingsOpenState;
+        if (this.lastError && this.settingsOpenState) {
+          sErr.dataset.kind = this.lastError.kind;
+          const st = sErr.querySelector<HTMLElement>("[data-settings-err-title]");
+          const sm = sErr.querySelector<HTMLElement>("[data-settings-err-msg]");
+          if (st) st.textContent = this.lastError.title;
+          if (sm) sm.textContent = this.lastError.message;
+        }
       }
     }
 
     const noticeEl = this.rootEl.querySelector<HTMLElement>("[data-auth-notice]");
     if (noticeEl) {
-      noticeEl.hidden = !this.accountNotice;
+      noticeEl.hidden = !this.accountNotice || this.settingsOpenState;
       if (this.accountNotice) noticeEl.textContent = this.accountNotice;
     }
 
@@ -664,12 +774,15 @@ export class TitleAuthModalController {
       }
     }
 
-    // Server connectivity indicator inside modal footer
-    const offlineBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-auth-offline]");
-    if (offlineBtn) {
-      offlineBtn.textContent = this.serverReachable
-        ? "Continue Offline (Local Save)"
-        : "Server Offline · Play Local Save";
+    // Online-only mode: show Retry Online Connection ONLY when server is unreachable
+    const retryFooter = this.rootEl.querySelector<HTMLElement>("[data-auth-retry-footer]");
+    if (retryFooter) {
+      retryFooter.hidden = this.serverReachable;
+    }
+    const retryBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-auth-retry-connection]");
+    if (retryBtn) {
+      retryBtn.disabled = this.submitting;
+      retryBtn.textContent = this.submitting ? "Reconnecting..." : "Retry Online Connection";
     }
   }
 }

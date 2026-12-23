@@ -29,6 +29,7 @@ export interface TitleMenuCallbacks {
   onStart: () => void | Promise<void>;
   onRequireAuth?: () => void;
   onOpenAuth?: () => void;
+  onOpenAccountSettings?: () => void;
   isAuthModalOpen?: () => boolean;
   onToggleMute?: () => boolean;
   onUnlockAudio?: () => void;
@@ -272,8 +273,15 @@ export class TitleMenuController {
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
-      // Ignore clicks inside the Title Auth Modal overlay
-      if (target.closest("#el-title-auth-modal")) {
+      // Ignore clicks inside the Title Auth or Account Settings modals
+      if (target.closest("#el-title-auth-modal") || target.closest("#el-account-settings-modal")) {
+        return;
+      }
+
+      if (target.closest("[data-tm-account-settings]")) {
+        e.stopPropagation();
+        this.cb.onClickSfx?.();
+        this.cb.onOpenAccountSettings?.();
         return;
       }
 
@@ -350,12 +358,14 @@ export class TitleMenuController {
           lbl.textContent = `@${this.authUsername}`;
         } else if (this.authGateState === "checking") {
           lbl.textContent = "Checking...";
-        } else if (this.authGateState === "required") {
-          lbl.textContent = "Sign In";
         } else {
-          lbl.textContent = "Local Guest";
+          lbl.textContent = "Sign In";
         }
       }
+    }
+    const settingsBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-tm-account-settings]");
+    if (settingsBtn) {
+      settingsBtn.hidden = this.authGateState !== "authenticated";
     }
 
     const startBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-tm-start]");
@@ -398,7 +408,7 @@ export class TitleMenuController {
           ? "● ONLINE"
           : this.serverStatus === "connecting"
             ? "◐ SYNC"
-            : "○ LOCAL";
+            : "○ OFFLINE";
       srvEl.dataset.status = this.serverStatus;
     }
   }

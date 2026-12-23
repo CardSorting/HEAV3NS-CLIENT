@@ -66,12 +66,49 @@ async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
     .join("");
 }
 
+export function createFallbackAssetManifest(): AssetManifest {
+  return {
+    schema_version: 1,
+    pipeline: "heav3ns-cloud-lean-fallback",
+    world_scale: 0.01,
+    artifacts: {
+      elsword_swordman: { path: "", bytes: 0, sha256: "" },
+      ruben_village: { path: "", bytes: 0, sha256: "" },
+      ruben_village_linemap: { path: "", bytes: 0, sha256: "" },
+    },
+  };
+}
+
+export function createFallbackRubenLineMap(): LineMapData {
+  return {
+    world_id: 10000,
+    name: "Sylphwood Haven",
+    source: "cloud_fallback",
+    spawn: [0, 0, 0],
+    segments: [
+      {
+        line_num: 0,
+        line_type: 0,
+        before_line: -1,
+        next_line: -1,
+        start: [-1200, 0, 0],
+        end: [1200, 0, 0],
+        can_down: false,
+      },
+    ],
+  };
+}
+
 export async function loadVerifiedManifest(baseUrl = "/staging/assets"): Promise<AssetManifest> {
-  const resp = await fetch(`${baseUrl}/manifest.json`);
-  if (!resp.ok) {
-    throw new Error(`Missing staged asset manifest (${resp.status}) — run tools/asset-pipeline/build_phase1_assets.py`);
+  try {
+    const resp = await fetch(`${baseUrl}/manifest.json`);
+    if (!resp.ok) {
+      return createFallbackAssetManifest();
+    }
+    return (await resp.json()) as AssetManifest;
+  } catch {
+    return createFallbackAssetManifest();
   }
-  return (await resp.json()) as AssetManifest;
 }
 
 export async function fetchVerifiedArtifact(

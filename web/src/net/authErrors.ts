@@ -130,9 +130,9 @@ export function classifyAuthError(
   if (obj.offline || lower.includes("unreachable") || lower.includes("failed to fetch")) {
     return {
       kind: "offline",
-      title: "Server Offline",
+      title: "Server Unreachable",
       message: "Could not reach the HEAV3NS online service right now.",
-      actionHint: "Check your connection to retry, or continue offline with local save data.",
+      actionHint: "Check your internet connection and tap Retry Online Connection.",
       requestId,
       canRetry: true,
     };

@@ -57,7 +57,10 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           <span data-tm-account-label>Sign In</span>
         </button>
-        <button type="button" class="h3-tm-pill h3-tm-status" data-tm-server data-status="local" title="Server Connection">○ LOCAL</button>
+        <button type="button" class="h3-tm-pill h3-tm-ico h3-tm-settings-gear" data-tm-account-settings title="Account Settings" aria-label="Account Settings" hidden>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button type="button" class="h3-tm-pill h3-tm-status" data-tm-server data-status="connecting" title="Server Connection">◐ SYNC</button>
         <button type="button" class="h3-tm-pill h3-tm-ico" data-tm-mute title="Mute Music" aria-label="Toggle Music">🔊</button>
         <button type="button" class="h3-tm-pill h3-tm-ico" data-tm-help title="Controls &amp; Options" aria-label="Controls and Options">?</button>
       </div>
@@ -242,7 +245,7 @@
             </button>
           </form>
 
-          <!-- Authenticated Account & Session View -->
+          <!-- Authenticated Account View (Misclick-Safe: auxiliary actions moved to separate Account Settings modal) -->
           <div class="h3-auth-account-view" data-auth-account-view hidden>
             <div class="h3-auth-profile-card">
               <div class="h3-auth-profile-badge" aria-hidden="true">
@@ -252,9 +255,67 @@
                 <strong class="h3-auth-acc-name" data-auth-acc-name>@player</strong>
                 <span class="h3-auth-acc-meta" data-auth-acc-meta>UID #0</span>
               </div>
+              <button
+                type="button"
+                class="h3-auth-settings-btn"
+                data-auth-open-settings
+                title="Account Settings (Sign Out, Restore Purchases, Delete Account)"
+                aria-label="Open Account Settings"
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
             </div>
             <button type="button" class="h3-auth-primary-btn" data-auth-enter>
               Enter Astralyn
+            </button>
+          </div>
+
+          <div class="h3-auth-notice" data-auth-notice role="status" hidden></div>
+
+          <div class="h3-auth-footer" data-auth-retry-footer hidden>
+            <button type="button" class="h3-auth-secondary-btn h3-auth-retry-btn" data-auth-retry-connection>
+              Retry Online Connection
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Separate Account Settings Modal (Sign Out, Restore Purchases & Confirmed Account Deletion) -->
+      <div
+        id="el-account-settings-modal"
+        class="h3-auth-backdrop h3-settings-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="h3-settings-heading"
+        aria-hidden="true"
+        hidden
+      >
+        <div class="h3-auth-sheet h3-settings-sheet">
+          <div class="h3-auth-handle" aria-hidden="true"></div>
+          <div class="h3-auth-head">
+            <div class="h3-auth-title-group">
+              <h2 id="h3-settings-heading" class="h3-auth-heading">Account Settings</h2>
+              <p class="h3-auth-subtitle" data-settings-subtitle>
+                Manage sessions, store purchases, and account privacy.
+              </p>
+            </div>
+            <button type="button" class="h3-auth-close" data-settings-close aria-label="Close account settings">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+
+          <div class="h3-auth-alert" data-settings-error role="alert" aria-live="assertive" hidden>
+            <div class="h3-auth-alert-top">
+              <strong class="h3-auth-alert-title" data-settings-err-title>Action Failed</strong>
+            </div>
+            <p class="h3-auth-alert-msg" data-settings-err-msg></p>
+          </div>
+          <div class="h3-auth-notice" data-settings-notice role="status" hidden></div>
+
+          <div class="h3-settings-section">
+            <span class="h3-settings-kicker">PURCHASES &amp; SESSIONS</span>
+            <button type="button" class="h3-auth-secondary-btn h3-settings-row-btn" data-auth-restore>
+              Restore Purchases
             </button>
             <div class="h3-auth-session-actions">
               <button type="button" class="h3-auth-secondary-btn" data-auth-signout>
@@ -264,14 +325,13 @@
                 Sign Out All Devices
               </button>
             </div>
-            <div class="h3-auth-compliance-actions">
-              <button type="button" class="h3-auth-secondary-btn" data-auth-restore>
-                Restore Purchases
-              </button>
-              <button type="button" class="h3-auth-danger-btn" data-auth-delete-toggle aria-expanded="false">
-                Delete Account
-              </button>
-            </div>
+          </div>
+
+          <div class="h3-settings-danger-zone">
+            <span class="h3-settings-kicker is-danger">DANGER ZONE</span>
+            <button type="button" class="h3-auth-danger-btn h3-settings-row-btn" data-auth-delete-toggle aria-expanded="false">
+              Delete Account
+            </button>
             <div class="h3-auth-delete-panel" data-auth-delete-panel hidden>
               <p class="h3-auth-delete-hint" data-auth-delete-hint>
                 Type your username to permanently erase your Astralyn account and sign out all devices.
@@ -291,14 +351,6 @@
                 Permanently Delete Account
               </button>
             </div>
-          </div>
-
-          <div class="h3-auth-notice" data-auth-notice role="status" hidden></div>
-
-          <div class="h3-auth-footer">
-            <button type="button" class="h3-auth-offline-btn" data-auth-offline>
-              Continue Offline (Local Save)
-            </button>
           </div>
         </div>
       </div>
@@ -1013,7 +1065,7 @@
     <!-- FLOATING WINDOW: Community & Production Server Connection (O / N) -->
     <div id="win-server" class="el-window el-win-server" role="dialog" aria-modal="true" aria-label="Production Rust Server">
       <div class="el-win-head">
-        <span>Production Rust Server (127.0.0.1:8080)</span>
+        <span>HEAV3NS Online Server</span>
         <button class="el-win-close" data-close="win-server" aria-label="Close Server Connection">×</button>
       </div>
       <div class="el-win-body">
