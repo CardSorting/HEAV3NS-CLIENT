@@ -47,6 +47,7 @@ import { MobileTouchControls } from "./input/touchControls";
 import { OnlineServiceClient } from "./net/onlineServiceClient";
 import { OnlineSyncBridge } from "./net/onlineSyncBridge";
 import { installCdnAssetFetchInterceptor, resolveCdnAssetUrl, resolveStagingAssetBaseUrl } from "./net/cdnAssetUrl";
+import { appendCacheBuster, installLiveVersionGuard } from "./net/cacheBuster";
 import {
   PlatformBillingBridge,
   bindNativeAppLifecycle,
@@ -176,6 +177,7 @@ async function bootstrap(): Promise<void> {
 
   const stagingAssetBase = resolveStagingAssetBaseUrl();
   installCdnAssetFetchInterceptor();
+  installLiveVersionGuard();
   const input = new InputController();
   const touchControls = new MobileTouchControls(input);
   const viewportEl = $<HTMLCanvasElement>("viewport");
@@ -939,7 +941,7 @@ async function bootstrap(): Promise<void> {
 
   lobby.setPoseController(poseController);
 
-  const wasmPromise = WasmCoreBridge.load("/wasm/elsword_client_core.wasm");
+  const wasmPromise = WasmCoreBridge.load(appendCacheBuster("/wasm/elsword_client_core.wasm"));
   const manifestsPromise = Promise.all([
     loadVerifiedManifest(stagingAssetBase),
     combatFrameData

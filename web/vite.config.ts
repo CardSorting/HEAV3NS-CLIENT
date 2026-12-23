@@ -1,6 +1,21 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig } from "vite";
+
+function resolveBuildId(): string {
+  const explicit = (process.env.VITE_HEAV3NS_BUILD_ID || "").trim();
+  if (explicit) return explicit;
+  const now = new Date();
+  const stamp = now
+    .toISOString()
+    .replace(/[-:T.Z]/g, "")
+    .slice(0, 14);
+  const rand = crypto.randomBytes(4).toString("hex");
+  return `${stamp}-${rand}`;
+}
+
+const BUILD_ID = resolveBuildId();
 
 const STAGING_DIR = path.resolve(__dirname, "../staging");
 const WASM_PATH = path.resolve(
@@ -172,8 +187,64 @@ function serveLocalArtifactsPlugin() {
   };
 }
 
+function cacheBusterVersionPlugin(buildId: string) {
+  const cdnBase = resolveLeanAssetCdnBase();
+  return {
+    name: "heav3ns-cache-buster-version",
+    transformIndexHtml(html: string) {
+      const metaTag = `    <meta name="heav3ns-build-id" content="${buildId}" />\n`;
+      if (html.includes('name="heav3ns-build-id"')) {
+        return html.replace(
+          /<meta\s+name="heav3ns-build-id"\s+content="[^"]*"\s*\/?>/i,
+          metaTag.trim()
+        );
+      }
+      return html.replace("<head>\n", `<head>\n${metaTag}`);
+    },
+    configureServer(server: { middlewares: { use: Function } }) {
+      server.middlewares.use((req: any, res: any, next: any) => {
+        const urlPath = (req.url || "").split("?")[0];
+        if (urlPath === "/version.json") {
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.setHeader("Cache-Control", "no-store");
+          res.end(
+            JSON.stringify({
+              buildId: "dev",
+              builtAt: new Date().toISOString(),
+              assetCdnBase: cdnBase,
+            })
+          );
+          return;
+        }
+        next();
+      });
+    },
+    closeBundle() {
+      const distDir = path.resolve(__dirname, "dist");
+      if (!fs.existsSync(distDir)) return;
+      const versionPayload = {
+        buildId,
+        builtAt: new Date().toISOString(),
+        assetCdnBase: cdnBase,
+      };
+      fs.writeFileSync(
+        path.join(distDir, "version.json"),
+        JSON.stringify(versionPayload, null, 2) + "\n"
+      );
+      console.log(`[cache-buster] Stamped buildId=${buildId} -> web/dist/version.json`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [serveLocalArtifactsPlugin(), leanR2AssetOffloadPlugin()],
+  define: {
+    __HEAV3NS_BUILD_ID__: JSON.stringify(BUILD_ID),
+  },
+  plugins: [
+    serveLocalArtifactsPlugin(),
+    leanR2AssetOffloadPlugin(),
+    cacheBusterVersionPlugin(BUILD_ID),
+  ],
   server: {
     host: "127.0.0.1",
     port: 5178,

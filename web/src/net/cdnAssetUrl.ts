@@ -11,6 +11,12 @@
  * path unchanged so local workflows and existing disk-asset tests stay 100% intact.
  */
 
+import {
+  appendCacheBuster,
+  getClientBuildId,
+  shouldCacheBustAssetPath,
+} from "./cacheBuster.ts";
+
 export const OFFLOADED_PUBLIC_DIRS = Object.freeze([
   "audio",
   "gacha",
@@ -110,22 +116,36 @@ export function installCdnAssetFetchInterceptor(): void {
   const origFetch = globalThis.fetch.bind(globalThis);
   const rewrittenFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const cdnBase = getAssetCdnBaseUrl();
-    if (!cdnBase) return origFetch(input, init);
+    const buildId = getClientBuildId();
+    const applyBust = (url: string): string =>
+      shouldCacheBustAssetPath(url) ? appendCacheBuster(url, buildId) : url;
+
     if (typeof input === "string") {
-      const next = resolveCdnAssetUrl(input, cdnBase);
+      const next = applyBust(cdnBase ? resolveCdnAssetUrl(input, cdnBase) : input);
       if (next !== input) return origFetch(next, init);
     } else if (input instanceof URL) {
       if (input.origin === globalThis.window.location.origin) {
-        const next = resolveCdnAssetUrl(input.pathname + input.search, cdnBase);
-        if (next !== input.pathname + input.search) return origFetch(next, init);
+        const rel = input.pathname + input.search;
+        const resolved = cdnBase ? resolveCdnAssetUrl(rel, cdnBase) : rel;
+        const next = applyBust(resolved);
+        if (next !== rel) return origFetch(next, init);
+      } else if (cdnBase && input.href.startsWith(cdnBase)) {
+        const next = applyBust(input.href);
+        if (next !== input.href) return origFetch(next, init);
       }
     } else if (typeof Request !== "undefined" && input instanceof Request) {
       try {
         const parsed = new URL(input.url);
         if (parsed.origin === globalThis.window.location.origin) {
           const rel = parsed.pathname + parsed.search;
-          const next = resolveCdnAssetUrl(rel, cdnBase);
+          const resolved = cdnBase ? resolveCdnAssetUrl(rel, cdnBase) : rel;
+          const next = applyBust(resolved);
           if (next !== rel) {
+            return origFetch(new Request(next, input), init);
+          }
+        } else if (cdnBase && input.url.startsWith(cdnBase)) {
+          const next = applyBust(input.url);
+          if (next !== input.url) {
             return origFetch(new Request(next, input), init);
           }
         }
