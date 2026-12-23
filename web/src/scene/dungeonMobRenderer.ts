@@ -474,7 +474,9 @@ export class DungeonMobVisualManager {
       });
 
       const tintedMaterials: TintedShaderRef[] = [];
-      const castRealShadow = pose.isBoss || pose.isSubBoss;
+      const isHeavyElite = pose.isBoss || pose.isSubBoss;
+      // Bosses & Mini-Bosses keep full ink outlines & real-time directional shadows; regular trash mobs
+      // render crisp cel shading without doubled outline SkinnedMeshes (halves GPU bone-skinning draw calls!).
       for (const m of clonedMeshes) {
         const mat = Array.isArray(m.material) ? m.material[0] : m.material;
         applyElswordCharacterShader(
@@ -482,7 +484,7 @@ export class DungeonMobVisualManager {
           this.shaderGlobals,
           `${m.name} ${mat?.name ?? ""}`,
           this.maxAnisotropy,
-          { castShadow: castRealShadow, enableOutline: true }
+          { castShadow: isHeavyElite, enableOutline: isHeavyElite }
         );
         const mats = Array.isArray(m.material) ? m.material : [m.material];
         for (const sm of mats) {
@@ -606,6 +608,8 @@ export class DungeonMobVisualManager {
       };
       this.mounted.set(pose.uid, rig);
       this.applyRigPose(rig, pose, 0.016);
+      // Initial world matrix sync once on mount so Frame-0 bone hitboxes are immediately valid
+      rig.wrapper.updateMatrixWorld(true);
     }
   }
 
@@ -679,6 +683,16 @@ export class DungeonMobVisualManager {
     if (!forceRestart && rig.activeClip === resolved) return;
     const next = rig.actions.get(resolved);
     if (!next) return;
+    // Fast O(1) path for repeated hitstun flinches on the same clip (zero full action-map scan!)
+    if (rig.activeClip === resolved) {
+      next.reset();
+      next.enabled = true;
+      next.setEffectiveWeight(1.0);
+      next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+      next.clampWhenFinished = !loop;
+      next.play();
+      return;
+    }
     const prev = rig.actions.get(rig.activeClip);
     for (const act of rig.actions.values()) {
       if (act !== next && act !== prev && act.isRunning()) act.stop();
@@ -689,8 +703,8 @@ export class DungeonMobVisualManager {
     next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
     next.clampWhenFinished = !loop;
     if (prev && prev !== next) {
-      prev.fadeOut(loop ? 0.08 : 0.03);
-      next.fadeIn(loop ? 0.08 : 0.03).play();
+      prev.fadeOut(loop ? 0.08 : 0.025);
+      next.fadeIn(loop ? 0.08 : 0.025).play();
     } else {
       next.play();
     }
@@ -751,15 +765,8 @@ export class DungeonMobVisualManager {
     rig.wrapper.position.set(wx, wy, wz);
     rig.wrapper.rotation.y = yaw;
     rig.wrapper.visible = true;
-    // Update world matrices only for alive rigs that have live KSM hitbox bones
-    if (
-      pose.alive &&
-      (rig.collisionBones.length > 0 ||
-        rig.attackBones.length > 0 ||
-        rig.attackLineBones.length > 0)
-    ) {
-      rig.wrapper.updateMatrixWorld(true);
-    }
+    // Do NOT force `updateMatrixWorld(true)` per mob here — Three.js's single render pass updates
+    // all bone world matrices once cleanly each frame (eliminating 2× bone recursion overhead!).
 
     rig.shadow.visible = pose.alive;
     if (pose.alive) {

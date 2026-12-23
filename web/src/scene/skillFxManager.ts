@@ -64,6 +64,25 @@ interface ScheduledCue {
   fire: (ctx: SkillFrameContext) => void;
 }
 
+interface PooledImpactSlot {
+  key: string;
+  anchor: THREE.Group;
+  materials: THREE.MeshBasicMaterial[];
+  mixer: THREE.AnimationMixer | null;
+  action: THREE.AnimationAction | null;
+  active: boolean;
+  age: number;
+  lifetime: number;
+  startScale: THREE.Vector3;
+  endScale: THREE.Vector3;
+  vel: THREE.Vector3;
+  baseOpacity: number;
+  fadeStartRatio: number;
+}
+
+const IMPACT_POOL_PER_KEY = 6;
+const POOLED_IMPACT_KEYS = new Set<string>(["shockwave", "mega_slash_dust", "sword_wave"]);
+
 function buildFrameContext(
   pose: PlayerPose,
   wx: number,
@@ -105,6 +124,10 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   private readonly inflightTemplates = new Map<string, Promise<FxTemplate | null>>();
   private readonly active: ActiveFxInstance[] = [];
   private readonly scheduled: ScheduledCue[] = [];
+  private readonly impactPools = new Map<string, { slots: PooledImpactSlot[]; cursor: number }>();
+  private impactPoolHitCount = 0;
+  private impactPoolAllocCount = 0;
+  private readonly tmpImpactColor = new THREE.Color();
   private readonly scene: THREE.Scene;
   private readonly shaderGlobals: ElswordShaderGlobals | null;
   private readonly maxAnisotropy: number;
@@ -150,7 +173,124 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   }
 
   getActiveFxCount(): number {
-    return this.active.length;
+    let pooledActive = 0;
+    for (const pool of this.impactPools.values()) {
+      for (const s of pool.slots) {
+        if (s.active) pooledActive += 1;
+      }
+    }
+    return this.active.length + pooledActive;
+  }
+
+  getImpactPoolDiagnostics(): { poolKeys: number; totalSlots: number; recycledHits: number; allocations: number } {
+    let totalSlots = 0;
+    for (const pool of this.impactPools.values()) totalSlots += pool.slots.length;
+    return {
+      poolKeys: this.impactPools.size,
+      totalSlots,
+      recycledHits: this.impactPoolHitCount,
+      allocations: this.impactPoolAllocCount,
+    };
+  }
+
+  private ensureImpactPool(key: string): { slots: PooledImpactSlot[]; cursor: number } | null {
+    const existing = this.impactPools.get(key);
+    if (existing) return existing;
+    if (!this.templates.has(key)) return null;
+    const slots: PooledImpactSlot[] = [];
+    for (let i = 0; i < IMPACT_POOL_PER_KEY; i++) {
+      const built = this.createMeshClone(key, 0xffffff, 0.9, THREE.AdditiveBlending);
+      if (!built) break;
+      const anchor = new THREE.Group();
+      anchor.name = `PooledImpact_${key}_${i}`;
+      anchor.visible = false;
+      anchor.add(built.obj);
+      let mixer: THREE.AnimationMixer | null = null;
+      let action: THREE.AnimationAction | null = null;
+      if (built.tpl.animations.length > 0) {
+        mixer = new THREE.AnimationMixer(built.obj);
+        action = mixer.clipAction(built.tpl.animations[0]);
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      }
+      this.scene.add(anchor);
+      this.impactPoolAllocCount += 1;
+      slots.push({
+        key,
+        anchor,
+        materials: built.mats,
+        mixer,
+        action,
+        active: false,
+        age: 0,
+        lifetime: 0.25,
+        startScale: new THREE.Vector3(1, 1, 1),
+        endScale: new THREE.Vector3(1, 1, 1),
+        vel: new THREE.Vector3(0, 0, 0),
+        baseOpacity: 0.9,
+        fadeStartRatio: 0.72,
+      });
+    }
+    if (slots.length === 0) return null;
+    const pool = { slots, cursor: 0 };
+    this.impactPools.set(key, pool);
+    return pool;
+  }
+
+  private spawnPooledImpact(
+    key: string,
+    opts: {
+      x: number;
+      y: number;
+      z: number;
+      rotX?: number;
+      rotY: number;
+      rotZ?: number;
+      startScale: [number, number, number];
+      endScale: [number, number, number];
+      tint: number;
+      opacity: number;
+      lifetime: number;
+      blending?: THREE.Blending;
+      vel?: [number, number, number];
+    }
+  ): void {
+    const pool = this.ensureImpactPool(key);
+    if (!pool) return;
+    const slot = pool.slots[pool.cursor];
+    pool.cursor = (pool.cursor + 1) % pool.slots.length;
+    this.impactPoolHitCount += 1;
+
+    slot.active = true;
+    slot.age = 0;
+    slot.lifetime = opts.lifetime;
+    slot.baseOpacity = opts.opacity;
+    slot.anchor.visible = true;
+    slot.anchor.position.set(opts.x, opts.y, opts.z);
+    slot.anchor.rotation.set(opts.rotX ?? 0, opts.rotY, opts.rotZ ?? 0);
+    slot.startScale.set(opts.startScale[0], opts.startScale[1], opts.startScale[2]);
+    slot.endScale.set(opts.endScale[0], opts.endScale[1], opts.endScale[2]);
+    slot.anchor.scale.copy(slot.startScale);
+    if (opts.vel) {
+      slot.vel.set(opts.vel[0], opts.vel[1], opts.vel[2]);
+    } else {
+      slot.vel.set(0, 0, 0);
+    }
+
+    this.tmpImpactColor.setHex(opts.tint);
+    const blend = opts.blending ?? THREE.AdditiveBlending;
+    for (let i = 0; i < slot.materials.length; i++) {
+      const m = slot.materials[i];
+      m.color.copy(this.tmpImpactColor);
+      m.opacity = opts.opacity;
+      if (m.blending !== blend) {
+        m.blending = blend;
+      }
+    }
+    if (slot.action && slot.mixer) {
+      slot.action.reset().play();
+      slot.mixer.update(0);
+    }
   }
 
   getActiveProjectileCount(): number {
@@ -217,6 +357,9 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         const tpl: FxTemplate = { root, animations, duration, hasSkin };
         this.templates.set(key, tpl);
         this.loadedCount = this.templates.size;
+        if (POOLED_IMPACT_KEYS.has(key)) {
+          this.ensureImpactPool(key);
+        }
         return tpl;
       } catch {
         return null;
@@ -384,8 +527,8 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   }
 
   /**
-   * Spawns authentic KOG 3D combat impact meshes (`shockwave`, `mega_slash_dust`, `flame_geyser_land`,
-   * `sword_wave`) at exact 3D contact or ground-slam coordinates!
+   * Spawns authentic KOG 3D combat impact meshes (`shockwave`, `mega_slash_dust`, `sword_wave`)
+   * from a pre-allocated zero-allocation GPU ring pool (0 clones, 0 new Materials, 0 GC per hit!).
    */
   spawnCombatImpactFx(
     posCm: readonly [number, number, number],
@@ -393,17 +536,20 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     hitType = "HT_SWORD_SLASH",
     facingRight = true
   ): void {
-    const pos = new THREE.Vector3(posCm[0] * 0.01, posCm[1] * 0.01, -posCm[2] * 0.01);
+    const px = posCm[0] * 0.01;
+    const py = posCm[1] * 0.01;
+    const pz = -posCm[2] * 0.01;
     const yaw = facingRight ? 0 : Math.PI;
     const isFire = hitType.includes("FIRE");
     const isKick = hitType.includes("KICK") || hitType.includes("PUNCH");
     const baseTint = isFire ? 0xff6b2b : isKick ? 0x38bdf8 : 0xfef08a;
 
     if (kind === "ground_slam") {
-      const floorPos = new THREE.Vector3(pos.x, pos.y + 0.06, pos.z);
       if (this.templates.has("mega_slash_dust")) {
-        this.spawnRaw("mega_slash_dust", {
-          pos: floorPos,
+        this.spawnPooledImpact("mega_slash_dust", {
+          x: px,
+          y: py + 0.06,
+          z: pz,
           rotY: yaw,
           startScale: [0.45, 0.35, 0.45],
           endScale: [1.35, 0.72, 1.35],
@@ -414,8 +560,10 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         });
       }
       if (this.templates.has("shockwave")) {
-        this.spawnRaw("shockwave", {
-          pos: floorPos,
+        this.spawnPooledImpact("shockwave", {
+          x: px,
+          y: py + 0.06,
+          z: pz,
           rotX: 0,
           rotY: yaw,
           startScale: [0.35, 0.18, 0.35],
@@ -430,8 +578,10 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
     if (kind === "launch") {
       if (this.templates.has("shockwave")) {
-        this.spawnRaw("shockwave", {
-          pos,
+        this.spawnPooledImpact("shockwave", {
+          x: px,
+          y: py,
+          z: pz,
           rotX: 0.15,
           rotY: yaw,
           startScale: [0.3, 0.25, 0.3],
@@ -443,8 +593,10 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         });
       }
       if (this.templates.has("sword_wave")) {
-        this.spawnRaw("sword_wave", {
-          pos: pos.clone().add(new THREE.Vector3(0, -0.15, 0)),
+        this.spawnPooledImpact("sword_wave", {
+          x: px,
+          y: py - 0.15,
+          z: pz,
           rotY: yaw,
           rotZ: facingRight ? 0.55 : -0.55,
           startScale: [0.5, 0.75, 0.5],
@@ -460,8 +612,10 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
     if (kind === "knockdown") {
       if (this.templates.has("shockwave")) {
-        this.spawnRaw("shockwave", {
-          pos,
+        this.spawnPooledImpact("shockwave", {
+          x: px,
+          y: py,
+          z: pz,
           rotX: Math.PI * 0.42,
           rotY: yaw,
           startScale: [0.38, 0.38, 0.38],
@@ -472,8 +626,10 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         });
       }
       if (this.templates.has("mega_slash_dust")) {
-        this.spawnRaw("mega_slash_dust", {
-          pos,
+        this.spawnPooledImpact("mega_slash_dust", {
+          x: px,
+          y: py,
+          z: pz,
           rotY: yaw,
           startScale: [0.4, 0.4, 0.4],
           endScale: [1.2, 1.0, 1.2],
@@ -488,8 +644,10 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     if (this.templates.has("shockwave")) {
       const isAir = kind === "air_juggle";
       const isHeavy = kind === "heavy";
-      this.spawnRaw("shockwave", {
-        pos,
+      this.spawnPooledImpact("shockwave", {
+        x: px,
+        y: py,
+        z: pz,
         rotX: isAir ? 0.35 : Math.PI * 0.46,
         rotY: yaw,
         startScale: [0.22, 0.22, 0.22],
@@ -1028,6 +1186,35 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
       if (fx.age >= fx.lifetime) {
         this.evictAt(i);
+      }
+    }
+
+    // Advance zero-allocation pooled combat impact slots in-place
+    for (const pool of this.impactPools.values()) {
+      for (let i = 0; i < pool.slots.length; i++) {
+        const slot = pool.slots[i];
+        if (!slot.active) continue;
+        slot.age += dt;
+        if (slot.age >= slot.lifetime) {
+          slot.active = false;
+          slot.anchor.visible = false;
+          continue;
+        }
+        slot.mixer?.update(dt);
+        if (slot.vel.y !== 0 || slot.vel.x !== 0 || slot.vel.z !== 0) {
+          slot.anchor.position.addScaledVector(slot.vel, dt);
+        }
+        const u = Math.min(slot.age / slot.lifetime, 1);
+        const ease = 1 - Math.pow(1 - u, 2.5);
+        slot.anchor.scale.lerpVectors(slot.startScale, slot.endScale, ease);
+        const fade =
+          u < slot.fadeStartRatio
+            ? 1.0
+            : Math.max(0, 1 - (u - slot.fadeStartRatio) / Math.max(0.05, 1 - slot.fadeStartRatio));
+        const op = slot.baseOpacity * fade;
+        for (let m = 0; m < slot.materials.length; m++) {
+          slot.materials[m].opacity = op;
+        }
       }
     }
   }

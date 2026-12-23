@@ -231,13 +231,27 @@ export class DungeonCombatAudioPlayer {
     return this.playRelativePath(rel, 0.72, 70);
   }
 
-  /** Pre-warms decoded Web Audio buffers for a stage's mobs and core hit SFX in background. */
+  /** Pre-warms decoded Web Audio buffers for a stage's mobs and core hit SFX behind the loading curtain. */
   public prewarmHitAndMobSfx(npcIds: readonly number[]): void {
     if (!this.manifest || typeof fetch !== "function") return;
     const urls = new Set<string>();
-    const def = this.manifest.damage_sound_table["HT_SWORD_SLASH"] ?? this.manifest.damage_sound_table["HT_DEFAULT"];
-    if (def) {
-      for (const rel of Object.values(def)) {
+    const hitTables = [
+      "HT_DEFAULT",
+      "HT_SWORD_SLASH",
+      "HT_SWORD_SLASH2",
+      "HT_SPEAR_HIT",
+      "HT_KICK_SLASH",
+      "HT_ARROW_HIT",
+      "HT_FIRE",
+      "HT_FIRE2",
+      "HT_POLE_BRANDISH_WEAK",
+      "HT_POLE_BRANDISH_STRONG",
+    ];
+    for (const ht of hitTables) {
+      const tbl = this.manifest.damage_sound_table[ht];
+      if (!tbl) continue;
+      for (const htd of ["HTD_MEAT", "HTD_WOOD", "HTD_METAL", "HTD_STONE", "HTD_DEFAULT"]) {
+        const rel = tbl[htd];
         if (rel) urls.add(`${this.assetBase}/${rel}`);
       }
     }
@@ -251,8 +265,17 @@ export class DungeonCombatAudioPlayer {
         urls.add(`${this.assetBase}/${rel}`);
       }
     }
-    for (const url of urls) {
-      void this.loadBuffer(url);
+    // Decode sequentially in small batches of 4 so pre-warming never stalls main-thread frame pacing
+    const queue = Array.from(urls).filter((u) => !this.bufferCache.has(u) && !this.failedUrls.has(u));
+    const runWorker = async () => {
+      while (queue.length > 0) {
+        const next = queue.shift();
+        if (next) await this.loadBuffer(next);
+      }
+    };
+    const concurrency = Math.min(4, queue.length);
+    for (let i = 0; i < concurrency; i++) {
+      void runWorker();
     }
   }
 

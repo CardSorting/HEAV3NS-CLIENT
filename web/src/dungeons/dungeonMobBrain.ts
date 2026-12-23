@@ -52,10 +52,13 @@ export class DungeonMobEntity {
 
   public pos: [number, number, number];
   public tangent: [number, number, number] = [1, 0, 0];
+  public currentLineNum = -1;
   public isRight: boolean;
   public onGround = true;
-  public velX = 0;
+  /** Signed velocity along the mob's current 2.5D rail tangent (`cm/s`), NEVER raw world X. */
+  public velRail = 0;
   public velY = 0;
+  private railFloorY: number;
 
   public hp: number;
   public maxHp: number;
@@ -112,6 +115,7 @@ export class DungeonMobEntity {
     this.tpl = tpl;
 
     this.pos = [spawn.pos[0], spawn.pos[1], spawn.pos[2]];
+    this.railFloorY = spawn.pos[1];
     this.patrolOriginX = spawn.pos[0];
     this.flyHomeY = spawn.pos[1] + (tpl.ai.fly_unit ? 110 : 0);
     this.isRight = spawn.is_right;
@@ -207,8 +211,14 @@ export class DungeonMobEntity {
       this.attackActiveNow = false;
       this.activeAttackSpheres = [];
       this.activeAttackLines = [];
-      this.velX = (opts.attackerIsRight ? 1 : -1) * (this.isStationary ? 0 : 280);
-      this.velY = this.isStationary ? 0 : 420;
+      if (!this.isStationary) {
+        this.velRail = (opts.attackerIsRight ? 1 : -1) * 220;
+        this.velY = 340;
+        this.onGround = false;
+      } else {
+        this.velRail = 0;
+        this.velY = 0;
+      }
       this.setState("dead", ["Die", "DyingFront", "DyingLandFront", "Dying", "Break", "Open"], false, 1.2);
       return { applied: true, damage: res.damage, killed: true };
     }
@@ -221,8 +231,8 @@ export class DungeonMobEntity {
       const pushDir = opts.attackerIsRight ? 1 : -1;
 
       if (res.triggeredKnockdown) {
-        this.velX = pushDir * Math.max(360, opts.knockbackX * 0.72);
-        this.velY = Math.max(580, opts.knockbackY * 0.62);
+        this.velRail = pushDir * Math.min(460, Math.max(260, opts.knockbackX * 0.58));
+        this.velY = Math.min(720, Math.max(500, opts.knockbackY * 0.58));
         this.onGround = false;
         this.setState(
           "knockdown",
@@ -231,12 +241,12 @@ export class DungeonMobEntity {
           0.95
         );
       } else if (res.effectiveReaction === "launch") {
-        this.velX = pushDir * Math.max(180, opts.knockbackX * 0.45);
-        this.velY = Math.max(920, opts.knockbackY * 0.78);
+        this.velRail = pushDir * Math.min(320, Math.max(140, opts.knockbackX * 0.38));
+        this.velY = Math.min(960, Math.max(760, opts.knockbackY * 0.72));
         this.onGround = false;
         this.setState("launch", ["DamageAirUp", "DamageAir", "DamageBigFront", "DamageSmall"], false, 0.7);
       } else {
-        this.velX = pushDir * Math.max(90, opts.knockbackX * 0.35);
+        this.velRail = pushDir * Math.min(240, Math.max(75, opts.knockbackX * 0.28));
         this.setState(
           "hitstun",
           res.effectiveReaction === "heavy"
@@ -273,59 +283,209 @@ export class DungeonMobEntity {
     return -1;
   }
 
-  private projectOnWalkable(
-    segments: readonly DungeonLineSegment[],
-    x: number,
-    y: number,
-    z: number,
-    minX: number,
-    maxX: number
-  ): { x: number; y: number; z: number; tangent: [number, number, number] } {
-    const cx = Math.max(minX, Math.min(maxX, x));
-    let bestX = cx;
-    let bestY = y;
-    let bestZ = z;
-    let bestTan: [number, number, number] = [1, 0, 0];
-    let bestScore = Infinity;
+  private isMobWalkableSegment(s: DungeonLineSegment): boolean {
+    return (
+      s.line_type === 0 ||
+      s.line_type === 2 ||
+      s.line_type === 4 ||
+      s.line_type === 5 ||
+      s.line_type === 7 ||
+      s.line_type === 8
+    );
+  }
 
+  private segmentForwardSign(s: DungeonLineSegment): 1 | -1 {
+    if (s.before_line >= 0 || s.next_line >= 0) return 1;
+    const dx = s.end[0] - s.start[0];
+    const dz = s.end[2] - s.start[2];
+    return dx < -10 && Math.abs(dx) > Math.abs(dz) * 1.5 ? -1 : 1;
+  }
+
+  private segmentForwardTangent(s: DungeonLineSegment): [number, number, number] {
+    const dx = s.end[0] - s.start[0];
+    const dz = s.end[2] - s.start[2];
+    const len = Math.hypot(dx, dz) || 1;
+    const sign = this.segmentForwardSign(s);
+    return [(dx / len) * sign, 0, (dz / len) * sign];
+  }
+
+  /** Binds `currentLineNum` once in 3D (strictly preferring segments near mob's spawn height & Z). */
+  private ensureBoundSegment(segments: readonly DungeonLineSegment[]): DungeonLineSegment | null {
+    if (this.currentLineNum >= 0) {
+      const existing = segments.find(
+        (s) => s.line_num === this.currentLineNum && this.isMobWalkableSegment(s)
+      );
+      if (existing) return existing;
+    }
+    let best: DungeonLineSegment | null = null;
+    let bestScore = Infinity;
     for (const s of segments) {
-      if (
-        s.line_type !== 0 &&
-        s.line_type !== 2 &&
-        s.line_type !== 4 &&
-        s.line_type !== 5 &&
-        s.line_type !== 7 &&
-        s.line_type !== 8
-      ) {
-        continue;
-      }
+      if (!this.isMobWalkableSegment(s)) continue;
       const dx = s.end[0] - s.start[0];
       const dy = s.end[1] - s.start[1];
       const dz = s.end[2] - s.start[2];
       const lenSq = dx * dx + dz * dz;
-      const tRaw = lenSq > 1e-4 ? ((cx - s.start[0]) * dx + (z - s.start[2]) * dz) / lenSq : 0;
-      const t = Math.max(0, Math.min(1, tRaw));
+      const t =
+        lenSq > 1e-4
+          ? Math.max(0, Math.min(1, ((this.pos[0] - s.start[0]) * dx + (this.pos[2] - s.start[2]) * dz) / lenSq))
+          : 0;
       const px = s.start[0] + dx * t;
       const py = s.start[1] + dy * t;
       const pz = s.start[2] + dz * t;
-      const xzSq = (cx - px) ** 2 + (z - pz) ** 2;
-      const vertPen = (y - py) ** 2 * 4.0;
+      const xzSq = (this.pos[0] - px) ** 2 + (this.pos[2] - pz) ** 2;
+      const vertPen = (this.pos[1] - py) ** 2 * 6.25;
       const score = xzSq + vertPen;
       if (score < bestScore) {
         bestScore = score;
-        bestX = px;
-        bestY = py;
-        bestZ = pz;
-        const len = Math.hypot(dx, dz) || 1;
-        // Preserve continuous authored KOG rail direction (`start -> end`) on linked chains
-        // so mobs on 90°/180°/360° spirals (`world_381` L13..L33) never flip backwards!
-        const isIsolatedReversed =
-          s.before_line < 0 && s.next_line < 0 && dx < -10 && Math.abs(dx) > Math.abs(dz) * 1.5;
-        const sign = isIsolatedReversed ? -1 : 1;
-        bestTan = [(dx / len) * sign, 0, (dz / len) * sign];
+        best = s;
       }
     }
-    return { x: bestX, y: bestY, z: bestZ, tangent: bestTan };
+    if (best) {
+      this.currentLineNum = best.line_num;
+      this.tangent = this.segmentForwardTangent(best);
+    }
+    return best;
+  }
+
+  /**
+   * Rail-Locked 2.5D Mob Stepper (mirrors Rust `step_grounded_rail`):
+   * Advances smoothly along `currentLineNum` -> `before_line`/`next_line`/forward touching seam,
+   * clamping cleanly at walls & bounds so hitstun/launch/knockback can NEVER teleport a mob
+   * onto an upper platform, another Z corridor, or an opposite spiral arm!
+   */
+  private stepAlongRail(
+    segments: readonly DungeonLineSegment[],
+    signedDs: number,
+    bounds: { minX: number; maxX: number; landHeight: number },
+    syncYToFloor: boolean
+  ): { floorY: number; hitWall: boolean } {
+    const boundSeg = this.ensureBoundSegment(segments);
+    if (!boundSeg) return { floorY: this.railFloorY, hitWall: false };
+    let seg: DungeonLineSegment = boundSeg;
+
+    const segDx = seg.end[0] - seg.start[0];
+    const segDz = seg.end[2] - seg.start[2];
+    const segLenSq = segDx * segDx + segDz * segDz;
+    let t =
+      segLenSq > 1e-4
+        ? Math.max(0, Math.min(1, ((this.pos[0] - seg.start[0]) * segDx + (this.pos[2] - seg.start[2]) * segDz) / segLenSq))
+        : 0;
+    let rem = signedDs * this.segmentForwardSign(seg);
+    let hitWall = false;
+
+    for (let hop = 0; hop < 4; hop++) {
+      const dx = seg.end[0] - seg.start[0];
+      const dy = seg.end[1] - seg.start[1];
+      const dz = seg.end[2] - seg.start[2];
+      const len = Math.max(1, Math.hypot(dx, dz));
+      const tNext = t + rem / len;
+
+      if (tNext >= 0 && tNext <= 1) {
+        const nx = seg.start[0] + dx * tNext;
+        const ny = seg.start[1] + dy * tNext;
+        const nz = seg.start[2] + dz * tNext;
+        // Clamp softly inside sub-stage bounds if moving outward past room curtain
+        if (nx < bounds.minX && rem * dx < 0) {
+          hitWall = true;
+          break;
+        }
+        if (nx > bounds.maxX && rem * dx > 0) {
+          hitWall = true;
+          break;
+        }
+        this.pos[0] = nx;
+        this.pos[2] = nz;
+        this.railFloorY = ny;
+        if (syncYToFloor) this.pos[1] = ny;
+        this.currentLineNum = seg.line_num;
+        this.tangent = this.segmentForwardTangent(seg);
+        return { floorY: ny, hitWall: false };
+      }
+
+      const crossedEnd = tNext > 1;
+      const edge = crossedEnd ? seg.end : seg.start;
+      const excess = crossedEnd ? (tNext - 1) * len : -tNext * len;
+      const linkedId = crossedEnd ? seg.next_line : seg.before_line;
+
+      if (linkedId === -2) {
+        this.pos[0] = edge[0];
+        this.pos[2] = edge[2];
+        this.railFloorY = edge[1];
+        if (syncYToFloor) this.pos[1] = edge[1];
+        this.currentLineNum = seg.line_num;
+        this.tangent = this.segmentForwardTangent(seg);
+        return { floorY: edge[1], hitWall: true };
+      }
+
+      let nextSeg: DungeonLineSegment | null = null;
+      let enterStart = true;
+
+      if (linkedId >= 0) {
+        const cand = segments.find(
+          (s) => s.line_num === linkedId && s.line_num !== seg!.line_num && this.isMobWalkableSegment(s)
+        );
+        if (cand) {
+          const ds = Math.hypot(edge[0] - cand.start[0], edge[1] - cand.start[1], edge[2] - cand.start[2]);
+          const de = Math.hypot(edge[0] - cand.end[0], edge[1] - cand.end[1], edge[2] - cand.end[2]);
+          if (Math.min(ds, de) <= 160) {
+            nextSeg = cand;
+            enterStart = ds <= de;
+          }
+        }
+      }
+
+      if (!nextSeg) {
+        // Forward-only touching seam continuation (rejects duplicate overlapping rails!)
+        const outX = (crossedEnd ? dx : -dx) / len;
+        const outZ = (crossedEnd ? dz : -dz) / len;
+        let bestD = 48;
+        for (const cand of segments) {
+          if (cand.line_num === seg.line_num || !this.isMobWalkableSegment(cand)) continue;
+          const ds = Math.hypot(edge[0] - cand.start[0], edge[1] - cand.start[1], edge[2] - cand.start[2]);
+          const de = Math.hypot(edge[0] - cand.end[0], edge[1] - cand.end[1], edge[2] - cand.end[2]);
+          const es = ds <= de;
+          const d = es ? ds : de;
+          if (d > bestD) continue;
+          const cdx = cand.end[0] - cand.start[0];
+          const cdz = cand.end[2] - cand.start[2];
+          const clen = Math.hypot(cdx, cdz) || 1;
+          const inX = (es ? cdx : -cdx) / clen;
+          const inZ = (es ? cdz : -cdz) / clen;
+          if (inX * outX + inZ * outZ <= 0.15) continue;
+          bestD = d;
+          nextSeg = cand;
+          enterStart = es;
+        }
+      }
+
+      if (nextSeg) {
+        seg = nextSeg;
+        t = enterStart ? 0 : 1;
+        rem = enterStart ? excess : -excess;
+        continue;
+      }
+
+      // Reached edge of segment with no linked continuation -> clamp cleanly at edge (NEVER teleport!)
+      this.pos[0] = edge[0];
+      this.pos[2] = edge[2];
+      this.railFloorY = edge[1];
+      if (syncYToFloor) this.pos[1] = edge[1];
+      this.currentLineNum = seg.line_num;
+      this.tangent = this.segmentForwardTangent(seg);
+      return { floorY: edge[1], hitWall: true };
+    }
+
+    const curDx = seg.end[0] - seg.start[0];
+    const curDy = seg.end[1] - seg.start[1];
+    const curDz = seg.end[2] - seg.start[2];
+    const fy = seg.start[1] + curDy * t;
+    this.pos[0] = seg.start[0] + curDx * t;
+    this.pos[2] = seg.start[2] + curDz * t;
+    this.railFloorY = fy;
+    if (syncYToFloor) this.pos[1] = fy;
+    this.currentLineNum = seg.line_num;
+    this.tangent = this.segmentForwardTangent(seg);
+    return { floorY: fy, hitWall };
   }
 
   /** Advances mob AI, 2.5D LineMap physics, attack windows & bone-locked hitboxes by `dt` seconds. */
@@ -354,12 +514,12 @@ export class DungeonMobEntity {
     if (!this.alive) {
       if (!this.isStationary && !this.onGround) {
         this.velY = Math.max(-MAX_FALL_SPEED, this.velY - GRAVITY * dt);
-        this.pos[0] += this.velX * dt;
+        const step = this.stepAlongRail(segments, this.velRail * dt, bounds, false);
+        if (step.hitWall) this.velRail = 0;
         this.pos[1] += this.velY * dt;
-        const g = this.projectOnWalkable(segments, this.pos[0], this.pos[1], this.pos[2], bounds.minX, bounds.maxX);
-        if (this.pos[1] <= g.y) {
-          this.pos[1] = g.y;
-          this.velX = 0;
+        if (this.pos[1] <= step.floorY && this.velY <= 0) {
+          this.pos[1] = step.floorY;
+          this.velRail = 0;
           this.velY = 0;
           this.onGround = true;
         }
@@ -376,11 +536,7 @@ export class DungeonMobEntity {
       if (this.aiState !== "idle") {
         this.setState("idle", ["Wait", "Wait01", "Start"], true, 0.25);
       }
-      const g = this.projectOnWalkable(segments, this.pos[0], this.pos[1], this.pos[2], bounds.minX, bounds.maxX);
-      this.pos[0] = g.x;
-      this.pos[2] = g.z;
-      this.tangent = g.tangent;
-      if (!this.tpl.ai.fly_unit) this.pos[1] = g.y;
+      this.stepAlongRail(segments, 0, bounds, !this.tpl.ai.fly_unit);
       this.hurtSpheres = buildMobHurtSpheres(this.tpl, this.pos, this.tangent, this.isRight, liveBones);
       return null;
     }
@@ -404,27 +560,25 @@ export class DungeonMobEntity {
       return null;
     }
 
-    // Active combat AI & reaction state machine
+    // Active combat AI & reaction state machine (100% rail-locked — ZERO hit teleportation!)
+    let desiredRailDs = 0;
     if (this.aiState === "hitstun") {
       this.stateTimer -= dt;
-      this.pos[0] += this.velX * dt;
-      this.velX *= Math.max(0, 1 - dt * 8);
+      desiredRailDs = this.velRail * dt;
+      this.velRail *= Math.max(0, 1 - dt * 8);
       if (this.stateTimer <= 0) {
-        this.velX = 0;
+        this.velRail = 0;
         this.setState("idle", ["Wait", "Wait01"], true, 0.2);
       }
     } else if (this.aiState === "launch" || this.aiState === "knockdown") {
       this.velY = Math.max(-MAX_FALL_SPEED, this.velY - GRAVITY * dt);
-      this.pos[0] += this.velX * dt;
+      const step = this.stepAlongRail(segments, this.velRail * dt, bounds, false);
+      if (step.hitWall) this.velRail = 0;
+      else this.velRail *= Math.max(0, 1 - dt * 2.5);
       this.pos[1] += this.velY * dt;
-      this.velX *= Math.max(0, 1 - dt * 2.5);
-      const g = this.projectOnWalkable(segments, this.pos[0], this.pos[1], this.pos[2], bounds.minX, bounds.maxX);
-      if (this.pos[1] <= g.y && this.velY <= 0) {
-        this.pos[0] = g.x;
-        this.pos[1] = g.y;
-        this.pos[2] = g.z;
-        this.tangent = g.tangent;
-        this.velX = 0;
+      if (this.pos[1] <= step.floorY && this.velY <= 0) {
+        this.pos[1] = step.floorY;
+        this.velRail = 0;
         this.velY = 0;
         this.onGround = true;
         if (this.aiState === "knockdown") {
@@ -541,15 +695,14 @@ export class DungeonMobEntity {
           this.attackCooldowns.set(pickedAttack.state_name, Math.max(1.1, pickedAttack.cooldown));
           this.setState("attack", [pickedAttack.anim_name, "Attack", "Combo1"], false, this.attackDuration);
         } else if (horizDist > Math.max(95, this.tpl.ai.dest_gap * 0.85)) {
-          // Chase player along the local 2.5D stage rail tangent (works identically on X, Z, and spiral tracks!)
+          // Chase player strictly along the local 2.5D stage rail!
           const dir = alongDot >= 0 ? 1 : -1;
           const useRun = horizDist > 360;
           const spd = Math.max(
             180,
             Math.min(720, (useRun ? this.tpl.physics.run_speed : this.tpl.physics.walk_speed) * 0.82)
           );
-          this.pos[0] += this.tangent[0] * dir * spd * dt;
-          this.pos[2] += this.tangent[2] * dir * spd * dt;
+          desiredRailDs = dir * spd * dt;
           if (this.aiState !== "chase") {
             this.setState("chase", useRun ? ["Dash", "Run", "Walk"] : ["Walk", "Dash"], true, 0.5);
           }
@@ -559,11 +712,10 @@ export class DungeonMobEntity {
           }
         }
       } else {
-        // Gentle patrol around spawn origin
+        // Gentle patrol around spawn origin strictly along the 2.5D rail
         const patRange = Math.max(120, Math.min(420, this.tpl.ai.patrol_range));
         const spd = Math.max(120, this.tpl.physics.walk_speed * 0.45);
-        this.pos[0] += this.tangent[0] * this.patrolDir * spd * dt;
-        this.pos[2] += this.tangent[2] * this.patrolDir * spd * dt;
+        desiredRailDs = this.patrolDir * spd * dt;
         this.isRight = this.patrolDir > 0;
         if (this.pos[0] > this.patrolOriginX + patRange) this.patrolDir = -1;
         if (this.pos[0] < this.patrolOriginX - patRange) this.patrolDir = 1;
@@ -573,18 +725,17 @@ export class DungeonMobEntity {
       }
     }
 
-    // Ground & LineMap rail clamping (or hover altitude for flying bats/bees/harpies)
+    // Ground & LineMap rail stepping (or hover altitude for flying bats/bees/harpies)
     if (this.aiState !== "launch" && this.aiState !== "knockdown") {
-      const g = this.projectOnWalkable(segments, this.pos[0], this.pos[1], this.pos[2], bounds.minX, bounds.maxX);
-      this.pos[0] = g.x;
-      this.pos[2] = g.z;
-      this.tangent = g.tangent;
+      const step = this.stepAlongRail(segments, desiredRailDs, bounds, !this.tpl.ai.fly_unit);
+      if (step.hitWall && this.aiState === "patrol") {
+        this.patrolDir = this.patrolDir > 0 ? -1 : 1;
+      }
       if (this.tpl.ai.fly_unit) {
-        const targetY = Math.max(g.y + 85, this.flyHomeY);
+        const targetY = Math.max(step.floorY + 85, this.flyHomeY);
         this.pos[1] += (targetY - this.pos[1]) * Math.min(1, dt * 4);
         this.onGround = false;
       } else {
-        this.pos[1] = g.y;
         this.onGround = true;
       }
     }

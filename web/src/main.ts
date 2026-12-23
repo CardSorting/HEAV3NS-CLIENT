@@ -3838,8 +3838,7 @@ async function bootstrap(): Promise<void> {
       });
 
       if (
-        now - lastDungeonHudSync >= 120 ||
-        dgRes.impacts.length > 0 ||
+        now - lastDungeonHudSync >= 90 ||
         dgRes.subStageCleared ||
         Boolean(dgRes.stageNotice)
       ) {

@@ -158,9 +158,20 @@ export class MobileTouchControls {
   private readonly swapBadge: HTMLElement | null;
   private readonly skillBtns: HTMLButtonElement[] = [];
   private readonly dynSkillBtns: HTMLButtonElement[] = [];
+  private readonly dynDomCache: Array<{
+    img: HTMLImageElement | null;
+    mpEl: HTMLElement | null;
+    nameEl: HTMLElement | null;
+    pipsEl: HTMLElement | null;
+    cdEl: HTMLElement | null;
+    ringFill: SVGCircleElement | null;
+  }> = [];
   private readonly lastDynRotSeq: number[] = [-1, -1, -1];
   private readonly lastDynSkillId: number[] = [-1, -1, -1];
   private readonly lastDynQueueSig: string[] = ["", "", ""];
+  private readonly lastDynCdText: string[] = ["", "", ""];
+  private readonly lastDynRingOffset: string[] = ["", "", ""];
+  private readonly lastDynStateMask: number[] = [-1, -1, -1];
 
   private activeJoyPointer: number | null = null;
   private jumpLatched = false;
@@ -515,10 +526,23 @@ export class MobileTouchControls {
   updateDynamicSkills(snapshots: readonly DynamicLaneSnapshot[]): void {
     for (let i = 0; i < this.dynSkillBtns.length; i++) {
       const btn = this.dynSkillBtns[i]!;
+      const dom =
+        this.dynDomCache[i] ??
+        (this.dynDomCache[i] = {
+          img: btn.querySelector<HTMLImageElement>(".dyn-ico"),
+          mpEl: btn.querySelector<HTMLElement>(".tk-mp"),
+          nameEl: btn.querySelector<HTMLElement>(".dyn-name"),
+          pipsEl: btn.querySelector<HTMLElement>(".dyn-pips"),
+          cdEl: btn.querySelector<HTMLElement>(".tk-cd"),
+          ringFill: btn.querySelector<SVGCircleElement>(".dyn-ring-fill"),
+        });
       const snap = snapshots[i];
       if (!snap || !snap.active) {
-        btn.classList.add("oom");
-        btn.classList.remove("is-ready", "on-cd");
+        if (this.lastDynStateMask[i] !== 0) {
+          this.lastDynStateMask[i] = 0;
+          btn.classList.add("oom");
+          btn.classList.remove("is-ready", "on-cd");
+        }
         continue;
       }
 
@@ -527,23 +551,19 @@ export class MobileTouchControls {
       if (skillChanged) {
         this.lastDynSkillId[i] = active.skillId;
         btn.title = `[${snap.keyLabel}] ${active.name} (${Math.round(active.mpCost)} MP)`;
-        const img = btn.querySelector<HTMLImageElement>(".dyn-ico");
-        if (img && img.src !== active.iconUrl) {
-          img.src = active.iconUrl;
-          img.alt = active.name;
+        if (dom.img && dom.img.src !== active.iconUrl) {
+          dom.img.src = active.iconUrl;
+          dom.img.alt = active.name;
         }
-        const mpEl = btn.querySelector<HTMLElement>(".tk-mp");
-        if (mpEl) mpEl.textContent = String(Math.round(active.mpCost));
-        const nameEl = btn.querySelector<HTMLElement>(".dyn-name");
-        if (nameEl) nameEl.textContent = formatCompactSkillLabel(active.name);
+        if (dom.mpEl) dom.mpEl.textContent = String(Math.round(active.mpCost));
+        if (dom.nameEl) dom.nameEl.textContent = formatCompactSkillLabel(active.name);
       }
 
       const queueSig = `${snap.queueLength}:${snap.queueIndex}`;
       if (this.lastDynQueueSig[i] !== queueSig) {
         this.lastDynQueueSig[i] = queueSig;
-        const pipsEl = btn.querySelector<HTMLElement>(".dyn-pips");
-        if (pipsEl) {
-          pipsEl.innerHTML =
+        if (dom.pipsEl) {
+          dom.pipsEl.innerHTML =
             snap.queueLength > 1
               ? Array.from({ length: snap.queueLength }, (_, p) =>
                   `<i${p === snap.queueIndex ? ' class="is-cur"' : ""}></i>`
@@ -554,27 +574,39 @@ export class MobileTouchControls {
 
       if (this.lastDynRotSeq[i] !== -1 && this.lastDynRotSeq[i] !== snap.rotationSeq) {
         btn.classList.remove("is-rotating");
-        // Force reflow only on actual skill rotation event (never per frame!)
-        void btn.offsetWidth;
-        btn.classList.add("is-rotating");
+        // Schedule class re-add on next animation frame instead of forcing synchronous `offsetWidth` reflow!
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => btn.classList.add("is-rotating"));
+        } else {
+          btn.classList.add("is-rotating");
+        }
       }
       this.lastDynRotSeq[i] = snap.rotationSeq;
 
       const onCd = snap.cooldownSecs > 0.08;
-      btn.classList.toggle("on-cd", onCd);
-      btn.classList.toggle("is-ready", snap.canCast && !onCd);
-      btn.classList.toggle("oom", !onCd && !snap.canCast);
-
-      const cdEl = btn.querySelector<HTMLElement>(".tk-cd");
-      if (cdEl) {
-        cdEl.textContent = onCd ? snap.cooldownSecs.toFixed(1) : "";
+      const isReady = snap.canCast && !onCd;
+      const isOom = !onCd && !snap.canCast;
+      const mask = (onCd ? 1 : 0) | (isReady ? 2 : 0) | (isOom ? 4 : 0);
+      if (this.lastDynStateMask[i] !== mask) {
+        this.lastDynStateMask[i] = mask;
+        btn.classList.toggle("on-cd", onCd);
+        btn.classList.toggle("is-ready", isReady);
+        btn.classList.toggle("oom", isOom);
       }
 
-      const ringFill = btn.querySelector<SVGCircleElement>(".dyn-ring-fill");
-      if (ringFill) {
+      const cdText = onCd ? snap.cooldownSecs.toFixed(1) : "";
+      if (dom.cdEl && this.lastDynCdText[i] !== cdText) {
+        this.lastDynCdText[i] = cdText;
+        dom.cdEl.textContent = cdText;
+      }
+
+      if (dom.ringFill) {
         const frac = Math.max(0, Math.min(1, snap.mpChargePct / 100));
-        const offset = DYN_RING_CIRCUMFERENCE * (1 - frac);
-        ringFill.setAttribute("stroke-dashoffset", offset.toFixed(1));
+        const offsetStr = (DYN_RING_CIRCUMFERENCE * (1 - frac)).toFixed(1);
+        if (this.lastDynRingOffset[i] !== offsetStr) {
+          this.lastDynRingOffset[i] = offsetStr;
+          dom.ringFill.setAttribute("stroke-dashoffset", offsetStr);
+        }
       }
     }
   }

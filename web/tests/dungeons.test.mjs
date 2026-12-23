@@ -46,6 +46,7 @@ import {
 } from "../src/releaseConfig.ts";
 import { DynamicSkillRotator } from "../src/skills/dynamicSkillRotator.ts";
 import { DungeonMobVisualManager } from "../src/scene/dungeonMobRenderer.ts";
+import { SkillFxManager } from "../src/scene/skillFxManager.ts";
 import { DungeonController } from "../src/ui/dungeonUi.ts";
 import * as THREE from "three";
 
@@ -754,7 +755,7 @@ test("LIVE THREE.JS PROOF: DungeonMobVisualManager spawns all Tree of El Stage 0
       assert.equal(sm.material, shadowMeshes[0].material, "All mobs must share 1 static contact shadow material");
     }
 
-    // 3. Regular trash mobs skip expensive real-time shadow-map passes (castShadow=false)
+    // 3. Regular trash mobs skip expensive real-time shadow-map passes & doubled outline SkinnedMeshes (50% lower GPU skinning cost!)
     let shadedMeshCount = 0;
     let outlineMeshCount = 0;
     for (const w of mountedWrappers) {
@@ -767,7 +768,26 @@ test("LIVE THREE.JS PROOF: DungeonMobVisualManager spawns all Tree of El Stage 0
       });
     }
     assert.ok(shadedMeshCount >= 7, "Every mounted mob must be cel-shaded");
-    assert.ok(outlineMeshCount >= 4, "Mounted mobs must receive skeleton-bound black-edge outlines");
+    assert.equal(
+      outlineMeshCount,
+      0,
+      "Non-boss trash mobs must omit doubled outline SkinnedMeshes to halve GPU skinning draw calls"
+    );
+
+    // 3b. Bosses/Mini-Bosses MUST retain full skeleton-bound black-edge outlines & shadows!
+    const bossStageLm = loadJson(treeDef.stages[2].world.linemap_path);
+    const bossEntered = rt.enterStage(2, 0, bossStageLm, { autoReady: true });
+    const bossPoseOnly = bossEntered.mobs.filter((m) => m.isBoss);
+    assert.ok(bossPoseOnly.length >= 1, "Tree of El Stage 2 must include Boss Banthus");
+    await mgr.syncSubStageMobs([...entered.mobs, ...bossPoseOnly], mobsManifest.mobs);
+    let bossOutlineCount = 0;
+    const bossWrapper = mobGroup.children.find((c) => c.name.startsWith(`DungeonMob_${bossPoseOnly[0].uid}_`));
+    assert.ok(bossWrapper, "Boss wrapper must mount cleanly alongside trash mobs");
+    bossWrapper.traverse((o) => {
+      if (o.userData?.isElswordOutline) bossOutlineCount += 1;
+    });
+    assert.ok(bossOutlineCount >= 1, "Bosses must receive skeleton-bound black-edge outlines");
+    await mgr.syncSubStageMobs(entered.mobs, mobsManifest.mobs);
 
     // 4. Zero-allocation bone hitbox sampler reuses exact Map & per-mob buffers across frames!
     const liveBones1 = mgr.sampleLiveMobBoneHitboxes();
@@ -1652,4 +1672,105 @@ test("Pass 5: Secondary bosses spawn reliably on sub0->sub1 transitions & curtai
     Math.abs(fxGroup.children[0].position.x - 51.0) < 0.05,
     "Curtain mesh must relocate when activeCurtainLines changes from [7] to [19] with same length!"
   );
+});
+
+test("Pass 6: Zero mob hit-teleportation across spiral & multi-platform stages + Zero-allocation pooled impact FX", () => {
+  const manifest = loadJson("dungeons_manifest.json");
+  const mobsManifest = loadJson(manifest.mobs_manifest_path);
+
+  // 1. Stress-test hitting mobs across hitstun, launch, knockdown & death on Tree of El Stage 1 (world_381 spiral!)
+  //    AND Banthus Cave Stage 0 (world_30 multi-platform): prove ZERO single-frame teleport jumps!
+  for (const [slug, stageIdx] of [
+    ["ruben_tree_of_el", 1],
+    ["elder_banthus_cave", 0],
+  ]) {
+    const def = loadJson(`dungeons/defs/${slug}.json`);
+    const st = def.stages[stageIdx];
+    const lm = loadJson(st.world.linemap_path);
+    const rt = new DungeonRuntimeController({
+      dungeon: def,
+      mobTemplates: mobsManifest.mobs,
+      playerMaxHp: 12000,
+      playerAtk: 1400,
+      seed: 901,
+    });
+    const entered = rt.enterStage(stageIdx, 0, lm, { autoReady: true });
+    // Warm 1 idle frame so initial spawn rail binding settles
+    let prevRes = rt.tick(0.016, makeIdlePose(entered.spawnPos), { heroId: "elsword" });
+    const prevPosByUid = new Map(prevRes.mobs.map((m) => [m.uid, [...m.pos]]));
+
+    let totalHitsLanded = 0;
+    let maxHorizJumpCm = 0;
+    let maxVertJumpCm = 0;
+
+    for (let f = 0; f < 160; f++) {
+      const target = prevRes.mobs.find(
+        (m) => m.alive && m.active && m.classType !== "NCT_THING_GATE" && m.classType !== "NCT_THING_BOX"
+      );
+      if (!target) break;
+      const isSpecial = f % 4 === 0;
+      const strike = {
+        ...makeIdlePose([target.pos[0] - 42, target.pos[1], target.pos[2]]),
+        anim_clip: isSpecial ? "SP2a_RisingSlash" : "ComboZ3",
+        anim_time: (f % 5) * 0.15,
+        anim_loop: false,
+        action_seq: 100 + f,
+        attack_active: true,
+        hit_triggered: true,
+        is_special_active: isSpecial,
+        active_action_name: isSpecial ? "Rising Slash" : "Slash",
+      };
+      const res = rt.tick(0.016, strike, { heroId: "elsword" });
+      totalHitsLanded += res.impacts.filter((i) => i.target === "mob").length;
+
+      for (const m of res.mobs) {
+        const prev = prevPosByUid.get(m.uid);
+        if (prev) {
+          const hStep = Math.hypot(m.pos[0] - prev[0], m.pos[2] - prev[2]);
+          const vStep = Math.abs(m.pos[1] - prev[1]);
+          if (hStep > maxHorizJumpCm) maxHorizJumpCm = hStep;
+          if (vStep > maxVertJumpCm) maxVertJumpCm = vStep;
+        }
+        prevPosByUid.set(m.uid, [...m.pos]);
+      }
+      prevRes = res;
+    }
+
+    assert.ok(totalHitsLanded >= 10, `${slug} st${stageIdx}: expected >= 10 combat hits, got ${totalHitsLanded}`);
+    assert.ok(
+      maxHorizJumpCm < 35,
+      `${slug} st${stageIdx}: mob horizontal jump ${maxHorizJumpCm.toFixed(1)}cm/frame indicates teleport!`
+    );
+    assert.ok(
+      maxVertJumpCm < 45,
+      `${slug} st${stageIdx}: mob vertical jump ${maxVertJumpCm.toFixed(1)}cm/frame indicates platform snap teleport!`
+    );
+  }
+
+  // 2. Verify SkillFxManager.spawnCombatImpactFx uses its pre-allocated ring pool (0 clones/materials per hit!)
+  const fxScene = new THREE.Scene();
+  const fxMgr = new SkillFxManager(fxScene);
+  const protoMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshStandardMaterial({ color: 0xffffff })
+  );
+  const protoGroup = new THREE.Group();
+  protoGroup.add(protoMesh);
+  // Inject template directly to exercise pooled impact recycling in headless Node
+  fxMgr["templates"].set("shockwave", { root: protoGroup, animations: [], duration: 0.25, hasSkin: false });
+
+  for (let i = 0; i < 60; i++) {
+    fxMgr.spawnCombatImpactFx([i * 10, 80, 0], i % 3 === 0 ? "heavy" : "hit", "HT_SWORD_SLASH", true);
+  }
+  const diag = fxMgr.getImpactPoolDiagnostics();
+  assert.equal(diag.poolKeys, 1);
+  assert.equal(diag.totalSlots, 6, "Impact pool must pre-allocate fixed 6 slots");
+  assert.equal(diag.allocations, 6, "60 hits must perform ZERO additional clones/material allocations!");
+  assert.equal(diag.recycledHits, 60);
+  assert.equal(fxMgr.getActiveFxCount(), 6);
+
+  // Advance past lifetime -> all pooled slots hide cleanly with 0 scene removals/disposals
+  fxMgr.update(0.35, makeIdlePose([0, 0, 0]), 0, 0, 0, 0);
+  assert.equal(fxMgr.getActiveFxCount(), 0);
+  assert.equal(fxMgr.getImpactPoolDiagnostics().allocations, 6);
 });
