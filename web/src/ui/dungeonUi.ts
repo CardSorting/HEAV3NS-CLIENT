@@ -103,6 +103,9 @@ export class DungeonController {
   private mapView: DungeonWorldMapView = "continent";
   private focusedRegion = "Ruben";
   private queueDrawerVisible = false;
+  private lastOverlayPhase = "";
+  private lastQueueDisplaySec = -1;
+  private showcaseHeroWarning: string | null = null;
 
   // Live run HUD state
   private activeDef: DungeonDef | null = null;
@@ -218,6 +221,11 @@ export class DungeonController {
     this.state?.setPlayerIdentity(name, classTitle, level);
   }
 
+  public setShowcaseHeroWarning(warning: string | null): void {
+    this.showcaseHeroWarning = warning;
+    this.renderOverlays();
+  }
+
   public tick(dt: number): void {
     if (this.stageNoticeTimerSecs > 0) {
       this.stageNoticeTimerSecs = Math.max(0, this.stageNoticeTimerSecs - dt);
@@ -229,14 +237,37 @@ export class DungeonController {
     if (!this.state) return;
     const ev = this.state.tick(dt);
     const snap = this.state.getSnapshot();
-    if (
-      ev === "ready_check" ||
-      ev === "ready_timeout" ||
-      snap.phase === "searching" ||
-      snap.phase === "ready_check"
-    ) {
+    const phaseChanged = snap.phase !== this.lastOverlayPhase;
+
+    if (ev === "ready_check" || ev === "ready_timeout" || phaseChanged) {
+      this.lastOverlayPhase = snap.phase;
+      this.lastQueueDisplaySec =
+        snap.phase === "ready_check"
+          ? Math.ceil(snap.readyCountdownSecs)
+          : Math.floor(snap.searchElapsedSecs);
       this.renderOverlays();
       if (this.mapOpen) this.renderWindow();
+      return;
+    }
+
+    // Surgical 1 Hz in-place timer text patch during searching/ready_check so we NEVER
+    // destroy `<button data-dg-accept>` at 60 FPS while the user clicks it!
+    if (snap.phase === "searching") {
+      const sec = Math.floor(snap.searchElapsedSecs);
+      if (sec !== this.lastQueueDisplaySec) {
+        this.lastQueueDisplaySec = sec;
+        const pillSec = this.overlays.querySelector?.(".dg-queue-sec");
+        if (pillSec) pillSec.textContent = `${sec}s`;
+        const cancelSec = this.mount.querySelector?.(".dg-cancel-sec");
+        if (cancelSec) cancelSec.textContent = `${sec}s`;
+      }
+    } else if (snap.phase === "ready_check") {
+      const sec = Math.ceil(snap.readyCountdownSecs);
+      if (sec !== this.lastQueueDisplaySec) {
+        this.lastQueueDisplaySec = sec;
+        const timerEl = this.overlays.querySelector?.(".dg-ready-timer");
+        if (timerEl) timerEl.textContent = `Ready Check: ${sec}s`;
+      }
     }
   }
 
@@ -311,9 +342,12 @@ export class DungeonController {
     try {
       await this.cb.onEnterDungeon(entry);
       this.state?.markDungeonLoaded();
+      this.lastOverlayPhase = this.state?.getSnapshot().phase ?? "";
       this.renderOverlays();
     } catch (err) {
+      console.error(`[DUNGEON] Failed to enter ${entry.name}:`, err);
       this.state?.leaveDungeon();
+      this.lastOverlayPhase = "idle";
       this.cb.onLog(
         `[DUNGEON] Failed to enter ${entry.name}: ${err instanceof Error ? err.message : String(err)}`
       );
@@ -655,7 +689,7 @@ export class DungeonController {
             </button>
             ${
               isQueued
-                ? `<button type="button" class="dg-btn dg-btn-danger" data-dg-cancel>✕ Cancel Queue (${Math.floor(snap.searchElapsedSecs)}s)</button>`
+                ? `<button type="button" class="dg-btn dg-btn-danger" data-dg-cancel>✕ Cancel Queue (<span class="dg-cancel-sec">${Math.floor(snap.searchElapsedSecs)}s</span>)</button>`
                 : `<button type="button" class="dg-btn dg-btn-queue" data-dg-queue ${this.loadingEntrySlug ? "disabled" : ""}>👥 Find Party Queue</button>`
             }
           </div>
@@ -704,7 +738,7 @@ export class DungeonController {
       parts.push(`
         <div class="dg-queue-pill">
           <span class="dg-queue-dot"></span>
-          <span>Queueing: <b>${esc(sel?.name ?? "Dungeon")}</b> (Singular) · ${Math.floor(snap.searchElapsedSecs)}s</span>
+          <span>Queueing: <b>${esc(sel?.name ?? "Dungeon")}</b> (Singular) · <span class="dg-queue-sec">${Math.floor(snap.searchElapsedSecs)}s</span></span>
           <button type="button" class="dg-mini-btn" data-dg-decline>Cancel</button>
         </div>
       `);
@@ -739,7 +773,11 @@ export class DungeonController {
 
     // 3. In-Dungeon HUD (Boss Multi-Bar HP, Spawn Protection Badge, Stage Notice, Minimap, GO Arrow)
     if (this.activeDef && snap?.phase === "in_dungeon") {
-      if (this.activeReadiness === "loading_assets" || this.activeReadiness === "transitioning") {
+      if (this.showcaseHeroWarning) {
+        parts.push(
+          `<div class="dg-readiness-pill is-loading">🔒 ${esc(this.showcaseHeroWarning)}</div>`
+        );
+      } else if (this.activeReadiness === "loading_assets" || this.activeReadiness === "transitioning") {
         parts.push(
           `<div class="dg-readiness-pill is-loading">🛡️ Streaming Stage Assets · Mobs Disengaged</div>`
         );

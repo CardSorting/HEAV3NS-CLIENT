@@ -189,8 +189,9 @@ export class DungeonMobVisualManager {
   }
 
   /**
-   * Parses and cel-shades a mob GLB **once** into a reusable prototype; subsequent spawns
-   * clone via `SkeletonUtils.clone()` in <1 ms with zero redundant texture decoding!
+   * Parses a mob GLB **once** into a pristine, JSON-safe raw prototype (never mutated with
+   * circular `userData.outlineMesh` references so `SkeletonUtils.clone()` succeeds in <1 ms
+   * and shares all GPU BufferGeometries and decoded Textures across every spawned instance!).
    */
   private async ensureMobPrototype(glbPath: string): Promise<ParsedMobPrototype | null> {
     const cached = this.prototypeCache.get(glbPath);
@@ -206,22 +207,11 @@ export class DungeonMobVisualManager {
           const buf = await this.fetchGlb(glbPath);
           if (!buf) return null;
           const gltf = await this.loader.parseAsync(buf.slice(0), "");
-          const meshes: Array<THREE.Mesh | THREE.SkinnedMesh> = [];
           gltf.scene.traverse((obj) => {
             if ((obj as THREE.SkinnedMesh).isSkinnedMesh || (obj as THREE.Mesh).isMesh) {
               obj.frustumCulled = false;
-              meshes.push(obj as THREE.Mesh | THREE.SkinnedMesh);
             }
           });
-          for (const m of meshes) {
-            const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-            applyElswordCharacterShader(
-              m,
-              this.shaderGlobals,
-              `${m.name} ${mat?.name ?? ""}`,
-              this.maxAnisotropy
-            );
-          }
           const proto: ParsedMobPrototype = {
             glbPath,
             scene: gltf.scene,
@@ -229,7 +219,8 @@ export class DungeonMobVisualManager {
           };
           this.putPrototypeCache(glbPath, proto);
           return proto;
-        } catch {
+        } catch (err) {
+          console.error(`[DUNGEON] Failed to parse mob prototype '${glbPath}':`, err);
           return null;
         } finally {
           this.prototypeInFlight.delete(glbPath);
@@ -260,8 +251,22 @@ export class DungeonMobVisualManager {
       rig.mixer.uncacheRoot(rig.mixer.getRoot());
       rig.mixer = null;
     }
+    // Dispose ONLY per-instance ShaderMaterials & depth materials created by applyElswordCharacterShader
+    // while keeping the shared prototype BufferGeometries & decoded Textures intact!
+    rig.model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (m.userData?.elswordShaded || m.userData?.isElswordOutline) {
+        if (Array.isArray(m.material)) {
+          for (const mat of m.material) mat.dispose();
+        } else if (m.material) {
+          m.material.dispose();
+        }
+        if (m.customDepthMaterial) {
+          m.customDepthMaterial.dispose();
+        }
+      }
+    });
     this.root.remove(rig.wrapper);
-    // Dispose ONLY per-instance UI/light objects — shared prototype geometries & textures stay cached!
     rig.hpBg.geometry.dispose();
     (rig.hpBg.material as THREE.Material).dispose();
     rig.hpFill.geometry.dispose();
@@ -362,11 +367,24 @@ export class DungeonMobVisualManager {
 
       // Sub-millisecond skinned-skeleton clone sharing prototype GPU buffers & textures!
       const clonedModel = SkeletonUtils.clone(proto.scene);
+      const clonedMeshes: Array<THREE.Mesh | THREE.SkinnedMesh> = [];
       clonedModel.traverse((obj) => {
         if ((obj as THREE.SkinnedMesh).isSkinnedMesh || (obj as THREE.Mesh).isMesh) {
           obj.frustumCulled = false;
+          clonedMeshes.push(obj as THREE.Mesh | THREE.SkinnedMesh);
         }
       });
+      // Apply EC-ART-01 cel shader + skeleton-bound inverted-hull outline directly to the cloned instance
+      // (zero JSON.stringify userData crash, and outline binds to this instance's live animated skeleton!)
+      for (const m of clonedMeshes) {
+        const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+        applyElswordCharacterShader(
+          m,
+          this.shaderGlobals,
+          `${m.name} ${mat?.name ?? ""}`,
+          this.maxAnisotropy
+        );
+      }
 
       const scale = Math.max(0.4, pose.unitScale || 1.0);
       clonedModel.scale.setScalar(scale);

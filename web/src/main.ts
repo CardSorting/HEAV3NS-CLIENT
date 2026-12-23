@@ -2062,11 +2062,14 @@ async function bootstrap(): Promise<void> {
     if (activeCharacterProfile) {
       void renderer.preloadHeroSkillEffects(activeCharacterProfile.id);
       if (skillTree.isLoaded()) {
-        if (activeEquippedSlots.length !== 8) {
-          skillTree.setActiveClass(activeCharacterProfile.id, activeSecondClassId);
-        } else {
-          applyLiveEquippedSlots(activeEquippedSlots);
+        // ALWAYS sync the currently active hero & 2nd-job class into SkillTree so dynamic skills
+        // never stay stale from a previous character or town fallback!
+        const freshSlots = skillTree.setActiveClass(activeCharacterProfile.id, activeSecondClassId);
+        if (freshSlots.length === 8) {
+          applyLiveEquippedSlots(freshSlots);
         }
+      } else if (activeEquippedSlots.length === 8) {
+        applyLiveEquippedSlots(activeEquippedSlots);
       }
     }
     syncActiveHeroCombatPolicy();
@@ -2084,42 +2087,59 @@ async function bootstrap(): Promise<void> {
   ): Promise<void> => {
     rt.beginStageTransition();
     const hooks = getDungeonPrefetchHooks();
-    const bundle = await dungeonLazyLoader.loadStageBundle(rt.dungeon, stageIdx, hooks);
-    const st = bundle.stage;
-    if (!st?.world) return;
-    // Download & parse World GLB + unique Stage Mob Prototypes IN PARALLEL for maximum speed!
-    await Promise.all([
-      renderer.switchWorldStage(
-        `dungeon_w_${st.world_id}`,
-        `/staging/assets/${st.world.glb_path}`,
-        bundle.linemap.segments,
-        {
-          isArena: true,
-          atmosphere: {
-            skyColor: st.world.atmosphere.sky_color,
-            fogColor: st.world.atmosphere.fog_color,
-            fogNear: st.world.atmosphere.fog_near,
-            fogFar: st.world.atmosphere.fog_far,
-          },
+    const targetSt =
+      rt.dungeon.stages.find((s) => s.stage_idx === stageIdx) ?? rt.dungeon.stages[0];
+    await pageTransitions.runBuffered(
+      {
+        kicker: rt.dungeon.name.toUpperCase(),
+        title: `Stage ${stageIdx + 1} / ${rt.dungeon.stages.length}`,
+        lore: targetSt?.sub_stages.some((sub) => sub.npcs.some((n) => n.boss_gauge || n.show_boss_name))
+          ? `Boss Chamber — ${rt.dungeon.boss_name}`
+          : undefined,
+        postcardUrl: getPostcardForZone("ruben_village"),
+        fadeInMs: 180,
+        minHoldMs: 200,
+      },
+      async () => {
+        const bundle = await dungeonLazyLoader.loadStageBundle(rt.dungeon, stageIdx, hooks);
+        const st = bundle.stage;
+        if (!st?.world) return;
+        // Download & parse World GLB + unique Stage Mob Prototypes IN PARALLEL for maximum speed!
+        await Promise.all([
+          renderer.switchWorldStage(
+            `dungeon_w_${st.world_id}`,
+            `/staging/assets/${st.world.glb_path}`,
+            bundle.linemap.segments,
+            {
+              isArena: true,
+              atmosphere: {
+                skyColor: st.world.atmosphere.sky_color,
+                fogColor: st.world.atmosphere.fog_color,
+                fogNear: st.world.atmosphere.fog_near,
+                fogFar: st.world.atmosphere.fog_far,
+              },
+            }
+          ),
+          renderer.dungeonMobs.prefetchMobGlbs(bundle.uniqueMobGlbPaths, true),
+        ]);
+        const entered = rt.enterStage(stageIdx, subStageIdx, bundle.linemap);
+        activeStageWorldId = bundle.linemap.world_id;
+        activeStageLineMap = bundle.linemap.segments;
+        activeStageSpawn = [...entered.spawnPos];
+        activeStageLandHeight = bundle.linemap.land_height - 400;
+        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+        core.resetHitReaction();
+        await renderer.dungeonMobs.syncSubStageMobs(entered.mobs, bundle.mobsManifest.mobs);
+        syncPlayerArenaHpBar(rt.playerHp, rt.playerMaxHp);
+        hud.update(pose, 0);
+        if (activeEquippedSlots.length === 8) {
+          dynamicSkillRotator.syncPose(pose, 0);
+          touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
         }
-      ),
-      renderer.dungeonMobs.prefetchMobGlbs(bundle.uniqueMobGlbPaths, true),
-    ]);
-    const entered = rt.enterStage(stageIdx, subStageIdx, bundle.linemap);
-    activeStageWorldId = bundle.linemap.world_id;
-    activeStageLineMap = bundle.linemap.segments;
-    activeStageSpawn = [...entered.spawnPos];
-    activeStageLandHeight = bundle.linemap.land_height - 400;
-    pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
-    core.resetHitReaction();
-    await renderer.dungeonMobs.syncSubStageMobs(entered.mobs, bundle.mobsManifest.mobs);
-    syncPlayerArenaHpBar(rt.playerHp, rt.playerMaxHp);
-    if (activeEquippedSlots.length === 8) {
-      dynamicSkillRotator.syncPose(pose, 0);
-      touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
-    }
-    setStageHeaderLabels(rt.dungeon.name, `Stage ${stageIdx + 1}/${rt.dungeon.stages.length}`);
-    // ONLY unlock mob targeting after world + linemap + 3D mob rigs are 100% loaded!
+        setStageHeaderLabels(rt.dungeon.name, `Stage ${stageIdx + 1}/${rt.dungeon.stages.length}`);
+      }
+    );
+    // ONLY unlock mob targeting after world + linemap + 3D mob rigs & curtain are 100% ready!
     if (activeDungeonRuntime === rt) {
       rt.markStageAssetsReady();
       void dungeonLazyLoader.prefetchNextStage(rt.dungeon, stageIdx, hooks);
@@ -2141,8 +2161,10 @@ async function bootstrap(): Promise<void> {
             {
               kicker: `${profile.entranceSubtitle.toUpperCase()} · LV.${entry.min_level}–${entry.max_level}`,
               title: entry.name,
+              lore: `Boss: ${entry.boss_name} · ${entry.summary}`,
               postcardUrl: getPostcardForZone("ruben_village"),
-              minHoldMs: 220,
+              fadeInMs: 280,
+              minHoldMs: 520,
             },
             async () => {
               syncSparringStageMode(false);
@@ -2213,10 +2235,18 @@ async function bootstrap(): Promise<void> {
               pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
               core.resetHitReaction();
               await renderer.dungeonMobs.syncSubStageMobs(entered.mobs, mobsManifest.mobs);
+              hud.update(pose, 0);
+              syncPlayerArenaHpBar(rt.playerHp, rt.playerMaxHp);
               if (activeEquippedSlots.length === 8) {
                 dynamicSkillRotator.syncPose(pose, 0);
                 touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
               }
+              const heroCanFight = resolveCurrentEffectiveCombat();
+              dungeonCtrl.setShowcaseHeroWarning(
+                heroCanFight
+                  ? null
+                  : `Showcase Hero (${activeCharacterProfile?.defaultClassTitle ?? "Hero"}) — Switch to Vael, Sylva, Kael, Hana, or Astrid in Lobby for Dungeon Combat & Skills`
+              );
               setStageHeaderLabels(entry.name, `Stage 1/${def.stages.length}`);
               hud.appendChat(
                 `[DUNGEON] Entered ${entry.name} (${built.plan.profile.handlerId} · Singular Difficulty · ${def.stages.length} Stages · Boss: ${entry.boss_name})`,
@@ -3264,6 +3294,7 @@ async function bootstrap(): Promise<void> {
     dungeon: dungeonCtrl,
     dungeonFactory,
     dungeonLazyLoader,
+    getActiveDungeonRuntime: () => activeDungeonRuntime,
     getDungeonManifest: () => dungeonCtrl.state?.manifest ?? null,
     getDungeonLazyTelemetry: () => dungeonLazyLoader.getTelemetry(),
     inventory,

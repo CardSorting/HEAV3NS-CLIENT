@@ -36,7 +36,9 @@ import {
   resolveEffectiveCombatEnabled,
 } from "../src/releaseConfig.ts";
 import { DynamicSkillRotator } from "../src/skills/dynamicSkillRotator.ts";
+import { DungeonMobVisualManager } from "../src/scene/dungeonMobRenderer.ts";
 import { DungeonController } from "../src/ui/dungeonUi.ts";
+import * as THREE from "three";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS_ROOT = path.resolve(__dirname, "../../staging/assets");
@@ -91,6 +93,37 @@ test("STRICT VISIBILITY GUARD: #win-dungeons NEVER appears without user interact
   const css = fs.readFileSync(HUD_CSS_PATH, "utf8");
   const html = fs.readFileSync(INDEX_HTML_PATH, "utf8");
   const rendererSrc = fs.readFileSync(RENDERER_TS_PATH, "utf8");
+
+  // 0. Strict CSS brace-balance guard across the entire elswordHud.css (prevents PostCSS Unclosed block errors!)
+  let depth = 0;
+  let inString = null;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (!inString && c === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      if (end === -1) break;
+      i = end + 1;
+      continue;
+    }
+    if (inString) {
+      if (c === "\\" && i + 1 < css.length) {
+        i += 1;
+        continue;
+      }
+      if (c === inString) inString = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      inString = c;
+      continue;
+    }
+    if (c === "{") depth += 1;
+    else if (c === "}") {
+      depth -= 1;
+      assert.ok(depth >= 0, "elswordHud.css has an unexpected extra closing '}' brace");
+    }
+  }
+  assert.equal(depth, 0, `elswordHud.css has ${depth} unclosed '{' block(s)!`);
 
   // 1. No base `.dg-window` selector (without .open/.is-closing) may set display: flex/block/grid!
   const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
@@ -536,6 +569,197 @@ test("DungeonController gates Queue Drawer strictly to Dungeon World Map node se
   releaseEnter?.();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(enterResolved, true);
+});
+
+test("Party Queue Ready-Check does NOT destroy overlays.innerHTML at 60 FPS so Accept & Enter always triggers entrance", { skip: !HAS_STAGED_DUNGEONS }, async () => {
+  let overlayWriteCount = 0;
+  function makeTrackedStub() {
+    let html = "";
+    const listeners = new Map();
+    return {
+      get innerHTML() {
+        return html;
+      },
+      set innerHTML(v) {
+        html = v;
+        overlayWriteCount += 1;
+      },
+      querySelector: () => null,
+      addEventListener(type, fn) {
+        listeners.set(type, fn);
+      },
+      dispatchClick(attrs) {
+        const fakeTarget = {
+          dataset: attrs,
+          closest(sel) {
+            const m = /^\[data-([a-z-]+)\]$/.exec(sel);
+            if (!m) return null;
+            const camel = m[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            return camel in attrs ? { dataset: attrs } : null;
+          },
+        };
+        listeners.get("click")?.({ target: fakeTarget });
+      },
+    };
+  }
+
+  const mount = makeTrackedStub();
+  const overlays = makeTrackedStub();
+  const loader = new DungeonLazyAssetLoader("/staging/assets", {
+    fetchImpl: async (url) => {
+      const rel = String(url).replace(/^\/staging\/assets\//, "");
+      const data = loadJson(rel);
+      return { ok: true, status: 200, json: async () => data };
+    },
+  });
+
+  let enteredSlug = null;
+  const ctrl = new DungeonController(
+    mount,
+    overlays,
+    {
+      async onEnterDungeon(entry) {
+        enteredSlug = entry.slug;
+      },
+      async onLeaveDungeon() {},
+      onSelectRewardChest() {},
+      onToggleHitboxDebug: () => false,
+      onCloseWindow() {},
+      onLog() {},
+      getOnlineSession: () => null,
+    },
+    { lazyLoader: loader }
+  );
+
+  ctrl.onMapOpen();
+  await ctrl.ensureLoaded();
+  mount.dispatchClick({ dgOpenRegion: "Ruben" });
+  mount.dispatchClick({ dgSelect: "ruben_tree_of_el" });
+  mount.dispatchClick({ dgQueue: "" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ctrl.state.getSnapshot().phase, "searching");
+
+  // Tick past 2.6s -> Ready Check pops!
+  ctrl.tick(2.8);
+  assert.equal(ctrl.state.getSnapshot().phase, "ready_check");
+  assert.ok(overlays.innerHTML.includes("data-dg-accept"), "Ready Check modal must render Accept button");
+
+  // Simulate 30 frames at 60 FPS inside the same second -> overlays.innerHTML MUST NOT be wiped!
+  const writesBefore60fps = overlayWriteCount;
+  for (let i = 0; i < 30; i++) {
+    ctrl.tick(1 / 60);
+  }
+  assert.equal(
+    overlayWriteCount,
+    writesBefore60fps,
+    "60 FPS ticks during Ready Check must NEVER wipe overlays.innerHTML and kill click events!"
+  );
+
+  // Clicking Accept & Enter immediately launches the dungeon!
+  overlays.dispatchClick({ dgAccept: "" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(enteredSlug, "ruben_tree_of_el");
+});
+
+test("LIVE THREE.JS PROOF: DungeonMobVisualManager spawns all Tree of El Stage 0 mobs via SkeletonUtils.clone + cel shader with ZERO serialization crash", { skip: !HAS_STAGED_DUNGEONS }, async () => {
+  const prevSelf = globalThis.self;
+  const prevCreateBitmap = globalThis.createImageBitmap;
+  const prevFetch = globalThis.fetch;
+  const prevDoc = globalThis.document;
+  globalThis.self = globalThis;
+  globalThis.createImageBitmap = async () => ({ width: 2, height: 2, close() {} });
+  globalThis.document = {
+    createElement: () => ({
+      width: 64,
+      height: 64,
+      getContext: () => ({
+        createRadialGradient: () => ({ addColorStop() {} }),
+        fillRect() {},
+      }),
+    }),
+  };
+
+  const fetchedGlbs = [];
+  globalThis.fetch = async (url) => {
+    const s = String(url);
+    if (s.startsWith("blob:")) {
+      return { ok: true, status: 200, blob: async () => new Blob([new Uint8Array(8)]) };
+    }
+    const rel = s.replace(/^\/staging\/assets\//, "");
+    fetchedGlbs.push(rel);
+    const buf = fs.readFileSync(path.join(ASSETS_ROOT, rel));
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    return { ok: true, status: 200, arrayBuffer: async () => ab };
+  };
+
+  try {
+    const manifest = loadJson("dungeons_manifest.json");
+    const mobsManifest = loadJson(manifest.mobs_manifest_path);
+    const treeDef = loadJson("dungeons/defs/ruben_tree_of_el.json");
+    const stage0Lm = loadJson(treeDef.stages[0].world.linemap_path);
+    const factory = createDefaultDungeonFactory();
+
+    const { runtime: rt } = factory.createRuntime(treeDef, mobsManifest.mobs);
+    const entered = rt.enterStage(0, 0, stage0Lm);
+    assert.equal(entered.mobs.length, 7, "Tree of El Stage 0 has 7 combat/gate entities");
+
+    const scene = new THREE.Scene();
+    const shaderGlobals = {
+      uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.4).normalize() },
+      uRimColor: { value: new THREE.Color(0xffffff) },
+      uRimBoost: { value: 0 },
+      uPlayerFootY: { value: 0 },
+      uTime: { value: 0 },
+      uOutlineColor: { value: new THREE.Color(0x141824) },
+    };
+
+    const mgr = new DungeonMobVisualManager(scene, shaderGlobals, 4, 0.01, "/staging/assets");
+    await mgr.syncSubStageMobs(entered.mobs, mobsManifest.mobs);
+
+    // Every single mob rig must be mounted in the Three.js scene!
+    const mobGroup = scene.getObjectByName("DungeonMobGroup");
+    const mountedWrappers = mobGroup.children.filter((c) => c.name.startsWith("DungeonMob_"));
+    assert.equal(
+      mountedWrappers.length,
+      entered.mobs.length,
+      `All ${entered.mobs.length} Stage 0 mobs must mount cleanly in 3D scene (zero SkeletonUtils.clone crashes!)`
+    );
+
+    // Deduplicated prototype parsing: 7 mobs from ONLY 3 unique GLB files!
+    assert.equal(
+      fetchedGlbs.length,
+      3,
+      `7 mobs must fetch ONLY 3 unique GLB prototypes (got ${fetchedGlbs.length})`
+    );
+
+    // Verify cel shader + outline + live KSM bone sampling
+    let shadedMeshCount = 0;
+    let outlineMeshCount = 0;
+    for (const w of mountedWrappers) {
+      w.traverse((o) => {
+        if (o.userData?.elswordShaded) shadedMeshCount += 1;
+        if (o.userData?.isElswordOutline) outlineMeshCount += 1;
+      });
+    }
+    assert.ok(shadedMeshCount >= 7, "Every mounted mob must be cel-shaded");
+    assert.ok(outlineMeshCount >= 4, "Mounted mobs must receive skeleton-bound black-edge outlines");
+
+    const liveBones = mgr.sampleLiveMobBoneHitboxes();
+    assert.ok(liveBones.size >= 4, "Live KSM bone hitbox sampler must bind to cloned skeletons");
+
+    // Re-spawning after clearAll() must reuse cached prototypes with ZERO extra GLB fetches!
+    mgr.clearAll();
+    const fetchesBeforeRespawn = fetchedGlbs.length;
+    await mgr.syncSubStageMobs(entered.mobs, mobsManifest.mobs);
+    assert.equal(fetchedGlbs.length, fetchesBeforeRespawn, "Respawn must hit warm prototype cache with 0 network fetches");
+    const remounted = mobGroup.children.filter((c) => c.name.startsWith("DungeonMob_"));
+    assert.equal(remounted.length, entered.mobs.length);
+  } finally {
+    globalThis.self = prevSelf;
+    globalThis.createImageBitmap = prevCreateBitmap;
+    globalThis.fetch = prevFetch;
+    globalThis.document = prevDoc;
+  }
 });
 
 test("Mobs CANNOT target, chase, attack, or damage player while assets are loading or during spawn grace", { skip: !HAS_STAGED_DUNGEONS }, () => {

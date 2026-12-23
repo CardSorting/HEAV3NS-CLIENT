@@ -19128,6 +19128,10 @@ body.bag-costume-preview #win-bag.is-sparring-overlay {
 }
 .rp-textarea { resize: vertical; min-height: 54px; line-height: 1.4; }
 .rp-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
 /* Mobile Landscape Tightening for Story Browser & Interactive RP Room (<= 540px height) */
 .rp-fav-star {
   position: absolute;
