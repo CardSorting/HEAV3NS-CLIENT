@@ -432,7 +432,7 @@ test("OnlineSyncBridge drains offline outbox FIFO with stable Idempotency-Keys &
   assert.equal(revokedReason, "account_contained");
 });
 
-test("WorldInstanceClient tracks shared-world snapshot, join/move/chat, zone transfer & CloseFrame 4001", () => {
+test("WorldInstanceClient tracks multi-tenant realms, 20 Hz delta batches, stream_gap, whispers, RTT & CloseFrame 4001", () => {
   const sent = [];
   const listeners = new Map();
   const fakeWs = {
@@ -449,8 +449,10 @@ test("WorldInstanceClient tracks shared-world snapshot, join/move/chat, zone tra
   };
 
   let snapCount = 0;
-  let movedPeer = "";
+  const movedPeers = [];
   let chatBubbleText = "";
+  let whisperText = "";
+  let gapReason = "";
   let terminatedReason = "";
 
   const wc = new WorldInstanceClient(
@@ -459,10 +461,16 @@ test("WorldInstanceClient tracks shared-world snapshot, join/move/chat, zone tra
         snapCount = onlineCount;
       },
       onPlayerMove: (d) => {
-        movedPeer = d.peer_id;
+        movedPeers.push(d.peer_id);
       },
       onWorldChat: (m) => {
         chatBubbleText = m.message;
+      },
+      onWorldWhisper: (w) => {
+        whisperText = w.message;
+      },
+      onStreamGap: (g) => {
+        gapReason = g.reason;
       },
       onSessionTerminated: (r) => {
         terminatedReason = r;
@@ -473,19 +481,24 @@ test("WorldInstanceClient tracks shared-world snapshot, join/move/chat, zone tra
   );
 
   wc.connect("ruben_village", {
+    realm_id: "elrios-main",
     nickname: "Vael",
     hero_id: "elsword",
     second_class_id: "lord_knight",
   });
   listeners.get("open")();
   assert.equal(sent[0].type, "hello");
+  assert.equal(sent[0].realm_id, "elrios-main");
 
   listeners.get("message")({
     data: JSON.stringify({
       type: "world_snapshot",
       self_peer_id: "peer_self",
+      realm_id: "elrios-main",
       world_slug: "ruben_village",
       channel_id: "ch-1",
+      generation_epoch: 1,
+      room_seq: 10,
       online_count: 2,
       players: [
         { peer_id: "peer_self", nickname: "Vael", hero_id: "elsword", pos: [0, 0, 0], vel: [0, 0, 0] },
@@ -495,33 +508,78 @@ test("WorldInstanceClient tracks shared-world snapshot, join/move/chat, zone tra
   });
   assert.equal(snapCount, 2);
   assert.equal(wc.getRemotePlayers().length, 1);
+  assert.equal(wc.lastRoomSeq, 10);
 
+  // Coalesced 20 Hz world_delta_batch frame
   listeners.get("message")({
     data: JSON.stringify({
-      type: "player_move",
-      peer_id: "peer_other",
-      pos: [180, 0, 0],
-      vel: [120, 0, 0],
-      is_right: true,
-      anim_state: "run",
+      type: "world_delta_batch",
+      seq: 11,
+      realm_id: "elrios-main",
+      generation_epoch: 1,
+      server_ms: Date.now(),
+      deltas: [
+        { peer_id: "peer_other", pos: [180, 0, 0], vel: [120, 0, 0], is_right: true, anim_state: "run" },
+        { peer_id: "peer_self", pos: [0, 0, 0], vel: [0, 0, 0], is_right: true, anim_state: "wait" },
+      ],
     }),
   });
-  assert.equal(movedPeer, "peer_other");
+  assert.deepEqual(movedPeers, ["peer_other"]);
+  assert.equal(wc.getSyncStats().batchesReceived, 1);
+  assert.equal(wc.getSyncStats().lastRoomSeq, 11);
+
+  // Private whisper & town chat
+  listeners.get("message")({
+    data: JSON.stringify({
+      type: "world_whisper",
+      seq: 12,
+      from_peer_id: "peer_other",
+      from_nick: "Astrid",
+      to_peer_id: "peer_self",
+      message: "Secret raid invite!",
+      realm_id: "elrios-main",
+      world_slug: "ruben_village",
+    }),
+  });
+  assert.equal(whisperText, "Secret raid invite!");
+  wc.sendWhisper("peer_other", "On my way!");
+  assert.ok(sent.some((m) => m.type === "whisper" && m.to_peer_id === "peer_other"));
+
+  // stream_gap + pong RTT tracking
+  listeners.get("message")({
+    data: JSON.stringify({ type: "stream_gap", reason: "consumer_lagged", skipped: 5, current_seq: 17 }),
+  });
+  assert.equal(gapReason, "consumer_lagged");
+  assert.equal(wc.getSyncStats().gapsRecovered, 1);
+
+  listeners.get("message")({
+    data: JSON.stringify({ type: "pong", ts: Date.now() - 25, server_ms: Date.now() }),
+  });
+  assert.ok(wc.rttMs !== null && wc.rttMs >= 0);
 
   listeners.get("message")({
     data: JSON.stringify({
       type: "world_chat",
+      seq: 18,
       peer_id: "peer_other",
       sender_nick: "Astrid",
       message: "See you in Velder!",
+      realm_id: "elrios-main",
       world_slug: "ruben_village",
       channel_id: "ch-1",
     }),
   });
   assert.equal(chatBubbleText, "See you in Velder!");
 
-  wc.transferWorld("velder_village", [300, 0, 0]);
-  assert.ok(sent.some((m) => m.type === "zone_transfer" && m.target_world_slug === "velder_village"));
+  wc.transferRealm("rp-guild", "velder_village");
+  assert.ok(
+    sent.some(
+      (m) =>
+        m.type === "zone_transfer" &&
+        m.target_world_slug === "velder_village" &&
+        m.target_realm_id === "rp-guild"
+    )
+  );
 
   listeners.get("close")({ code: 4001, reason: "account_contained" });
   assert.equal(terminatedReason, "account_contained");

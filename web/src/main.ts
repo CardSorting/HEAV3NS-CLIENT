@@ -1986,11 +1986,11 @@ async function bootstrap(): Promise<void> {
   };
 
   const worldClient = new WorldInstanceClient({
-    onSnapshot: ({ worldSlug, channelId, onlineCount, remotePlayers }) => {
+    onSnapshot: ({ realmId, worldSlug, channelId, generationEpoch, onlineCount, remotePlayers }) => {
       renderer.remotePlayers.syncSnapshot(remotePlayers);
       const display = getWorldDisplayName(worldSlug, worldSlug);
       hud.appendChat(
-        `[WORLD] Joined ${display} [${channelId}] — ${onlineCount} player${onlineCount === 1 ? "" : "s"} online.`,
+        `[WORLD] Joined ${display} [${realmId}/${channelId} · ep.${generationEpoch}] — ${onlineCount} player${onlineCount === 1 ? "" : "s"} online.`,
         "system"
       );
     },
@@ -2018,6 +2018,16 @@ async function bootstrap(): Promise<void> {
         renderer.remotePlayers.showChatBubble(msg.peer_id, msg.message);
         hud.appendChat(`[${msg.sender_nick}]: ${msg.message}`, "normal");
       }
+    },
+    onWorldWhisper: (msg) => {
+      if (msg.is_self) {
+        hud.appendChat(`[WHISPER -> peer]: ${msg.message}`, "system");
+      } else {
+        hud.appendChat(`[WHISPER from ${msg.from_nick}]: ${msg.message}`, "system");
+      }
+    },
+    onStreamGap: (gap) => {
+      hud.appendChat(`[SYNC] Resynchronized town stream (${gap.reason}).`, "system");
     },
     onSessionTerminated: (reason) => {
       renderer.remotePlayers.clearAll();
@@ -3366,20 +3376,47 @@ async function bootstrap(): Promise<void> {
       }
       if (lowerCmd === "/who") {
         const peers = worldClient.getRemotePlayers();
+        const stats = worldClient.getSyncStats();
         const names = peers.map((p) => `${p.nickname} (${p.hero_id})`).join(", ");
+        const rttTag = stats.rttMs !== null ? ` · ${stats.rttMs}ms` : "";
         hud.appendChat(
           worldClient.connected
-            ? `[TOWN] ${getWorldDisplayName(worldClient.worldSlug, worldClient.worldSlug)} [${worldClient.channelId}] · ${worldClient.onlineCount} online${names ? `: ${names}` : " (only you here)"}`
+            ? `[TOWN] ${getWorldDisplayName(worldClient.worldSlug, worldClient.worldSlug)} [${stats.realmId}/${worldClient.channelId} · seq=${stats.lastRoomSeq}${rttTag}] · ${worldClient.onlineCount} online${names ? `: ${names}` : " (only you here)"}`
             : "[TOWN] Shared-world town instance offline (local mode).",
           "system"
         );
         inpChat.value = "";
         return;
       }
+      if (lowerCmd.startsWith("/w ") || lowerCmd.startsWith("/whisper ")) {
+        const parts = rawMsg.trim().split(/\s+/);
+        const targetNick = parts[1] ?? "";
+        const whisperBody = parts.slice(2).join(" ");
+        const target = worldClient
+          .getRemotePlayers()
+          .find((p) => p.nickname.toLowerCase() === targetNick.toLowerCase());
+        if (!target || !whisperBody) {
+          hud.appendChat("[WHISPER] Usage: /w <nickname> <message> (player must be in your town).", "system");
+        } else {
+          worldClient.sendWhisper(target.peer_id, whisperBody);
+        }
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd.startsWith("/realm ")) {
+        const targetRealm = rawMsg.trim().slice("/realm ".length).trim();
+        if (targetRealm) {
+          worldClient.transferRealm(targetRealm);
+          hud.appendChat(`[WORLD] Switching to realm "${targetRealm}"...`, "system");
+        }
+        inpChat.value = "";
+        return;
+      }
       if (lowerCmd === "/online") {
         const d = onlineSync.getDiagnostics();
+        const ws = worldClient.getSyncStats();
         hud.appendChat(
-          `[ONLINE] reachable=${d.serverReachable} auth=${d.authenticated} user=${d.username ?? "guest"} rev=${d.revision ?? 0} epoch=${d.authEpoch} outbox=${d.outboxLength} world=${activeOnlineWorldSlug}`,
+          `[ONLINE] reachable=${d.serverReachable} auth=${d.authenticated} user=${d.username ?? "guest"} rev=${d.revision ?? 0} epoch=${d.authEpoch} outbox=${d.outboxLength} realm=${ws.realmId} world=${activeOnlineWorldSlug} seq=${ws.lastRoomSeq} batches=${ws.batchesReceived} gaps=${ws.gapsRecovered} rtt=${ws.rttMs ?? "-"}ms`,
           "system"
         );
         inpChat.value = "";
