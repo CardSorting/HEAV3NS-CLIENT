@@ -198,6 +198,9 @@ export class GearParticleEmitter {
 
     if (texture) {
       texture.colorSpace = THREE.SRGBColorSpace;
+      texture.wrapS = THREE.ClampToEdgeWrapping;
+      texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.needsUpdate = true;
       this.ownedTextures.push(texture);
     }
 

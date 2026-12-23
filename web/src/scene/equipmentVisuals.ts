@@ -17,6 +17,7 @@ import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { CharacterRuntimeProfile } from "../characters/types.ts";
 import { ACCESSORY_SLOT_IDS, type EquipSlotId, type InventoryItem } from "../inventory/types.ts";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import {
   applyElswordCharacterShader,
   disposeShadedObjectTree,
@@ -1110,10 +1111,18 @@ export class EquipmentVisualManager {
 
         // 4. Mount real KOG `ATTACHED_PARTICLE` emitters (`PT_3D_PLANE` & `PT_MESH` wisps)
         const apSpecs = d.entry.attachedParticles ?? [];
+        this.texLoader.setCrossOrigin("anonymous");
         for (let i = 0; i < apSpecs.length; i++) {
           const spec = apSpecs[i];
           const pBone = this.resolveTargetBone(spec.bone, d.entry.attachBone || "Bip01_Spine1");
-          const tex = spec.texturePath ? this.texLoader.load(`${this.baseUrl}/${spec.texturePath}`) : null;
+          const tex = spec.texturePath
+            ? this.texLoader.load(
+                resolveCdnAssetUrl(`${this.baseUrl}/${spec.texturePath}`),
+                (loaded) => {
+                  loaded.needsUpdate = true;
+                }
+              )
+            : null;
           let pMeshScene: THREE.Group | null = null;
           const pGltf = pMeshGltfs[i];
           if (pGltf) {

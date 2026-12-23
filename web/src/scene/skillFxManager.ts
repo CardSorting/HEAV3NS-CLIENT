@@ -111,8 +111,14 @@ const CORE_COMBAT_FX_KEYS = [
 ] as const;
 
 const CROSS_HERO_FX_DEPS: Readonly<Record<string, readonly string[]>> = {
-  elsword: ["rena_aero_tornado_01"],
-  elesis: ["aisha_fireball_big", "el_sonic_blade_01", "el_sonic_blade_02"],
+  elsword: [
+    "elesis_sonic_blade_1",
+    "elesis_sonic_blade_2",
+    "elesis_spiral_blast_1",
+    "elesis_spiral_blast_2",
+    "rena_aero_tornado",
+  ],
+  elesis: ["aisha_fireball_big"],
 };
 
 export interface FxManifestLoadOptions {
@@ -125,7 +131,10 @@ export interface FxManifestLoadOptions {
 export class SkillFxManager implements SkillFxRuntimeHost {
   private readonly loader = new GLTFLoader();
   private readonly templates = new Map<string, FxTemplate>();
-  private readonly templateCatalog = new Map<string, { path: string; hero?: string }>();
+  private readonly templateCatalog = new Map<
+    string,
+    { path: string; hero?: string; boneSpace?: boolean; version?: string }
+  >();
   private readonly inflightTemplates = new Map<string, Promise<FxTemplate | null>>();
   private readonly active: ActiveFxInstance[] = [];
   private readonly scheduled: ScheduledCue[] = [];
@@ -339,7 +348,8 @@ export class SkillFxManager implements SkillFxRuntimeHost {
 
     const p = (async (): Promise<FxTemplate | null> => {
       try {
-        const glbResp = await fetch(`${this.baseUrl}/${meta.path}`);
+        const ver = meta.version ? `?v=${meta.version}` : "";
+        const glbResp = await fetch(`${this.baseUrl}/${meta.path}${ver}`);
         if (!glbResp.ok) return null;
         const buf = await glbResp.arrayBuffer();
         const gltf = await this.loader.parseAsync(buf, "");
@@ -437,18 +447,29 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     }
 
     for (const [key, meta] of Object.entries(manifest.fx)) {
-      this.templateCatalog.set(key, { path: meta.path, hero: "elsword" });
+      const m = meta as { path: string; bone_space?: boolean; sha256?: string };
+      this.templateCatalog.set(key, {
+        path: m.path,
+        hero: "elsword",
+        boneSpace: Boolean(m.bone_space),
+        version: typeof m.sha256 === "string" ? m.sha256.slice(0, 10) : undefined,
+      });
     }
 
     if (heroResp && heroResp.ok) {
       const heroManifest = (await heroResp.json()) as {
-        fx?: Record<string, { path: string; hero?: string }>;
+        fx?: Record<string, { path: string; hero?: string; bone_space?: boolean; sha256?: string }>;
         templets?: Record<string, KogTempletSpec>;
       };
       if (heroManifest.fx) {
         for (const [key, meta] of Object.entries(heroManifest.fx)) {
           const inferredHero = meta.hero ?? key.split("_")[0];
-          this.templateCatalog.set(key, { path: meta.path, hero: inferredHero });
+          this.templateCatalog.set(key, {
+            path: meta.path,
+            hero: inferredHero,
+            boneSpace: Boolean(meta.bone_space),
+            version: typeof meta.sha256 === "string" ? meta.sha256.slice(0, 10) : undefined,
+          });
         }
       }
       if (heroManifest.templets) {
@@ -827,8 +848,9 @@ export class SkillFxManager implements SkillFxRuntimeHost {
         const map = src?.map ?? null;
         if (map) {
           map.colorSpace = THREE.SRGBColorSpace;
-          map.wrapS = THREE.RepeatWrapping;
-          map.wrapT = THREE.RepeatWrapping;
+          // Preserve glTF sampler wrapping (ClampToEdge for single-quad FX, Repeat for tiling cylinders)
+          // and force GPU texture parameter upload so edges never bleed across seams.
+          map.needsUpdate = true;
         }
         const isAdditive = blending === THREE.AdditiveBlending;
         const matColor = src?.color ? src.color.clone().multiply(baseTint) : baseTint.clone();
@@ -839,7 +861,7 @@ export class SkillFxManager implements SkillFxRuntimeHost {
           opacity,
           side: THREE.DoubleSide,
           blending,
-          // KOG KOM textures are straight-alpha (never premultiplied); preserve ACES tone-mapping on normal-blended solid FX
+          // glTF 2.0 FX textures are straight-alpha (un-premultiplied); preserve ACES tone-mapping on normal-blended solid FX
           premultipliedAlpha: false,
           toneMapped: !isAdditive,
           depthWrite: zWrite && !isAdditive,
@@ -875,7 +897,15 @@ export class SkillFxManager implements SkillFxRuntimeHost {
     const blending = tmpl.blend === "normal" ? THREE.NormalBlending : THREE.AdditiveBlending;
     const passes = Math.max(1, Math.min(2, tmpl.draw_count));
     const initColor = tmpl.initial_color;
-    const baseScale = new THREE.Vector3(...(opts.scaleMult ?? [1, 1, 1]));
+    // Bone-space templates (e.g. armageddon_blade exported at 1.0 cm scale for Dummy1_Rhand)
+    // must be scaled by 0.01 when spawned directly in world-meter scene space!
+    const worldUnitScale = this.templateCatalog.get(tmpl.fx_key)?.boneSpace ? 0.01 : 1.0;
+    const rawScale = opts.scaleMult ?? [1, 1, 1];
+    const baseScale = new THREE.Vector3(
+      rawScale[0] * worldUnitScale,
+      rawScale[1] * worldUnitScale,
+      rawScale[2] * worldUnitScale
+    );
 
     for (let pass = 0; pass < passes; pass++) {
       const built = this.createMeshClone(tmpl.fx_key, 0xffffff, initColor[3], blending, tmpl.z_write);
@@ -993,8 +1023,20 @@ export class SkillFxManager implements SkillFxRuntimeHost {
       mixer.update(0);
     }
 
-    const s0 = new THREE.Vector3(...(opts.startScale ?? opts.scale ?? [1, 1, 1]));
-    const s1 = opts.endScale ? new THREE.Vector3(...opts.endScale) : null;
+    const worldUnitScale = this.templateCatalog.get(key)?.boneSpace ? 0.01 : 1.0;
+    const rawS0 = opts.startScale ?? opts.scale ?? [1, 1, 1];
+    const s0 = new THREE.Vector3(
+      rawS0[0] * worldUnitScale,
+      rawS0[1] * worldUnitScale,
+      rawS0[2] * worldUnitScale
+    );
+    const s1 = opts.endScale
+      ? new THREE.Vector3(
+          opts.endScale[0] * worldUnitScale,
+          opts.endScale[1] * worldUnitScale,
+          opts.endScale[2] * worldUnitScale
+        )
+      : null;
     anchor.scale.copy(s0);
 
     const lifetime =

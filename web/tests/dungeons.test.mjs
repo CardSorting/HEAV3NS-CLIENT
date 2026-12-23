@@ -2156,11 +2156,14 @@ test("AAA Anime Gacha Dungeon Campaign Atlas: all 10 painted WebP maps exist on 
     }
   }
 
-  // 3. Verify DungeonController UI uses painted art, 3-step wayfinder, spoils preview & zero raw 'Factory:' label
+  // 3. Verify DungeonController UI uses painted art, 3-step wayfinder & keeps queue drawer lean
   const uiSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/dungeonUi.ts"), "utf8");
   assert.ok(uiSrc.includes("DUNGEON_CONTINENT_MAP_ART_URL"), "Must render painted continental map");
   assert.ok(uiSrc.includes("dg-wayfinder"), "Must render 3-step Realm -> Stage -> Deploy wayfinder");
   assert.ok(uiSrc.includes("dg-chapter-cartouche"), "Must render gacha chapter cartouche banner");
-  assert.ok(uiSrc.includes("dg-spoils-row"), "Must render expected victory spoils preview");
+  assert.equal(uiSrc.includes("dg-stats-grid"), false, "Queue drawer must omit excess stats grid");
+  assert.equal(uiSrc.includes("TACTICAL CONDITIONS"), false, "Queue drawer must omit tactical conditions bloat");
+  assert.equal(uiSrc.includes("EXPECTED VICTORY SPOILS"), false, "Queue drawer must omit expected spoils bloat");
+  assert.equal(uiSrc.includes("dg-record-bar"), false, "Queue drawer must omit clear record bloat");
   assert.equal(uiSrc.includes("Factory: <b>"), false, "Must NOT leak internal 'Factory:' jargon to players");
 });

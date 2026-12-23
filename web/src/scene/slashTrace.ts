@@ -7,6 +7,7 @@
  * additive ribbon mesh textured with KOG's real `elsword_slashtrace_texture*.dds` sprites.
  */
 import * as THREE from "three";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 
 export interface SlashTraceSpec {
   bone_name: string;
@@ -57,7 +58,7 @@ export class SlashTraceRibbon {
     const vertCount = MAX_SAMPLES * 2;
     this.positions = new Float32Array(vertCount * 3);
     this.uvs = new Float32Array(vertCount * 2);
-    this.colors = new Float32Array(vertCount * 3);
+    this.colors = new Float32Array(vertCount * 4);
 
     const indices: number[] = [];
     for (let i = 0; i < MAX_SAMPLES - 1; i++) {
@@ -71,7 +72,7 @@ export class SlashTraceRibbon {
     this.geo = new THREE.BufferGeometry();
     this.geo.setAttribute("position", new THREE.BufferAttribute(this.positions, 3));
     this.geo.setAttribute("uv", new THREE.BufferAttribute(this.uvs, 2));
-    this.geo.setAttribute("color", new THREE.BufferAttribute(this.colors, 3));
+    this.geo.setAttribute("color", new THREE.BufferAttribute(this.colors, 4));
     this.geo.setIndex(indices);
     this.geo.setDrawRange(0, 0);
 
@@ -97,17 +98,31 @@ export class SlashTraceRibbon {
 
   configure(spec: SlashTraceSpec, baseUrl = "/staging/assets"): void {
     this.spec = spec;
+    const cleanBase = baseUrl.replace(/\/+$/, "");
     const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin("anonymous");
     if (spec.textures.normal) {
-      const t = loader.load(`${baseUrl}/${spec.textures.normal}`);
+      const url = resolveCdnAssetUrl(`${cleanBase}/${spec.textures.normal}?v=fx2`);
+      const t = loader.load(url, (loaded) => {
+        loaded.needsUpdate = true;
+      });
       t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = THREE.ClampToEdgeWrapping;
+      t.wrapT = THREE.ClampToEdgeWrapping;
+      t.needsUpdate = true;
       this.texNormal = t;
       this.mat.map = t;
       this.mat.needsUpdate = true;
     }
     if (spec.textures.fire) {
-      const t = loader.load(`${baseUrl}/${spec.textures.fire}`);
+      const url = resolveCdnAssetUrl(`${cleanBase}/${spec.textures.fire}?v=fx2`);
+      const t = loader.load(url, (loaded) => {
+        loaded.needsUpdate = true;
+      });
       t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = THREE.ClampToEdgeWrapping;
+      t.wrapT = THREE.ClampToEdgeWrapping;
+      t.needsUpdate = true;
       this.texFire = t;
     }
   }
@@ -206,7 +221,11 @@ export class SlashTraceRibbon {
     for (let i = 0; i < count; i++) {
       const s = this.samples[i];
       const u = i / (count - 1);
-      const fade = Math.max(0, 1 - s.age / SAMPLE_TTL) * (1 - u * 0.85);
+      const ageFade = Math.max(0, 1 - s.age / SAMPLE_TTL);
+      const tailFade = Math.pow(Math.max(0, 1 - u), 1.45);
+      // Soft lead-in at i===0 avoids a sharp straight cutoff edge on the leading blade segment
+      const leadFade = i === 0 && count > 2 ? 0.65 : 1.0;
+      const fade = ageFade * tailFade * leadFade;
 
       const v0 = i * 2;
       const v1 = v0 + 1;
@@ -222,12 +241,15 @@ export class SlashTraceRibbon {
       this.uvs[v1 * 2] = u;
       this.uvs[v1 * 2 + 1] = 1;
 
-      this.colors[v0 * 3] = cr * fade * 0.5;
-      this.colors[v0 * 3 + 1] = cg * fade * 0.5;
-      this.colors[v0 * 3 + 2] = cb * fade * 0.5;
-      this.colors[v1 * 3] = cr * fade;
-      this.colors[v1 * 3 + 1] = cg * fade;
-      this.colors[v1 * 3 + 2] = cb * fade;
+      // RGBA vertex colors: hilt fades smoothly toward 0 alpha so ribbon hugs the blade arc without box edges
+      this.colors[v0 * 4] = cr * fade * 0.25;
+      this.colors[v0 * 4 + 1] = cg * fade * 0.25;
+      this.colors[v0 * 4 + 2] = cb * fade * 0.25;
+      this.colors[v0 * 4 + 3] = fade * 0.08;
+      this.colors[v1 * 4] = cr * fade;
+      this.colors[v1 * 4 + 1] = cg * fade;
+      this.colors[v1 * 4 + 2] = cb * fade;
+      this.colors[v1 * 4 + 3] = fade;
     }
 
     (this.geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;

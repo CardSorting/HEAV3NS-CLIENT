@@ -165,6 +165,7 @@ class _GlbBuilder:
         self.buffer_views: list[dict] = []
         self.accessors: list[dict] = []
         self.images: list[dict] = []
+        self.samplers: list[dict] = []
         self.textures: list[dict] = []
         self.materials: list[dict] = []
         self.meshes: list[dict] = []
@@ -172,8 +173,23 @@ class _GlbBuilder:
         self.skins: list[dict] = []
         self.animations: list[dict] = []
         self._tex_cache: dict[str, int] = {}
+        self._sampler_cache: dict[tuple[int, int], int] = {}
         self._tex_alpha_mode: dict[int, str] = {}
         self._mat_cache: dict[tuple, int] = {}
+
+    def get_sampler(self, wrap_s: int = 10497, wrap_t: int = 10497) -> int:
+        key = (wrap_s, wrap_t)
+        if key in self._sampler_cache:
+            return self._sampler_cache[key]
+        idx = len(self.samplers)
+        self.samplers.append({
+            "magFilter": 9729,
+            "minFilter": 9987,
+            "wrapS": wrap_s,
+            "wrapT": wrap_t,
+        })
+        self._sampler_cache[key] = idx
+        return idx
 
     def _pad4(self) -> None:
         while len(self.bin) & 3:
@@ -221,10 +237,17 @@ class _GlbBuilder:
         raw_tex_bytes: bytes | None,
         premultiply_alpha: bool = False,
         opaque_abits0: bool = False,
+        preserve_fx_alpha: bool = False,
+        wrap_mode: int | None = None,
     ) -> int | None:
         if not raw_tex_bytes:
             return None
-        lk = f"{key.lower()}:{'pm' if premultiply_alpha else 'std'}:{'op0' if opaque_abits0 else 'raw'}"
+        lk = (
+            f"{key.lower()}:{'pm' if premultiply_alpha else 'std'}:"
+            f"{'op0' if opaque_abits0 else 'raw'}:"
+            f"{'fxa' if preserve_fx_alpha else 'std'}:"
+            f"{wrap_mode if wrap_mode is not None else 'def'}"
+        )
         if lk in self._tex_cache:
             return self._tex_cache[lk]
         try:
@@ -239,13 +262,14 @@ class _GlbBuilder:
                 img = img.convert("RGBA")
             # Fix legacy 32-bit TGAs with uninitialized or gloss-mask alpha (e.g. Eve Hair/Lowbody570,
             # Military Knife, Event_Weapon07) where alpha=0 hides 80-95% of painted UV artwork!
+            # Never strip genuine 0..255 transparency on skill FX textures (e.g. MagicBlade01.tga).
             if img.mode == "RGBA":
                 ext = img.getextrema()
                 has_rgb = ext[0][1] > 0 or ext[1][1] > 0 or ext[2][1] > 0
                 strip_alpha = False
                 if ext[3][1] == 0 and has_rgb:
                     strip_alpha = True
-                elif is_tga_32_abits0 and has_rgb and ext[3][0] < 255:
+                elif not preserve_fx_alpha and is_tga_32_abits0 and has_rgb and ext[3][0] < 255:
                     if opaque_abits0:
                         strip_alpha = True
                     else:
@@ -264,6 +288,38 @@ class _GlbBuilder:
                                 strip_alpha = True
                 if strip_alpha:
                     img = img.convert("RGB")
+            # For opaque black-background DXT1/24-bit FX sprites (e.g. CHUNG_Cannon_Effect01/02,
+            # Rune_MagicSquare03_LB, Rush_Impact02), synthesize straight luminance-keyed alpha
+            # so black corners never render as opaque boxes in Normal or Additive blending.
+            if preserve_fx_alpha:
+                rgba_chk = img.convert("RGBA")
+                a_min, _ = rgba_chk.getchannel("A").getextrema()
+                if a_min >= 250:
+                    w, h = rgba_chk.size
+                    borders = (
+                        [rgba_chk.getpixel((x, 0)) for x in range(w)]
+                        + [rgba_chk.getpixel((x, h - 1)) for x in range(w)]
+                        + [rgba_chk.getpixel((0, y)) for y in range(h)]
+                        + [rgba_chk.getpixel((w - 1, y)) for y in range(h)]
+                    )
+                    b_lum_avg = sum((p[0] + p[1] + p[2]) / 3.0 for p in borders) / max(1, len(borders))
+                    if b_lum_avg < 12.0:
+                        px = list(rgba_chk.get_flattened_data())
+                        keyed: list[tuple[int, int, int, int]] = []
+                        for r, g, b, _ in px:
+                            a = max(r, g, b)
+                            if a <= 2:
+                                keyed.append((0, 0, 0, 0))
+                            else:
+                                scale = 255.0 / a
+                                keyed.append((
+                                    min(255, int(r * scale + 0.5)),
+                                    min(255, int(g * scale + 0.5)),
+                                    min(255, int(b * scale + 0.5)),
+                                    a,
+                                ))
+                        rgba_chk.putdata(keyed)
+                        img = rgba_chk
             if premultiply_alpha:
                 img = img.convert("RGBA")
                 px = list(img.get_flattened_data())
@@ -287,7 +343,10 @@ class _GlbBuilder:
         img_idx = len(self.images)
         self.images.append({"bufferView": bv, "mimeType": "image/png", "name": key})
         tex_idx = len(self.textures)
-        self.textures.append({"source": img_idx})
+        tex_entry: dict = {"source": img_idx}
+        if wrap_mode is not None:
+            tex_entry["sampler"] = self.get_sampler(wrap_mode, wrap_mode)
+        self.textures.append(tex_entry)
         self._tex_cache[lk] = tex_idx
         self._tex_alpha_mode[tex_idx] = detected_alpha_mode
         return tex_idx
@@ -343,6 +402,8 @@ class _GlbBuilder:
         if self.textures:
             gltf["textures"] = self.textures
             gltf["images"] = self.images
+        if self.samplers:
+            gltf["samplers"] = self.samplers
         if self.skins:
             gltf["skins"] = self.skins
         if self.animations:
@@ -392,6 +453,8 @@ def _mesh_to_primitives(
     auto_alpha_mode: bool = False,
     allow_auto_blend: bool = True,
     skip_zero_uv: bool = False,
+    preserve_fx_alpha: bool = False,
+    auto_clamp_sampler: bool = False,
 ) -> list[dict]:
     if not xmesh.positions or not xmesh.faces:
         return []
@@ -497,6 +560,8 @@ def _mesh_to_primitives(
         vert_map: dict[tuple[int, int], int] = {}
         min_p = [1e30, 1e30, 1e30]
         max_p = [-1e30, -1e30, -1e30]
+        min_uv = [1e30, 1e30]
+        max_uv = [-1e30, -1e30]
         vcount = 0
 
         for v0, v1, v2, n0, n1, n2 in tris:
@@ -526,6 +591,14 @@ def _mesh_to_primitives(
                     nrm_data.extend(struct.pack("<3f", nrm[0], nrm[1], -nrm[2]))
 
                     uv = xmesh.uvs[vi] if vi < len(xmesh.uvs) else (0.0, 0.0)
+                    if uv[0] < min_uv[0]:
+                        min_uv[0] = uv[0]
+                    if uv[0] > max_uv[0]:
+                        max_uv[0] = uv[0]
+                    if uv[1] < min_uv[1]:
+                        min_uv[1] = uv[1]
+                    if uv[1] > max_uv[1]:
+                        max_uv[1] = uv[1]
                     uv_data.extend(struct.pack("<2f", uv[0], uv[1]))
 
                     if v_joints is not None and v_weights is not None:
@@ -563,11 +636,22 @@ def _mesh_to_primitives(
         if xmat is not None and not used_fallback_tex:
             diffuse = xmat.diffuse
         if tex_name:
+            wrap_mode: int | None = None
+            if auto_clamp_sampler:
+                needs_repeat = (
+                    min_uv[0] < -0.02
+                    or max_uv[0] > 1.02
+                    or min_uv[1] < -0.02
+                    or max_uv[1] > 1.02
+                )
+                wrap_mode = 10497 if needs_repeat else 33071
             tex_idx = gb.add_png_texture(
                 tex_name,
                 tex_loader(tex_name),
                 premultiply_alpha=premultiply_alpha,
                 opaque_abits0=opaque_abits0,
+                preserve_fx_alpha=preserve_fx_alpha,
+                wrap_mode=wrap_mode,
             )
             mname = tex_name
         mat_alpha_mode: str | None = None
@@ -1323,7 +1407,9 @@ def export_animated_effect_glb(
                         bake_world=False,
                         alpha_blend=True,
                         scale_factor=1.0,
-                        premultiply_alpha=True,
+                        premultiply_alpha=False,
+                        preserve_fx_alpha=True,
+                        auto_clamp_sampler=True,
                     )
                 )
         if prims:
@@ -1349,7 +1435,15 @@ def export_animated_effect_glb(
         if not any(mat.texture for mat in xm.materials):
             continue
         prims = _mesh_to_primitives(
-            gb, xm, tex_loader, bake_world=False, alpha_blend=True, scale_factor=1.0, premultiply_alpha=True
+            gb,
+            xm,
+            tex_loader,
+            bake_world=False,
+            alpha_blend=True,
+            scale_factor=1.0,
+            premultiply_alpha=False,
+            preserve_fx_alpha=True,
+            auto_clamp_sampler=True,
         )
         if prims:
             midx = len(gb.meshes)
@@ -1486,7 +1580,13 @@ def export_electron_ball_glb(
         planes: int = 3,
     ) -> int | None:
         raw_tex = tex_loader(tex_name)
-        tex_idx = gb.add_png_texture(tex_name, raw_tex, premultiply_alpha=False)
+        tex_idx = gb.add_png_texture(
+            tex_name,
+            raw_tex,
+            premultiply_alpha=False,
+            preserve_fx_alpha=True,
+            wrap_mode=33071,
+        )
         if tex_idx is None:
             return None
         mat_idx = gb.add_material(tex_name, rgba, tex_idx, alpha_blend=True, double_sided=True)

@@ -469,6 +469,16 @@ export class ElswordRenderer {
     if (!this.playerRoot) return;
     const built = this.skillFx.createMeshClone("shockwave", 0xff2a3c, 0.72);
     if (!built) return;
+    // shockwave.glb's Plane02 rest scale at t=0 is 0.0009 (collapsed); sample its animation
+    // at t=0.38s so the crimson shockwave ring is fully opened around the character's feet.
+    if (built.tpl.animations.length > 0) {
+      const m = new THREE.AnimationMixer(built.obj);
+      const act = m.clipAction(built.tpl.animations[0]);
+      act.play();
+      m.setTime(Math.min(0.38, built.tpl.duration * 0.35));
+      m.stopAllAction();
+      m.uncacheRoot(built.obj);
+    }
     built.obj.position.y = 0.08;
     built.obj.scale.set(0.85, 0.65, 0.85);
     built.obj.visible = false;

@@ -868,7 +868,6 @@ export class DungeonController {
       const selNodeMeta = buildDungeonRegionNodeLayout(selRegionDungeons).nodes.find(
         (n) => n.entry.slug === sel.slug
       );
-      const rec = snap.clearRecords[sel.slug];
       const isQueued = snap.phase === "searching" || snap.phase === "ready_check";
       const catLabel =
         sel.category === "secret"
@@ -878,8 +877,6 @@ export class DungeonController {
             : sel.category === "defence"
               ? "DEFENCE OPERATION"
               : "STORY OPERATION";
-      const estBaseExp = Math.round(Math.max(1200, sel.npc_level * 620) * prof.expMultiplier);
-      const estBaseEd = Math.round(Math.max(1500, sel.npc_level * 410) * prof.edMultiplier);
 
       queueDrawerHtml = `
         <aside class="dg-queue-drawer" data-dg-queue-panel="open" style="--dg-sky:${esc(prof.accentHex)};--dg-fog:${esc(sel.fog_color)};">
@@ -892,39 +889,6 @@ export class DungeonController {
             <h3 class="dg-hero-title">${esc(sel.name)}</h3>
             <p class="dg-hero-summary">${esc(sel.summary)}</p>
           </div>
-
-          <div class="dg-stats-grid">
-            <div class="dg-stat"><span>RECOMMENDED</span><b>Lv.${sel.min_level}–${sel.max_level}</b></div>
-            <div class="dg-stat"><span>BOSS TARGET</span><b>☠ ${esc(sel.boss_name)}</b></div>
-            <div class="dg-stat"><span>EXPEDITION</span><b>${sel.stage_count} Stages · ${sel.sub_stage_count} Rooms</b></div>
-            <div class="dg-stat"><span>HOSTILES</span><b>${sel.mob_spawn_count} Enemies</b></div>
-          </div>
-
-          <div class="dg-tactical-section">
-            <div class="dg-ts-lbl">TACTICAL CONDITIONS</div>
-            <div class="dg-factory-pills">
-              <span class="dg-fpill is-accent">⚔️ Singular Difficulty</span>
-              <span class="dg-fpill">🛡️ ${prof.spawnGraceSecs.toFixed(1)}s Spawn Shield</span>
-              <span class="dg-fpill">✦ EXP ×${prof.expMultiplier.toFixed(2)}</span>
-              ${prof.enhancedBossSuperArmor ? `<span class="dg-fpill is-warn">🔥 Armored Boss</span>` : ""}
-              ${sel.category === "henir" ? `<span class="dg-fpill is-heal">💚 Rest-Stage Heal</span>` : ""}
-            </div>
-          </div>
-
-          <div class="dg-tactical-section">
-            <div class="dg-ts-lbl">EXPECTED VICTORY SPOILS</div>
-            <div class="dg-spoils-row">
-              <span class="dg-spoil-chip is-exp">✦ ~${estBaseExp.toLocaleString()} EXP</span>
-              <span class="dg-spoil-chip is-ed">◈ ~${estBaseEd.toLocaleString()} ED</span>
-              <span class="dg-spoil-chip is-cube">🎁 4-Chest Victory Cube</span>
-            </div>
-          </div>
-
-          ${
-            rec
-              ? `<div class="dg-record-bar is-cleared">★ Best Rank <b>${esc(rec.bestRank)}</b> · Fastest <b>${fmtSecs(rec.fastestSecs)}</b> · Clears <b>${rec.clears}</b></div>`
-              : `<div class="dg-record-bar">✦ First-Clear Ready · Stage assets streaming lazily in background</div>`
-          }
 
           <div class="dg-actions">
             <button type="button" class="dg-btn dg-btn-primary" data-dg-solo="${esc(sel.slug)}" ${this.loadingEntrySlug ? "disabled" : ""}>

@@ -409,7 +409,11 @@ def _count_glb_images(glb_bytes: bytes) -> int:
     return len(j.get("images", []))
 
 
-def extract_hero_skill_fx(kom: KomIndex, out_dir: pathlib.Path) -> dict[str, Any]:
+def extract_hero_skill_fx(
+    kom: KomIndex,
+    out_dir: pathlib.Path,
+    script_dir: pathlib.Path | None = None,
+) -> dict[str, Any]:
     """Exports all real textured KOG 3D skill FX GLBs + exact compiled KOG XMeshPlayer templets."""
     fx_dir = out_dir / "fx" / "heroes"
     fx_dir.mkdir(parents=True, exist_ok=True)
@@ -452,7 +456,8 @@ def extract_hero_skill_fx(kom: KomIndex, out_dir: pathlib.Path) -> dict[str, Any
         if tname:
             wanted_templets[tname] = key
 
-    templets = parse_xmesh_templets_by_map(wanted_templets, CLIENT_SCRIPT_MAJOR_DIR)
+    major_dir = (script_dir / "Major") if script_dir is not None else CLIENT_SCRIPT_MAJOR_DIR
+    templets = parse_xmesh_templets_by_map(wanted_templets, major_dir)
     missing = sorted(set(wanted_templets.keys()) - set(templets.keys()))
     if missing:
         raise RuntimeError(f"Missing KOG XMeshPlayer templets in GameMajor/MinorXMeshPlayer.txt: {missing}")
@@ -561,6 +566,11 @@ def extract_hero_skill_fx(kom: KomIndex, out_dir: pathlib.Path) -> dict[str, Any
 
 
 if __name__ == "__main__":
-    kom_dir = pathlib.Path(r"c:\Users\media\Downloads\JoySwordCloud\client\data")
-    out_dir = pathlib.Path(__file__).resolve().parents[2] / "staging" / "assets"
-    extract_hero_skill_fx(KomIndex(kom_dir), out_dir)
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Extract authentic KOG 3D hero skill FX GLBs & templets.")
+    ap.add_argument("--kom-dir", type=pathlib.Path, default=pathlib.Path(r"c:\Users\media\Downloads\JoySwordCloud\client\data"))
+    ap.add_argument("--script-dir", type=pathlib.Path, default=None)
+    ap.add_argument("--out-dir", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[2] / "staging" / "assets")
+    args = ap.parse_args()
+    extract_hero_skill_fx(KomIndex(args.kom_dir), args.out_dir, script_dir=args.script_dir)

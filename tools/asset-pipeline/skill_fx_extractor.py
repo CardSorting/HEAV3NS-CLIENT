@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import pathlib
 from typing import Callable
 
@@ -130,7 +131,9 @@ def extract_skill_fx_and_sfx(
             "anim_clips": anim_clips,
         }
 
-    # Export real KOG SlashTrace DDS textures -> PNG
+    # Export real KOG SlashTrace DDS textures -> PNG with smooth ribbon alpha feathering
+    # (DXT1 DDS textures lack an alpha channel; synthesizing clean straight alpha prevents
+    # opaque rectangular ribbon boxes on sword swings & skills.)
     slash_trace = extract_weapon_trace_points(idx)
     slash_trace["textures"] = {}
     for tex_key, dds_name in SLASH_TRACE_TEX_SPECS:
@@ -138,6 +141,44 @@ def extract_skill_fx_and_sfx(
         if not raw:
             continue
         im = Image.open(io.BytesIO(raw)).convert("RGBA")
+        a_min, _ = im.getchannel("A").getextrema()
+        if a_min >= 250:
+            w, h = im.size
+            px = list(im.get_flattened_data())
+            feathered: list[tuple[int, int, int, int]] = []
+            for y in range(h):
+                v = y / max(1, h - 1)
+                # Taper alpha cleanly to 0 at hilt (v=0) and tip outer border (v=1)
+                edge_v = math.sin(math.pi * v)
+                for x in range(w):
+                    u = x / max(1, w - 1)
+                    r, g, b, _ = px[y * w + x]
+                    peak = max(r, g, b)
+                    if tex_key == "fire":
+                        alpha_f = (peak / 255.0) * (edge_v ** 0.45) * ((1.0 - u) ** 0.35)
+                        a = max(0, min(255, int(alpha_f * 255.0 + 0.5)))
+                        if a <= 2:
+                            feathered.append((0, 0, 0, 0))
+                        else:
+                            boost = 255.0 / max(peak, 1)
+                            feathered.append((
+                                min(255, int(r * boost + 0.5)),
+                                min(255, int(g * boost + 0.5)),
+                                min(255, int(b * boost + 0.5)),
+                                a,
+                            ))
+                    else:
+                        # Normal slash ribbon: bright crescent near blade tip (v~0.78),
+                        # feathering smoothly to 0 at hilt (v=0), outer edge (v=1), and tail (u=1)
+                        tail_u = (1.0 - u) ** 0.9
+                        blade_bias = 0.25 + 0.75 * (v ** 0.65)
+                        alpha_f = (peak / 255.0) * (edge_v ** 0.7) * tail_u * blade_bias
+                        a = max(0, min(255, int(alpha_f * 255.0 + 0.5)))
+                        if a <= 2:
+                            feathered.append((0, 0, 0, 0))
+                        else:
+                            feathered.append((r, g, b, a))
+            im.putdata(feathered)
         buf = io.BytesIO()
         im.save(buf, format="PNG", optimize=True)
         png_bytes = buf.getvalue()

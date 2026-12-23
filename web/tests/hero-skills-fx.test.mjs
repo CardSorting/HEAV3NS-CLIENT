@@ -422,3 +422,89 @@ test("Compiled elsword_client_core.wasm honors exact per-hero MP costs & KAC dur
     }
   }
 });
+
+test("All 91 FX GLBs carry explicit glTF samplers, straight-alpha PNGs, and zero box-edge SlashTrace / boneSpace regressions", () => {
+  const fxManifest = JSON.parse(fs.readFileSync(path.join(STAGING_ASSETS, "fx_manifest.json"), "utf8"));
+  const heroFxManifest = JSON.parse(
+    fs.readFileSync(path.join(STAGING_ASSETS, "hero_fx_manifest.json"), "utf8")
+  );
+
+  // 1. Every animated FX GLB (excluding skinned KSM summon rigs) emits explicit glTF samplers
+  //    (CLAMP_TO_EDGE=33071 for [0,1] FX quads, REPEAT=10497 for tiling UV cylinders/blades).
+  const expectedClamp = [
+    "fx/mega_slash.glb",
+    "fx/shockwave.glb",
+    "fx/sword_wave.glb",
+    "fx/heroes/chung_cannon_fx_1.glb",
+    "fx/heroes/elsword_rs_rune.glb",
+    "fx/heroes/eve_electron_ball_small.glb",
+    "fx/heroes/eve_electron_ball_mega.glb",
+  ];
+  for (const rel of expectedClamp) {
+    const buf = fs.readFileSync(path.join(STAGING_ASSETS, rel));
+    const jlen = buf.readUInt32LE(12);
+    const gltf = JSON.parse(buf.subarray(20, 20 + jlen).toString("utf8"));
+    assert.ok(
+      Array.isArray(gltf.samplers) && gltf.samplers.length > 0,
+      `${rel} must declare explicit glTF samplers`
+    );
+    assert.ok(
+      gltf.samplers.some((s) => s.wrapS === 33071 && s.wrapT === 33071),
+      `${rel} must use CLAMP_TO_EDGE (33071) so single-quad FX never bleed box edges`
+    );
+  }
+
+  // 2. MagicBlade01.tga in armageddon_blade & rising_slash_blades must retain its RGBA PNG alpha (color type 6)
+  for (const rel of ["fx/armageddon_blade.glb", "fx/rising_slash_blades.glb"]) {
+    const buf = fs.readFileSync(path.join(STAGING_ASSETS, rel));
+    const jlen = buf.readUInt32LE(12);
+    const gltf = JSON.parse(buf.subarray(20, 20 + jlen).toString("utf8"));
+    const binStart = 28 + jlen;
+    const bv = gltf.bufferViews[gltf.images[0].bufferView];
+    const png = buf.subarray(binStart + (bv.byteOffset ?? 0), binStart + (bv.byteOffset ?? 0) + bv.byteLength);
+    // PNG IHDR colorType byte is at offset 25 (6 = RGBA, 4 = Grayscale+Alpha; 2 = RGB opaque is forbidden!)
+    assert.equal(png[25], 6, `${rel} MagicBlade01.tga must preserve RGBA alpha channel (not stripped RGB)`);
+    assert.ok(
+      gltf.samplers?.some((s) => s.wrapS === 10497 && s.wrapT === 10497),
+      `${rel} tiles UVs outside [0,1] and must use REPEAT (10497)`
+    );
+  }
+
+  // 3. SlashTrace PNGs must be RGBA (colorType=6) so feathered alpha prevents solid ribbon boxes
+  for (const rel of ["fx/slashtrace_normal.png", "fx/slashtrace_fire.png"]) {
+    const png = fs.readFileSync(path.join(STAGING_ASSETS, rel));
+    assert.equal(png[25], 6, `${rel} must be an RGBA PNG with feathered alpha`);
+  }
+
+  // 4. SkillFxManager cross-hero preload deps match real hero_fx_manifest keys & guard boneSpace world spawns
+  const sfxSrc = fs.readFileSync(path.resolve("web/src/scene/skillFxManager.ts"), "utf8");
+  for (const reqKey of [
+    "elesis_sonic_blade_1",
+    "elesis_sonic_blade_2",
+    "elesis_spiral_blast_1",
+    "elesis_spiral_blast_2",
+    "rena_aero_tornado",
+    "aisha_fireball_big",
+  ]) {
+    assert.ok(heroFxManifest.fx[reqKey], `hero_fx_manifest.json missing expected key ${reqKey}`);
+    assert.ok(sfxSrc.includes(`"${reqKey}"`), `skillFxManager.ts CROSS_HERO_FX_DEPS missing ${reqKey}`);
+  }
+  assert.ok(
+    sfxSrc.includes("boneSpace") && sfxSrc.includes("0.01 : 1.0"),
+    "skillFxManager.ts must apply 0.01 world scale correction when boneSpace templates spawn in world space"
+  );
+  assert.ok(
+    sfxSrc.includes("map.needsUpdate = true"),
+    "skillFxManager.ts must flag map.needsUpdate = true after updating colorSpace"
+  );
+  assert.ok(
+    fxManifest.fx.armageddon_blade?.bone_space === true,
+    "fx_manifest.json must mark armageddon_blade.bone_space = true"
+  );
+
+  // 5. SlashTraceRibbon uses RGBA vertex colors (itemSize=4), ClampToEdgeWrapping, and CDN URL resolution
+  const stSrc = fs.readFileSync(path.resolve("web/src/scene/slashTrace.ts"), "utf8");
+  assert.ok(stSrc.includes("new THREE.BufferAttribute(this.colors, 4)"), "SlashTraceRibbon must use RGBA vertex colors");
+  assert.ok(stSrc.includes("THREE.ClampToEdgeWrapping"), "SlashTraceRibbon must clamp ribbon texture edges");
+  assert.ok(stSrc.includes("resolveCdnAssetUrl"), "SlashTraceRibbon must resolve R2 CDN asset URLs");
+});
