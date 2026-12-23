@@ -11,7 +11,11 @@ import path from "node:path";
 import test from "node:test";
 import { createDefaultCashShopFactory } from "../src/cashshop/cashShopFactory.ts";
 import { CashShopState } from "../src/cashshop/cashShopState.ts";
-import { BAG_CATEGORY_TABS, filterBagItemsByQuery } from "../src/inventory/inventoryRenderer.ts";
+import {
+  BAG_CATEGORY_TABS,
+  filterBagItemsByQuery,
+  resolveInventoryIconUrl,
+} from "../src/inventory/inventoryRenderer.ts";
 import { InventoryState } from "../src/inventory/inventoryState.ts";
 import { sanitizeBrandText } from "../src/branding/brandIdentity.ts";
 import {
@@ -374,7 +378,10 @@ test("all 8 heroes start equipped with the unified 6-piece Winter Atelier Item M
       }
 
       const iconRel = item.icon.replace(/^\/staging\/assets\//, "");
-      assert.ok(iconRel.endsWith(".webp"), `${heroId} ${slot} icon must be recreated studio WebP`);
+      assert.ok(
+        iconRel.endsWith(".png") || iconRel.endsWith(".webp"),
+        `${heroId} ${slot} icon must be a valid extracted PNG or WebP (${iconRel})`
+      );
       assert.ok(fs.existsSync(path.join(assetsRoot, iconRel)), `Missing icon: ${iconRel}`);
     }
 
@@ -389,8 +396,16 @@ test("all 8 heroes start equipped with the unified 6-piece Winter Atelier Item M
       assert.ok(drop, `${heroId} ${slot} itemId ${item.productId} missing from dungeon_equip_manifest.json`);
       assert.equal(drop.equipPos, spec.equipPos);
       assert.equal(drop.mode, spec.mode);
+      const eqIconRel = item.icon.replace(/^\/staging\/assets\//, "");
+      assert.ok(fs.existsSync(path.join(assetsRoot, eqIconRel)), `Missing equip icon: ${eqIconRel}`);
     }
   }
+
+  // Legacy cashshop_recreated/*.webp URLs self-heal cleanly to live cashshop/*.png
+  assert.equal(
+    resolveInventoryIconUrl("/staging/assets/cashshop_recreated/cashshop/hq_shop_elsword_cash_hair260a.webp"),
+    "/staging/assets/cashshop/hq_shop_elsword_cash_hair260a.png"
+  );
 
   // Starter package pieces remain freely unequippable & re-equippable (zero ID collision with combat armor)
   inv.setActiveHero("elesis");

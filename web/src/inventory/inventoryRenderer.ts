@@ -8,6 +8,7 @@
  *   3. `Acc` (`accessory`) — Compact 8-slot Worn Acc strip + 8-slot filter pills + tile grid + Detail card.
  *   4. `Equip` (`equip`) — Compact 5-slot Worn Equip strip + slot pills + tile grid + Detail card.
  */
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import type { InventoryState } from "./inventoryState.ts";
 import {
   ACCESSORY_SLOT_DEFS,
@@ -76,6 +77,22 @@ function escapeHtml(s: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+/**
+ * Normalizes any item icon URL for live rendering in the Item Bag:
+ *   1. Self-heals legacy `cashshop_recreated/cashshop/<name>.webp` paths from older saves
+ *      to the canonical R2-hosted `cashshop/<name>.png` icons.
+ *   2. Rewrites `/staging/assets/...` and offloaded `/cashshop/...` paths through
+ *      `resolveCdnAssetUrl(...)` so `<img>` tags always stream from Cloudflare R2 in production.
+ */
+export function resolveInventoryIconUrl(rawIcon: string): string {
+  if (!rawIcon) return rawIcon;
+  const healed = rawIcon.replace(
+    /\/cashshop_recreated\/cashshop\/([^/?#]+)\.webp(\b|$)/i,
+    "/cashshop/$1.png$2"
+  );
+  return resolveCdnAssetUrl(healed);
 }
 
 function slotLabel(slot?: EquipSlotId): string {
@@ -211,7 +228,7 @@ export function renderInventoryDom(
         data-eq-slot="${def.id}" role="button" tabindex="0"
         title="${eq ? `${escapeHtml(eq.name)} (Double-click to unequip)` : `${def.label} — Empty (Tap to browse Costumes)`}">
         <div class="ibag-dock-art">
-          ${eq ? `<img src="${escapeHtml(eq.icon)}" alt="${escapeHtml(eq.name)}" loading="lazy" decoding="async" />` : `<span class="ibag-eq-glyph" aria-hidden="true">${def.emptyIcon}</span>`}
+          ${eq ? `<img src="${escapeHtml(resolveInventoryIconUrl(eq.icon))}" alt="${escapeHtml(eq.name)}" loading="lazy" decoding="async" />` : `<span class="ibag-eq-glyph" aria-hidden="true">${def.emptyIcon}</span>`}
         </div>
         <div class="ibag-dock-meta">
           <div class="ibag-dock-lbl">${def.shortLabel}</div>
@@ -320,7 +337,7 @@ export function renderInventoryDom(
                 return `<button type="button" class="hoyo-orb ${eq ? "filled" : "empty"}${isSel ? " selected" : ""}${isFilt ? " filtered" : ""}"
                   data-eq-slot="${def.id}" title="${eq ? `${escapeHtml(eq.name)} (${def.label})` : `${def.label} — Empty`}">
                   <span class="hoyo-orb-art">
-                    ${eq ? `<img src="${escapeHtml(eq.icon)}" alt="${escapeHtml(eq.name)}" loading="lazy" decoding="async" />` : `<span class="hoyo-orb-glyph" aria-hidden="true">${def.emptyIcon}</span>`}
+                    ${eq ? `<img src="${escapeHtml(resolveInventoryIconUrl(eq.icon))}" alt="${escapeHtml(eq.name)}" loading="lazy" decoding="async" />` : `<span class="hoyo-orb-glyph" aria-hidden="true">${def.emptyIcon}</span>`}
                   </span>
                   <span class="hoyo-orb-lbl">${def.shortLabel}</span>
                 </button>`;
@@ -391,7 +408,7 @@ export function renderInventoryDom(
                 data-bag-id="${escapeHtml(item.id)}" role="option" aria-selected="${isSel}" title="${escapeHtml(item.name)}">
                 <div class="hoyo-tile-stage">
                   <span class="hoyo-tile-stars" aria-hidden="true">${getTierStars(cat)}</span>
-                  <img src="${escapeHtml(item.icon)}" alt="${escapeHtml(item.name)}" loading="lazy" decoding="async" />
+                  <img src="${escapeHtml(resolveInventoryIconUrl(item.icon))}" alt="${escapeHtml(item.name)}" loading="lazy" decoding="async" />
                   ${!compat ? `<span class="hoyo-tile-lock" title="Hero restricted">🔒</span>` : ""}
                 </div>
                 <div class="hoyo-tile-plate">
@@ -431,7 +448,7 @@ export function renderInventoryDom(
             <div class="hoyo-detail-stars" aria-hidden="true">${itemStars}</div>
           </div>
           <div class="hoyo-detail-art">
-            <img src="${escapeHtml(item.icon)}" alt="${escapeHtml(item.name)}" />
+            <img src="${escapeHtml(resolveInventoryIconUrl(item.icon))}" alt="${escapeHtml(item.name)}" />
           </div>
         </div>
 

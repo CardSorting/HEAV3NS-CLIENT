@@ -10,6 +10,7 @@
  */
 import type { CashShopDeliveredBagItem } from "../cashshop/types";
 import { STARTER_GEAR_ICONS } from "../icons/celestialStarterIcons.ts";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import { defaultStatsForSlot, resolveEquipSlot } from "./slotResolver.ts";
 import { buildStarterCostumeEquipped, buildStarterEquipmentEquipped } from "./starterCostumes.ts";
 import {
@@ -403,12 +404,15 @@ export class InventoryState {
       const tab: Exclude<InventoryTab, "all" | "accessory"> = isCostumeSlot ? "costume" : d.tab;
       const stats = slot ? defaultStatsForSlot(slot) : undefined;
 
+      const normalizedIcon = resolveCdnAssetUrl(
+        (d.icon || "").replace(/\/cashshop_recreated\/cashshop\/([^/?#]+)\.webp(\b|$)/i, "/cashshop/$1.png$2")
+      );
       const inserted = this.insertIntoBag({
         id: d.id,
         productId: d.productId,
         tab,
         name: d.name,
-        icon: d.icon,
+        icon: normalizedIcon,
         qty: Math.max(1, d.qty),
         desc: d.desc,
         equipSlot: slot,
