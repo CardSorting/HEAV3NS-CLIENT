@@ -50,7 +50,12 @@ const config: CapacitorMobileConfig = {
   server: {
     androidScheme: "https",
     iosScheme: "capacitor",
-    allowNavigation: ["*.heav3ns.app", "api.heav3ns.app", "assets.heav3ns.app"],
+    allowNavigation: [
+      "play.onjoysword.top",
+      "*.onjoysword.top",
+      "api.heav3ns.com",
+      "*.heav3ns.com",
+    ],
   },
   ios: {
     contentInset: "never",

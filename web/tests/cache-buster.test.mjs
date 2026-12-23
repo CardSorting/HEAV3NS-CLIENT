@@ -38,7 +38,7 @@ test("shouldCacheBustAssetPath targets mutable manifests & WASM while keeping im
   assert.equal(shouldCacheBustAssetPath("/wasm/elsword_client_core.wasm"), true);
   assert.equal(shouldCacheBustAssetPath("/staging/assets/fx_manifest.json"), true);
   assert.equal(
-    shouldCacheBustAssetPath("https://heav3ns-edge-fabric.notsosuper688651.workers.dev/v1/assets/hero_fx_manifest.json"),
+    shouldCacheBustAssetPath("https://api.heav3ns.com/v1/assets/hero_fx_manifest.json"),
     true
   );
   assert.equal(shouldCacheBustAssetPath("/asset-cdn-manifest.json"), true);
@@ -104,7 +104,7 @@ test("installLiveVersionGuard triggers update once per buildId and enforces sess
     globalThis.window = {};
     globalThis.location = {
       protocol: "https:",
-      href: "https://heav3ns-client.notsosuper688651.workers.dev/?_v=20261223-old",
+      href: "https://play.onjoysword.top/?_v=20261223-old",
       replace() {},
     };
     globalThis.history = {
@@ -127,7 +127,7 @@ test("installLiveVersionGuard triggers update once per buildId and enforces sess
     await new Promise((r) => setTimeout(r, 25));
     stop1();
 
-    assert.equal(replacedHistoryUrl, "https://heav3ns-client.notsosuper688651.workers.dev/");
+    assert.equal(replacedHistoryUrl, "https://play.onjoysword.top/");
     assert.equal(detected.length, 1);
     assert.deepEqual(detected[0], { latest: "20261223-new", current: "20261223-old" });
 

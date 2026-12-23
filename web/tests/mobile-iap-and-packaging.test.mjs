@@ -331,6 +331,18 @@ test("Mobile Packaging artifacts (Capacitor, StoreKit 2, PrivacyInfo, Play Billi
   const capCfg = fs.readFileSync(path.join(REPO_ROOT, "capacitor.config.ts"), "utf8");
   assert.match(capCfg, /appId:\s*"com\.heav3ns\.app"/);
   assert.match(capCfg, /webDir:\s*"web\/dist"/);
+  assert.ok(capCfg.includes("play.onjoysword.top"));
+  assert.ok(capCfg.includes("api.heav3ns.com"));
+
+  const wranglerToml = fs.readFileSync(path.join(REPO_ROOT, "wrangler.toml"), "utf8");
+  assert.ok(wranglerToml.includes('name = "heav3ns-client"'));
+  assert.ok(wranglerToml.includes("workers_dev = false"));
+  assert.ok(wranglerToml.includes('pattern = "play.onjoysword.top"'));
+  assert.ok(wranglerToml.includes("custom_domain = true"));
+
+  const envProd = fs.readFileSync(path.join(REPO_ROOT, "web/.env.production"), "utf8");
+  assert.ok(envProd.includes("VITE_HEAV3NS_API_BASE=https://api.heav3ns.com"));
+  assert.ok(envProd.includes("VITE_HEAV3NS_ASSET_CDN_BASE=https://api.heav3ns.com/v1/assets"));
 
   const storekit = JSON.parse(
     fs.readFileSync(path.join(REPO_ROOT, "mobile/ios/HeavensProducts.storekit"), "utf8")
@@ -379,7 +391,7 @@ test("cdnAssetUrl offloads heavy media folders to Cloudflare R2 while preserving
   assert.equal(resolveCdnAssetUrl("/audio/bgm/ruben_village.mp3"), "/audio/bgm/ruben_village.mp3");
   assert.equal(resolveCdnAssetUrl("/title/title_daylight_campus.webp"), "/title/title_daylight_campus.webp");
 
-  const cdn = "https://heav3ns-edge-fabric.notsosuper688651.workers.dev/v1/assets";
+  const cdn = "https://api.heav3ns.com/v1/assets";
   setRuntimeAssetCdnBase(cdn);
   try {
     assert.equal(

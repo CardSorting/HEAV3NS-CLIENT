@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 
 function resolveBuildId(): string {
   const explicit = (process.env.VITE_HEAV3NS_BUILD_ID || "").trim();
@@ -35,11 +35,16 @@ const OFFLOADED_PUBLIC_DIRS = [
   "worlds",
 ];
 
-function resolveLeanAssetCdnBase(): string {
-  const explicit = (process.env.VITE_HEAV3NS_ASSET_CDN_BASE || "").trim().replace(/\/+$/, "");
+function resolveLeanAssetCdnBase(env: Record<string, string>): string {
+  const explicit = (process.env.VITE_HEAV3NS_ASSET_CDN_BASE || env.VITE_HEAV3NS_ASSET_CDN_BASE || "")
+    .trim()
+    .replace(/\/+$/, "");
   if (/^https?:\/\//i.test(explicit)) return explicit;
-  const apiBase = (process.env.VITE_HEAV3NS_API_BASE || "").trim().replace(/\/+$/, "");
-  if (/^https?:\/\//i.test(apiBase) && process.env.VITE_HEAV3NS_LEAN_BUNDLE !== "0") {
+  const apiBase = (process.env.VITE_HEAV3NS_API_BASE || env.VITE_HEAV3NS_API_BASE || "")
+    .trim()
+    .replace(/\/+$/, "");
+  const leanFlag = process.env.VITE_HEAV3NS_LEAN_BUNDLE ?? env.VITE_HEAV3NS_LEAN_BUNDLE;
+  if (/^https?:\/\//i.test(apiBase) && leanFlag !== "0") {
     return `${apiBase}/v1/assets`;
   }
   return "";
@@ -67,8 +72,8 @@ function walkDirStats(dir: string): { files: number; bytes: number; relPaths: st
   return { files, bytes, relPaths };
 }
 
-function leanR2AssetOffloadPlugin() {
-  const cdnBase = resolveLeanAssetCdnBase();
+function leanR2AssetOffloadPlugin(env: Record<string, string>) {
+  const cdnBase = resolveLeanAssetCdnBase(env);
   const leanEnabled = Boolean(cdnBase) && process.env.HEAV3NS_LEAN_BUNDLE !== "0";
   const cssUrlRe = new RegExp(
     `url\\((['"]?)(\\/(?:${OFFLOADED_PUBLIC_DIRS.join("|")})\\/[^)'"]+)\\1\\)`,
@@ -187,8 +192,8 @@ function serveLocalArtifactsPlugin() {
   };
 }
 
-function cacheBusterVersionPlugin(buildId: string) {
-  const cdnBase = resolveLeanAssetCdnBase();
+function cacheBusterVersionPlugin(buildId: string, env: Record<string, string>) {
+  const cdnBase = resolveLeanAssetCdnBase(env);
   return {
     name: "heav3ns-cache-buster-version",
     transformIndexHtml(html: string) {
@@ -236,31 +241,34 @@ function cacheBusterVersionPlugin(buildId: string) {
   };
 }
 
-export default defineConfig({
-  define: {
-    __HEAV3NS_BUILD_ID__: JSON.stringify(BUILD_ID),
-  },
-  plugins: [
-    serveLocalArtifactsPlugin(),
-    leanR2AssetOffloadPlugin(),
-    cacheBusterVersionPlugin(BUILD_ID),
-  ],
-  server: {
-    host: "127.0.0.1",
-    port: 5178,
-    proxy: {
-      "/v1": {
-        target: "http://127.0.0.1:8080",
-        ws: true,
-        changeOrigin: false,
-      },
-      "/api": {
-        target: "http://127.0.0.1:8080",
-        changeOrigin: false,
-      },
-      "/health": {
-        target: "http://127.0.0.1:8080",
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, __dirname, "");
+  return {
+    define: {
+      __HEAV3NS_BUILD_ID__: JSON.stringify(BUILD_ID),
+    },
+    plugins: [
+      serveLocalArtifactsPlugin(),
+      leanR2AssetOffloadPlugin(env),
+      cacheBusterVersionPlugin(BUILD_ID, env),
+    ],
+    server: {
+      host: "127.0.0.1",
+      port: 5178,
+      proxy: {
+        "/v1": {
+          target: "http://127.0.0.1:8080",
+          ws: true,
+          changeOrigin: false,
+        },
+        "/api": {
+          target: "http://127.0.0.1:8080",
+          changeOrigin: false,
+        },
+        "/health": {
+          target: "http://127.0.0.1:8080",
+        },
       },
     },
-  },
+  };
 });

@@ -1,0 +1,13 @@
+# [LAYER: INFRASTRUCTURE]
+# Cloudflare Workers Static Assets configuration for HEAV3NS Client (`play.onjoysword.top`).
+# Disables legacy *.workers.dev subdomain so the custom domain is the sole canonical origin.
+name = "heav3ns-client"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+routes = [
+  { pattern = "play.onjoysword.top", custom_domain = true }
+]
+
+[assets]
+directory = "web/dist"
