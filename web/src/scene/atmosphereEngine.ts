@@ -12,6 +12,7 @@
  *   - Persisted user overrides (`heav3ns_atmosphere_v1`) with `auto` per-biome defaults.
  */
 import * as THREE from "three";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import { getWorldDisplayIdentity } from "../branding/brandIdentity.ts";
 
 export type AtmospherePresetId = "dawn" | "daylight" | "golden" | "starlight" | "aurora";
@@ -527,8 +528,9 @@ export class AtmosphereEngine {
         this.skyMat.map = cached;
         this.skyMat.needsUpdate = true;
       } else {
+        this.texLoader.setCrossOrigin("anonymous");
         this.texLoader.load(
-          spec.skyUrl,
+          resolveCdnAssetUrl(spec.skyUrl),
           (tex) => {
             tex.colorSpace = THREE.SRGBColorSpace;
             tex.wrapS = THREE.RepeatWrapping;

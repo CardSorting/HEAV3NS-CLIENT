@@ -8,6 +8,111 @@ const WASM_PATH = path.resolve(
   "../core/target/wasm32-unknown-unknown/release/elsword_client_core.wasm"
 );
 
+const OFFLOADED_PUBLIC_DIRS = [
+  "audio",
+  "gacha",
+  "dungeons",
+  "postcards",
+  "cashshop",
+  "banners",
+  "portraits",
+  "sky",
+  "worlds",
+];
+
+function resolveLeanAssetCdnBase(): string {
+  const explicit = (process.env.VITE_HEAV3NS_ASSET_CDN_BASE || "").trim().replace(/\/+$/, "");
+  if (/^https?:\/\//i.test(explicit)) return explicit;
+  const apiBase = (process.env.VITE_HEAV3NS_API_BASE || "").trim().replace(/\/+$/, "");
+  if (/^https?:\/\//i.test(apiBase) && process.env.VITE_HEAV3NS_LEAN_BUNDLE !== "0") {
+    return `${apiBase}/v1/assets`;
+  }
+  return "";
+}
+
+function walkDirStats(dir: string): { files: number; bytes: number; relPaths: string[] } {
+  let files = 0;
+  let bytes = 0;
+  const relPaths: string[] = [];
+  if (!fs.existsSync(dir)) return { files, bytes, relPaths };
+  const visit = (cur: string, prefix: string) => {
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+      const full = path.join(cur, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        visit(full, rel);
+      } else if (entry.isFile()) {
+        files += 1;
+        bytes += fs.statSync(full).size;
+        relPaths.push(rel);
+      }
+    }
+  };
+  visit(dir, "");
+  return { files, bytes, relPaths };
+}
+
+function leanR2AssetOffloadPlugin() {
+  const cdnBase = resolveLeanAssetCdnBase();
+  const leanEnabled = Boolean(cdnBase) && process.env.HEAV3NS_LEAN_BUNDLE !== "0";
+  const cssUrlRe = new RegExp(
+    `url\\((['"]?)(\\/(?:${OFFLOADED_PUBLIC_DIRS.join("|")})\\/[^)'"]+)\\1\\)`,
+    "g"
+  );
+
+  return {
+    name: "heav3ns-lean-r2-asset-offload",
+    apply: "build" as const,
+    transform(code: string, id: string) {
+      if (!leanEnabled || !id.endsWith(".css")) return null;
+      const rewritten = code.replace(cssUrlRe, (_m, q, assetPath) => {
+        const quote = q || '"';
+        return `url(${quote}${cdnBase}/public${assetPath}${quote})`;
+      });
+      if (rewritten === code) return null;
+      return { code: rewritten, map: null };
+    },
+    closeBundle() {
+      if (!leanEnabled) return;
+      const distDir = path.resolve(__dirname, "dist");
+      const offloadedEntries: Array<{ localPath: string; cdnUrl: string }> = [];
+      let prunedBytes = 0;
+
+      for (const dir of OFFLOADED_PUBLIC_DIRS) {
+        const target = path.join(distDir, dir);
+        if (!fs.existsSync(target)) continue;
+        const stats = walkDirStats(target);
+        prunedBytes += stats.bytes;
+        for (const rel of stats.relPaths) {
+          offloadedEntries.push({
+            localPath: `/${dir}/${rel}`,
+            cdnUrl: `${cdnBase}/public/${dir}/${rel}`,
+          });
+        }
+        fs.rmSync(target, { recursive: true, force: true });
+      }
+
+      const manifest = {
+        mode: "lean-r2-cdn",
+        cdnBase,
+        offloadedDirs: OFFLOADED_PUBLIC_DIRS,
+        offloadedFiles: offloadedEntries.length,
+        prunedBytes,
+        prunedMegabytes: Number((prunedBytes / (1024 * 1024)).toFixed(2)),
+        generatedAt: new Date().toISOString(),
+        assets: offloadedEntries,
+      };
+      fs.writeFileSync(
+        path.join(distDir, "asset-cdn-manifest.json"),
+        JSON.stringify(manifest, null, 2)
+      );
+      console.log(
+        `[lean-r2-offload] Pruned ${offloadedEntries.length} files (${manifest.prunedMegabytes} MB) from web/dist -> streamed from ${cdnBase}/public/*`
+      );
+    },
+  };
+}
+
 function serveLocalArtifactsPlugin() {
   return {
     name: "serve-heav3ns-local-artifacts",
@@ -56,7 +161,7 @@ function serveLocalArtifactsPlugin() {
 }
 
 export default defineConfig({
-  plugins: [serveLocalArtifactsPlugin()],
+  plugins: [serveLocalArtifactsPlugin(), leanR2AssetOffloadPlugin()],
   server: {
     host: "127.0.0.1",
     port: 5178,

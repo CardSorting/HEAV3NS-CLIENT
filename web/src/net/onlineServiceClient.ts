@@ -11,6 +11,8 @@
  *   Gacha Wish, Guilds, Sparring/RP Rooms, Presence, Chat, and `Last-Event-ID`/`stream.gap` SSE.
  */
 
+import { setRuntimeAssetCdnBase } from "./cdnAssetUrl.ts";
+
 export interface OnlineBootstrapInfo {
   ok: boolean;
   service: string;
@@ -422,6 +424,9 @@ export class OnlineServiceClient {
       if (data?.ok) {
         this.serverReachable = true;
         this.bootstrapInfo = data;
+        if (typeof data.asset_base_url === "string" && /^https?:\/\//i.test(data.asset_base_url)) {
+          setRuntimeAssetCdnBase(data.asset_base_url);
+        }
         return data;
       }
       this.serverReachable = false;

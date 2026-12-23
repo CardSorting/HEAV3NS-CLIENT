@@ -7,6 +7,8 @@
  * and protocol identifiers 100% untouched for deterministic parity.
  */
 
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
+
 export const BRAND = Object.freeze({
   title: "HEAV3NS",
   shortMark: "H3",
@@ -323,12 +325,16 @@ export function getWorldDisplayName(slugOrKey: string, fallback = "Sylphwood Hav
 
 export function getHeroPortraitUrl(heroId: string): string {
   const norm = String(heroId || "").toLowerCase().trim();
-  return HERO_DISPLAY_IDENTITY[norm]?.portraitUrl ?? "/portraits/hero_elsword.webp";
+  return resolveCdnAssetUrl(
+    HERO_DISPLAY_IDENTITY[norm]?.portraitUrl ?? "/portraits/hero_elsword.webp"
+  );
 }
 
 export function getHeroLobbyBackdropUrl(heroId: string): string {
   const norm = String(heroId || "").toLowerCase().trim();
-  return HERO_DISPLAY_IDENTITY[norm]?.lobbyBgUrl ?? "/splash/splash-keyart-sky.webp";
+  return resolveCdnAssetUrl(
+    HERO_DISPLAY_IDENTITY[norm]?.lobbyBgUrl ?? "/splash/splash-keyart-sky.webp"
+  );
 }
 
 export function getHeroDisplayIdentity(heroId: string): HeroDisplayIdentity | undefined {

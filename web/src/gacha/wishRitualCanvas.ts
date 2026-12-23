@@ -21,6 +21,7 @@
  *       * Live **Rule of Abundance Treasure Tally** + mobile-first **Gravity Dock** (Featured `5★` Teaser,
  *         Soft Pity & Spark proximity, 1-tap Abundance Chest, and dominant golden **`🌠 WISH ×10`** CTA!).
  */
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import type { WishAudioSynth } from "../audio/wishAudioSynth.ts";
 import { getHeroDisplayName } from "../branding/brandIdentity.ts";
 import { getBannerSpec } from "./bannerCatalog.ts";
@@ -312,7 +313,7 @@ export class WishRitualStage {
     // Always begins in strict neutral tier-mystery — ZERO early rarity spoiler & ZERO green hue-shift!
     this.hostEl.innerHTML = `
       <div class="h3-ritual-sky" style="background-image:url('/gacha/wish_starfall_ritual.webp');"></div>
-      <video class="h3-ritual-video tier-mystery" src="/gacha/wish_starfall_ritual.mp4" poster="/gacha/wish_starfall_ritual.webp" autoplay muted playsinline preload="auto"></video>
+      <video class="h3-ritual-video tier-mystery" src="${resolveCdnAssetUrl("/gacha/wish_starfall_ritual.mp4")}" poster="${resolveCdnAssetUrl("/gacha/wish_starfall_ritual.webp")}" autoplay muted playsinline crossorigin="anonymous" preload="auto"></video>
       <div class="h3-ritual-grade tier-mystery" aria-hidden="true"></div>
       <canvas class="h3-ritual-canvas"></canvas>
       <div class="h3-ritual-layer"></div>
@@ -559,12 +560,12 @@ export class WishRitualStage {
           <div class="h3-env-beam" aria-hidden="true"></div>
 
           <div class="h3-env-body-plane" aria-hidden="true">
-            <img class="h3-env-body-img" src="/gacha/envelope/env_body.webp" alt="" draggable="false" />
+            <img class="h3-env-body-img" src="${resolveCdnAssetUrl("/gacha/envelope/env_body.webp")}" alt="" draggable="false" />
             <span class="h3-holo-glare"></span>
           </div>
 
           <div class="h3-env-letter" aria-hidden="true">
-            <img class="h3-env-letter-img" src="/gacha/envelope/env_letter_card.webp" alt="" draggable="false" />
+            <img class="h3-env-letter-img" src="${resolveCdnAssetUrl("/gacha/envelope/env_letter_card.webp")}" alt="" draggable="false" />
             <div class="h3-env-letter-copy">
               <span class="h3-env-letter-kicker">✦ ${cardLabel} ✦</span>
               <strong class="h3-env-letter-title">${escapeHtml(bannerTitle)}</strong>
@@ -573,25 +574,25 @@ export class WishRitualStage {
           </div>
 
           <div class="h3-env-pocket" aria-hidden="true">
-            <img class="h3-env-pocket-img" src="/gacha/envelope/env_body.webp" alt="" draggable="false" />
+            <img class="h3-env-pocket-img" src="${resolveCdnAssetUrl("/gacha/envelope/env_body.webp")}" alt="" draggable="false" />
           </div>
 
           <div class="h3-env-flap" aria-hidden="true">
-            <img class="h3-env-flap-img" src="/gacha/envelope/env_flap.webp" alt="" draggable="false" />
+            <img class="h3-env-flap-img" src="${resolveCdnAssetUrl("/gacha/envelope/env_flap.webp")}" alt="" draggable="false" />
           </div>
 
           <div class="h3-env-wreath-plane" aria-hidden="true">
-            <img class="h3-env-wreath-img outer" src="/gacha/envelope/env_ornament_ring.webp" alt="" draggable="false" />
-            <img class="h3-env-wreath-img inner" src="/gacha/envelope/env_ornament_ring.webp" alt="" draggable="false" />
+            <img class="h3-env-wreath-img outer" src="${resolveCdnAssetUrl("/gacha/envelope/env_ornament_ring.webp")}" alt="" draggable="false" />
+            <img class="h3-env-wreath-img inner" src="${resolveCdnAssetUrl("/gacha/envelope/env_ornament_ring.webp")}" alt="" draggable="false" />
           </div>
 
           <div class="h3-env-wax-plane" aria-hidden="true">
             <div class="h3-env-wax">
               <div class="h3-wax-half left">
-                <img src="/gacha/envelope/env_wax_seal.webp" alt="" draggable="false" />
+                <img src="${resolveCdnAssetUrl("/gacha/envelope/env_wax_seal.webp")}" alt="" draggable="false" />
               </div>
               <div class="h3-wax-half right">
-                <img src="/gacha/envelope/env_wax_seal.webp" alt="" draggable="false" />
+                <img src="${resolveCdnAssetUrl("/gacha/envelope/env_wax_seal.webp")}" alt="" draggable="false" />
               </div>
               <div class="h3-wax-crack"></div>
             </div>
@@ -685,11 +686,11 @@ export class WishRitualStage {
               <div class="h3-card-face is-back">
                 <button type="button" class="h3-sealed-card h3-holo-card${isSingle ? " is-single" : ""}" data-sealed-idx="${idx}" aria-label="Tap to reveal relic ${idx + 1}">
                   <span class="h3-holo-glare" aria-hidden="true"></span>
-                  <img class="h3-sealed-bg" src="/gacha/envelope/env_letter_card.webp" alt="" draggable="false" />
+                  <img class="h3-sealed-bg" src="${resolveCdnAssetUrl("/gacha/envelope/env_letter_card.webp")}" alt="" draggable="false" />
                   <div class="h3-sealed-inner">
                     <span class="h3-sealed-num">#${idx + 1}</span>
                     <div class="h3-sealed-crest">
-                      <img src="/gacha/envelope/env_wax_seal.webp" alt="" draggable="false" />
+                      <img src="${resolveCdnAssetUrl("/gacha/envelope/env_wax_seal.webp")}" alt="" draggable="false" />
                     </div>
                     <span class="h3-sealed-q">✦ ? ✦</span>
                     <small class="h3-sealed-cta">TAP TO REVEAL</small>

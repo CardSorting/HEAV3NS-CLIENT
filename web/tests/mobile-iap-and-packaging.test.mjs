@@ -4,6 +4,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import {
+  OFFLOADED_PUBLIC_DIRS,
+  resolveCdnAssetUrl,
+  setRuntimeAssetCdnBase,
+} from "../src/net/cdnAssetUrl.ts";
 import { PlatformBillingBridge } from "../src/net/iapBridge.ts";
 import { OnlineServiceClient } from "../src/net/onlineServiceClient.ts";
 import { TitleAuthModalController } from "../src/ui/titleAuthModal.ts";
@@ -331,4 +336,38 @@ test("Mobile Packaging artifacts (Capacitor, StoreKit 2, PrivacyInfo, Play Billi
   assert.ok(gradle.includes("targetSdk 35"));
   assert.ok(gradle.includes("minSdk 26"));
   assert.ok(gradle.includes("com.android.billingclient:billing-ktx:7."));
+});
+
+test("cdnAssetUrl offloads heavy media folders to Cloudflare R2 while preserving Frame-0 icons & title art locally", () => {
+  setRuntimeAssetCdnBase(null);
+  assert.equal(resolveCdnAssetUrl("/audio/bgm/ruben_village.mp3"), "/audio/bgm/ruben_village.mp3");
+  assert.equal(resolveCdnAssetUrl("/title/title_daylight_campus.webp"), "/title/title_daylight_campus.webp");
+
+  const cdn = "https://heav3ns-edge-fabric.notsosuper688651.workers.dev/v1/assets";
+  setRuntimeAssetCdnBase(cdn);
+  try {
+    assert.equal(
+      resolveCdnAssetUrl("/audio/bgm/ruben_village.mp3"),
+      `${cdn}/public/audio/bgm/ruben_village.mp3`
+    );
+    assert.equal(
+      resolveCdnAssetUrl("/gacha/wish_ch1_starlight.mp4"),
+      `${cdn}/public/gacha/wish_ch1_starlight.mp4`
+    );
+    assert.equal(
+      resolveCdnAssetUrl("/dungeons/maps/continent_elrios.webp"),
+      `${cdn}/public/dungeons/maps/continent_elrios.webp`
+    );
+    assert.equal(
+      resolveCdnAssetUrl("/staging/assets/worlds_manifest.json"),
+      `${cdn}/worlds_manifest.json`
+    );
+    // Frame-0 boot essentials remain bundled locally!
+    assert.equal(resolveCdnAssetUrl("/title/title_daylight_campus.webp"), "/title/title_daylight_campus.webp");
+    assert.equal(resolveCdnAssetUrl("/icons/apple-touch-icon.png"), "/icons/apple-touch-icon.png");
+    assert.ok(OFFLOADED_PUBLIC_DIRS.includes("audio"));
+    assert.ok(OFFLOADED_PUBLIC_DIRS.includes("gacha"));
+  } finally {
+    setRuntimeAssetCdnBase(null);
+  }
 });

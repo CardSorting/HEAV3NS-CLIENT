@@ -8,6 +8,8 @@
  * painted before the curtain parts.
  */
 
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
+
 export interface BufferedTransitionOptions {
   kicker?: string;
   title?: string;
@@ -147,7 +149,7 @@ export class PageTransitionController {
     }
     if (this.bgEl) {
       if (opts.postcardUrl) {
-        this.bgEl.style.backgroundImage = `linear-gradient(180deg, rgba(5,9,20,0.48) 0%, rgba(5,9,20,0.72) 100%), url("${opts.postcardUrl}")`;
+        this.bgEl.style.backgroundImage = `linear-gradient(180deg, rgba(5,9,20,0.48) 0%, rgba(5,9,20,0.72) 100%), url("${resolveCdnAssetUrl(opts.postcardUrl)}")`;
         this.bgEl.classList.add("has-postcard");
       } else {
         this.bgEl.style.backgroundImage = "";

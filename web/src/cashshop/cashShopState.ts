@@ -10,6 +10,7 @@
  *   - Fast pagination (24 large visual gacha cards/page), Shopping Cart, Wishlist, Direct Buy, Gifting, and Cash Locker
  */
 import { resolveEquipSlot } from "../inventory/slotResolver.ts";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import {
   ACCESSORY_SLOT_IDS,
   EQUIP_SLOT_DEFS,
@@ -307,9 +308,9 @@ export class CashShopState {
   }
 
   public resolvePackageBoxIconUrl(tier: CashShopRarityTier): string {
-    if (tier === "ssr") return "/cashshop/pkg_ssr_couture_box.webp";
-    if (tier === "sr") return "/cashshop/pkg_sr_wardrobe_case.webp";
-    return "/cashshop/pkg_r_gift_coffer.webp";
+    if (tier === "ssr") return resolveCdnAssetUrl("/cashshop/pkg_ssr_couture_box.webp");
+    if (tier === "sr") return resolveCdnAssetUrl("/cashshop/pkg_sr_wardrobe_case.webp");
+    return resolveCdnAssetUrl("/cashshop/pkg_r_gift_coffer.webp");
   }
 
   public getRemasteredIconCount(): number {

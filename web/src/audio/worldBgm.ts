@@ -10,6 +10,8 @@
  *   - Tab visibility auto-pause/resume and persisted mute/volume preferences.
  */
 
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
+
 export type BgmTrackId =
   | "ruben_village"
   | "elder_village"
@@ -249,7 +251,11 @@ export class WorldBgmPlayer {
       opts?.createDeck ??
       ((url: string) => {
         if (typeof Audio === "undefined") return null;
-        const el = new Audio(url);
+        const resolvedUrl = resolveCdnAssetUrl(url);
+        const el = new Audio(resolvedUrl);
+        if (/^https?:\/\//i.test(resolvedUrl)) {
+          el.crossOrigin = "anonymous";
+        }
         el.loop = true;
         el.preload = "auto";
         el.volume = 0;

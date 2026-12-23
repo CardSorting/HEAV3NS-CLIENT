@@ -28,6 +28,7 @@ import {
   type WishShatterFilter,
 } from "../gacha/wishRenderer.ts";
 import { WishRitualStage } from "../gacha/wishRitualCanvas.ts";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 
 export interface WishControllerCallbacks {
   ensureCatalogSources: () => Promise<BannerCatalogSources | null>;
@@ -72,7 +73,7 @@ export class WishController {
       "/gacha/envelope/env_letter_card.webp",
     ]) {
       const img = new Image();
-      img.src = url;
+      img.src = resolveCdnAssetUrl(url);
     }
   }
 
@@ -103,7 +104,7 @@ export class WishController {
     this.rootEl.innerHTML = `
       <div class="h3-wish-media-stage" aria-hidden="true">
         <div class="h3-wish-poster"></div>
-        <video class="h3-wish-video" autoplay loop muted playsinline preload="auto"></video>
+        <video class="h3-wish-video" autoplay loop muted playsinline crossorigin="anonymous" preload="auto"></video>
         <div class="h3-wish-light-veil"></div>
         <canvas class="h3-wish-atmo-canvas"></canvas>
         <div class="h3-wish-scrim"></div>
@@ -413,11 +414,13 @@ export class WishController {
       return;
     }
     this.mountedMediaBannerId = bannerId;
-    this.posterEl.style.backgroundImage = `url('${banner.bannerArtUrl}')`;
+    const artUrl = resolveCdnAssetUrl(banner.bannerArtUrl);
+    const videoUrl = resolveCdnAssetUrl(banner.bannerVideoUrl);
+    this.posterEl.style.backgroundImage = `url('${artUrl}')`;
     this.videoEl.classList.remove("is-ready");
-    this.videoEl.poster = banner.bannerArtUrl;
-    if (this.videoEl.getAttribute("src") !== banner.bannerVideoUrl) {
-      this.videoEl.src = banner.bannerVideoUrl;
+    this.videoEl.poster = artUrl;
+    if (this.videoEl.getAttribute("src") !== videoUrl) {
+      this.videoEl.src = videoUrl;
       this.videoEl.load();
     }
     void this.videoEl.play().catch(() => undefined);

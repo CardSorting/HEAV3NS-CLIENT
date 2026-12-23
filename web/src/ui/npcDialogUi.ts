@@ -12,6 +12,7 @@ import type {
   TownNpcPlacement,
 } from "../npcs/types";
 import { getNpcPortraitUrl, sanitizeBrandText } from "../branding/brandIdentity.ts";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import { getNpcRoleBadge } from "../icons/npcRoleEmblems.ts";
 
 export interface NpcDialogCallbacks {
@@ -114,8 +115,9 @@ export class NpcDialogController {
     const icon = ROLE_ICON[npc.role] ?? "💬";
     const badge = getNpcRoleBadge(npc.role);
     const portraitUrl = getNpcPortraitUrl(npc.name);
-    const avatarHtml = portraitUrl
-      ? `<div class="npc-dlg-portrait"><img src="${portraitUrl}" alt="${escapeHtml(npc.name)}" onerror="this.src='${badge.svgUri}'" /></div>`
+    const resolvedPortraitUrl = portraitUrl ? resolveCdnAssetUrl(portraitUrl) : null;
+    const avatarHtml = resolvedPortraitUrl
+      ? `<div class="npc-dlg-portrait"><img src="${resolvedPortraitUrl}" alt="${escapeHtml(npc.name)}" onerror="this.src='${badge.svgUri}'" /></div>`
       : `<div class="npc-dlg-portrait npc-dlg-emblem"><img src="${badge.svgUri}" alt="${escapeHtml(npc.role)}" /></div>`;
 
     const actionsHtml = npc.services

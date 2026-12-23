@@ -168,16 +168,26 @@ if (fs.existsSync(serverIapPath)) {
   serverParityNote = `7/7 SKUs matched`;
 }
 
-// 6. Verify web/dist embedded payload size budget (< 180 MB target, < 200 MB store hard cap)
+// 6. Verify web/dist embedded payload size budget (< 180 MB full / < 15 MB lean R2 CDN mode)
 const distDir = path.join(ROOT, "web/dist");
 let distReport = "web/dist not built yet";
 if (fs.existsSync(distDir)) {
   const { total, files } = walkBytes(distDir);
   const mb = (total / (1024 * 1024)).toFixed(2);
-  if (total > MAX_EMBEDDED_DIST_BYTES) {
-    fail(`web/dist size ${mb} MB exceeds mobile embedded cap (${(MAX_EMBEDDED_DIST_BYTES / (1024 * 1024)).toFixed(0)} MB)`);
+  const leanManifestPath = path.join(distDir, "asset-cdn-manifest.json");
+  const isLean = fs.existsSync(leanManifestPath);
+  const maxBytes = isLean ? 15 * 1024 * 1024 : MAX_EMBEDDED_DIST_BYTES;
+  if (total > maxBytes) {
+    fail(
+      `web/dist size ${mb} MB exceeds ${isLean ? "lean R2 mobile cap (15 MB)" : `mobile embedded cap (${(MAX_EMBEDDED_DIST_BYTES / (1024 * 1024)).toFixed(0)} MB)`}`
+    );
   }
-  distReport = `${mb} MB across ${files} files (< 180 MB budget / 200 MB store cap)`;
+  if (isLean) {
+    const lm = JSON.parse(fs.readFileSync(leanManifestPath, "utf8"));
+    distReport = `${mb} MB across ${files} files [LEAN R2 MODE: ${lm.offloadedFiles} files / ${lm.prunedMegabytes} MB offloaded to ${lm.cdnBase}]`;
+  } else {
+    distReport = `${mb} MB across ${files} files (< 180 MB budget / 200 MB store cap)`;
+  }
 }
 
 if (process.argv.includes("--sync")) {

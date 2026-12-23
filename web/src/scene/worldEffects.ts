@@ -7,6 +7,7 @@
  * HEAV3NS Astralyn lore artwork using cached GPU textures (`flipY = false`, `SRGBColorSpace`).
  */
 import * as THREE from "three";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 
 export const WORLD_BANNER_OVERRIDES: Readonly<Record<string, string>> = Object.freeze({
   "village_adboard_a01.dds": "/banners/adboard_a01.webp",
@@ -97,13 +98,15 @@ export class WorldBannerReplacer {
 
   constructor() {
     this.loader = typeof Image !== "undefined" ? new THREE.TextureLoader() : null;
+    this.loader?.setCrossOrigin("anonymous");
   }
 
   private getOrLoadTexture(url: string, maxAnisotropy = 8): THREE.Texture | null {
-    const cached = this.texCache.get(url);
+    const resolved = resolveCdnAssetUrl(url);
+    const cached = this.texCache.get(resolved);
     if (cached) return cached;
     if (!this.loader) return null;
-    const tex = this.loader.load(url, (loaded) => {
+    const tex = this.loader.load(resolved, (loaded) => {
       loaded.needsUpdate = true;
     });
     tex.flipY = false;
@@ -111,7 +114,7 @@ export class WorldBannerReplacer {
     tex.anisotropy = maxAnisotropy;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
-    this.texCache.set(url, tex);
+    this.texCache.set(resolved, tex);
     return tex;
   }
 

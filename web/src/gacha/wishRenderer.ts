@@ -12,6 +12,7 @@
  */
 import { getHeroDisplayName, getHeroPortraitUrl } from "../branding/brandIdentity.ts";
 import { CASHSHOP_HERO_ORDER } from "../cashshop/cashShopState.ts";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import { bindDragScroll } from "../ui/touchDragScroll.ts";
 import type { GachaEngine } from "./gachaEngine.ts";
 import type {
@@ -268,7 +269,7 @@ export function renderWishHallDom(
       return `
         <button type="button" class="h3-wish-tab${active ? " is-active" : ""}" data-wish-banner="${b.id}" style="--b-accent:${b.accentHex};">
           <span class="h3-wt-num">${idx + 1}</span>
-          <img class="h3-wt-thumb" src="${escapeHtml(b.bannerArtUrl)}" alt="" loading="lazy" />
+          <img class="h3-wt-thumb" src="${escapeHtml(resolveCdnAssetUrl(b.bannerArtUrl))}" alt="" loading="lazy" />
           <div class="h3-wt-copy">
             <span class="h3-wt-tag">${escapeHtml(b.currencyKind === "limited" ? "LIMITED" : b.id === "departure_skies" ? "20% OFF" : "STANDARD")}${doneTag}${bSoft ? " · ⚡" : ""}</span>
             <b>${escapeHtml(b.title)}</b>

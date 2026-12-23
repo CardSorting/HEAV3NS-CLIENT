@@ -26,6 +26,7 @@ import {
 import { DungeonQueueClient } from "../dungeons/dungeonQueueClient.ts";
 import { DungeonQueueState } from "../dungeons/dungeonQueueState.ts";
 import type { DungeonReadinessPhase } from "../dungeons/dungeonRuntime.ts";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import {
   ALL_REGION_NAV_ORDER,
   buildContinentalRegionRoutes,
@@ -665,7 +666,7 @@ export class DungeonController {
                 const isNext = recommendedNext?.slug === d.slug;
                 return `
                   <button type="button" class="dg-card${showQueueDrawer && d.slug === sel.slug ? " selected" : ""}${isNext ? " is-next" : ""}" data-dg-select="${esc(d.slug)}" style="--dg-sky:${esc(prof.accentHex)};">
-                    <div class="dg-card-thumb" style="background-image:url('${esc(rMeta.mapArtUrl)}');"></div>
+                    <div class="dg-card-thumb" style="background-image:url('${esc(resolveCdnAssetUrl(rMeta.mapArtUrl))}');"></div>
                     <div class="dg-card-body">
                       <div class="dg-card-top">
                         <span class="dg-card-region">${esc(rMeta.chapterCode)} · ${esc(d.region)}</span>
@@ -687,7 +688,7 @@ export class DungeonController {
       mapBodyHtml = `
         <div class="dg-atlas-stage dg-atlas-continent">
           <div class="dg-atlas-canvas dg-has-painted-art">
-            <div class="dg-atlas-art dg-continent-art" style="background-image:url('${esc(DUNGEON_CONTINENT_MAP_ART_URL)}');" aria-hidden="true"></div>
+            <div class="dg-atlas-art dg-continent-art" style="background-image:url('${esc(resolveCdnAssetUrl(DUNGEON_CONTINENT_MAP_ART_URL))}');" aria-hidden="true"></div>
             <div class="dg-atlas-scrim dg-continent-scrim" aria-hidden="true"></div>
 
             <!-- Floating Continental Cartouche & Pedagogical Quick-Jump Frontier -->
@@ -754,7 +755,7 @@ export class DungeonController {
                     style="left:${rp.xPct.toFixed(2)}%;top:${rp.yPct.toFixed(2)}%;--pin-accent:${esc(rp.accentHex)};"
                   >
                     ${isFrontier ? `<span class="dg-pin-beacon">NEXT</span>` : ""}
-                    <span class="dg-rpin-medallion" style="background-image:url('${esc(rp.mapArtUrl)}');">
+                    <span class="dg-rpin-medallion" style="background-image:url('${esc(resolveCdnAssetUrl(rp.mapArtUrl))}');">
                       <span class="dg-rpin-ch">${esc(rp.chapterCode)}</span>
                     </span>
                     <span class="dg-rpin-plate">
@@ -785,7 +786,7 @@ export class DungeonController {
       mapBodyHtml = `
         <div class="dg-atlas-stage dg-atlas-region" style="--region-accent:${esc(regionMeta.accentHex)};">
           <div class="dg-atlas-canvas dg-has-painted-art">
-            <div class="dg-atlas-art dg-region-art" style="background-image:url('${esc(regionMeta.mapArtUrl)}');" aria-hidden="true"></div>
+            <div class="dg-atlas-art dg-region-art" style="background-image:url('${esc(resolveCdnAssetUrl(regionMeta.mapArtUrl))}');" aria-hidden="true"></div>
             <div class="dg-atlas-scrim dg-region-scrim" aria-hidden="true"></div>
 
             <!-- Gacha Chapter Title Cartouche + Prev/Next Chapter Steppers -->
@@ -886,7 +887,7 @@ export class DungeonController {
             <span class="dg-qd-kicker">✦ ${esc(selRegionMeta.chapterCode)} · ${esc(selNodeMeta?.stageCode ?? "STAGE")} · ${catLabel}</span>
             <button type="button" class="dg-mini-btn" data-dg-close-queue aria-label="Hide Tactical Brief">✕</button>
           </div>
-          <div class="dg-hero-banner dg-hero-illustrated" style="background-image:linear-gradient(180deg, rgba(6,11,24,0.22) 0%, rgba(6,11,24,0.88) 72%, rgba(6,11,24,0.96) 100%), url('${esc(selRegionMeta.mapArtUrl)}');">
+          <div class="dg-hero-banner dg-hero-illustrated" style="background-image:linear-gradient(180deg, rgba(6,11,24,0.22) 0%, rgba(6,11,24,0.88) 72%, rgba(6,11,24,0.96) 100%), url('${esc(resolveCdnAssetUrl(selRegionMeta.mapArtUrl))}');">
             <span class="dg-hero-region-chip">${esc(selRegionMeta.label.toUpperCase())} · ${esc(selRegionMeta.biomeTag)}</span>
             <h3 class="dg-hero-title">${esc(sel.name)}</h3>
             <p class="dg-hero-summary">${esc(sel.summary)}</p>
