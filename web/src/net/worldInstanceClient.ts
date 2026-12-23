@@ -5,10 +5,11 @@
  * to GALXAI's `ADR-0008`, `ADR-0009`, `ADR-0014`, and `REPORT-043` streaming guarantees:
  * - Three-boundary tenant realm scoping (`realm_id`, `world_slug`, `channel_id`) + `generation_epoch`.
  * - 20 Hz server-coalesced `world_delta_batch` unpacking (cutting N² move frames up to 48×).
- * - Monotonic `room_seq` tracking with automatic `resume_from_seq` replay on reconnect &
- *   `stream_gap` self-healing on ring eviction or consumer lag.
- * - O(1) private town whispers (`world_whisper`), live `ping`/`pong` RTT measurement,
- *   zero-reconnect `zone_transfer` across portals/realms, and `CloseFrame 4001` containment handling.
+ * - Monotonic `room_seq` tracking with zero-rewind `resume_from_seq` replay on reconnect &
+ *   `stream_gap` self-healing + automatic `sync_request` reconciliation for unknown AOI peers.
+ * - Client-side Pong Watchdog (detects silent half-open TCP zombies after 2 missed pongs),
+ *   browser `online` fast-reconnect, NTP-style EMA `rttMs`/`jitterMs`/`serverClockOffsetMs`,
+ *   O(1) private town whispers (`world_whisper`), zero-reconnect `zone_transfer`, and `CloseFrame 4001`.
  */
 import { resolveConfiguredApiBaseUrl } from "./onlineServiceClient.ts";
 
@@ -73,7 +74,11 @@ export interface WorldSyncStats {
   batchesReceived: number;
   deltasApplied: number;
   gapsRecovered: number;
+  syncRequestsSent: number;
+  watchdogReconnects: number;
   rttMs: number | null;
+  jitterMs: number;
+  serverClockOffsetMs: number;
   connected: boolean;
 }
 
@@ -131,6 +136,9 @@ export interface WorldInstanceCallbacks {
 
 const MOVE_MIN_INTERVAL_MS = 66; // ~15 Hz
 const MOVE_KEEPALIVE_MS = 4_000;
+const PING_INTERVAL_MS = 15_000;
+const MAX_MISSED_PONGS = 2;
+const SYNC_REQUEST_COOLDOWN_MS = 3_000;
 const MAX_RECONNECT_ATTEMPTS = 8;
 
 export async function fetchWorldInstances(
@@ -167,6 +175,8 @@ export class WorldInstanceClient {
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly onWindowOnlineBound: () => void;
+  private onlineListenerAttached = false;
 
   public selfPeerId = "";
   public realmId = "elrios-main";
@@ -177,11 +187,18 @@ export class WorldInstanceClient {
   public onlineCount = 0;
   public connected = false;
   public rttMs: number | null = null;
+  public jitterMs = 0;
+  public serverClockOffsetMs = 0;
 
   private batchesReceived = 0;
   private deltasApplied = 0;
   private gapsRecovered = 0;
+  private syncRequestsSent = 0;
+  private watchdogReconnects = 0;
   private isReconnectOpen = false;
+  private awaitingPong = false;
+  private missedPongs = 0;
+  private lastSyncRequestMs = 0;
 
   private lastHello: WorldHelloOptions | null = null;
   private lastSentMoveMs = 0;
@@ -199,6 +216,17 @@ export class WorldInstanceClient {
     this.cb = cb;
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.wsFactory = wsFactory;
+    this.onWindowOnlineBound = () => {
+      if (!this.manualClose && !this.connected && this.lastHello) {
+        if (this.reconnectTimer !== null) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+        this.reconnectAttempt = 0;
+        this.isReconnectOpen = true;
+        this.openSocket();
+      }
+    };
   }
 
   private resolveWsUrl(worldSlug: string): string {
@@ -215,6 +243,18 @@ export class WorldInstanceClient {
     return `ws://127.0.0.1:8080/v1/world/ws/${slug}${realmQs}`;
   }
 
+  private attachOnlineListener(): void {
+    if (this.onlineListenerAttached || typeof window === "undefined") return;
+    window.addEventListener("online", this.onWindowOnlineBound);
+    this.onlineListenerAttached = true;
+  }
+
+  private detachOnlineListener(): void {
+    if (!this.onlineListenerAttached || typeof window === "undefined") return;
+    window.removeEventListener("online", this.onWindowOnlineBound);
+    this.onlineListenerAttached = false;
+  }
+
   public getRemotePlayers(): RemoteWorldAvatar[] {
     return Array.from(this.peers.values());
   }
@@ -229,7 +269,11 @@ export class WorldInstanceClient {
       batchesReceived: this.batchesReceived,
       deltasApplied: this.deltasApplied,
       gapsRecovered: this.gapsRecovered,
+      syncRequestsSent: this.syncRequestsSent,
+      watchdogReconnects: this.watchdogReconnects,
       rttMs: this.rttMs,
+      jitterMs: this.jitterMs,
+      serverClockOffsetMs: this.serverClockOffsetMs,
       connected: this.connected,
     };
   }
@@ -243,6 +287,7 @@ export class WorldInstanceClient {
     this.realmId = (hello.realm_id ?? this.realmId).trim().toLowerCase() || "elrios-main";
     this.worldSlug = worldSlug.trim().toLowerCase() || "ruben_village";
     this.lastHello = { ...hello, realm_id: this.realmId };
+    this.attachOnlineListener();
     this.openSocket();
   }
 
@@ -264,6 +309,8 @@ export class WorldInstanceClient {
       if (this.ws !== sock) return;
       this.reconnectAttempt = 0;
       this.connected = true;
+      this.awaitingPong = false;
+      this.missedPongs = 0;
       if (this.lastHello) {
         const resumeSeq =
           this.isReconnectOpen && this.lastRoomSeq > 0
@@ -306,7 +353,7 @@ export class WorldInstanceClient {
         this.cb.onSessionTerminated?.(ev.reason || "session_terminated_by_server");
         return;
       }
-      // CloseFrame 4008 (slow_consumer_evicted) or transient drop -> clean reconnect with resume_from_seq
+      // CloseFrame 4008 (slow_consumer), 4009 (heartbeat), or transient drop -> clean reconnect with resume_from_seq
       if (!this.manualClose && ev.code !== 1000) {
         this.isReconnectOpen = true;
         this.scheduleReconnect();
@@ -329,6 +376,18 @@ export class WorldInstanceClient {
     }
   }
 
+  /** Requests an authoritative in-band `world_snapshot` (rate-limited to 1 per 3s) without reconnecting. */
+  public requestSyncSnapshot(): boolean {
+    const now = Date.now();
+    if (now - this.lastSyncRequestMs < SYNC_REQUEST_COOLDOWN_MS) return false;
+    if (this.sendJson({ type: "sync_request" })) {
+      this.lastSyncRequestMs = now;
+      this.syncRequestsSent += 1;
+      return true;
+    }
+    return false;
+  }
+
   private applySingleMoveDelta(raw: Record<string, unknown>): void {
     const pid = String(raw.peer_id ?? "");
     if (!pid || pid === this.selfPeerId) return;
@@ -346,6 +405,9 @@ export class WorldInstanceClient {
       existing.anim_state = animState;
       existing.pose_id = poseId;
       existing.updated_at_ms = updatedAtMs;
+    } else {
+      // Unknown peer entered AOI or missed join -> trigger rate-limited authoritative snapshot resync!
+      this.requestSyncSnapshot();
     }
     this.deltasApplied += 1;
     this.cb.onPlayerMove?.({
@@ -477,9 +539,29 @@ export class WorldInstanceClient {
         break;
       }
       case "pong": {
+        this.awaitingPong = false;
+        this.missedPongs = 0;
+        const now = Date.now();
         const sentTs = Number(msg.ts ?? 0);
+        const serverMs = Number(msg.server_ms ?? 0);
         if (Number.isFinite(sentTs) && sentTs > 0) {
-          this.rttMs = Math.max(0, Date.now() - sentTs);
+          const sampleRtt = Math.max(0, now - sentTs);
+          if (this.rttMs === null) {
+            this.rttMs = sampleRtt;
+            this.jitterMs = 0;
+          } else {
+            const delta = Math.abs(sampleRtt - this.rttMs);
+            this.jitterMs = Math.round(this.jitterMs * 0.75 + delta * 0.25);
+            this.rttMs = Math.round(this.rttMs * 0.75 + sampleRtt * 0.25);
+          }
+          if (Number.isFinite(serverMs) && serverMs > 0) {
+            const sampleOffset = serverMs + sampleRtt / 2 - now;
+            this.serverClockOffsetMs = Math.round(
+              this.serverClockOffsetMs === 0
+                ? sampleOffset
+                : this.serverClockOffsetMs * 0.75 + sampleOffset * 0.25
+            );
+          }
         }
         break;
       }
@@ -592,6 +674,34 @@ export class WorldInstanceClient {
     return this.sendJson({ type: "whisper", to_peer_id: cleanTarget, message: cleanMsg });
   }
 
+  /** Exposed for deterministic tests of the client-side half-open TCP pong watchdog. */
+  public checkHeartbeatWatchdogTick(): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (this.awaitingPong) {
+      this.missedPongs += 1;
+      if (this.missedPongs >= MAX_MISSED_PONGS) {
+        this.watchdogReconnects += 1;
+        this.awaitingPong = false;
+        this.missedPongs = 0;
+        const stale = this.ws;
+        this.ws = null;
+        this.connected = false;
+        this.stopPingLoop();
+        try {
+          stale.close(4009, "pong_watchdog_timeout");
+        } catch {
+          // ignore
+        }
+        this.isReconnectOpen = true;
+        this.scheduleReconnect();
+        return true;
+      }
+    }
+    this.awaitingPong = true;
+    this.sendJson({ type: "ping", ts: Date.now() });
+    return false;
+  }
+
   private sendJson(payload: Record<string, unknown>): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     try {
@@ -604,11 +714,11 @@ export class WorldInstanceClient {
 
   private startPingLoop(): void {
     this.stopPingLoop();
-    // Send an immediate RTT probe on connect + 20s heartbeat thereafter
+    this.awaitingPong = true;
     this.sendJson({ type: "ping", ts: Date.now() });
     this.pingTimer = setInterval(() => {
-      this.sendJson({ type: "ping", ts: Date.now() });
-    }, 20_000);
+      this.checkHeartbeatWatchdogTick();
+    }, PING_INTERVAL_MS);
     const maybeUnref = this.pingTimer as unknown as { unref?: () => void };
     if (typeof maybeUnref.unref === "function") maybeUnref.unref();
   }
@@ -639,6 +749,7 @@ export class WorldInstanceClient {
 
   public disconnect(): void {
     this.manualClose = true;
+    this.detachOnlineListener();
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

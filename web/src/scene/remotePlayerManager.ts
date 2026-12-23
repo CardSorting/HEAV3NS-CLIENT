@@ -37,7 +37,10 @@ interface RemotePlayerEntity {
   activeClip: string;
   loadedHeroId: string;
   curPosCm: [number, number, number];
+  prevPosCm: [number, number, number];
+  prevSampleMs: number;
   targetPosCm: [number, number, number];
+  targetSampleMs: number;
   velCm: [number, number, number];
   curYaw: number;
   targetYaw: number;
@@ -64,6 +67,7 @@ const HERO_FIELD_GLB_PATHS: Record<string, string> = {
 
 const MAX_REMOTE_RENDERED = 48;
 const TELEPORT_SNAP_CM_SQ = 450 * 450;
+const INTERP_DELAY_MS = 55; // ~1.1x server 20 Hz batch interval (Valve/Overwatch snapshot interpolation)
 
 export class RemotePlayerManager {
   private readonly root = new THREE.Group();
@@ -77,6 +81,9 @@ export class RemotePlayerManager {
   private readonly worldScale: number;
   private readonly assetBase: string;
   private overlayContainer: HTMLDivElement | null = null;
+  private cachedRect: DOMRect | null = null;
+  private cachedRectElement: HTMLCanvasElement | null = null;
+  private readonly onResizeBound: () => void;
   private visible = true;
 
   constructor(
@@ -93,6 +100,12 @@ export class RemotePlayerManager {
     this.root.name = "RemotePlayersGroup";
     scene.add(this.root);
     this.ensureOverlayContainer();
+    this.onResizeBound = () => {
+      this.cachedRect = null;
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", this.onResizeBound, { passive: true });
+    }
   }
 
   private ensureOverlayContainer(): void {
@@ -170,6 +183,7 @@ export class RemotePlayerManager {
     );
     wrapper.rotation.y = yaw;
 
+    const now = Date.now();
     const { plateEl, bubbleEl } = this.createPlateDom(avatar);
     const ent: RemotePlayerEntity = {
       peerId: avatar.peer_id,
@@ -182,11 +196,14 @@ export class RemotePlayerManager {
       activeClip: "",
       loadedHeroId: avatar.hero_id,
       curPosCm: [...avatar.pos],
+      prevPosCm: [...avatar.pos],
+      prevSampleMs: now,
       targetPosCm: [...avatar.pos],
+      targetSampleMs: now,
       velCm: [...avatar.vel],
       curYaw: yaw,
       targetYaw: yaw,
-      lastUpdateMs: Date.now(),
+      lastUpdateMs: now,
       chatText: null,
       chatExpiresAtMs: 0,
       plateEl,
@@ -210,13 +227,20 @@ export class RemotePlayerManager {
   }): void {
     const ent = this.entities.get(delta.peer_id);
     if (!ent) return;
+    const now = Date.now();
     const dx = delta.pos[0] - ent.curPosCm[0];
     const dy = delta.pos[1] - ent.curPosCm[1];
     const dz = delta.pos[2] - ent.curPosCm[2];
     if (dx * dx + dy * dy + dz * dz > TELEPORT_SNAP_CM_SQ) {
       ent.curPosCm = [...delta.pos];
+      ent.prevPosCm = [...delta.pos];
+      ent.prevSampleMs = now;
+    } else {
+      ent.prevPosCm = [...ent.targetPosCm];
+      ent.prevSampleMs = ent.targetSampleMs;
     }
     ent.targetPosCm = [...delta.pos];
+    ent.targetSampleMs = now;
     ent.velCm = [...delta.vel];
     ent.avatar.pos = [...delta.pos];
     ent.avatar.vel = [...delta.vel];
@@ -224,7 +248,7 @@ export class RemotePlayerManager {
     ent.avatar.anim_state = delta.anim_state;
     ent.avatar.pose_id = delta.pose_id;
     ent.targetYaw = compute25DCharacterYaw([1, 0, 0], delta.is_right);
-    ent.lastUpdateMs = Date.now();
+    ent.lastUpdateMs = now;
   }
 
   public removePlayer(peerId: string): void {
@@ -388,21 +412,39 @@ export class RemotePlayerManager {
   ): void {
     if (!this.visible || this.entities.size === 0) return;
     const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
-    const alpha = 1 - Math.exp(-14 * clampedDt);
+    const blendAlpha = 1 - Math.exp(-22 * clampedDt);
     const yawAlpha = 1 - Math.exp(-18 * clampedDt);
     const now = Date.now();
-    const rect = domElement.getBoundingClientRect();
+    const renderTime = now - INTERP_DELAY_MS;
+    if (!this.cachedRect || this.cachedRectElement !== domElement) {
+      this.cachedRect = domElement.getBoundingClientRect();
+      this.cachedRectElement = domElement;
+    }
+    const rect = this.cachedRect;
 
     for (const ent of this.entities.values()) {
-      // Gentle bounded dead-reckoning (max 120ms extrapolation) + exponential interpolation
-      const staleSecs = Math.min(0.12, Math.max(0, (now - ent.lastUpdateMs) / 1000));
-      const predX = ent.targetPosCm[0] + ent.velCm[0] * staleSecs;
-      const predY = ent.targetPosCm[1] + ent.velCm[1] * staleSecs;
-      const predZ = ent.targetPosCm[2] + ent.velCm[2] * staleSecs;
+      // Industry-standard 2-point timestamped snapshot interpolation + damped 120ms dead-reckoning
+      let desiredX: number;
+      let desiredY: number;
+      let desiredZ: number;
+      const spanMs = ent.targetSampleMs - ent.prevSampleMs;
+      if (spanMs > 1 && renderTime <= ent.targetSampleMs) {
+        const t = Math.min(1, Math.max(0, (renderTime - ent.prevSampleMs) / spanMs));
+        desiredX = ent.prevPosCm[0] + (ent.targetPosCm[0] - ent.prevPosCm[0]) * t;
+        desiredY = ent.prevPosCm[1] + (ent.targetPosCm[1] - ent.prevPosCm[1]) * t;
+        desiredZ = ent.prevPosCm[2] + (ent.targetPosCm[2] - ent.prevPosCm[2]) * t;
+      } else {
+        const overshootSecs = Math.min(0.12, Math.max(0, (renderTime - ent.targetSampleMs) / 1000));
+        // Exponential velocity decay prevents overshooting through walls during packet jitter
+        const damp = overshootSecs > 0 ? (1 - Math.exp(-6 * overshootSecs)) / 6 : 0;
+        desiredX = ent.targetPosCm[0] + ent.velCm[0] * damp;
+        desiredY = ent.targetPosCm[1] + ent.velCm[1] * damp;
+        desiredZ = ent.targetPosCm[2] + ent.velCm[2] * damp;
+      }
 
-      ent.curPosCm[0] += (predX - ent.curPosCm[0]) * alpha;
-      ent.curPosCm[1] += (predY - ent.curPosCm[1]) * alpha;
-      ent.curPosCm[2] += (predZ - ent.curPosCm[2]) * alpha;
+      ent.curPosCm[0] += (desiredX - ent.curPosCm[0]) * blendAlpha;
+      ent.curPosCm[1] += (desiredY - ent.curPosCm[1]) * blendAlpha;
+      ent.curPosCm[2] += (desiredZ - ent.curPosCm[2]) * blendAlpha;
 
       // Shortest-angle yaw interpolation
       let dyaw = ent.targetYaw - ent.curYaw;

@@ -528,11 +528,22 @@ test("WorldInstanceClient tracks multi-tenant realms, 20 Hz delta batches, strea
   assert.equal(wc.getSyncStats().batchesReceived, 1);
   assert.equal(wc.getSyncStats().lastRoomSeq, 11);
 
+  // Unknown peer in world_delta_batch triggers rate-limited in-band sync_request self-heal!
+  listeners.get("message")({
+    data: JSON.stringify({
+      type: "world_delta_batch",
+      seq: 12,
+      deltas: [{ peer_id: "peer_unknown_aoi", pos: [300, 0, 0], vel: [0, 0, 0], is_right: true, anim_state: "wait" }],
+    }),
+  });
+  assert.ok(sent.some((m) => m.type === "sync_request"));
+  assert.equal(wc.getSyncStats().syncRequestsSent, 1);
+
   // Private whisper & town chat
   listeners.get("message")({
     data: JSON.stringify({
       type: "world_whisper",
-      seq: 12,
+      seq: 13,
       from_peer_id: "peer_other",
       from_nick: "Astrid",
       to_peer_id: "peer_self",
@@ -545,7 +556,7 @@ test("WorldInstanceClient tracks multi-tenant realms, 20 Hz delta batches, strea
   wc.sendWhisper("peer_other", "On my way!");
   assert.ok(sent.some((m) => m.type === "whisper" && m.to_peer_id === "peer_other"));
 
-  // stream_gap + pong RTT tracking
+  // stream_gap + pong EMA RTT / jitter / clock offset tracking
   listeners.get("message")({
     data: JSON.stringify({ type: "stream_gap", reason: "consumer_lagged", skipped: 5, current_seq: 17 }),
   });
@@ -553,9 +564,10 @@ test("WorldInstanceClient tracks multi-tenant realms, 20 Hz delta batches, strea
   assert.equal(wc.getSyncStats().gapsRecovered, 1);
 
   listeners.get("message")({
-    data: JSON.stringify({ type: "pong", ts: Date.now() - 25, server_ms: Date.now() }),
+    data: JSON.stringify({ type: "pong", ts: Date.now() - 25, server_ms: Date.now() + 100 }),
   });
   assert.ok(wc.rttMs !== null && wc.rttMs >= 0);
+  assert.ok(Math.abs(wc.serverClockOffsetMs) >= 50);
 
   listeners.get("message")({
     data: JSON.stringify({
@@ -581,7 +593,22 @@ test("WorldInstanceClient tracks multi-tenant realms, 20 Hz delta batches, strea
     )
   );
 
+  // Client-side Pong Watchdog: 2 missed pongs force-close stale socket (4009) and schedule reconnect!
+  assert.equal(wc.checkHeartbeatWatchdogTick(), false); // sends ping 1 (awaitingPong = true)
+  assert.equal(wc.checkHeartbeatWatchdogTick(), false); // missedPong 1
+  assert.equal(wc.checkHeartbeatWatchdogTick(), true); // missedPong 2 -> force-close + reconnect!
+  assert.equal(wc.getSyncStats().watchdogReconnects, 1);
+
+  // Re-open and verify CloseFrame 4001 permanent termination
+  wc.connect("ruben_village", {
+    realm_id: "elrios-main",
+    nickname: "Vael",
+    hero_id: "elsword",
+    second_class_id: "lord_knight",
+  });
+  listeners.get("open")();
   listeners.get("close")({ code: 4001, reason: "account_contained" });
   assert.equal(terminatedReason, "account_contained");
   assert.equal(wc.getRemotePlayers().length, 0);
+  wc.disconnect();
 });

@@ -3416,7 +3416,7 @@ async function bootstrap(): Promise<void> {
         const d = onlineSync.getDiagnostics();
         const ws = worldClient.getSyncStats();
         hud.appendChat(
-          `[ONLINE] reachable=${d.serverReachable} auth=${d.authenticated} user=${d.username ?? "guest"} rev=${d.revision ?? 0} epoch=${d.authEpoch} outbox=${d.outboxLength} realm=${ws.realmId} world=${activeOnlineWorldSlug} seq=${ws.lastRoomSeq} batches=${ws.batchesReceived} gaps=${ws.gapsRecovered} rtt=${ws.rttMs ?? "-"}ms`,
+          `[ONLINE] reachable=${d.serverReachable} auth=${d.authenticated} user=${d.username ?? "guest"} rev=${d.revision ?? 0} epoch=${d.authEpoch} outbox=${d.outboxLength} realm=${ws.realmId} world=${activeOnlineWorldSlug} seq=${ws.lastRoomSeq} batches=${ws.batchesReceived} gaps=${ws.gapsRecovered} rtt=${ws.rttMs ?? "-"}ms±${ws.jitterMs}ms`,
           "system"
         );
         inpChat.value = "";
