@@ -81,6 +81,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/net/worldInstanceClient.ts` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/net/onlineSyncBridge.ts` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/net/authErrors.ts` | [`KB-01`](knowledgebase/01-rust-wasm-core-and-wire-protocol.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
+| `web/src/net/iapBridge.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/audio/skillAudio.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`PM-002`](post-mortems/PM-002-skill-fx-parity-pvp-rail-teleport-and-mobile-dup-bars.md) |
 | `web/src/audio/dungeonAudio.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
 | `web/src/audio/worldBgm.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) · [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
@@ -239,6 +240,7 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 | `web/src/ui/splashScreen.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/titleMenu.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/titleAuthModal.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
+| `web/src/ui/topUpModal.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/touchDragScroll.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0005`](adr/ADR-0005-mobile-first-landscape-hud-and-modular-factories.md) |
 | `web/src/ui/worldMapUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0001`](adr/ADR-0001-browser-native-wasm-core-and-offline-glb-pipeline.md) |
 | `web/src/ui/dungeonUi.ts` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) | [`ADR-0010`](adr/ADR-0010-singular-difficulty-dungeons-mobs-and-hitbox-parity.md) |
@@ -284,3 +286,4 @@ Deterministic module-to-documentation ownership matrix enforced by [`bin/docs-ch
 |---|---|---|
 | `bin/docs-check.mjs` | [`DOCS_GUIDE.md`](DOCS_GUIDE.md) · [`PB-002`](playbooks/PB-002-verification-gates-and-docs-governance.md) | Enforces `<!-- [LAYER: UI] -->` headers, relative link integrity, section contracts, index completeness, and 100% Code-to-Doc ownership |
 | `bin/docs-roll.mjs` | [`DOCS_GUIDE.md`](DOCS_GUIDE.md) · [`PB-002`](playbooks/PB-002-verification-gates-and-docs-governance.md) | Deterministically synchronizes `<!-- AUTOROLL:START/END -->` blocks in `CHANGELOG.md`, `ROADMAP.md`, and slice/horizon indexes |
+| `bin/mobile-package.mjs` | [`KB-04`](knowledgebase/04-combat-pvp-cashshop-and-mobile-ux.md) · [`PB-002`](playbooks/PB-002-verification-gates-and-docs-governance.md) | Validates Capacitor 7 mobile packaging, `<180 MB` embedded `web/dist` cap, cross-repo 7-SKU parity, iOS StoreKit 2/`PrivacyInfo.xcprivacy`, and Android Play Billing v7 (`targetSdk 35`) compliance |

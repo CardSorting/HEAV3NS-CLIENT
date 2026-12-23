@@ -1482,4 +1482,9 @@ export class CashShopState {
     this.balance += Math.max(0, Math.floor(amount));
     return this.balance;
   }
+
+  setBalance(nextBalance: number): number {
+    this.balance = Math.max(0, Math.floor(nextBalance));
+    return this.balance;
+  }
 }

@@ -26,6 +26,8 @@ export interface TitleAuthModalCallbacks {
   onSignIn: (username: string, password: string) => Promise<OnlineAuthResult>;
   onSignUp: (username: string, password: string) => Promise<OnlineAuthResult>;
   onSignOut: (revokeAll: boolean) => Promise<void>;
+  onRestorePurchases?: () => Promise<{ ok: boolean; message: string }>;
+  onDeleteAccount?: (confirmUsername: string) => Promise<{ ok: boolean; error?: string }>;
   onContinueOffline: (enterImmediately: boolean) => void;
   onAuthenticatedProceed: (account: OnlineAccountSummary, enterImmediately: boolean) => void;
   onClickSfx?: () => void;
@@ -60,6 +62,8 @@ export class TitleAuthModalController {
   private profileRevision: number | null = null;
   private serverReachable = true;
   private lastError: ClassifiedAuthError | null = null;
+  private accountNotice: string | null = null;
+  private deletePanelOpen = false;
   private passwordVisible = false;
   private countdownSecs = 0;
   private countdownTimer: ReturnType<typeof setInterval> | null = null;
@@ -253,6 +257,50 @@ export class TitleAuthModalController {
     }
   }
 
+  public async submitDeleteAccount(
+    confirmUsername: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (this.submitting || !this.account) {
+      return { ok: false, error: "Sign in before requesting account deletion." };
+    }
+    const clean = confirmUsername.trim();
+    if (!clean || clean !== this.account.username) {
+      const msg = `Type your exact username (${this.account.username}) to confirm permanent deletion.`;
+      this.lastError = classifyAuthError(
+        { status: 400, code: "validation_error", message: msg },
+        "session"
+      );
+      this.syncDom();
+      return { ok: false, error: msg };
+    }
+    if (!this.cb.onDeleteAccount) {
+      return { ok: false, error: "Account deletion is unavailable in offline mode." };
+    }
+    this.submitting = true;
+    this.lastError = null;
+    this.accountNotice = null;
+    this.syncDom();
+    try {
+      const res = await this.cb.onDeleteAccount(clean);
+      if (!res.ok) {
+        this.lastError = classifyAuthError(
+          { status: 400, message: res.error || "Unable to delete account." },
+          "session"
+        );
+        return res;
+      }
+      this.account = null;
+      this.profileRevision = null;
+      this.deletePanelOpen = false;
+      this.mode = "signin";
+      this.accountNotice = "Your Astralyn account has been permanently deleted.";
+      return { ok: true };
+    } finally {
+      this.submitting = false;
+      this.syncDom();
+    }
+  }
+
   public dispose(): void {
     this.clearCountdown();
     if (typeof window !== "undefined") {
@@ -368,6 +416,27 @@ export class TitleAuthModalController {
       if (target.closest("[data-auth-revoke-all]")) {
         this.cb.onClickSfx?.();
         void this.handleSignOut(true);
+        return;
+      }
+
+      if (target.closest("[data-auth-restore]")) {
+        this.cb.onClickSfx?.();
+        void this.handleRestorePurchases();
+        return;
+      }
+
+      if (target.closest("[data-auth-delete-toggle]")) {
+        this.cb.onClickSfx?.();
+        this.deletePanelOpen = !this.deletePanelOpen;
+        this.lastError = null;
+        this.syncDom();
+        return;
+      }
+
+      if (target.closest("[data-auth-delete-submit]")) {
+        this.cb.onClickSfx?.();
+        const confirmInp = this.rootEl?.querySelector<HTMLInputElement>("[data-auth-delete-confirm]");
+        void this.submitDeleteAccount(confirmInp?.value ?? "");
       }
     });
 
@@ -398,8 +467,32 @@ export class TitleAuthModalController {
       await this.cb.onSignOut(revokeAll);
       this.account = null;
       this.profileRevision = null;
+      this.deletePanelOpen = false;
       this.mode = "signin";
       this.lastError = null;
+      this.accountNotice = null;
+    } finally {
+      this.submitting = false;
+      this.syncDom();
+    }
+  }
+
+  private async handleRestorePurchases(): Promise<void> {
+    if (this.submitting || !this.cb.onRestorePurchases) return;
+    this.submitting = true;
+    this.accountNotice = null;
+    this.lastError = null;
+    this.syncDom();
+    try {
+      const res = await this.cb.onRestorePurchases();
+      if (res.ok) {
+        this.accountNotice = res.message;
+      } else {
+        this.lastError = classifyAuthError(
+          { status: 400, message: res.message || "Restore failed." },
+          "session"
+        );
+      }
     } finally {
       this.submitting = false;
       this.syncDom();
@@ -508,6 +601,23 @@ export class TitleAuthModalController {
         const revTag = this.profileRevision ? ` · Cloud Rev ${this.profileRevision}` : "";
         metaEl.textContent = `UID #${this.account.user_uid}${revTag}`;
       }
+      const delPanel = this.rootEl.querySelector<HTMLElement>("[data-auth-delete-panel]");
+      if (delPanel) delPanel.hidden = !this.deletePanelOpen;
+      const delToggle = this.rootEl.querySelector<HTMLButtonElement>("[data-auth-delete-toggle]");
+      if (delToggle) {
+        delToggle.setAttribute("aria-expanded", String(this.deletePanelOpen));
+        delToggle.textContent = this.deletePanelOpen ? "Cancel Account Deletion" : "Delete Account";
+      }
+      const delHint = this.rootEl.querySelector<HTMLElement>("[data-auth-delete-hint]");
+      if (delHint) {
+        delHint.textContent = `Type "${this.account.username}" to permanently erase your Astralyn account and sign out all devices.`;
+      }
+    }
+
+    const noticeEl = this.rootEl.querySelector<HTMLElement>("[data-auth-notice]");
+    if (noticeEl) {
+      noticeEl.hidden = !this.accountNotice;
+      if (this.accountNotice) noticeEl.textContent = this.accountNotice;
     }
 
     // Structured GALXAI Security Error Banner

@@ -264,7 +264,36 @@
                 Sign Out All Devices
               </button>
             </div>
+            <div class="h3-auth-compliance-actions">
+              <button type="button" class="h3-auth-secondary-btn" data-auth-restore>
+                Restore Purchases
+              </button>
+              <button type="button" class="h3-auth-danger-btn" data-auth-delete-toggle aria-expanded="false">
+                Delete Account
+              </button>
+            </div>
+            <div class="h3-auth-delete-panel" data-auth-delete-panel hidden>
+              <p class="h3-auth-delete-hint" data-auth-delete-hint>
+                Type your username to permanently erase your Astralyn account and sign out all devices.
+              </p>
+              <input
+                type="text"
+                class="h3-auth-input"
+                data-auth-delete-confirm
+                autocomplete="off"
+                autocapitalize="none"
+                autocorrect="off"
+                spellcheck="false"
+                placeholder="Type your exact username"
+                aria-label="Confirm username for permanent deletion"
+              />
+              <button type="button" class="h3-auth-danger-btn h3-auth-delete-confirm-btn" data-auth-delete-submit>
+                Permanently Delete Account
+              </button>
+            </div>
           </div>
+
+          <div class="h3-auth-notice" data-auth-notice role="status" hidden></div>
 
           <div class="h3-auth-footer">
             <button type="button" class="h3-auth-offline-btn" data-auth-offline>
@@ -304,6 +333,7 @@
       </div>
     </div>
     <div id="el-cmd-palette" class="h3-cmd-overlay" hidden role="dialog" aria-modal="true" aria-label="Celestial Command Palette"></div>
+    <div id="el-topup-modal" class="h3-auth-backdrop h3-topup-backdrop" hidden role="dialog" aria-modal="true" aria-label="Astralyn Treasury" aria-hidden="true"></div>
     <button id="el-portal-prompt" class="zone-portal-prompt" type="button" hidden>
       <span id="el-pp-dir" class="zone-pp-dir">▶</span>
       <span class="zone-pp-copy">

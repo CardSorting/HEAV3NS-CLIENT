@@ -1,0 +1,334 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { PlatformBillingBridge } from "../src/net/iapBridge.ts";
+import { OnlineServiceClient } from "../src/net/onlineServiceClient.ts";
+import { TitleAuthModalController } from "../src/ui/titleAuthModal.ts";
+import { TopUpModalController, buildLootBoxOddsSummary } from "../src/ui/topUpModal.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WEB_DIR = path.resolve(__dirname, "..");
+const REPO_ROOT = path.resolve(WEB_DIR, "..");
+
+const EXPECTED_SKUS = [
+  "com.heav3ns.pass.astral_blessing_30d",
+  "com.heav3ns.kc.pack_60",
+  "com.heav3ns.kc.pack_300",
+  "com.heav3ns.kc.pack_980",
+  "com.heav3ns.kc.pack_1980",
+  "com.heav3ns.kc.pack_3280",
+  "com.heav3ns.kc.pack_6480",
+];
+
+function makeJsonResponse(status, body) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+test("PlatformBillingBridge iOS StoreKit 2 calls finishTransaction strictly after 200 OK finish_allowed", async () => {
+  const finishedIds = [];
+  let serverShouldFail = false;
+
+  const mockFetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/v1/iap/apple/verify")) {
+      if (serverShouldFail) {
+        return makeJsonResponse(503, { error: { code: "unavailable", message: "db busy" } });
+      }
+      return makeJsonResponse(200, {
+        ok: true,
+        finish_allowed: true,
+        total_kching_granted: 1960,
+        kching_balance: 6960,
+        blessing_expires_at_ms: null,
+      });
+    }
+    if (url.endsWith("/v1/iap/restore")) {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      assert.equal(body.receipts.length, 1);
+      assert.equal(body.receipts[0].platform, "apple");
+      return makeJsonResponse(200, {
+        ok: true,
+        restored_count: 1,
+        kching_balance: 6960,
+        astrals: 3200,
+      });
+    }
+    return makeJsonResponse(404, {});
+  };
+
+  const online = new OnlineServiceClient("http://localhost:8080", mockFetch);
+  online.setToken("tok_ios_1");
+  online.account = { account_id: "acc-ios-1", user_uid: 10, username: "ios_hero" };
+
+  const nativePlugin = {
+    fetchProducts: async ({ productIds }) => ({
+      products: productIds.map((id) => ({
+        productId: id,
+        displayPrice: "¥1,500",
+        currencyCode: "JPY",
+      })),
+    }),
+    purchase: async ({ productId }) => ({
+      platform: "apple",
+      status: "purchased",
+      productId,
+      transactionId: "2000000123456",
+      signedTransactionInfo: "hdr.payload.sig",
+    }),
+    finishTransaction: async ({ transactionId }) => {
+      finishedIds.push(transactionId);
+    },
+    queryRestorablePurchases: async () => ({
+      receipts: [{ platform: "apple", signed_transaction_info: "hdr.restored.sig" }],
+    }),
+  };
+
+  const bridge = new PlatformBillingBridge(online, {
+    platform: "ios",
+    nativePlugin,
+  });
+
+  await bridge.hydrateLocalizedPrices([
+    {
+      product_id: "com.heav3ns.kc.pack_980",
+      kind: "consumable",
+      title: "980 K-Ching Coffer",
+      subtitle: "",
+      display_price_usd: "$14.99",
+      base_kching: 980,
+      effective_bonus_kching: 980,
+      total_kching: 1960,
+      first_time_bonus_available: true,
+      blessing_days: 0,
+    },
+  ]);
+  assert.equal(bridge.getDisplayPrice("com.heav3ns.kc.pack_980", "$14.99"), "¥1,500");
+
+  // 1. Server transient failure MUST NOT call finishTransaction (prevents lost money!)
+  serverShouldFail = true;
+  const failedRes = await bridge.purchaseProduct("com.heav3ns.kc.pack_980");
+  assert.equal(failedRes.ok, false);
+  assert.equal(finishedIds.length, 0);
+
+  // 2. Server 200 OK with finish_allowed: true MUST finish the StoreKit 2 transaction
+  serverShouldFail = false;
+  const okRes = await bridge.purchaseProduct("com.heav3ns.kc.pack_980");
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.total_kching_granted, 1960);
+  assert.deepEqual(finishedIds, ["2000000123456"]);
+
+  // 3. Restore Purchases reconciles native StoreKit entitlements cleanly
+  const restoreRes = await bridge.restorePurchases();
+  assert.equal(restoreRes.ok, true);
+  assert.equal(restoreRes.restored_count, 1);
+});
+
+test("PlatformBillingBridge Android Play Billing v7 handles PENDING & PURCHASED without client consume", async () => {
+  const mockFetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/v1/iap/google/verify")) {
+      return makeJsonResponse(200, {
+        ok: true,
+        finish_allowed: true,
+        total_kching_granted: 300,
+        kching_balance: 5300,
+      });
+    }
+    return makeJsonResponse(404, {});
+  };
+
+  const online = new OnlineServiceClient("http://localhost:8080", mockFetch);
+  online.setToken("tok_android_1");
+  online.account = { account_id: "acc-and-1", user_uid: 11, username: "droid_hero" };
+
+  let nextStatus = "pending";
+  const bridge = new PlatformBillingBridge(online, {
+    platform: "android",
+    nativePlugin: {
+      fetchProducts: async () => ({ products: [] }),
+      purchase: async ({ productId }) => ({
+        platform: "google",
+        status: nextStatus,
+        packageName: "com.heav3ns.app",
+        productId,
+        purchaseToken: "gp_live_token_abcdef123456",
+        orderId: "GPA.1111-2222-3333-44444",
+      }),
+      queryRestorablePurchases: async () => ({ receipts: [] }),
+    },
+  });
+
+  const pendingRes = await bridge.purchaseProduct("com.heav3ns.kc.pack_300");
+  assert.equal(pendingRes.ok, true);
+  assert.equal(pendingRes.pending, true);
+  assert.equal(pendingRes.finish_allowed, false);
+
+  nextStatus = "purchased";
+  const okRes = await bridge.purchaseProduct("com.heav3ns.kc.pack_300");
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.total_kching_granted, 300);
+});
+
+test("TopUpModalController exposes Apple 3.1.1(a) Drop Rates, IAP top-up & atomic 1:1 K-Ching -> Astrals", async () => {
+  const odds = buildLootBoxOddsSummary();
+  assert.equal(odds.length, 5);
+  for (const row of odds) {
+    assert.ok(row.ssrBasePct.endsWith("%"));
+    assert.ok(row.ssrConsolidatedPct.endsWith("%"));
+    assert.ok(row.hardPity >= 50);
+  }
+
+  let balance = 1000;
+  let astrals = 3200;
+  const mockFetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/v1/iap/catalog")) {
+      return makeJsonResponse(200, {
+        ok: true,
+        wallet: { kching_balance: balance, astrals, blessing_expires_at_ms: null },
+        products: [
+          {
+            product_id: "com.heav3ns.kc.pack_980",
+            kind: "consumable",
+            title: "980 K-Ching Coffer",
+            subtitle: "980 K-Ching + Bonus",
+            display_price_usd: "$14.99",
+            base_kching: 980,
+            effective_bonus_kching: 980,
+            total_kching: 1960,
+            first_time_bonus_available: true,
+            blessing_days: 0,
+          },
+        ],
+      });
+    }
+    if (url.endsWith("/v1/iap/sandbox/verify")) {
+      balance += 1960;
+      return makeJsonResponse(200, {
+        ok: true,
+        finish_allowed: true,
+        total_kching_granted: 1960,
+        kching_balance: balance,
+        blessing_expires_at_ms: null,
+      });
+    }
+    if (url.endsWith("/v1/economy/convert-kc")) {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      balance -= body.amount_kc;
+      astrals += body.amount_kc;
+      return makeJsonResponse(200, {
+        ok: true,
+        converted_kc: body.amount_kc,
+        granted_astrals: body.amount_kc,
+        kching_balance: balance,
+        astrals,
+      });
+    }
+    return makeJsonResponse(404, {});
+  };
+
+  const online = new OnlineServiceClient("http://localhost:8080", mockFetch);
+  online.setToken("tok_test_topup");
+  online.account = { account_id: "acc-top-1", user_uid: 12, username: "topup_hero" };
+
+  const updates = [];
+  const billing = new PlatformBillingBridge(online, { platform: "web" });
+  const modal = new TopUpModalController(null, online, billing, {
+    onBalanceUpdated: (u) => updates.push(u),
+  });
+
+  await modal.open("store");
+  assert.equal(modal.getSnapshot().productsCount, 1);
+
+  const buy = await modal.buyProduct("com.heav3ns.kc.pack_980");
+  assert.equal(buy.ok, true);
+  assert.equal(modal.getSnapshot().kchingBalance, 2960);
+
+  const conv = await modal.convertKc(1600);
+  assert.equal(conv.ok, true);
+  assert.equal(modal.getSnapshot().kchingBalance, 1360);
+  assert.equal(modal.getSnapshot().astrals, 4800);
+  assert.equal(updates.length, 2);
+  modal.dispose();
+});
+
+test("TitleAuthModalController enforces Apple 5.1.1(v) exact-username confirmation before Account Deletion", async () => {
+  const deleted = [];
+  const modal = new TitleAuthModalController(null, {
+    onSignIn: async () => ({ ok: false }),
+    onSignUp: async () => ({ ok: false }),
+    onSignOut: async () => undefined,
+    onContinueOffline: () => undefined,
+    onAuthenticatedProceed: () => undefined,
+    onDeleteAccount: async (username) => {
+      deleted.push(username);
+      return { ok: true };
+    },
+  });
+
+  modal.setSessionState({ account_id: "acc-del-1", user_uid: 77, username: "vael_delete" }, 3, true);
+
+  const bad = await modal.submitDeleteAccount("wrong_user");
+  assert.equal(bad.ok, false);
+  assert.equal(deleted.length, 0);
+
+  const ok = await modal.submitDeleteAccount("vael_delete");
+  assert.equal(ok.ok, true);
+  assert.deepEqual(deleted, ["vael_delete"]);
+  assert.equal(modal.getSnapshot().account, null);
+  assert.equal(modal.getSnapshot().mode, "signin");
+  modal.dispose();
+});
+
+test("Mobile Packaging artifacts (Capacitor, StoreKit 2, PrivacyInfo, Play Billing v7) satisfy store compliance", () => {
+  const capCfg = fs.readFileSync(path.join(REPO_ROOT, "capacitor.config.ts"), "utf8");
+  assert.match(capCfg, /appId:\s*"com\.heav3ns\.app"/);
+  assert.match(capCfg, /webDir:\s*"web\/dist"/);
+
+  const storekit = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, "mobile/ios/HeavensProducts.storekit"), "utf8")
+  );
+  const skus = [
+    ...(storekit.nonRenewingSubscriptions ?? []).map((p) => p.productID),
+    ...(storekit.products ?? []).map((p) => p.productID),
+  ];
+  assert.deepEqual(skus.sort(), [...EXPECTED_SKUS].sort());
+
+  const swiftPlugin = fs.readFileSync(
+    path.join(REPO_ROOT, "mobile/ios/HeavensBillingPlugin.swift"),
+    "utf8"
+  );
+  assert.ok(swiftPlugin.includes("Transaction.updates"));
+  assert.ok(swiftPlugin.includes("jwsRepresentation"));
+  const purchaseBody = swiftPlugin.split("@objc func purchase")[1].split("@objc func finishTransaction")[0];
+  assert.equal(purchaseBody.includes(".finish()"), false, "StoreKit 2 purchase() must never finish before server verify");
+
+  const privacyManifest = fs.readFileSync(
+    path.join(REPO_ROOT, "mobile/ios/PrivacyInfo.xcprivacy"),
+    "utf8"
+  );
+  assert.ok(privacyManifest.includes("NSPrivacyAccessedAPICategoryUserDefaults"));
+  assert.ok(privacyManifest.includes("CA92.1"));
+
+  const kotlinPlugin = fs.readFileSync(
+    path.join(REPO_ROOT, "mobile/android/HeavensBillingPlugin.kt"),
+    "utf8"
+  );
+  assert.ok(kotlinPlugin.includes("BillingClient.newBuilder"));
+  assert.ok(kotlinPlugin.includes("setObfuscatedAccountId"));
+  assert.equal(kotlinPlugin.includes("consumeAsync("), false, "Android plugin must not consume locally");
+
+  const gradle = fs.readFileSync(
+    path.join(REPO_ROOT, "mobile/android/build.gradle.snippet"),
+    "utf8"
+  );
+  assert.ok(gradle.includes("targetSdk 35"));
+  assert.ok(gradle.includes("minSdk 26"));
+  assert.ok(gradle.includes("com.android.billingclient:billing-ktx:7."));
+});

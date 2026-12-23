@@ -46,6 +46,12 @@ import { InputController } from "./input/inputController";
 import { MobileTouchControls } from "./input/touchControls";
 import { OnlineServiceClient } from "./net/onlineServiceClient";
 import { OnlineSyncBridge } from "./net/onlineSyncBridge";
+import {
+  PlatformBillingBridge,
+  bindNativeAppLifecycle,
+  isNativeMobileShell,
+  triggerNativeHaptic,
+} from "./net/iapBridge";
 import { WorldInstanceClient } from "./net/worldInstanceClient";
 import { ProductionWsTransport } from "./net/wsTransport";
 import { IdlePoseController } from "./poses/idlePoseController";
@@ -88,6 +94,7 @@ import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
 import { PageTransitionController } from "./ui/pageTransitions";
 import { TitleMenuController } from "./ui/titleMenu";
 import { TitleAuthModalController } from "./ui/titleAuthModal";
+import { TopUpModalController } from "./ui/topUpModal";
 import { WorldMapController } from "./ui/worldMapUi";
 import { DungeonController } from "./ui/dungeonUi";
 import { DungeonRuntimeController } from "./dungeons/dungeonRuntime";
@@ -161,6 +168,7 @@ async function bootstrap(): Promise<void> {
   let uiSfxRef: UiSfxPlayer | null = null;
   let photoModeRef: PhotoModeController | null = null;
   let wishCtrlRef: WishController | null = null;
+  let topUpModalRef: TopUpModalController | null = null;
   let cmdPaletteRef: CommandPaletteController | null = null;
   let coreRef: WasmCoreBridge | null = null;
   let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
@@ -1322,6 +1330,7 @@ async function bootstrap(): Promise<void> {
 
   let activeOnlineWorldSlug = "ruben_village";
   let onlineSyncRef: OnlineSyncBridge | null = null;
+  let onlineServiceRef: OnlineServiceClient | null = null;
 
   // Modular Modern Gacha & 3D Dress-Up Boutique Cash Shop (M) — Strictly Lazy-Loaded on Open!
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {
@@ -1403,6 +1412,13 @@ async function bootstrap(): Promise<void> {
     },
     onClose() {
       hud.closeTopWindow();
+    },
+    onRequestTopUp() {
+      if (topUpModalRef && (onlineServiceRef?.serverReachable || isNativeMobileShell())) {
+        void topUpModalRef.open("store");
+        return true;
+      }
+      return false;
     },
   });
   cashShopRef = cashShop;
@@ -1955,6 +1971,11 @@ async function bootstrap(): Promise<void> {
       worlds_favorites: [activeOnlineWorldSlug],
     }),
     onHydrateProfile: (profile) => {
+      cashShop.setWalletBalance(profile.kching_balance);
+      const cloudWallet = (profile.economy_json as { wallet?: { astrals?: number } } | undefined)?.wallet;
+      if (typeof cloudWallet?.astrals === "number") {
+        economyLedger.setAstrals(cloudWallet.astrals);
+      }
       hud.appendChat(
         `[CLOUD] Synced profile rev ${profile.revision} (K-Ching=${profile.kching_balance.toLocaleString()}, Roster=${profile.characters.length}/16).`,
         "system"
@@ -2048,7 +2069,61 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  onlineServiceRef = onlineService;
   onlineSyncRef = onlineSync;
+
+  // Dual-Store Native IAP Billing Bridge (StoreKit 2 + Google Play Billing v7) & Treasury Modal
+  const billingBridge = new PlatformBillingBridge(onlineService);
+  const topUpModal = new TopUpModalController(
+    document.getElementById("el-topup-modal"),
+    onlineService,
+    billingBridge,
+    {
+      onBalanceUpdated: ({ kchingBalance, astrals }) => {
+        if (typeof kchingBalance === "number") {
+          cashShop.setWalletBalance(kchingBalance);
+        }
+        if (typeof astrals === "number") {
+          economyLedger.setAstrals(astrals);
+        }
+        void triggerNativeHaptic("medium");
+      },
+      onRequireSignIn: () => {
+        topUpModal.close();
+        titleAuthModalRef?.open({ mode: "signin", enterOnSuccess: false });
+      },
+      onClickSfx: () => uiSfx.play("click"),
+      onLog: (line) => hud.appendChat(line, "system"),
+    }
+  );
+  topUpModalRef = topUpModal;
+
+  void billingBridge.attachTransactionUpdatesListener((res) => {
+    if (res.ok && typeof res.kching_balance === "number") {
+      cashShop.setWalletBalance(res.kching_balance);
+      void triggerNativeHaptic("medium");
+      hud.appendChat(
+        `[STORE] Reconciled pending store transaction (+${(res.total_kching_granted ?? 0).toLocaleString()} K-Ching).`,
+        "system"
+      );
+    }
+  });
+
+  bindNativeAppLifecycle({
+    onForeground: () => {
+      if (worldClient.connected) {
+        worldClient.requestSyncSnapshot();
+      }
+      if (onlineService.isAuthenticated()) {
+        void onlineService.getIapCatalog().then((cat) => {
+          if (cat) {
+            cashShop.setWalletBalance(cat.wallet.kching_balance);
+            economyLedger.setAstrals(cat.wallet.astrals);
+          }
+        });
+      }
+    },
+  });
   companionState.onChange(() => {
     onlineSync.scheduleProfileSync();
     if (worldClient.connected) {
@@ -2069,6 +2144,32 @@ async function bootstrap(): Promise<void> {
         renderer.remotePlayers.clearAll();
         await onlineSync.logoutAndBroadcast(revokeAll);
         titleMenu.setAuthState(onlineService.serverReachable ? "required" : "offline_guest", null);
+      },
+      onRestorePurchases: async () => {
+        const res = await billingBridge.restorePurchases();
+        if (res.ok) {
+          if (typeof res.kching_balance === "number") cashShop.setWalletBalance(res.kching_balance);
+          if (typeof res.astrals === "number") economyLedger.setAstrals(res.astrals);
+          return {
+            ok: true,
+            message:
+              (res.restored_count ?? 0) > 0
+                ? `Restored ${res.restored_count} purchase(s) cleanly.`
+                : "All store purchases and entitlements are up to date.",
+          };
+        }
+        return { ok: false, message: res.error ?? "Unable to restore purchases right now." };
+      },
+      onDeleteAccount: async (confirmUsername) => {
+        const res = await onlineService.deleteAccount(confirmUsername, "user_requested_in_app");
+        if (res.ok) {
+          net.disconnect();
+          worldClient.disconnect();
+          onlineSync.stopLiveStreams();
+          renderer.remotePlayers.clearAll();
+          titleMenu.setAuthState(onlineService.serverReachable ? "required" : "offline_guest", null);
+        }
+        return res;
       },
       onContinueOffline: (enterImmediately) => {
         titleMenu.setAuthState("offline_guest", null);
@@ -3468,6 +3569,21 @@ async function bootstrap(): Promise<void> {
           worldClient.transferRealm(targetRealm);
           hud.appendChat(`[WORLD] Switching to realm "${targetRealm}"...`, "system");
         }
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/topup" || lowerCmd === "/store") {
+        void topUpModal.open("store");
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/convert") {
+        void topUpModal.open("convert");
+        inpChat.value = "";
+        return;
+      }
+      if (lowerCmd === "/rates" || lowerCmd === "/odds") {
+        void topUpModal.open("odds");
         inpChat.value = "";
         return;
       }

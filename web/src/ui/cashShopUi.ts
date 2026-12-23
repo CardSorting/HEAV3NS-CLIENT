@@ -43,6 +43,7 @@ export interface CashShopCallbacks {
   onLog: (msg: string) => void;
   onOpenBag: () => void;
   onClose: () => void;
+  onRequestTopUp?: () => boolean;
   isCompanionOwned?: (kind: "pet" | "mount", id: string) => boolean;
   onOpenCompanions?: (tab: "pets" | "mounts") => void;
 }
@@ -80,6 +81,12 @@ export class CashShopController {
 
   public isLoaded(): boolean {
     return this.state !== null;
+  }
+
+  public setWalletBalance(nextKc: number): void {
+    if (!this.state) return;
+    this.state.setBalance(nextKc);
+    this.render();
   }
 
   public getManifest(): CashShopManifest | null {
@@ -742,6 +749,9 @@ export class CashShopController {
         this.render();
       },
       onTopUp: () => {
+        if (this.cb.onRequestTopUp?.()) {
+          return;
+        }
         const next = st.topUpKChing(10_000);
         this.flashToast(`Recharged +10,000 Astrals (Balance: ${next.toLocaleString()} AST).`, "ok");
         this.render();

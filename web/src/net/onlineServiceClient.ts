@@ -154,6 +154,89 @@ export interface OnlinePresencePeer {
   last_seen_ms: number;
 }
 
+export interface IapCatalogProduct {
+  product_id: string;
+  title: string;
+  subtitle: string;
+  kind: "consumable" | "non_renewing_pass";
+  usd_cents: number;
+  display_price_usd: string;
+  base_kching: number;
+  first_time_bonus_kching: number;
+  repeat_bonus_kching: number;
+  blessing_days: number;
+  badge: string | null;
+  first_time_bonus_available: boolean;
+  effective_bonus_kching: number;
+  total_kching: number;
+}
+
+export interface IapCatalogResponse {
+  ok: boolean;
+  currency_conversion_rate: { kching_to_astrals: number; astrals_per_wish: number };
+  wallet: {
+    kching_balance: number;
+    paid_kching: number;
+    bonus_kching: number;
+    astrals: number;
+    blessing_expires_at_ms: number | null;
+  };
+  products: IapCatalogProduct[];
+}
+
+export interface IapVerifyResult {
+  ok: boolean;
+  pending?: boolean;
+  finish_allowed?: boolean;
+  deduplicated?: boolean;
+  tx_id?: string;
+  receipt_hash?: string;
+  product_id?: string;
+  paid_kching_granted?: number;
+  bonus_kching_granted?: number;
+  total_kching_granted?: number;
+  first_time_bonus_applied?: boolean;
+  kching_balance?: number;
+  paid_kching?: number;
+  bonus_kching?: number;
+  blessing_expires_at_ms?: number | null;
+  revision?: number;
+  error?: string;
+}
+
+export interface IapRestoreReceipt {
+  platform: "apple" | "google";
+  signed_transaction_info?: string;
+  package_name?: string;
+  product_id?: string;
+  purchase_token?: string;
+  order_id?: string;
+}
+
+export interface IapRestoreResult {
+  ok: boolean;
+  restored_count?: number;
+  already_credited_count?: number;
+  kching_balance?: number;
+  astrals?: number;
+  blessing_expires_at_ms?: number | null;
+  revision?: number;
+  error?: string;
+}
+
+export interface ConvertKcResult {
+  ok: boolean;
+  tx_id?: string;
+  receipt_hash?: string;
+  deduplicated?: boolean;
+  converted_kc?: number;
+  granted_astrals?: number;
+  kching_balance?: number;
+  astrals?: number;
+  revision?: number;
+  error?: string;
+}
+
 export interface OnlineAuthResult {
   ok: boolean;
   offline?: boolean;
@@ -566,6 +649,190 @@ export class OnlineServiceClient {
       return resp.ok;
     } catch {
       return false;
+    }
+  }
+
+  /** Apple Guideline 5.1.1(v) & Google Play self-service in-app account deletion (`DELETE /v1/auth/account`). */
+  public async deleteAccount(
+    confirmUsername: string,
+    reason?: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!this.token) return { ok: false, error: "Not signed in." };
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/auth/account`, {
+        method: "DELETE",
+        headers: this.headers(true),
+        body: JSON.stringify({ confirm_username: confirmUsername.trim(), reason }),
+      });
+      const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!resp.ok || raw.ok !== true) {
+        const parsed = parseServerError(resp.status, resp.headers, raw);
+        return { ok: false, error: parsed.message };
+      }
+      this.setToken("");
+      this.account = null;
+      this.profile = null;
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Server unreachable; could not delete account." };
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mobile IAP (Apple StoreKit 2 + Google Play Billing v7) & K-Ching -> Astrals
+  // ---------------------------------------------------------------------------
+  public async getIapCatalog(): Promise<IapCatalogResponse | null> {
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/iap/catalog`, {
+        method: "GET",
+        headers: this.headers(true),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as IapCatalogResponse;
+      return data?.ok ? data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async verifyAppleIap(signedTransactionInfo: string): Promise<IapVerifyResult> {
+    if (!this.token) return { ok: false, error: "Sign in required before purchase verification." };
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/iap/apple/verify`, {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify({ signed_transaction_info: signedTransactionInfo }),
+      });
+      const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!resp.ok || raw.ok !== true) {
+        const parsed = parseServerError(resp.status, resp.headers, raw);
+        return { ok: false, error: parsed.message };
+      }
+      if (this.profile && typeof raw.kching_balance === "number") {
+        this.profile = {
+          ...this.profile,
+          kching_balance: raw.kching_balance,
+          revision: typeof raw.revision === "number" ? raw.revision : this.profile.revision,
+        };
+      }
+      return raw as unknown as IapVerifyResult;
+    } catch {
+      return { ok: false, error: "Could not reach server to verify Apple purchase." };
+    }
+  }
+
+  public async verifyGoogleIap(input: {
+    package_name?: string;
+    product_id: string;
+    purchase_token: string;
+    order_id?: string;
+    obfuscated_account_id?: string;
+  }): Promise<IapVerifyResult> {
+    if (!this.token) return { ok: false, error: "Sign in required before purchase verification." };
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/iap/google/verify`, {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify(input),
+      });
+      const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      if ((!resp.ok && resp.status !== 202) || raw.ok !== true) {
+        const parsed = parseServerError(resp.status, resp.headers, raw);
+        return { ok: false, error: parsed.message };
+      }
+      if (this.profile && typeof raw.kching_balance === "number") {
+        this.profile = {
+          ...this.profile,
+          kching_balance: raw.kching_balance,
+          revision: typeof raw.revision === "number" ? raw.revision : this.profile.revision,
+        };
+      }
+      return raw as unknown as IapVerifyResult;
+    } catch {
+      return { ok: false, error: "Could not reach server to verify Google Play purchase." };
+    }
+  }
+
+  public async verifySandboxIap(productId: string, txId?: string): Promise<IapVerifyResult> {
+    if (!this.token) return { ok: false, error: "Sign in required." };
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/iap/sandbox/verify`, {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify({ product_id: productId, tx_id: txId }),
+      });
+      const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!resp.ok || raw.ok !== true) {
+        const parsed = parseServerError(resp.status, resp.headers, raw);
+        return { ok: false, error: parsed.message };
+      }
+      if (this.profile && typeof raw.kching_balance === "number") {
+        this.profile = {
+          ...this.profile,
+          kching_balance: raw.kching_balance,
+          revision: typeof raw.revision === "number" ? raw.revision : this.profile.revision,
+        };
+      }
+      return raw as unknown as IapVerifyResult;
+    } catch {
+      return { ok: false, error: "Could not reach server for sandbox grant." };
+    }
+  }
+
+  public async restoreIapPurchases(receipts: IapRestoreReceipt[]): Promise<IapRestoreResult> {
+    if (!this.token) return { ok: false, error: "Sign in required to restore purchases." };
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/iap/restore`, {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify({ receipts }),
+      });
+      const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!resp.ok || raw.ok !== true) {
+        const parsed = parseServerError(resp.status, resp.headers, raw);
+        return { ok: false, error: parsed.message };
+      }
+      if (this.profile && typeof raw.kching_balance === "number") {
+        this.profile = {
+          ...this.profile,
+          kching_balance: raw.kching_balance,
+          revision: typeof raw.revision === "number" ? raw.revision : this.profile.revision,
+        };
+      }
+      return raw as unknown as IapRestoreResult;
+    } catch {
+      return { ok: false, error: "Could not reach server to restore purchases." };
+    }
+  }
+
+  /** Atomic 1:1 `K-Ching -> Astrals` server conversion (`POST /v1/economy/convert-kc`). */
+  public async convertKChingToAstrals(
+    amountKc: number,
+    idempotencyKey?: string
+  ): Promise<ConvertKcResult> {
+    if (!this.token) return { ok: false, error: "Sign in required to convert K-Ching." };
+    const idem = idempotencyKey?.trim() || generateIdempotencyKey("conv");
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/economy/convert-kc`, {
+        method: "POST",
+        headers: this.headers(true, { "Idempotency-Key": idem }),
+        body: JSON.stringify({ amount_kc: Math.floor(amountKc) }),
+      });
+      const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!resp.ok || raw.ok !== true) {
+        const parsed = parseServerError(resp.status, resp.headers, raw);
+        return { ok: false, error: parsed.message };
+      }
+      if (this.profile && typeof raw.kching_balance === "number") {
+        this.profile = {
+          ...this.profile,
+          kching_balance: raw.kching_balance,
+          revision: typeof raw.revision === "number" ? raw.revision : this.profile.revision,
+        };
+      }
+      return raw as unknown as ConvertKcResult;
+    } catch {
+      return { ok: false, error: "Could not reach server for currency conversion." };
     }
   }
 

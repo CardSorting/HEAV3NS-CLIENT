@@ -21314,6 +21314,219 @@ body.photo-mode-active .h3-atmo-grade {
   outline: 3px solid rgba(14, 165, 233, 0.55);
   outline-offset: 2px;
 }
+.h3-auth-compliance-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.h3-auth-delete-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1.5px solid #fecaca;
+  background: #fff5f5;
+}
+.h3-auth-delete-panel[hidden] { display: none; }
+.h3-auth-delete-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #7f1d1d;
+  font-weight: 600;
+}
+.h3-auth-delete-confirm-btn {
+  width: 100%;
+  min-height: 50px;
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+.h3-auth-delete-confirm-btn:hover { background: #b91c1c; }
+.h3-auth-notice {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1.5px solid #86efac;
+  color: #166534;
+  font-size: 13px;
+  font-weight: 700;
+}
+.h3-auth-notice[hidden] { display: none; }
+
+/* Mobile-First Astralyn Treasury (Dual-Store IAP, 1:1 Conversion & Loot Box Odds Disclosure) */
+.h3-topup-backdrop {
+  z-index: 9600;
+}
+.h3-topup-sheet {
+  max-width: 520px;
+}
+.h3-topup-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: #e6f1fb;
+}
+.h3-topup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.h3-topup-sku {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 68px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1.5px solid #c9dff3;
+  background: #ffffff;
+  color: #0f294a;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.14s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.h3-topup-sku:hover:not(:disabled) {
+  border-color: #0284c7;
+  box-shadow: 0 6px 18px rgba(2, 132, 199, 0.14);
+  transform: translateY(-1px);
+}
+.h3-topup-sku.is-pass {
+  border-color: #f59e0b;
+  background: linear-gradient(135deg, #fffbeb 0%, #ffffff 100%);
+}
+.h3-topup-sku:disabled { opacity: 0.6; cursor: not-allowed; }
+.h3-topup-sku-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.h3-topup-sku-copy strong { font-size: 15px; font-weight: 900; color: #0b2240; }
+.h3-topup-sku-copy span { font-size: 12.5px; color: #476582; }
+.h3-topup-bonus {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 800;
+}
+.h3-topup-bonus.subtle {
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+  color: #0369a1;
+}
+.h3-topup-price {
+  flex: 0 0 auto;
+  min-width: 78px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0284c7, #2563eb);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 900;
+  text-align: center;
+}
+.h3-topup-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+}
+.h3-topup-actions > button { width: 100%; }
+.h3-topup-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #33557a;
+}
+.h3-topup-conv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.h3-topup-conv-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 68px;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1.5px solid #bae6fd;
+  background: #f0f9ff;
+  color: #0c4a6e;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.h3-topup-conv-btn strong { font-size: 15px; font-weight: 900; }
+.h3-topup-conv-btn span { font-size: 12px; font-weight: 700; color: #0369a1; }
+.h3-topup-conv-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.h3-topup-odds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.h3-topup-odds-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1.5px solid #d5e6f7;
+  background: #f8fbff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.h3-topup-odds-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  color: #0f294a;
+}
+.h3-topup-odds-head span {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0369a1;
+}
+.h3-topup-odds-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  color: #334155;
+}
+.h3-topup-status {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1.5px solid #86efac;
+  color: #166534;
+  font-size: 13px;
+  font-weight: 700;
+}
+.h3-topup-status.is-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+.h3-topup-empty {
+  margin: 12px 0;
+  text-align: center;
+  color: #476582;
+  font-size: 13.5px;
+}
 
 /* Signature Slanted Upper-Left Brand & Spinning Halo */
 .h3-tm-brand {
