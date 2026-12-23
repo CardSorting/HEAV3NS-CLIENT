@@ -12,17 +12,23 @@
  *      bounded, non-overlapping node coordinates (`>= 125px` pairwise separation).
  *   3. Zero DOM dependencies (100% unit-testable in Node).
  */
-import type { DungeonIndexEntry } from "./types.ts";
+import type { DungeonClearRecord, DungeonIndexEntry } from "./types.ts";
 
 export const DUNGEON_MAP_WIDTH = 1200;
 export const DUNGEON_MAP_HEIGHT = 640;
 export const DUNGEON_MAP_MIN_REGION_SPACING_PX = 155;
 export const DUNGEON_MAP_MIN_NODE_SPACING_PX = 120;
+export const DUNGEON_CONTINENT_MAP_ART_URL = "/dungeons/maps/continent_elrios.webp";
 
 export interface DungeonRegionMapPlacement {
   region: string;
   label: string;
   subtitle: string;
+  chapterCode: string;
+  chapterNum: number;
+  biomeTag: string;
+  loreBrief: string;
+  mapArtUrl: string;
   x: number;
   y: number;
   xPct: number;
@@ -34,6 +40,8 @@ export interface DungeonRegionMapPlacement {
 
 export interface DungeonNodePlacement {
   entry: DungeonIndexEntry;
+  stageCode: string;
+  orderIndex: number;
   x: number;
   y: number;
   xPct: number;
@@ -55,7 +63,12 @@ const RAW_REGION_PLACEMENTS: ReadonlyArray<
     region: "Ruben",
     label: "Ruben",
     subtitle: "Emerald Forest & El Tree",
-    x: 110,
+    chapterCode: "CH. I",
+    chapterNum: 1,
+    biomeTag: "ANCIENT FOREST",
+    loreBrief: "Begin your vanguard expedition beneath the sunlit canopy of the El Tree.",
+    mapArtUrl: "/dungeons/maps/region_ruben.webp",
+    x: 240,
     y: 465,
     accentHex: "#4ade80",
     levelRange: "Lv.2–8",
@@ -65,8 +78,13 @@ const RAW_REGION_PLACEMENTS: ReadonlyArray<
     region: "Elder",
     label: "Elder",
     subtitle: "Wally's Castle & Underground Lab",
-    x: 255,
-    y: 345,
+    chapterCode: "CH. II",
+    chapterNum: 2,
+    biomeTag: "CITADEL HIGHLANDS",
+    loreBrief: "Breach the clockwork aqueducts and shadow ramparts guarding Wally's Fortress.",
+    mapArtUrl: "/dungeons/maps/region_elder.webp",
+    x: 325,
+    y: 290,
     accentHex: "#38bdf8",
     levelRange: "Lv.9–22",
     tier: "continent",
@@ -75,8 +93,13 @@ const RAW_REGION_PLACEMENTS: ReadonlyArray<
     region: "Bethma",
     label: "Bethma",
     subtitle: "Dragon Canyon & Airship",
-    x: 420,
-    y: 445,
+    chapterCode: "CH. III",
+    chapterNum: 3,
+    biomeTag: "DRAGON CANYON",
+    loreBrief: "Cross crimson mesas, lizardmen strongholds, and soaring sky-airships.",
+    mapArtUrl: "/dungeons/maps/region_bethma.webp",
+    x: 525,
+    y: 495,
     accentHex: "#fb923c",
     levelRange: "Lv.23–34",
     tier: "continent",
@@ -85,8 +108,13 @@ const RAW_REGION_PLACEMENTS: ReadonlyArray<
     region: "Altera",
     label: "Altera",
     subtitle: "Floating Nasod Core",
-    x: 590,
-    y: 295,
+    chapterCode: "CH. IV",
+    chapterNum: 4,
+    biomeTag: "SKY SANCTUARY",
+    loreBrief: "Ascend to the drifting Nasod spires and confront the awakened King Core.",
+    mapArtUrl: "/dungeons/maps/region_altera.webp",
+    x: 588,
+    y: 285,
     accentHex: "#22d3ee",
     levelRange: "Lv.34–44",
     tier: "continent",
@@ -95,8 +123,13 @@ const RAW_REGION_PLACEMENTS: ReadonlyArray<
     region: "Feita",
     label: "Feita",
     subtitle: "Shrine of Dedication",
-    x: 755,
-    y: 225,
+    chapterCode: "CH. V",
+    chapterNum: 5,
+    biomeTag: "TWILIGHT SHRINE",
+    loreBrief: "Purge encroaching demon legions from the cathedral peaks of Feita.",
+    mapArtUrl: "/dungeons/maps/region_feita.webp",
+    x: 768,
+    y: 165,
     accentHex: "#a78bfa",
     levelRange: "Lv.42–50",
     tier: "continent",
@@ -105,8 +138,13 @@ const RAW_REGION_PLACEMENTS: ReadonlyArray<
     region: "Velder",
     label: "Velder",
     subtitle: "Besieged Royal Capital",
-    x: 875,
-    y: 345,
+    chapterCode: "CH. VI",
+    chapterNum: 6,
+    biomeTag: "ROYAL BASTION",
+    loreBrief: "Break the siege across burning bridges and reclaim the imperial citadel.",
+    mapArtUrl: "/dungeons/maps/region_velder.webp",
+    x: 915,
+    y: 285,
     accentHex: "#f43f5e",
     levelRange: "Lv.48–56",
     tier: "continent",
@@ -115,8 +153,13 @@ const RAW_REGION_PLACEMENTS: ReadonlyArray<
     region: "Hamel",
     label: "Hamel",
     subtitle: "Ancient Water Capital",
-    x: 995,
-    y: 485,
+    chapterCode: "CH. VII",
+    chapterNum: 7,
+    biomeTag: "SAPPHIRE CAPITAL",
+    loreBrief: "Dive through crystal canals and sunken temples to rescue the Water Seal.",
+    mapArtUrl: "/dungeons/maps/region_hamel.webp",
+    x: 815,
+    y: 468,
     accentHex: "#60a5fa",
     levelRange: "Lv.54–62",
     tier: "continent",
@@ -125,8 +168,13 @@ const RAW_REGION_PLACEMENTS: ReadonlyArray<
     region: "Sander",
     label: "Sander",
     subtitle: "Wind Desert & Behemoth",
-    x: 1090,
-    y: 285,
+    chapterCode: "CH. VIII",
+    chapterNum: 8,
+    biomeTag: "SOLAR DESERT",
+    loreBrief: "Brave gale-carved sandstone canyons and calm the slumbering Behemoth.",
+    mapArtUrl: "/dungeons/maps/region_sander.webp",
+    x: 1072,
+    y: 388,
     accentHex: "#fbbf24",
     levelRange: "Lv.60–68",
     tier: "continent",
@@ -135,8 +183,13 @@ const RAW_REGION_PLACEMENTS: ReadonlyArray<
     region: "Special",
     label: "Time & Space",
     subtitle: "Henir · Gate of Darkness",
-    x: 595,
-    y: 115,
+    chapterCode: "EX",
+    chapterNum: 9,
+    biomeTag: "ASTRAL RIFT",
+    loreBrief: "Challenge fractured timelines in Henir's Time & Space and Gate of Darkness.",
+    mapArtUrl: "/dungeons/maps/region_special.webp",
+    x: 588,
+    y: 108,
     accentHex: "#c084fc",
     levelRange: "Lv.10–70",
     tier: "rift",
@@ -152,6 +205,11 @@ export const CONTINENTAL_REGION_CHAIN: ReadonlyArray<string> = [
   "Velder",
   "Hamel",
   "Sander",
+];
+
+export const ALL_REGION_NAV_ORDER: ReadonlyArray<string> = [
+  ...CONTINENTAL_REGION_CHAIN,
+  "Special",
 ];
 
 const REGION_MAP = new Map<string, DungeonRegionMapPlacement>(
@@ -186,6 +244,11 @@ export function getDungeonRegionPlacement(region: string): DungeonRegionMapPlace
     region,
     label: region,
     subtitle: "Elrios Dungeon Frontier",
+    chapterCode: "CH. ?",
+    chapterNum: 0,
+    biomeTag: "FRONTIER",
+    loreBrief: "Chart uncharted realms across Elrios.",
+    mapArtUrl: DUNGEON_CONTINENT_MAP_ART_URL,
     x: 600,
     y: 320,
     xPct: 50,
@@ -194,6 +257,31 @@ export function getDungeonRegionPlacement(region: string): DungeonRegionMapPlace
     levelRange: "Lv.1–70",
     tier: "continent",
   };
+}
+
+/**
+ * Pedagogical Wayfinder (Blue Archive / Arknights / HSR style):
+ * Resolves the player's next recommended uncleared campaign dungeon in canonical chapter order
+ * so both the Continental Overworld and Region Trail highlight a single clear NEXT FRONTIER beacon!
+ */
+export function resolveRecommendedNextDungeon(
+  allDungeons: readonly DungeonIndexEntry[],
+  clearRecords: Readonly<Record<string, DungeonClearRecord>>
+): DungeonIndexEntry | null {
+  for (const region of ALL_REGION_NAV_ORDER) {
+    const inReg = allDungeons
+      .filter((d) => d.region === region)
+      .sort((a, b) => {
+        const aSec = a.category === "secret" ? 1 : 0;
+        const bSec = b.category === "secret" ? 1 : 0;
+        if (aSec !== bSec) return aSec - bSec;
+        return a.order_in_region - b.order_in_region || a.min_level - b.min_level;
+      });
+    for (const d of inReg) {
+      if (!clearRecords[d.slug]) return d;
+    }
+  }
+  return allDungeons[0] ?? null;
 }
 
 export function buildContinentalRegionRoutes(): DungeonRoutePath[] {
@@ -222,7 +310,7 @@ export function buildContinentalRegionRoutes(): DungeonRoutePath[] {
 /**
  * Lays out all dungeons belonging to `region` onto a clean, non-overlapping spatial
  * progression trail inside `1200×640` logical coordinates, separating standard story
- * dungeons and Secret Dungeon branches cleanly.
+ * dungeons and Secret Dungeon branches cleanly and assigning gacha-style stage codes (`1-1`, `2-EX`).
  */
 export function buildDungeonRegionNodeLayout(
   entries: readonly DungeonIndexEntry[]
@@ -237,9 +325,23 @@ export function buildDungeonRegionNodeLayout(
   const count = sorted.length;
   if (count === 0) return { nodes: [], routes: [] };
 
+  const regMeta = getDungeonRegionPlacement(sorted[0].region);
+  const chPrefix = regMeta.tier === "rift" ? "EX" : String(Math.max(1, regMeta.chapterNum));
+
   const nodes: DungeonNodePlacement[] = [];
   const minX = 140;
   const maxX = 1060;
+  let stdSeq = 0;
+  let secSeq = 0;
+
+  const formatCode = (e: DungeonIndexEntry): string => {
+    if (e.category === "secret") {
+      secSeq += 1;
+      return `${chPrefix}-EX${secSeq > 1 ? secSeq : ""}`;
+    }
+    stdSeq += 1;
+    return `${chPrefix}-${stdSeq}`;
+  };
 
   if (count <= 4) {
     const span = count === 1 ? 0 : (maxX - minX) / (count - 1);
@@ -250,6 +352,8 @@ export function buildDungeonRegionNodeLayout(
       const y = e.category === "secret" ? 480 : waveY[i % waveY.length];
       nodes.push({
         entry: e,
+        stageCode: formatCode(e),
+        orderIndex: i,
         x,
         y,
         xPct: (x / DUNGEON_MAP_WIDTH) * 100,
@@ -284,6 +388,8 @@ export function buildDungeonRegionNodeLayout(
           : 485;
       nodes.push({
         entry: e,
+        stageCode: formatCode(e),
+        orderIndex: i,
         x,
         y,
         xPct: (x / DUNGEON_MAP_WIDTH) * 100,

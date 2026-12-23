@@ -27,12 +27,15 @@ import { DungeonQueueClient } from "../dungeons/dungeonQueueClient.ts";
 import { DungeonQueueState } from "../dungeons/dungeonQueueState.ts";
 import type { DungeonReadinessPhase } from "../dungeons/dungeonRuntime.ts";
 import {
+  ALL_REGION_NAV_ORDER,
   buildContinentalRegionRoutes,
   buildDungeonRegionNodeLayout,
+  DUNGEON_CONTINENT_MAP_ART_URL,
   DUNGEON_MAP_HEIGHT,
   DUNGEON_MAP_WIDTH,
   getAllDungeonRegionPlacements,
   getDungeonRegionPlacement,
+  resolveRecommendedNextDungeon,
 } from "../dungeons/dungeonWorldMapLayout.ts";
 import {
   createDefaultDungeonFactory,
@@ -497,6 +500,21 @@ export class DungeonController {
       return;
     }
 
+    const stepBtn = target.closest<HTMLElement>("[data-dg-step-region]");
+    if (stepBtn?.dataset.dgStepRegion) {
+      const delta = Number(stepBtn.dataset.dgStepRegion) || 1;
+      const order = ALL_REGION_NAV_ORDER;
+      const curIdx = Math.max(0, order.indexOf(this.focusedRegion));
+      const nextIdx = (curIdx + delta + order.length) % order.length;
+      this.focusedRegion = order[nextIdx];
+      this.mapView = "region";
+      this.queueDrawerVisible = false;
+      this.state.setSearchQuery("");
+      this.state.setRegion(this.focusedRegion);
+      this.renderWindow();
+      return;
+    }
+
     const nodePin = target.closest<HTMLElement>("[data-dg-select]");
     if (nodePin?.dataset.dgSelect) {
       const slug = nodePin.dataset.dgSelect;
@@ -621,6 +639,12 @@ export class DungeonController {
     const showQueueDrawer = this.isQueueMenuVisible();
     const searchActive = snap.searchQuery.trim().length > 0;
     const regionMeta = getDungeonRegionPlacement(this.focusedRegion);
+    const allDungeons = this.manifest.dungeons;
+    const totalDungeons = allDungeons.length;
+    const totalCleared = allDungeons.filter((d) => Boolean(snap.clearRecords[d.slug])).length;
+    const masteryPct = totalDungeons > 0 ? Math.round((totalCleared / totalDungeons) * 100) : 0;
+    const recommendedNext = resolveRecommendedNextDungeon(allDungeons, snap.clearRecords);
+    const activeStep: 1 | 2 | 3 = showQueueDrawer ? 3 : this.mapView === "region" || searchActive ? 2 : 1;
 
     // Continental Overview vs Region Spatial Trail vs Search Results
     let mapBodyHtml = "";
@@ -628,21 +652,29 @@ export class DungeonController {
       const matches = this.state.getFilteredDungeons();
       mapBodyHtml = `
         <div class="dg-search-results">
-          <div class="dg-sr-head">Matching Dungeons (${matches.length}) · Select a node to open its Queue Drawer</div>
+          <div class="dg-sr-head">
+            <span>✦ Matching Operations (${matches.length})</span>
+            <span class="dg-sr-sub">Select any stage card to open its Tactical Brief &amp; Queue</span>
+          </div>
           <div class="dg-sr-grid">
             ${matches
               .map((d) => {
                 const prof = this.factory.resolveProfile(d);
+                const rMeta = getDungeonRegionPlacement(d.region);
                 const rec = snap.clearRecords[d.slug];
+                const isNext = recommendedNext?.slug === d.slug;
                 return `
-                  <button type="button" class="dg-card${showQueueDrawer && d.slug === sel.slug ? " selected" : ""}" data-dg-select="${esc(d.slug)}" style="--dg-sky:${esc(prof.accentHex)};">
-                    <div class="dg-card-top">
-                      <span class="dg-card-region">${esc(d.region)}</span>
-                      ${d.category !== "standard" ? `<span class="dg-cat dg-cat-${esc(d.category)}">${esc(d.category.toUpperCase())}</span>` : ""}
-                      ${rec ? `<span class="dg-card-rank">${esc(rec.bestRank)}</span>` : ""}
+                  <button type="button" class="dg-card${showQueueDrawer && d.slug === sel.slug ? " selected" : ""}${isNext ? " is-next" : ""}" data-dg-select="${esc(d.slug)}" style="--dg-sky:${esc(prof.accentHex)};">
+                    <div class="dg-card-thumb" style="background-image:url('${esc(rMeta.mapArtUrl)}');"></div>
+                    <div class="dg-card-body">
+                      <div class="dg-card-top">
+                        <span class="dg-card-region">${esc(rMeta.chapterCode)} · ${esc(d.region)}</span>
+                        ${d.category !== "standard" ? `<span class="dg-cat dg-cat-${esc(d.category)}">${esc(d.category.toUpperCase())}</span>` : ""}
+                        ${rec ? `<span class="dg-card-rank">${esc(rec.bestRank)}</span>` : isNext ? `<span class="dg-card-next">NEXT</span>` : ""}
+                      </div>
+                      <div class="dg-card-name">${esc(d.name)}</div>
+                      <div class="dg-card-meta">Lv.${d.min_level}–${d.max_level} · ${d.stage_count} Stages · ☠ ${esc(d.boss_name)}</div>
                     </div>
-                    <div class="dg-card-name">${esc(d.name)}</div>
-                    <div class="dg-card-meta">Lv.${d.min_level}–${d.max_level} · ${d.stage_count} Stages · Boss: ${esc(d.boss_name)}</div>
                   </button>`;
               })
               .join("")}
@@ -654,116 +686,248 @@ export class DungeonController {
       const routes = buildContinentalRegionRoutes();
       mapBodyHtml = `
         <div class="dg-atlas-stage dg-atlas-continent">
-          <div class="dg-atlas-hint">Select a Region on the Elrios Dungeon World Map to inspect dungeons &amp; open Queue</div>
-          <div class="dg-atlas-canvas">
+          <div class="dg-atlas-canvas dg-has-painted-art">
+            <div class="dg-atlas-art dg-continent-art" style="background-image:url('${esc(DUNGEON_CONTINENT_MAP_ART_URL)}');" aria-hidden="true"></div>
+            <div class="dg-atlas-scrim dg-continent-scrim" aria-hidden="true"></div>
+
+            <!-- Floating Continental Cartouche & Pedagogical Quick-Jump Frontier -->
+            <div class="dg-continent-banner">
+              <div class="dg-cb-left">
+                <div class="dg-cb-kicker">✦ ASTRALYN EXPEDITION ATLAS · SINGULAR DIFFICULTY</div>
+                <div class="dg-cb-title">Elrios Continental Campaign</div>
+              </div>
+              <div class="dg-cb-right">
+                <div class="dg-mastery-pill" title="Total Dungeons Conquered">
+                  <span class="dg-mp-lbl">CONQUEST</span>
+                  <div class="dg-mp-track"><div class="dg-mp-fill" style="width:${masteryPct}%;"></div></div>
+                  <b>${totalCleared}/${totalDungeons}</b>
+                </div>
+                ${
+                  recommendedNext
+                    ? `<button type="button" class="dg-next-jump-btn" data-dg-select="${esc(recommendedNext.slug)}" title="Jump directly to your next uncleared frontier dungeon">
+                        <span class="dg-nj-dot" aria-hidden="true"></span>
+                        <span>NEXT: <b>${esc(recommendedNext.name)}</b></span>
+                      </button>`
+                    : ""
+                }
+              </div>
+            </div>
+
+            <!-- Delicate Cartographic Compass Rose Watermark -->
+            <svg class="dg-compass-rose" viewBox="0 0 120 120" aria-hidden="true">
+              <circle cx="60" cy="60" r="48" fill="none" stroke="rgba(253,224,71,0.34)" stroke-width="1" stroke-dasharray="4 6" />
+              <circle cx="60" cy="60" r="34" fill="none" stroke="rgba(186,230,253,0.28)" stroke-width="0.8" />
+              <polygon points="60,8 65,52 60,60 55,52" fill="rgba(253,224,71,0.72)" />
+              <polygon points="60,112 65,68 60,60 55,68" fill="rgba(186,230,253,0.45)" />
+              <polygon points="8,60 52,55 60,60 52,65" fill="rgba(186,230,253,0.45)" />
+              <polygon points="112,60 68,55 60,60 68,65" fill="rgba(186,230,253,0.45)" />
+              <circle cx="60" cy="60" r="4" fill="#fef08a" />
+            </svg>
+
             <svg class="dg-route-svg" viewBox="0 0 ${DUNGEON_MAP_WIDTH} ${DUNGEON_MAP_HEIGHT}" preserveAspectRatio="none" aria-hidden="true">
               ${routes
-                .map(
-                  (r) =>
-                    `<path class="dg-route-path dg-route-${r.kind}" d="${r.pathD}" fill="none" />`
-                )
+                .map((r) => {
+                  const fromDungs = allDungeons.filter((d) => d.region === r.fromKey);
+                  const fromCleared =
+                    fromDungs.length > 0 && fromDungs.every((d) => Boolean(snap.clearRecords[d.slug]));
+                  return `
+                    <path class="dg-route-glow dg-route-${r.kind}${fromCleared ? " is-cleared" : ""}" d="${r.pathD}" fill="none" />
+                    <path class="dg-route-path dg-route-${r.kind}${fromCleared ? " is-cleared" : ""}" d="${r.pathD}" fill="none" />
+                  `;
+                })
                 .join("")}
             </svg>
+
             ${regionPins
               .map((rp) => {
-                const count = this.manifest!.dungeons.filter((d) => d.region === rp.region).length;
-                const cleared = this.manifest!.dungeons.filter(
-                  (d) => d.region === rp.region && Boolean(snap.clearRecords[d.slug])
-                ).length;
+                const inReg = allDungeons.filter((d) => d.region === rp.region);
+                const count = inReg.length;
+                const cleared = inReg.filter((d) => Boolean(snap.clearRecords[d.slug])).length;
+                const allDone = count > 0 && cleared === count;
+                const isFrontier = recommendedNext?.region === rp.region;
+                const pct = count > 0 ? Math.round((cleared / count) * 100) : 0;
                 return `
                   <button
                     type="button"
-                    class="dg-region-pin${rp.tier === "rift" ? " is-rift" : ""}"
+                    class="dg-region-pin${rp.tier === "rift" ? " is-rift" : ""}${isFrontier ? " is-frontier" : ""}${allDone ? " is-mastered" : ""}"
                     data-dg-open-region="${esc(rp.region)}"
                     style="left:${rp.xPct.toFixed(2)}%;top:${rp.yPct.toFixed(2)}%;--pin-accent:${esc(rp.accentHex)};"
                   >
-                    <span class="dg-rpin-orb">${rp.tier === "rift" ? "✦" : count}</span>
-                    <span class="dg-rpin-name">${esc(rp.label)}</span>
-                    <span class="dg-rpin-meta">${esc(rp.levelRange)} · ${cleared}/${count}</span>
+                    ${isFrontier ? `<span class="dg-pin-beacon">NEXT</span>` : ""}
+                    <span class="dg-rpin-medallion" style="background-image:url('${esc(rp.mapArtUrl)}');">
+                      <span class="dg-rpin-ch">${esc(rp.chapterCode)}</span>
+                    </span>
+                    <span class="dg-rpin-plate">
+                      <span class="dg-rpin-name">${esc(rp.label)}${allDone ? " ★" : ""}</span>
+                      <span class="dg-rpin-meta">${esc(rp.levelRange)} · ${cleared}/${count}</span>
+                      <span class="dg-rpin-bar"><i style="width:${pct}%;"></i></span>
+                    </span>
                   </button>
                 `;
               })
               .join("")}
+
+            <div class="dg-atlas-legend">
+              <span class="dg-leg-item"><i class="is-next"></i> Next Frontier</span>
+              <span class="dg-leg-item"><i class="is-done"></i> Mastered</span>
+              <span class="dg-leg-item"><i class="is-rift"></i> Astral Rift</span>
+            </div>
           </div>
         </div>
       `;
     } else {
-      const regionDungeons = this.manifest.dungeons.filter((d) => d.region === this.focusedRegion);
+      const regionDungeons = allDungeons.filter((d) => d.region === this.focusedRegion);
+      const regionCleared = regionDungeons.filter((d) => Boolean(snap.clearRecords[d.slug])).length;
+      const regionPct =
+        regionDungeons.length > 0 ? Math.round((regionCleared / regionDungeons.length) * 100) : 0;
       const layout = buildDungeonRegionNodeLayout(regionDungeons);
+
       mapBodyHtml = `
         <div class="dg-atlas-stage dg-atlas-region" style="--region-accent:${esc(regionMeta.accentHex)};">
-          <div class="dg-atlas-hint">
-            <b>${esc(regionMeta.label)}</b> — ${esc(regionMeta.subtitle)} · Click any Dungeon Pin to open the Queue Drawer
-          </div>
-          <div class="dg-atlas-canvas">
+          <div class="dg-atlas-canvas dg-has-painted-art">
+            <div class="dg-atlas-art dg-region-art" style="background-image:url('${esc(regionMeta.mapArtUrl)}');" aria-hidden="true"></div>
+            <div class="dg-atlas-scrim dg-region-scrim" aria-hidden="true"></div>
+
+            <!-- Gacha Chapter Title Cartouche + Prev/Next Chapter Steppers -->
+            <div class="dg-chapter-cartouche">
+              <div class="dg-cc-main">
+                <div class="dg-cc-kicker">${esc(regionMeta.chapterCode)} · ${esc(regionMeta.biomeTag)} · ${esc(regionMeta.levelRange)}</div>
+                <div class="dg-cc-title">${esc(regionMeta.label)} — ${esc(regionMeta.subtitle)}</div>
+                <div class="dg-cc-lore">${esc(regionMeta.loreBrief)}</div>
+              </div>
+              <div class="dg-cc-controls">
+                <div class="dg-mastery-pill">
+                  <span class="dg-mp-lbl">CHAPTER</span>
+                  <div class="dg-mp-track"><div class="dg-mp-fill" style="width:${regionPct}%;"></div></div>
+                  <b>${regionCleared}/${regionDungeons.length}</b>
+                </div>
+                <div class="dg-cc-steppers">
+                  <button type="button" class="dg-step-btn" data-dg-step-region="-1" title="Previous Chapter">◀ Prev</button>
+                  <button type="button" class="dg-step-btn" data-dg-step-region="1" title="Next Chapter">Next ▶</button>
+                </div>
+              </div>
+            </div>
+
             <svg class="dg-route-svg" viewBox="0 0 ${DUNGEON_MAP_WIDTH} ${DUNGEON_MAP_HEIGHT}" preserveAspectRatio="none" aria-hidden="true">
               ${layout.routes
-                .map(
-                  (r) =>
-                    `<path class="dg-route-path dg-route-${r.kind}" d="${r.pathD}" fill="none" />`
-                )
+                .map((r) => {
+                  const isClearedLink = Boolean(snap.clearRecords[r.fromKey]);
+                  const isNextLink = recommendedNext?.slug === r.toKey;
+                  return `
+                    <path class="dg-route-glow dg-route-${r.kind}${isClearedLink ? " is-cleared" : ""}${isNextLink ? " is-frontier" : ""}" d="${r.pathD}" fill="none" />
+                    <path class="dg-route-path dg-route-${r.kind}${isClearedLink ? " is-cleared" : ""}${isNextLink ? " is-frontier" : ""}" d="${r.pathD}" fill="none" />
+                  `;
+                })
                 .join("")}
             </svg>
+
             ${layout.nodes
               .map((node) => {
                 const d = node.entry;
                 const prof = this.factory.resolveProfile(d);
                 const rec = snap.clearRecords[d.slug];
                 const isSelected = showQueueDrawer && d.slug === sel.slug;
+                const isNext = recommendedNext?.slug === d.slug;
                 return `
                   <button
                     type="button"
-                    class="dg-node-pin${isSelected ? " is-selected" : ""}${node.isSecretBranch ? " is-secret" : ""}"
+                    class="dg-node-pin${isSelected ? " is-selected" : ""}${node.isSecretBranch ? " is-secret" : ""}${rec ? " is-cleared" : ""}${isNext ? " is-frontier" : ""}"
                     data-dg-select="${esc(d.slug)}"
                     style="left:${node.xPct.toFixed(2)}%;top:${node.yPct.toFixed(2)}%;--pin-accent:${esc(prof.accentHex)};"
                   >
-                    <span class="dg-npin-badge">${rec ? esc(rec.bestRank) : d.category === "secret" ? "SEC" : `Lv.${d.min_level}`}</span>
+                    ${isNext ? `<span class="dg-pin-beacon">NEXT</span>` : ""}
+                    <span class="dg-npin-top">
+                      <span class="dg-npin-code">${esc(node.stageCode)}</span>
+                      <span class="dg-npin-badge${rec ? " is-rank" : ""}">${rec ? esc(rec.bestRank) : d.category === "secret" ? "SECRET" : `Lv.${d.min_level}`}</span>
+                    </span>
                     <span class="dg-npin-name">${esc(d.name)}</span>
-                    <span class="dg-npin-boss">Boss: ${esc(d.boss_name)}</span>
+                    <span class="dg-npin-boss">☠ ${esc(d.boss_name)} · ${d.stage_count} Stg</span>
                   </button>
                 `;
               })
               .join("")}
+
+            <div class="dg-atlas-legend">
+              <span class="dg-leg-item"><i class="is-next"></i> Next Objective</span>
+              <span class="dg-leg-item"><i class="is-done"></i> Conquered</span>
+              <span class="dg-leg-item"><i class="is-secret"></i> Secret Branch</span>
+              <span class="dg-leg-hint">Click any Stage Pin to open Tactical Brief &amp; Deploy</span>
+            </div>
           </div>
         </div>
       `;
     }
 
-    // Contextual Queue Drawer — ONLY mounted when `isQueueMenuVisible() === true`!
+    // Contextual Tactical Operation Brief & Queue Drawer — ONLY mounted when `isQueueMenuVisible() === true`!
     let queueDrawerHtml = "";
     if (showQueueDrawer) {
       const prof = this.factory.resolveProfile(sel);
+      const selRegionMeta = getDungeonRegionPlacement(sel.region);
+      const selRegionDungeons = allDungeons.filter((d) => d.region === sel.region);
+      const selNodeMeta = buildDungeonRegionNodeLayout(selRegionDungeons).nodes.find(
+        (n) => n.entry.slug === sel.slug
+      );
       const rec = snap.clearRecords[sel.slug];
       const isQueued = snap.phase === "searching" || snap.phase === "ready_check";
+      const catLabel =
+        sel.category === "secret"
+          ? "SECRET RIFT"
+          : sel.category === "henir"
+            ? "TIME & SPACE"
+            : sel.category === "defence"
+              ? "DEFENCE OPERATION"
+              : "STORY OPERATION";
+      const estBaseExp = Math.round(Math.max(1200, sel.npc_level * 620) * prof.expMultiplier);
+      const estBaseEd = Math.round(Math.max(1500, sel.npc_level * 410) * prof.edMultiplier);
+
       queueDrawerHtml = `
         <aside class="dg-queue-drawer" data-dg-queue-panel="open" style="--dg-sky:${esc(prof.accentHex)};--dg-fog:${esc(sel.fog_color)};">
           <div class="dg-qd-top">
-            <span class="dg-qd-kicker">${esc(prof.entranceSubtitle.toUpperCase())}</span>
-            <button type="button" class="dg-mini-btn" data-dg-close-queue aria-label="Hide Queue Panel">✕</button>
+            <span class="dg-qd-kicker">✦ ${esc(selRegionMeta.chapterCode)} · ${esc(selNodeMeta?.stageCode ?? "STAGE")} · ${catLabel}</span>
+            <button type="button" class="dg-mini-btn" data-dg-close-queue aria-label="Hide Tactical Brief">✕</button>
           </div>
-          <div class="dg-hero-banner">
+          <div class="dg-hero-banner dg-hero-illustrated" style="background-image:linear-gradient(180deg, rgba(6,11,24,0.22) 0%, rgba(6,11,24,0.88) 72%, rgba(6,11,24,0.96) 100%), url('${esc(selRegionMeta.mapArtUrl)}');">
+            <span class="dg-hero-region-chip">${esc(selRegionMeta.label.toUpperCase())} · ${esc(selRegionMeta.biomeTag)}</span>
             <h3 class="dg-hero-title">${esc(sel.name)}</h3>
             <p class="dg-hero-summary">${esc(sel.summary)}</p>
           </div>
+
           <div class="dg-stats-grid">
-            <div class="dg-stat"><span>Level</span><b>Lv.${sel.min_level}–${sel.max_level}</b></div>
-            <div class="dg-stat"><span>Boss</span><b>${esc(sel.boss_name)}</b></div>
-            <div class="dg-stat"><span>Stages</span><b>${sel.stage_count} (${sel.sub_stage_count} Rooms)</b></div>
-            <div class="dg-stat"><span>Enemies</span><b>${sel.mob_spawn_count} Mobs</b></div>
+            <div class="dg-stat"><span>RECOMMENDED</span><b>Lv.${sel.min_level}–${sel.max_level}</b></div>
+            <div class="dg-stat"><span>BOSS TARGET</span><b>☠ ${esc(sel.boss_name)}</b></div>
+            <div class="dg-stat"><span>EXPEDITION</span><b>${sel.stage_count} Stages · ${sel.sub_stage_count} Rooms</b></div>
+            <div class="dg-stat"><span>HOSTILES</span><b>${sel.mob_spawn_count} Enemies</b></div>
           </div>
-          <div class="dg-factory-pills">
-            <span class="dg-fpill">Factory: <b>${esc(prof.handlerId)}</b></span>
-            <span class="dg-fpill">EXP ×${prof.expMultiplier.toFixed(2)}</span>
-            <span class="dg-fpill">Spawn Shield ${prof.spawnGraceSecs.toFixed(1)}s</span>
+
+          <div class="dg-tactical-section">
+            <div class="dg-ts-lbl">TACTICAL CONDITIONS</div>
+            <div class="dg-factory-pills">
+              <span class="dg-fpill is-accent">⚔️ Singular Difficulty</span>
+              <span class="dg-fpill">🛡️ ${prof.spawnGraceSecs.toFixed(1)}s Spawn Shield</span>
+              <span class="dg-fpill">✦ EXP ×${prof.expMultiplier.toFixed(2)}</span>
+              ${prof.enhancedBossSuperArmor ? `<span class="dg-fpill is-warn">🔥 Armored Boss</span>` : ""}
+              ${sel.category === "henir" ? `<span class="dg-fpill is-heal">💚 Rest-Stage Heal</span>` : ""}
+            </div>
           </div>
+
+          <div class="dg-tactical-section">
+            <div class="dg-ts-lbl">EXPECTED VICTORY SPOILS</div>
+            <div class="dg-spoils-row">
+              <span class="dg-spoil-chip is-exp">✦ ~${estBaseExp.toLocaleString()} EXP</span>
+              <span class="dg-spoil-chip is-ed">◈ ~${estBaseEd.toLocaleString()} ED</span>
+              <span class="dg-spoil-chip is-cube">🎁 4-Chest Victory Cube</span>
+            </div>
+          </div>
+
           ${
             rec
-              ? `<div class="dg-record-bar">Best Clear: <b>Rank ${esc(rec.bestRank)}</b> · Fastest: <b>${fmtSecs(rec.fastestSecs)}</b> · Clears: <b>${rec.clears}</b></div>`
-              : `<div class="dg-record-bar">Singular Difficulty · Assets pre-warming lazily in background</div>`
+              ? `<div class="dg-record-bar is-cleared">★ Best Rank <b>${esc(rec.bestRank)}</b> · Fastest <b>${fmtSecs(rec.fastestSecs)}</b> · Clears <b>${rec.clears}</b></div>`
+              : `<div class="dg-record-bar">✦ First-Clear Ready · Stage assets streaming lazily in background</div>`
           }
+
           <div class="dg-actions">
             <button type="button" class="dg-btn dg-btn-primary" data-dg-solo="${esc(sel.slug)}" ${this.loadingEntrySlug ? "disabled" : ""}>
-              ${this.loadingEntrySlug === sel.slug ? "Entering..." : "⚔️ Enter Solo Now"}
+              ${this.loadingEntrySlug === sel.slug ? "Deploying..." : "⚔️ Deploy Solo"}
             </button>
             ${
               isQueued
@@ -778,24 +942,41 @@ export class DungeonController {
     this.mount.innerHTML = `
       <div class="dg-shell dg-worldmap-shell${showQueueDrawer ? " has-queue-drawer" : ""}">
         <div class="dg-toolbar">
-          <div class="dg-wm-nav">
-            ${
-              this.mapView === "region" || searchActive
-                ? `<button type="button" class="dg-reg-tab active" data-dg-back-continent>← Elrios World Map</button>`
-                : `<span class="dg-wm-crumb">🗺️ Elrios Dungeon World Map · 49 Singular Dungeons</span>`
-            }
-            <div class="dg-region-tabs" role="tablist">
-              ${this.manifest.regions
-                .map(
-                  (r) =>
-                    `<button type="button" class="dg-reg-tab${this.mapView === "region" && this.focusedRegion === r && !searchActive ? " active" : ""}" data-dg-open-region="${esc(r)}">${esc(r)}</button>`
-                )
-                .join("")}
+          <div class="dg-wm-top-row">
+            <div class="dg-wm-nav">
+              ${
+                this.mapView === "region" || searchActive
+                  ? `<button type="button" class="dg-back-atlas-btn" data-dg-back-continent>← Continent Atlas</button>`
+                  : `<span class="dg-wm-crumb">✦ ELRIOS CAMPAIGN ATLAS</span>`
+              }
+              <div class="dg-wayfinder" aria-label="Campaign Flow">
+                <span class="dg-wf-step${activeStep === 1 ? " is-active" : activeStep > 1 ? " is-done" : ""}"><b>1</b> Realm</span>
+                <span class="dg-wf-sep" aria-hidden="true">›</span>
+                <span class="dg-wf-step${activeStep === 2 ? " is-active" : activeStep > 2 ? " is-done" : ""}"><b>2</b> Stage</span>
+                <span class="dg-wf-sep" aria-hidden="true">›</span>
+                <span class="dg-wf-step${activeStep === 3 ? " is-active" : ""}"><b>3</b> Deploy</span>
+              </div>
+            </div>
+            <div class="dg-toolbar-right">
+              <input type="search" class="dg-search" data-dg-search value="${esc(snap.searchQuery)}" placeholder="Search stages or bosses..." />
+              <button type="button" class="dg-mini-btn dg-mini-danger" data-dg-close-map title="Close Dungeon World Map (Esc)">✕ Close</button>
             </div>
           </div>
-          <div class="dg-toolbar-right">
-            <input type="search" class="dg-search" data-dg-search value="${esc(snap.searchQuery)}" placeholder="Search dungeons or bosses..." />
-            <button type="button" class="dg-mini-btn dg-mini-danger" data-dg-close-map title="Close Dungeon World Map (Esc)">✕ Close</button>
+          <div class="dg-region-tabs" role="tablist" aria-label="Campaign Chapters">
+            ${this.manifest.regions
+              .map((r) => {
+                const rm = getDungeonRegionPlacement(r);
+                const rDungs = allDungeons.filter((d) => d.region === r);
+                const rClr = rDungs.filter((d) => Boolean(snap.clearRecords[d.slug])).length;
+                const isAct = this.mapView === "region" && this.focusedRegion === r && !searchActive;
+                const isFront = recommendedNext?.region === r;
+                return `<button type="button" class="dg-reg-tab${isAct ? " active" : ""}${isFront ? " is-frontier" : ""}" data-dg-open-region="${esc(r)}">
+                  <span class="dg-rt-ch">${esc(rm.chapterCode)}</span>
+                  <span>${esc(r)}</span>
+                  <span class="dg-rt-cnt">${rClr === rDungs.length && rDungs.length > 0 ? "★" : `${rClr}/${rDungs.length}`}</span>
+                </button>`;
+              })
+              .join("")}
           </div>
         </div>
         <div class="dg-worldmap-body">

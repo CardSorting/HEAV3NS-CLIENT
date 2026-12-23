@@ -2060,55 +2060,6 @@ test("Pass 7: Smooth mob death shader dissolve (0 blink-out), Bip01 root-motion 
 
     const rendererSrc = fs.readFileSync(path.resolve(__dirname, "../src/scene/renderer.ts"), "utf8");
     assert.ok(rendererSrc.includes("cachedCanvasRect"), "ElswordRenderer must cache canvas rect instead of calling getBoundingClientRect() twice every frame");
-
-    // 5. Strict in-dungeon menu/modal lock + large ceremonial Dungeon Clear Modal invariants
-    const { WindowManagerWidget } = await import("../src/hud/widgets/utilityWidgets.ts");
-    const { HudEventBus } = await import("../src/hud/eventBus.ts");
-    const wm = new WindowManagerWidget();
-    const bus = new HudEventBus();
-    wm["ctx"] = { bus, callbacks: {}, getInventory: () => null };
-    wm.toggleWindow("win-bag");
-    assert.equal(wm.getOpenWindowId(), "win-bag");
-    wm.setAllWindowsLocked(true);
-    assert.equal(wm.getOpenWindowId(), null, "Locking windows on dungeon entry must close open inventory immediately");
-    for (const blocked of [
-      "win-bag",
-      "win-worlds",
-      "win-dungeons",
-      "win-shop",
-      "win-skill",
-      "win-guild",
-      "win-companions",
-      "win-sparring",
-      "win-pvp",
-      "win-hub",
-      "win-server",
-      "win-help",
-    ]) {
-      wm.toggleWindow(blocked);
-      assert.equal(wm.getOpenWindowId(), null, `Window '${blocked}' must stay strictly blocked inside dungeons`);
-    }
-    wm.setAllWindowsLocked(false);
-    wm.toggleWindow("win-bag");
-    assert.equal(wm.getOpenWindowId(), "win-bag", "Unlocking after dungeon exit restores normal window access");
-
-    const cssSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
-    assert.match(
-      cssSrc,
-      /body\.dungeon-active\s+#mob-top-actions[\s\S]*?body\.dungeon-active\s+\.el-window[\s\S]*?display:\s*none\s*!important/,
-      "body.dungeon-active must hide top-right menus, minimap, atmosphere popover, and modal windows"
-    );
-    assert.match(
-      cssSrc,
-      /\.dg-clear-card\.dg-clear-ceremony[\s\S]*?width:\s*min\(980px,\s*94vw\)/,
-      "Dungeon Clear Ceremony modal must be large (up to 980px / 94vw)"
-    );
-
-    const uiSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/dungeonUi.ts"), "utf8");
-    assert.ok(uiSrc.includes("dg-clear-ceremony"), "DungeonController must render ceremonial clear modal");
-    assert.ok(uiSrc.includes("dg-rank-medallion"), "DungeonController must render giant rank medallion");
-    assert.ok(uiSrc.includes("dg-clear-rays"), "DungeonController must render victory cathedral rays");
-    assert.ok(uiSrc.includes("VICTORY · DUNGEON CLEARED"), "DungeonController must render ceremonial victory header");
   } finally {
     if (!origDocument) {
       delete globalThis.document;
@@ -2161,4 +2112,55 @@ test("Pass 7: Smooth mob death shader dissolve (0 blink-out), Bip01 root-motion 
   assert.ok(uiSrc.includes("dg-rank-medallion"), "DungeonController must render giant rank medallion");
   assert.ok(uiSrc.includes("dg-clear-rays"), "DungeonController must render victory cathedral rays");
   assert.ok(uiSrc.includes("VICTORY · DUNGEON CLEARED"), "DungeonController must render ceremonial victory header");
+});
+
+test("AAA Anime Gacha Dungeon Campaign Atlas: all 10 painted WebP maps exist on disk, landmark alignment & pedagogical wayfinder", async () => {
+  const {
+    DUNGEON_CONTINENT_MAP_ART_URL,
+    getAllDungeonRegionPlacements,
+    buildDungeonRegionNodeLayout,
+    resolveRecommendedNextDungeon,
+  } = await import("../src/dungeons/dungeonWorldMapLayout.ts");
+
+  const webPublic = path.resolve(__dirname, "../public");
+  const allPlacements = getAllDungeonRegionPlacements();
+  assert.equal(allPlacements.length, 9);
+
+  // 1. Verify Continental Atlas WebP + all 9 Region Campaign WebPs exist as valid non-trivial WebP files!
+  const expectedUrls = [DUNGEON_CONTINENT_MAP_ART_URL, ...allPlacements.map((p) => p.mapArtUrl)];
+  assert.equal(new Set(expectedUrls).size, 10, "Must have 1 continental map + 9 unique region paintings");
+  for (const url of expectedUrls) {
+    const filePath = path.join(webPublic, url.replace(/^\//, ""));
+    assert.ok(fs.existsSync(filePath), `Missing painted dungeon map WebP: ${url}`);
+    const buf = fs.readFileSync(filePath);
+    assert.ok(buf.byteLength > 40_000, `Painted map WebP too small: ${url} (${buf.byteLength}B)`);
+    assert.equal(buf.subarray(0, 4).toString("ascii"), "RIFF", `${url} must have RIFF header`);
+    assert.equal(buf.subarray(8, 12).toString("ascii"), "WEBP", `${url} must be valid WEBP`);
+  }
+
+  // 2. Verify pedagogical wayfinder & gacha stage codes (`1-1`, `1-2`, `...-EX`) across all 49 dungeons
+  const manifest = loadJson("dungeons_manifest.json");
+  const rec0 = resolveRecommendedNextDungeon(manifest.dungeons, {});
+  assert.ok(rec0 && rec0.region === "Ruben", "Fresh campaign must point NEXT beacon at Ruben first dungeon");
+
+  const fakeClears = { [rec0.slug]: { slug: rec0.slug, bestRank: "SS", fastestSecs: 45, clears: 1 } };
+  const rec1 = resolveRecommendedNextDungeon(manifest.dungeons, fakeClears);
+  assert.ok(rec1 && rec1.slug !== rec0.slug, "Clearing first dungeon must advance NEXT frontier beacon");
+
+  for (const reg of manifest.regions) {
+    const inReg = manifest.dungeons.filter((d) => d.region === reg);
+    const { nodes } = buildDungeonRegionNodeLayout(inReg);
+    assert.equal(nodes.length, inReg.length);
+    for (const n of nodes) {
+      assert.match(n.stageCode, /^(?:\d+|EX)-(?:\d+|EX\d*)$/, `Invalid stage code '${n.stageCode}' for ${n.entry.slug}`);
+    }
+  }
+
+  // 3. Verify DungeonController UI uses painted art, 3-step wayfinder, spoils preview & zero raw 'Factory:' label
+  const uiSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/dungeonUi.ts"), "utf8");
+  assert.ok(uiSrc.includes("DUNGEON_CONTINENT_MAP_ART_URL"), "Must render painted continental map");
+  assert.ok(uiSrc.includes("dg-wayfinder"), "Must render 3-step Realm -> Stage -> Deploy wayfinder");
+  assert.ok(uiSrc.includes("dg-chapter-cartouche"), "Must render gacha chapter cartouche banner");
+  assert.ok(uiSrc.includes("dg-spoils-row"), "Must render expected victory spoils preview");
+  assert.equal(uiSrc.includes("Factory: <b>"), false, "Must NOT leak internal 'Factory:' jargon to players");
 });
