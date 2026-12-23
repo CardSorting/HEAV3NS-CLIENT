@@ -224,11 +224,23 @@ export class PlatformBillingBridge {
           error: "Native store billing plugin is unavailable on this device build.",
         };
       }
-      const rawPurchase = await plugin.purchase({
-        productId,
-        appAccountToken: this.online.account.account_id,
-        obfuscatedAccountId: this.online.account.account_id,
-      });
+      let rawPurchase: Awaited<ReturnType<NativeBillingPlugin["purchase"]>>;
+      try {
+        rawPurchase = await plugin.purchase({
+          productId,
+          appAccountToken: this.online.account.account_id,
+          obfuscatedAccountId: this.online.account.account_id,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err ?? "");
+        const cancelled = /cancel/i.test(msg);
+        return {
+          ok: false,
+          error: cancelled
+            ? "Purchase cancelled."
+            : "Store purchase could not be started. Please check your connection and try again.",
+        };
+      }
 
       if (rawPurchase.status === "cancelled") {
         return { ok: false, error: "Purchase cancelled." };
@@ -236,35 +248,62 @@ export class PlatformBillingBridge {
       if (rawPurchase.status === "pending") {
         return { ok: true, pending: true, finish_allowed: false };
       }
+      if (rawPurchase.status === "failed") {
+        return {
+          ok: false,
+          error: "Store payment did not complete. If you were charged, tap Restore Purchases.",
+        };
+      }
 
       if (rawPurchase.platform === "apple" && rawPurchase.signedTransactionInfo) {
-        const verified = await this.online.verifyAppleIap(rawPurchase.signedTransactionInfo);
-        if (verified.ok && verified.finish_allowed && rawPurchase.transactionId) {
-          await plugin.finishTransaction?.({ transactionId: rawPurchase.transactionId });
-          triggerNativeHaptic("heavy");
+        try {
+          const verified = await this.online.verifyAppleIap(rawPurchase.signedTransactionInfo);
+          if (verified.ok && verified.finish_allowed && rawPurchase.transactionId) {
+            await plugin.finishTransaction?.({ transactionId: rawPurchase.transactionId }).catch(() => {});
+            triggerNativeHaptic("heavy");
+          }
+          return verified;
+        } catch {
+          return {
+            ok: false,
+            error: "Receipt verification was interrupted. Tap Restore Purchases to finish delivery.",
+          };
         }
-        return verified;
       }
 
       if (rawPurchase.platform === "google" && rawPurchase.purchaseToken) {
-        const verified = await this.online.verifyGoogleIap({
-          package_name: rawPurchase.packageName,
-          product_id: rawPurchase.productId || productId,
-          purchase_token: rawPurchase.purchaseToken,
-          order_id: rawPurchase.orderId,
-          obfuscated_account_id: this.online.account.account_id,
-        });
-        if (verified.ok && !verified.pending) {
-          triggerNativeHaptic("heavy");
+        try {
+          const verified = await this.online.verifyGoogleIap({
+            package_name: rawPurchase.packageName,
+            product_id: rawPurchase.productId || productId,
+            purchase_token: rawPurchase.purchaseToken,
+            order_id: rawPurchase.orderId,
+            obfuscated_account_id: this.online.account.account_id,
+          });
+          if (verified.ok && !verified.pending) {
+            triggerNativeHaptic("heavy");
+          }
+          return verified;
+        } catch {
+          return {
+            ok: false,
+            error: "Play Store verification was interrupted. Tap Restore Purchases to finish delivery.",
+          };
         }
-        return verified;
       }
 
       return { ok: false, error: "Store purchase did not return a verifiable receipt." };
     }
 
     // Browser dev/sandbox mode (never reachable inside iOS/Android native shell)
-    return this.online.verifySandboxIap(productId);
+    try {
+      return await this.online.verifySandboxIap(productId);
+    } catch {
+      return {
+        ok: false,
+        error: "Could not reach the Treasury server. Please check your connection and retry.",
+      };
+    }
   }
 
   /** Apple Guideline 3.1.1 & Google Play Restore Purchases flow. */

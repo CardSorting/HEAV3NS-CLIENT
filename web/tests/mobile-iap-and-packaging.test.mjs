@@ -251,16 +251,52 @@ test("TopUpModalController exposes Apple 3.1.1(a) Drop Rates, IAP top-up & atomi
   await modal.open("store");
   assert.equal(modal.getSnapshot().productsCount, 1);
 
+  // Preview confirmation step opens & cancels cleanly without charging
+  modal.openPurchasePreview("com.heav3ns.kc.pack_980");
+  assert.equal(modal.getSnapshot().pendingConfirmProductId, "com.heav3ns.kc.pack_980");
+  modal.cancelPurchasePreview();
+  assert.equal(modal.getSnapshot().pendingConfirmProductId, null);
+
   const buy = await modal.buyProduct("com.heav3ns.kc.pack_980");
   assert.equal(buy.ok, true);
   assert.equal(modal.getSnapshot().kchingBalance, 2960);
+
+  // Custom convert amount clamps cleanly to available K-Ching balance
+  modal.setConvertAmount(999999);
+  assert.equal(modal.getSnapshot().convertAmount, 2960);
+  modal.setConvertAmount(1600);
+  assert.equal(modal.getSnapshot().convertAmount, 1600);
 
   const conv = await modal.convertKc(1600);
   assert.equal(conv.ok, true);
   assert.equal(modal.getSnapshot().kchingBalance, 1360);
   assert.equal(modal.getSnapshot().astrals, 4800);
   assert.equal(updates.length, 2);
+
+  // Over-budget conversion is cleanly rejected before network call
+  const over = await modal.convertKc(5000);
+  assert.equal(over.ok, false);
   modal.dispose();
+
+  // Verify full-width CSS shell (no cramped 520px sheet) & native throw resilience
+  const css = fs.readFileSync(path.join(WEB_DIR, "src/ui/elswordHud.css"), "utf8");
+  assert.ok(css.includes("width: min(96vw, 1140px);"), "Treasury modal must use full-width responsive shell");
+  assert.ok(css.includes(".tu-packs-grid"), "Treasury modal must render 3x2 crystal pack showcase grid");
+  assert.ok(css.includes(".tu-confirm-card"), "Treasury modal must include purchase confirmation overlay");
+
+  const throwingBridge = new PlatformBillingBridge(online, {
+    platform: "ios",
+    nativePlugin: {
+      fetchProducts: async () => ({ products: [] }),
+      purchase: async () => {
+        throw new Error("StoreKit user cancelled");
+      },
+      queryRestorablePurchases: async () => ({ receipts: [] }),
+    },
+  });
+  const cancelledRes = await throwingBridge.purchaseProduct("com.heav3ns.kc.pack_980");
+  assert.equal(cancelledRes.ok, false);
+  assert.equal(cancelledRes.error, "Purchase cancelled.");
 });
 
 test("TitleAuthModalController enforces Apple 5.1.1(v) exact-username confirmation before Account Deletion", async () => {

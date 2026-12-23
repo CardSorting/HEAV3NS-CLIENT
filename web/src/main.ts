@@ -1417,6 +1417,10 @@ async function bootstrap(): Promise<void> {
     },
     onRequestTopUp() {
       if (topUpModalRef && (onlineServiceRef?.serverReachable || isNativeMobileShell())) {
+        topUpModalRef.syncWallet({
+          kchingBalance: cashShopRef?.getWalletBalance() ?? 0,
+          astrals: economyLedger.getWallet().astrals,
+        });
         void topUpModalRef.open("store");
         return true;
       }
@@ -1703,6 +1707,14 @@ async function bootstrap(): Promise<void> {
       }
     },
     onOpenPhotoMode: () => photoMode.open(),
+    onOpenTreasury: (tab) => {
+      if (!topUpModalRef) return;
+      topUpModalRef.syncWallet({
+        kchingBalance: cashShopRef?.getWalletBalance() ?? 0,
+        astrals: economyLedger.getWallet().astrals,
+      });
+      void topUpModalRef.open(tab);
+    },
     onGoToActivity: (id) => {
       if (id === "visit_realm") hud.toggleWindow("win-worlds");
       else if (id === "pose_or_photo") photoMode.open();
@@ -2079,12 +2091,18 @@ async function bootstrap(): Promise<void> {
         }
         if (typeof astrals === "number") {
           economyLedger.setAstrals(astrals);
+          wishCtrlRef?.render();
         }
         void triggerNativeHaptic("medium");
       },
       onRequireSignIn: () => {
         topUpModal.close();
         titleAuthModalRef?.open({ mode: "signin", enterOnSuccess: false });
+      },
+      onOpenWish: () => {
+        if (wishCtrlRef && !wishCtrlRef.isOpen()) {
+          void wishCtrlRef.toggle();
+        }
       },
       onClickSfx: () => uiSfx.play("click"),
       onLog: (line) => hud.appendChat(line, "system"),
@@ -3555,16 +3573,28 @@ async function bootstrap(): Promise<void> {
         return;
       }
       if (lowerCmd === "/topup" || lowerCmd === "/store") {
+        topUpModal.syncWallet({
+          kchingBalance: cashShop.getWalletBalance(),
+          astrals: economyLedger.getWallet().astrals,
+        });
         void topUpModal.open("store");
         inpChat.value = "";
         return;
       }
       if (lowerCmd === "/convert") {
+        topUpModal.syncWallet({
+          kchingBalance: cashShop.getWalletBalance(),
+          astrals: economyLedger.getWallet().astrals,
+        });
         void topUpModal.open("convert");
         inpChat.value = "";
         return;
       }
       if (lowerCmd === "/rates" || lowerCmd === "/odds") {
+        topUpModal.syncWallet({
+          kchingBalance: cashShop.getWalletBalance(),
+          astrals: economyLedger.getWallet().astrals,
+        });
         void topUpModal.open("odds");
         inpChat.value = "";
         return;

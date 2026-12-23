@@ -36,6 +36,7 @@ export interface WishControllerCallbacks {
   onGrantPrize: (prize: GachaPrizeSpec, equipImmediately: boolean) => void;
   onTryOnPrize3d: (prize: GachaPrizeSpec) => void;
   onOpenPhotoMode: () => void;
+  onOpenTreasury?: (tab: "store" | "convert" | "odds") => void;
   onGoToActivity?: (id: DailyCommissionId) => void;
   onOpenChange?: (open: boolean) => void;
   onClickSfx?: () => void;
@@ -741,6 +742,10 @@ export class WishController {
           this.showToast(nowLocked ? "🔒 Relic locked (protected from Break All)." : "🔓 Relic unlocked.");
         },
         onActivateBlessing: () => {
+          if (this.cb.onOpenTreasury) {
+            this.cb.onOpenTreasury("store");
+            return;
+          }
           const res = this.economy.activateBlessingPass(30);
           this.showToast(
             `🌙 Blessing of the Astral Sky active! +${res.instantAstrals + res.dailyAstrals} ✦ granted.`
@@ -771,6 +776,10 @@ export class WishController {
           }
         },
         onSandboxTopUp: () => {
+          if (this.cb.onOpenTreasury) {
+            this.cb.onOpenTreasury("convert");
+            return;
+          }
           this.economy.applyDelta({ astrals: 1_600 });
           this.showToast("✦ Sandbox grant: +1,600 Astrals added!");
         },

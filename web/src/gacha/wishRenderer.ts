@@ -547,7 +547,7 @@ export function renderWishHallDom(
                   ? `<button type="button" class="h3-wish-btn gold h3-pass-cta h3-cue-pulse" data-claim-blessing="1">✦ Claim +90 ✦ Today <i class="h3-cue-arrow">➜</i></button>`
                   : `<button type="button" class="h3-wish-btn gold h3-pass-cta" data-activate-blessing="1">🌙 Activate 30-Day Pass <i class="h3-cue-arrow">➜</i></button>`
               }
-              <button type="button" class="h3-wish-btn ghost" data-sandbox-topup="1">+1,600 ✦ Test Grant</button>
+              <button type="button" class="h3-wish-btn ghost" data-sandbox-topup="1">Exchange K-Ching → Astrals</button>
             </div>
           </div>
         </div>

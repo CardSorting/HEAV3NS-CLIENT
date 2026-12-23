@@ -83,6 +83,10 @@ export class CashShopController {
     return this.state !== null;
   }
 
+  public getWalletBalance(): number {
+    return this.state?.balance ?? 0;
+  }
+
   public setWalletBalance(nextKc: number): void {
     if (!this.state) return;
     this.state.setBalance(nextKc);
