@@ -1,16 +1,17 @@
 /**
- * Blue Archive–Inspired Initial Title Menu Controller (`titleMenu.ts`).
+ * Blue Archive–Inspired Initial Title Menu Controller (`titleMenu.ts`) with Mature Auth Gates.
  *
  * Presents a bright, airy, full-bleed sky-blue & white title screen cleanly
- * between the boot `#el-splash` loader and the 3D Character Select Lobby:
+ * between first paint and the 3D Character Select Lobby:
  *   - Crisp floating white/cyan Halo emblem + slanted `HEAV3NS` display logo
- *   - Wide frosted translucent `"TOUCH TO START"` bar (click/tap anywhere or Enter/Space)
- *   - Dual/triple sunlit vista switcher with slow Ken Burns motion
- *   - Minimal corner pills (Audio mute, Server status, Info/Controls)
+ *   - Mobile-first Account Gate pill (`Sign In` / `@username` / `Local Guest`)
+ *   - Wide frosted translucent `"TOUCH TO START"` bar enforcing online Auth Gate when required
+ *   - Triple sunlit vista switcher with slow Ken Burns motion
  *   - Luminous sky-white flash dissolve into the Character Select Lobby
  */
 
 export type TitleSceneId = "campus" | "horizon" | "sanctum";
+export type TitleAuthGateState = "checking" | "required" | "authenticated" | "offline_guest";
 
 export interface TitleSceneSpec {
   id: TitleSceneId;
@@ -26,6 +27,9 @@ export const TITLE_SCENES: readonly TitleSceneSpec[] = Object.freeze([
 
 export interface TitleMenuCallbacks {
   onStart: () => void | Promise<void>;
+  onRequireAuth?: () => void;
+  onOpenAuth?: () => void;
+  isAuthModalOpen?: () => boolean;
   onToggleMute?: () => boolean;
   onUnlockAudio?: () => void;
   isMuted?: () => boolean;
@@ -45,6 +49,8 @@ export interface TitleMenuSnapshot {
   scene: TitleSceneId;
   rosterCount: number;
   serverStatus: "local" | "connecting" | "online";
+  authGateState: TitleAuthGateState;
+  authUsername: string | null;
 }
 
 export class TitleMenuController {
@@ -58,16 +64,24 @@ export class TitleMenuController {
   private activeScene: TitleSceneId = "campus";
   private rosterCount = 0;
   private serverStatus: "local" | "connecting" | "online" = "local";
+  private authGateState: TitleAuthGateState;
+  private authUsername: string | null = null;
   private sceneTimer: ReturnType<typeof setInterval> | null = null;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
   constructor(rootEl: HTMLElement | null, cb: TitleMenuCallbacks) {
     this.rootEl = rootEl;
     this.cb = cb;
+    // Default to checking only when an auth gate callback is wired; otherwise stay backward-compatible.
+    this.authGateState = cb.onRequireAuth ? "checking" : "offline_guest";
     this.onKeyDownBound = (e: KeyboardEvent) => {
-      if (!this.visible || this.starting) return;
+      if (!this.visible || this.starting || this.cb.isAuthModalOpen?.()) return;
       const target = e.target as HTMLElement | null;
-      if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT") {
+      if (
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT"
+      ) {
         return;
       }
       if (e.key === "Enter" || e.key === " ") {
@@ -96,6 +110,8 @@ export class TitleMenuController {
       scene: this.activeScene,
       rosterCount: this.rosterCount,
       serverStatus: this.serverStatus,
+      authGateState: this.authGateState,
+      authUsername: this.authUsername,
     };
   }
 
@@ -105,10 +121,27 @@ export class TitleMenuController {
       this.bootError = null;
     }
     this.syncDom();
-    if (ready && this.pendingStart && this.visible && !this.starting) {
+    this.tryDrainPendingStart();
+  }
+
+  public setAuthState(state: TitleAuthGateState, username?: string | null): void {
+    this.authGateState = state;
+    this.authUsername = state === "authenticated" ? username ?? this.authUsername : null;
+    this.syncDom();
+    this.tryDrainPendingStart();
+  }
+
+  private tryDrainPendingStart(): void {
+    if (!this.pendingStart || !this.visible || this.starting || !this.ready) return;
+    if (this.authGateState === "checking") return;
+    if (this.authGateState === "required") {
       this.pendingStart = false;
-      void this.triggerStart();
+      this.syncDom();
+      this.cb.onRequireAuth?.();
+      return;
     }
+    this.pendingStart = false;
+    void this.triggerStart();
   }
 
   public setBootError(message: string | null): void {
@@ -166,12 +199,17 @@ export class TitleMenuController {
   }
 
   public async triggerStart(): Promise<void> {
-    if (!this.visible || this.starting) return;
+    if (!this.visible || this.starting || this.cb.isAuthModalOpen?.()) return;
     if (this.bootError) {
       if (typeof window !== "undefined") window.location.reload();
       return;
     }
-    if (!this.ready) {
+    if (this.authGateState === "required" && this.cb.onRequireAuth) {
+      this.cb.onClickSfx?.();
+      this.cb.onRequireAuth();
+      return;
+    }
+    if (!this.ready || this.authGateState === "checking") {
       this.pendingStart = true;
       this.cb.onClickSfx?.();
       this.syncDom();
@@ -217,6 +255,8 @@ export class TitleMenuController {
       const next = TITLE_SCENES[(idx + 1) % TITLE_SCENES.length];
       this.setScene(next.id);
     }, 9500);
+    const maybeUnref = this.sceneTimer as unknown as { unref?: () => void };
+    if (typeof maybeUnref.unref === "function") maybeUnref.unref();
   }
 
   private stopAutoRotate(): void {
@@ -231,6 +271,18 @@ export class TitleMenuController {
     this.rootEl.addEventListener("click", (e) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
+
+      // Ignore clicks inside the Title Auth Modal overlay
+      if (target.closest("#el-title-auth-modal")) {
+        return;
+      }
+
+      if (target.closest("[data-tm-account]")) {
+        e.stopPropagation();
+        this.cb.onClickSfx?.();
+        this.cb.onOpenAuth?.();
+        return;
+      }
 
       const dot = target.closest<HTMLButtonElement>("[data-tm-scene]");
       if (dot?.dataset.tmScene) {
@@ -264,7 +316,7 @@ export class TitleMenuController {
         this.cb.onOpenHelp?.();
         return;
       }
-      // Iconic Blue Archive behavior: clicking/tapping anywhere on the open vista enters!
+      // Iconic Blue Archive behavior: clicking/tapping anywhere on the open vista enters or opens Auth Gate!
       void this.triggerStart();
     });
   }
@@ -272,6 +324,7 @@ export class TitleMenuController {
   private syncDom(): void {
     if (!this.rootEl) return;
     this.rootEl.setAttribute("data-scene", this.activeScene);
+    this.rootEl.setAttribute("data-auth-gate", this.authGateState);
     this.rootEl.querySelectorAll<HTMLButtonElement>("[data-tm-scene]").forEach((dot) => {
       const active = dot.dataset.tmScene === this.activeScene;
       dot.classList.toggle("is-active", active);
@@ -285,28 +338,56 @@ export class TitleMenuController {
     const rosterEl = this.rootEl.querySelector<HTMLElement>("[data-tm-roster]");
     if (rosterEl) {
       rosterEl.textContent =
-        this.rosterCount === 1
-          ? "1 Hero Ready"
-          : `${this.rosterCount} Heroes Ready`;
+        this.rosterCount === 1 ? "1 Hero Ready" : `${this.rosterCount} Heroes Ready`;
     }
+
+    const accountBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-tm-account]");
+    if (accountBtn) {
+      accountBtn.dataset.authState = this.authGateState;
+      const lbl = accountBtn.querySelector<HTMLElement>("[data-tm-account-label]");
+      if (lbl) {
+        if (this.authGateState === "authenticated" && this.authUsername) {
+          lbl.textContent = `@${this.authUsername}`;
+        } else if (this.authGateState === "checking") {
+          lbl.textContent = "Checking...";
+        } else if (this.authGateState === "required") {
+          lbl.textContent = "Sign In";
+        } else {
+          lbl.textContent = "Local Guest";
+        }
+      }
+    }
+
     const startBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-tm-start]");
     if (startBtn) {
-      startBtn.classList.toggle("is-preparing", !this.ready && !this.bootError);
+      startBtn.classList.toggle(
+        "is-preparing",
+        (!this.ready || this.authGateState === "checking") && !this.bootError
+      );
       startBtn.classList.toggle("is-error", Boolean(this.bootError));
+      startBtn.classList.toggle("is-auth-locked", this.authGateState === "required");
       const mainLabel = startBtn.querySelector<HTMLElement>(".h3-tm-start-text b");
       const subLabel = startBtn.querySelector<HTMLElement>(".h3-tm-start-text small");
       if (mainLabel && subLabel) {
         if (this.bootError) {
           mainLabel.textContent = "UNABLE TO ENTER · RETRY";
           subLabel.textContent = this.bootError;
-        } else if (!this.ready) {
-          mainLabel.textContent = this.pendingStart ? "ENTERING SANCTUARY..." : "PREPARING REALM...";
+        } else if (!this.ready || this.authGateState === "checking") {
+          mainLabel.textContent = this.pendingStart
+            ? "ENTERING SANCTUARY..."
+            : "PREPARING REALM...";
           subLabel.textContent = this.pendingStart
-            ? "OPENING CHARACTER SANCTUARY AS SOON AS READY"
-            : "SYNCHRONIZING REALM · CLICK TO ENTER";
+            ? "OPENING AS SOON AS READY"
+            : "SYNCHRONIZING REALM · TAP TO ENTER";
+        } else if (this.authGateState === "required") {
+          mainLabel.textContent = "SIGN IN TO START";
+          subLabel.textContent = "TAP TO SIGN IN OR CREATE ACCOUNT";
+        } else if (this.authGateState === "authenticated" && this.authUsername) {
+          mainLabel.textContent = "TOUCH TO START";
+          subLabel.textContent = `SIGNED IN AS @${this.authUsername.toUpperCase()} · TAP TO ENTER`;
         } else {
           mainLabel.textContent = "TOUCH TO START";
-          subLabel.textContent = "CLICK ANYWHERE · PRESS ENTER";
+          subLabel.textContent = "LOCAL SAVE · TAP ANYWHERE OR PRESS ENTER";
         }
       }
     }

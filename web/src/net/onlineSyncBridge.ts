@@ -12,6 +12,7 @@
  */
 import {
   generateIdempotencyKey,
+  type OnlineAuthResult,
   type OnlineEventMessage,
   type OnlinePresencePeer,
   type OnlineProfileBundle,
@@ -381,20 +382,44 @@ export class OnlineSyncBridge {
     return false;
   }
 
-  public async loginAndHydrate(username: string, password: string): Promise<boolean> {
-    const res = await this.client.registerOrLogin(username, password);
-    if (!res.ok) {
-      this.cb.onStatusLog?.(`[ONLINE] ${res.error ?? "Offline fallback active."}`);
-      return false;
-    }
+  private completeAuthHydration(res: OnlineAuthResult, fallbackName: string): void {
     if (res.profile) {
       this.cb.onHydrateProfile?.(res.profile);
     }
     this.startLiveStreams();
     void this.drainOutbox();
     this.cb.onStatusLog?.(
-      `[ONLINE] Authenticated '${res.account?.username ?? username}' (uid=${res.account?.user_uid ?? 0}).`
+      `[ONLINE] Authenticated '${res.account?.username ?? fallbackName}' (uid=${res.account?.user_uid ?? 0}).`
     );
+  }
+
+  public async loginAccount(username: string, password: string): Promise<OnlineAuthResult> {
+    const res = await this.client.login(username, password);
+    if (!res.ok) {
+      this.cb.onStatusLog?.(`[ONLINE] ${res.error ?? "Sign in failed."}`);
+      return res;
+    }
+    this.completeAuthHydration(res, username);
+    return res;
+  }
+
+  public async registerAccount(username: string, password: string): Promise<OnlineAuthResult> {
+    const res = await this.client.register(username, password);
+    if (!res.ok) {
+      this.cb.onStatusLog?.(`[ONLINE] ${res.error ?? "Account creation failed."}`);
+      return res;
+    }
+    this.completeAuthHydration(res, username);
+    return res;
+  }
+
+  public async loginAndHydrate(username: string, password: string): Promise<boolean> {
+    const res = await this.client.registerOrLogin(username, password);
+    if (!res.ok) {
+      this.cb.onStatusLog?.(`[ONLINE] ${res.error ?? "Offline fallback active."}`);
+      return false;
+    }
+    this.completeAuthHydration(res, username);
     return true;
   }
 

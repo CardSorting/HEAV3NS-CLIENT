@@ -1,0 +1,565 @@
+/**
+ * Mobile-First Title Screen Auth & Account Creation Modal (`titleAuthModal.ts`).
+ *
+ * Implements GALXAI's mature authentication lifecycle on the Astralyn Title Screen:
+ * - Explicit Sign In (`POST /v1/auth/login`) vs Create Account (`POST /v1/auth/register`) tabs
+ *   plus an Authenticated Account & Session Sheet (`Enter Astralyn`, `Sign Out`, `Sign Out All Devices`).
+ * - Large thumb-friendly focus touch targets (`>= 48–56px` buttons, `54px` `16px`-font inputs
+ *   preventing iOS Safari auto-zoom, `48×48px` show/hide password toggle, safe-area sheet scroll).
+ * - Structured GALXAI security error banner (`classifyAuthError`): live `Retry in Xs` countdown
+ *   on `429`/`503` lockouts, one-tap `"Sign in as <user> instead"` on `409 duplicate_account`,
+ *   copyable reference IDs, and deterministic `"Continue Offline (Local Save)"` escape hatch.
+ */
+import {
+  classifyAuthError,
+  evaluatePasswordStrength,
+  formatRetryCountdown,
+  validatePasswordClient,
+  validateUsernameClient,
+  type ClassifiedAuthError,
+} from "../net/authErrors.ts";
+import type { OnlineAccountSummary, OnlineAuthResult } from "../net/onlineServiceClient.ts";
+
+export type TitleAuthModalMode = "signin" | "signup" | "account";
+
+export interface TitleAuthModalCallbacks {
+  onSignIn: (username: string, password: string) => Promise<OnlineAuthResult>;
+  onSignUp: (username: string, password: string) => Promise<OnlineAuthResult>;
+  onSignOut: (revokeAll: boolean) => Promise<void>;
+  onContinueOffline: (enterImmediately: boolean) => void;
+  onAuthenticatedProceed: (account: OnlineAccountSummary, enterImmediately: boolean) => void;
+  onClickSfx?: () => void;
+}
+
+export interface TitleAuthModalSnapshot {
+  open: boolean;
+  mode: TitleAuthModalMode;
+  submitting: boolean;
+  countdownSecs: number;
+  enterOnSuccess: boolean;
+  account: OnlineAccountSummary | null;
+  profileRevision: number | null;
+  serverReachable: boolean;
+  lastError: ClassifiedAuthError | null;
+}
+
+const SVG_EYE =
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const SVG_EYE_OFF =
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
+
+export class TitleAuthModalController {
+  private readonly rootEl: HTMLElement | null;
+  private readonly cb: TitleAuthModalCallbacks;
+
+  private openState = false;
+  private mode: TitleAuthModalMode = "signin";
+  private submitting = false;
+  private enterOnSuccess = false;
+  private account: OnlineAccountSummary | null = null;
+  private profileRevision: number | null = null;
+  private serverReachable = true;
+  private lastError: ClassifiedAuthError | null = null;
+  private passwordVisible = false;
+  private countdownSecs = 0;
+  private countdownTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly onKeyDownBound: (e: KeyboardEvent) => void;
+
+  constructor(rootEl: HTMLElement | null, cb: TitleAuthModalCallbacks) {
+    this.rootEl = rootEl;
+    this.cb = cb;
+    this.onKeyDownBound = (e: KeyboardEvent) => {
+      if (!this.openState) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.close();
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("keydown", this.onKeyDownBound);
+    }
+    this.bindEvents();
+    this.syncDom();
+  }
+
+  public isOpen(): boolean {
+    return this.openState;
+  }
+
+  public getSnapshot(): TitleAuthModalSnapshot {
+    return {
+      open: this.openState,
+      mode: this.mode,
+      submitting: this.submitting,
+      countdownSecs: this.countdownSecs,
+      enterOnSuccess: this.enterOnSuccess,
+      account: this.account,
+      profileRevision: this.profileRevision,
+      serverReachable: this.serverReachable,
+      lastError: this.lastError,
+    };
+  }
+
+  public setSessionState(
+    account: OnlineAccountSummary | null,
+    profileRevision: number | null,
+    serverReachable: boolean
+  ): void {
+    this.account = account;
+    this.profileRevision = profileRevision;
+    this.serverReachable = serverReachable;
+    if (account && this.mode !== "account") {
+      this.mode = "account";
+    } else if (!account && this.mode === "account") {
+      this.mode = "signin";
+    }
+    this.syncDom();
+  }
+
+  public showSessionExpiredBanner(reason?: string): void {
+    this.lastError = classifyAuthError(
+      { status: 401, message: reason || "session expired" },
+      "session"
+    );
+    this.syncDom();
+  }
+
+  public open(options?: {
+    mode?: TitleAuthModalMode;
+    enterOnSuccess?: boolean;
+    prefillUsername?: string;
+    notice?: ClassifiedAuthError | null;
+  }): void {
+    this.openState = true;
+    this.enterOnSuccess = Boolean(options?.enterOnSuccess);
+    if (options?.mode) {
+      this.mode = options.mode;
+    } else {
+      this.mode = this.account ? "account" : "signin";
+    }
+    if (options?.notice !== undefined) {
+      this.lastError = options.notice;
+    }
+    if (this.rootEl) {
+      this.rootEl.hidden = false;
+      this.rootEl.classList.add("is-open");
+      this.rootEl.setAttribute("aria-hidden", "false");
+      if (options?.prefillUsername) {
+        const userInp = this.rootEl.querySelector<HTMLInputElement>("[data-auth-username]");
+        if (userInp) userInp.value = options.prefillUsername;
+      }
+    }
+    this.syncDom();
+    // Focus primary interactive field for seamless mobile/keyboard ergonomics
+    if (this.rootEl && this.mode !== "account") {
+      const userInp = this.rootEl.querySelector<HTMLInputElement>("[data-auth-username]");
+      const passInp = this.rootEl.querySelector<HTMLInputElement>("[data-auth-password]");
+      const target = userInp && !userInp.value.trim() ? userInp : passInp ?? userInp;
+      if (target) {
+        setTimeout(() => target.focus(), 40);
+      }
+    }
+  }
+
+  public close(): void {
+    if (!this.openState) return;
+    this.openState = false;
+    this.enterOnSuccess = false;
+    if (this.rootEl) {
+      this.rootEl.classList.remove("is-open");
+      this.rootEl.hidden = true;
+      this.rootEl.setAttribute("aria-hidden", "true");
+    }
+  }
+
+  public setMode(mode: TitleAuthModalMode): void {
+    if (this.submitting) return;
+    if (mode === "account" && !this.account) return;
+    this.mode = mode;
+    this.lastError = null;
+    this.clearCountdown();
+    this.syncDom();
+  }
+
+  public async submitCredentials(
+    rawUsername: string,
+    password: string,
+    confirmPassword?: string
+  ): Promise<OnlineAuthResult> {
+    if (this.submitting || this.countdownSecs > 0) {
+      return { ok: false, error: "Request already in progress or cooling down." };
+    }
+    const context = this.mode === "signup" ? "signup" : "login";
+    const userErr = validateUsernameClient(rawUsername);
+    if (userErr) {
+      this.lastError = classifyAuthError({ status: 400, code: "validation_error", message: userErr }, context);
+      this.syncDom();
+      return { ok: false, status: 400, code: "validation_error", error: userErr };
+    }
+    const passErr = validatePasswordClient(
+      password,
+      this.mode === "signup" ? confirmPassword ?? "" : undefined
+    );
+    if (passErr) {
+      this.lastError = classifyAuthError({ status: 400, code: "validation_error", message: passErr }, context);
+      this.syncDom();
+      return { ok: false, status: 400, code: "validation_error", error: passErr };
+    }
+
+    this.submitting = true;
+    this.lastError = null;
+    this.syncDom();
+
+    try {
+      const res =
+        this.mode === "signup"
+          ? await this.cb.onSignUp(rawUsername.trim(), password)
+          : await this.cb.onSignIn(rawUsername.trim(), password);
+
+      if (!res.ok || !res.account) {
+        const classified = classifyAuthError(
+          {
+            status: res.status,
+            code: res.code,
+            classification: res.classification,
+            message: res.error,
+            retryAfterSecs: res.retryAfterSecs,
+            requestId: res.requestId,
+            offline: res.offline,
+          },
+          context
+        );
+        this.lastError = classified;
+        if (classified.retryAfterSecs && classified.retryAfterSecs > 0) {
+          this.startCountdown(classified.retryAfterSecs);
+        }
+        return res;
+      }
+
+      this.account = res.account;
+      this.profileRevision = res.profile?.revision ?? this.profileRevision;
+      this.serverReachable = true;
+      this.lastError = null;
+      this.clearCountdown();
+      this.clearPasswordFields();
+
+      const shouldEnter = this.enterOnSuccess;
+      this.close();
+      this.cb.onAuthenticatedProceed(res.account, shouldEnter);
+      return res;
+    } finally {
+      this.submitting = false;
+      this.syncDom();
+    }
+  }
+
+  public dispose(): void {
+    this.clearCountdown();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("keydown", this.onKeyDownBound);
+    }
+  }
+
+  private clearPasswordFields(): void {
+    if (!this.rootEl) return;
+    const pass = this.rootEl.querySelector<HTMLInputElement>("[data-auth-password]");
+    const confirm = this.rootEl.querySelector<HTMLInputElement>("[data-auth-confirm]");
+    if (pass) pass.value = "";
+    if (confirm) confirm.value = "";
+  }
+
+  private startCountdown(seconds: number): void {
+    this.clearCountdown();
+    this.countdownSecs = Math.max(1, Math.ceil(seconds));
+    this.countdownTimer = setInterval(() => {
+      this.countdownSecs = Math.max(0, this.countdownSecs - 1);
+      if (this.countdownSecs <= 0) {
+        this.clearCountdown();
+      }
+      this.syncDom();
+    }, 1000);
+    const maybeUnref = this.countdownTimer as unknown as { unref?: () => void };
+    if (typeof maybeUnref.unref === "function") maybeUnref.unref();
+  }
+
+  private clearCountdown(): void {
+    if (this.countdownTimer !== null) {
+      clearInterval(this.countdownTimer);
+      this.countdownTimer = null;
+    }
+    this.countdownSecs = 0;
+  }
+
+  private bindEvents(): void {
+    if (!this.rootEl) return;
+
+    this.rootEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      if (target === this.rootEl || target.closest("[data-auth-close]")) {
+        this.cb.onClickSfx?.();
+        this.close();
+        return;
+      }
+
+      const tabBtn = target.closest<HTMLButtonElement>("[data-auth-tab]");
+      if (tabBtn?.dataset.authTab) {
+        this.cb.onClickSfx?.();
+        this.setMode(tabBtn.dataset.authTab as TitleAuthModalMode);
+        return;
+      }
+
+      if (target.closest("[data-auth-toggle-pw]")) {
+        this.cb.onClickSfx?.();
+        this.passwordVisible = !this.passwordVisible;
+        this.syncDom();
+        return;
+      }
+
+      if (target.closest("[data-auth-switch-login]")) {
+        this.cb.onClickSfx?.();
+        this.setMode("signin");
+        const passInp = this.rootEl?.querySelector<HTMLInputElement>("[data-auth-password]");
+        passInp?.focus();
+        return;
+      }
+
+      if (target.closest("[data-auth-copy-ref]")) {
+        const refId = this.lastError?.requestId;
+        if (refId && typeof navigator !== "undefined") {
+          void navigator.clipboard?.writeText(refId).catch(() => undefined);
+          const btn = target.closest<HTMLButtonElement>("[data-auth-copy-ref]");
+          if (btn) {
+            btn.textContent = "Copied";
+            setTimeout(() => {
+              if (btn) btn.textContent = "Copy ID";
+            }, 1600);
+          }
+        }
+        return;
+      }
+
+      if (target.closest("[data-auth-offline]")) {
+        this.cb.onClickSfx?.();
+        const shouldEnter = this.enterOnSuccess;
+        this.close();
+        this.cb.onContinueOffline(shouldEnter);
+        return;
+      }
+
+      if (target.closest("[data-auth-enter]")) {
+        this.cb.onClickSfx?.();
+        const acc = this.account;
+        this.close();
+        if (acc) {
+          this.cb.onAuthenticatedProceed(acc, true);
+        }
+        return;
+      }
+
+      if (target.closest("[data-auth-signout]")) {
+        this.cb.onClickSfx?.();
+        void this.handleSignOut(false);
+        return;
+      }
+
+      if (target.closest("[data-auth-revoke-all]")) {
+        this.cb.onClickSfx?.();
+        void this.handleSignOut(true);
+      }
+    });
+
+    const form = this.rootEl.querySelector<HTMLFormElement>("[data-auth-form]");
+    form?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const userInp = this.rootEl?.querySelector<HTMLInputElement>("[data-auth-username]");
+      const passInp = this.rootEl?.querySelector<HTMLInputElement>("[data-auth-password]");
+      const confirmInp = this.rootEl?.querySelector<HTMLInputElement>("[data-auth-confirm]");
+      void this.submitCredentials(
+        userInp?.value ?? "",
+        passInp?.value ?? "",
+        this.mode === "signup" ? confirmInp?.value ?? "" : undefined
+      );
+    });
+
+    const passInp = this.rootEl.querySelector<HTMLInputElement>("[data-auth-password]");
+    passInp?.addEventListener("input", () => {
+      this.updatePasswordStrengthDom(passInp.value);
+    });
+  }
+
+  private async handleSignOut(revokeAll: boolean): Promise<void> {
+    if (this.submitting) return;
+    this.submitting = true;
+    this.syncDom();
+    try {
+      await this.cb.onSignOut(revokeAll);
+      this.account = null;
+      this.profileRevision = null;
+      this.mode = "signin";
+      this.lastError = null;
+    } finally {
+      this.submitting = false;
+      this.syncDom();
+    }
+  }
+
+  private updatePasswordStrengthDom(password: string): void {
+    if (!this.rootEl) return;
+    const meter = this.rootEl.querySelector<HTMLElement>("[data-auth-strength]");
+    if (!meter) return;
+    const show = this.mode === "signup" && password.length > 0;
+    meter.hidden = !show;
+    if (!show) return;
+    const res = evaluatePasswordStrength(password);
+    meter.dataset.score = String(res.score);
+    const lbl = meter.querySelector<HTMLElement>("[data-auth-strength-label]");
+    if (lbl) lbl.textContent = res.label;
+    meter.querySelectorAll<HTMLElement>("[data-auth-bar]").forEach((bar, idx) => {
+      bar.classList.toggle("is-lit", idx < res.score);
+    });
+  }
+
+  private syncDom(): void {
+    if (!this.rootEl) return;
+    this.rootEl.dataset.mode = this.mode;
+
+    const titleEl = this.rootEl.querySelector<HTMLElement>("[data-auth-heading]");
+    const subEl = this.rootEl.querySelector<HTMLElement>("[data-auth-subtitle]");
+    const tabsWrap = this.rootEl.querySelector<HTMLElement>("[data-auth-tabs]");
+    const formEl = this.rootEl.querySelector<HTMLFormElement>("[data-auth-form]");
+    const accountEl = this.rootEl.querySelector<HTMLElement>("[data-auth-account-view]");
+    const confirmWrap = this.rootEl.querySelector<HTMLElement>("[data-auth-confirm-wrap]");
+    const submitBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-auth-submit]");
+    const passInp = this.rootEl.querySelector<HTMLInputElement>("[data-auth-password]");
+    const confirmInp = this.rootEl.querySelector<HTMLInputElement>("[data-auth-confirm]");
+    const togglePwBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-auth-toggle-pw]");
+
+    const isAccountView = this.mode === "account" && Boolean(this.account);
+    if (tabsWrap) tabsWrap.hidden = isAccountView;
+    if (formEl) formEl.hidden = isAccountView;
+    if (accountEl) accountEl.hidden = !isAccountView;
+
+    if (titleEl && subEl) {
+      if (isAccountView) {
+        titleEl.textContent = "Astralyn Account";
+        subEl.textContent = "Your cloud save and live town presence are synchronized.";
+      } else if (this.mode === "signup") {
+        titleEl.textContent = "Create your account";
+        subEl.textContent = "Save your roster, wardrobe, and live world progress across devices.";
+      } else {
+        titleEl.textContent = "Sign in to HEAV3NS";
+        subEl.textContent = "Enter your credentials to sync your heroes and join live towns.";
+      }
+    }
+
+    this.rootEl.querySelectorAll<HTMLButtonElement>("[data-auth-tab]").forEach((btn) => {
+      const active = btn.dataset.authTab === this.mode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+
+    if (confirmWrap) confirmWrap.hidden = this.mode !== "signup";
+    if (confirmInp) confirmInp.required = this.mode === "signup";
+    if (passInp) {
+      passInp.type = this.passwordVisible ? "text" : "password";
+      passInp.autocomplete = this.mode === "signup" ? "new-password" : "current-password";
+      passInp.enterKeyHint = this.mode === "signup" ? "next" : "go";
+      this.updatePasswordStrengthDom(passInp.value);
+    }
+    if (confirmInp) {
+      confirmInp.type = this.passwordVisible ? "text" : "password";
+    }
+    if (togglePwBtn) {
+      togglePwBtn.innerHTML = this.passwordVisible ? SVG_EYE_OFF : SVG_EYE;
+      togglePwBtn.setAttribute(
+        "aria-label",
+        this.passwordVisible ? "Hide password" : "Show password"
+      );
+      togglePwBtn.setAttribute("aria-pressed", String(this.passwordVisible));
+    }
+
+    if (submitBtn) {
+      const disabled = this.submitting || this.countdownSecs > 0;
+      submitBtn.disabled = disabled;
+      submitBtn.classList.toggle("is-loading", this.submitting);
+      if (this.submitting) {
+        submitBtn.textContent =
+          this.mode === "signup" ? "Creating account..." : "Signing in...";
+      } else if (this.countdownSecs > 0) {
+        submitBtn.textContent = `Wait ${formatRetryCountdown(this.countdownSecs)}`;
+      } else if (this.mode === "signup") {
+        submitBtn.textContent = this.enterOnSuccess
+          ? "Create Account & Enter"
+          : "Create Account";
+      } else {
+        submitBtn.textContent = this.enterOnSuccess ? "Sign In & Enter" : "Sign In";
+      }
+    }
+
+    // Populate Account & Session Sheet
+    if (isAccountView && this.account) {
+      const nameEl = this.rootEl.querySelector<HTMLElement>("[data-auth-acc-name]");
+      const metaEl = this.rootEl.querySelector<HTMLElement>("[data-auth-acc-meta]");
+      if (nameEl) nameEl.textContent = `@${this.account.username}`;
+      if (metaEl) {
+        const revTag = this.profileRevision ? ` · Cloud Rev ${this.profileRevision}` : "";
+        metaEl.textContent = `UID #${this.account.user_uid}${revTag}`;
+      }
+    }
+
+    // Structured GALXAI Security Error Banner
+    const errBox = this.rootEl.querySelector<HTMLElement>("[data-auth-error]");
+    if (errBox) {
+      if (!this.lastError) {
+        errBox.hidden = true;
+      } else {
+        errBox.hidden = false;
+        errBox.dataset.kind = this.lastError.kind;
+        const errTitle = errBox.querySelector<HTMLElement>("[data-auth-err-title]");
+        const errMsg = errBox.querySelector<HTMLElement>("[data-auth-err-msg]");
+        const errClock = errBox.querySelector<HTMLElement>("[data-auth-err-countdown]");
+        const errSwitch = errBox.querySelector<HTMLButtonElement>("[data-auth-switch-login]");
+        const errRefRow = errBox.querySelector<HTMLElement>("[data-auth-ref-row]");
+        const errRefText = errBox.querySelector<HTMLElement>("[data-auth-ref-id]");
+
+        if (errTitle) errTitle.textContent = this.lastError.title;
+        if (errMsg) {
+          errMsg.textContent =
+            this.lastError.actionHint && this.lastError.kind !== "validation_error"
+              ? `${this.lastError.message} ${this.lastError.actionHint}`
+              : this.lastError.message;
+        }
+        if (errClock) {
+          errClock.hidden = this.countdownSecs <= 0;
+          if (this.countdownSecs > 0) {
+            errClock.textContent = `Retry in ${formatRetryCountdown(this.countdownSecs)}`;
+          }
+        }
+        if (errSwitch) {
+          errSwitch.hidden = !this.lastError.suggestSwitchToLogin;
+          const enteredUser =
+            this.rootEl.querySelector<HTMLInputElement>("[data-auth-username]")?.value.trim() ?? "";
+          errSwitch.textContent = enteredUser
+            ? `Sign in as ${enteredUser} instead`
+            : "Switch to Sign In";
+        }
+        if (errRefRow && errRefText) {
+          const hasRef = Boolean(this.lastError.requestId);
+          errRefRow.hidden = !hasRef;
+          if (hasRef) errRefText.textContent = `Ref: ${this.lastError.requestId}`;
+        }
+      }
+    }
+
+    // Server connectivity indicator inside modal footer
+    const offlineBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-auth-offline]");
+    if (offlineBtn) {
+      offlineBtn.textContent = this.serverReachable
+        ? "Continue Offline (Local Save)"
+        : "Server Offline · Play Local Save";
+    }
+  }
+}

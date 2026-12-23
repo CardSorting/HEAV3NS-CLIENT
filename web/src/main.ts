@@ -87,6 +87,7 @@ import { PvpArenaController } from "./ui/pvpUi";
 import { SkillTreeController, type EquippedSlotInfo } from "./ui/skillTreeUi";
 import { PageTransitionController } from "./ui/pageTransitions";
 import { TitleMenuController } from "./ui/titleMenu";
+import { TitleAuthModalController } from "./ui/titleAuthModal";
 import { WorldMapController } from "./ui/worldMapUi";
 import { DungeonController } from "./ui/dungeonUi";
 import { DungeonRuntimeController } from "./dungeons/dungeonRuntime";
@@ -118,6 +119,7 @@ const bootStart = performance.now();
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 let titleMenuRef: TitleMenuController | null = null;
+let titleAuthModalRef: TitleAuthModalController | null = null;
 const pageTransitions = new PageTransitionController(
   document.getElementById("el-zone-transition")
 );
@@ -903,6 +905,13 @@ async function bootstrap(): Promise<void> {
       worldBgm.unlockPlayback();
       void lobby.waitForInitialStageReady();
     },
+    onRequireAuth: () => {
+      titleAuthModalRef?.open({ mode: "signin", enterOnSuccess: true });
+    },
+    onOpenAuth: () => {
+      titleAuthModalRef?.open({ enterOnSuccess: false });
+    },
+    isAuthModalOpen: () => Boolean(titleAuthModalRef?.isOpen()),
     onStartSfx: () => {
       uiSfx.unlock();
       uiSfx.play("unlock");
@@ -1961,6 +1970,9 @@ async function bootstrap(): Promise<void> {
       net.disconnect();
       worldClient.disconnect();
       renderer.remotePlayers.clearAll();
+      titleAuthModalRef?.setSessionState(null, null, onlineService.serverReachable);
+      titleAuthModalRef?.showSessionExpiredBanner(reason);
+      titleMenu.setAuthState(onlineService.serverReachable ? "required" : "offline_guest", null);
       hud.appendChat(`[SECURITY] Session ended (${reason}) — switched to local mode.`, "system");
     },
     onStatusLog: (line) => hud.appendChat(line, "system"),
@@ -2046,9 +2058,56 @@ async function bootstrap(): Promise<void> {
       });
     }
   });
-  void onlineSync.initializeAutoConnect().then(() => {
-    if (onlineService.serverReachable) {
+  const titleAuthModal = new TitleAuthModalController(
+    document.getElementById("el-title-auth-modal"),
+    {
+      onSignIn: (username, password) => onlineSync.loginAccount(username, password),
+      onSignUp: (username, password) => onlineSync.registerAccount(username, password),
+      onSignOut: async (revokeAll) => {
+        net.disconnect();
+        worldClient.disconnect();
+        renderer.remotePlayers.clearAll();
+        await onlineSync.logoutAndBroadcast(revokeAll);
+        titleMenu.setAuthState(onlineService.serverReachable ? "required" : "offline_guest", null);
+      },
+      onContinueOffline: (enterImmediately) => {
+        titleMenu.setAuthState("offline_guest", null);
+        if (enterImmediately && titleMenu.isVisible()) {
+          void titleMenu.triggerStart();
+        }
+      },
+      onAuthenticatedProceed: (account, enterImmediately) => {
+        titleAuthModal.setSessionState(account, onlineService.profile?.revision ?? null, true);
+        titleMenu.setServerStatus("online");
+        titleMenu.setAuthState("authenticated", account.username);
+        worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
+        if (enterImmediately && titleMenu.isVisible()) {
+          void titleMenu.triggerStart();
+        }
+      },
+      onClickSfx: () => uiSfx.play("click"),
+    }
+  );
+  titleAuthModalRef = titleAuthModal;
+
+  void onlineSync.initializeAutoConnect().then((restored) => {
+    if (restored && onlineService.account) {
+      titleAuthModal.setSessionState(
+        onlineService.account,
+        onlineService.profile?.revision ?? null,
+        true
+      );
+      titleMenu.setServerStatus("online");
+      titleMenu.setAuthState("authenticated", onlineService.account.username);
       worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
+    } else if (onlineService.serverReachable) {
+      titleAuthModal.setSessionState(null, null, true);
+      titleMenu.setServerStatus("online");
+      titleMenu.setAuthState("required", null);
+    } else {
+      titleAuthModal.setSessionState(null, null, false);
+      titleMenu.setServerStatus("local");
+      titleMenu.setAuthState("offline_guest", null);
     }
   });
 

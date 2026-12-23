@@ -157,6 +157,11 @@ export interface OnlinePresencePeer {
 export interface OnlineAuthResult {
   ok: boolean;
   offline?: boolean;
+  status?: number;
+  code?: string;
+  classification?: string;
+  retryAfterSecs?: number;
+  requestId?: string;
   token?: string;
   account?: OnlineAccountSummary;
   profile?: OnlineProfileBundle;
@@ -386,6 +391,83 @@ export class OnlineServiceClient {
     }
   }
 
+  private async submitCredentials(
+    endpoint: "/v1/auth/login" | "/v1/auth/register",
+    username: string,
+    password: string
+  ): Promise<OnlineAuthResult> {
+    if (this.inFlightLogin) {
+      return this.inFlightLogin;
+    }
+    const startedEpoch = this.authEpoch;
+    const task = (async (): Promise<OnlineAuthResult> => {
+      const payload = JSON.stringify({ username: username.trim(), password });
+      try {
+        const resp = await this.fetchImpl(`${this.baseUrl}${endpoint}`, {
+          method: "POST",
+          headers: this.headers(false),
+          body: payload,
+        });
+        const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+        const requestId = resp.headers.get("x-request-id") ?? undefined;
+        if (startedEpoch !== this.authEpoch) {
+          return { ok: false, error: "Auth state changed during request." };
+        }
+        if (!resp.ok || raw.ok !== true || typeof raw.token !== "string") {
+          const parsed = parseServerError(resp.status, resp.headers, raw);
+          return {
+            ok: false,
+            status: resp.status,
+            code: parsed.code,
+            classification: parsed.classification,
+            retryAfterSecs: parsed.retryAfterSecs,
+            requestId,
+            error: parsed.message,
+          };
+        }
+        const account = (raw.account as OnlineAccountSummary | undefined) ?? undefined;
+        const profile = (raw.profile as OnlineProfileBundle | undefined) ?? undefined;
+        this.serverReachable = true;
+        this.setToken(raw.token);
+        this.account = account ?? null;
+        this.profile = profile ?? null;
+        return {
+          ok: true,
+          status: resp.status,
+          requestId,
+          token: raw.token,
+          account,
+          profile,
+        };
+      } catch {
+        this.serverReachable = false;
+        return {
+          ok: false,
+          offline: true,
+          error: "Online server unreachable; staying in offline mode.",
+        };
+      }
+    })();
+    this.inFlightLogin = task;
+    try {
+      return await task;
+    } finally {
+      if (this.inFlightLogin === task) {
+        this.inFlightLogin = null;
+      }
+    }
+  }
+
+  /** Explicit Sign In (`POST /v1/auth/login`) without silent auto-registration. */
+  public async login(username: string, password: string): Promise<OnlineAuthResult> {
+    return this.submitCredentials("/v1/auth/login", username, password);
+  }
+
+  /** Explicit Account Creation (`POST /v1/auth/register`) returning structured 409/429/400 errors. */
+  public async register(username: string, password: string): Promise<OnlineAuthResult> {
+    return this.submitCredentials("/v1/auth/register", username, password);
+  }
+
   public async registerOrLogin(username: string, password: string): Promise<OnlineAuthResult> {
     if (this.inFlightLogin) {
       return this.inFlightLogin;
@@ -414,7 +496,7 @@ export class OnlineServiceClient {
           token?: string;
           account?: OnlineAccountSummary;
           profile?: OnlineProfileBundle;
-          error?: { message?: string };
+          error?: { code?: string; message?: string };
         };
         if (startedEpoch !== this.authEpoch) {
           return { ok: false, error: "Auth state changed during login." };
@@ -422,6 +504,8 @@ export class OnlineServiceClient {
         if (!resp.ok || !data.ok || !data.token) {
           return {
             ok: false,
+            status: resp.status,
+            code: data.error?.code,
             error: data.error?.message ?? `Authentication failed (HTTP ${resp.status})`,
           };
         }
@@ -431,6 +515,7 @@ export class OnlineServiceClient {
         this.profile = data.profile ?? null;
         return {
           ok: true,
+          status: resp.status,
           token: data.token,
           account: data.account,
           profile: data.profile,

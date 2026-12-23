@@ -20808,9 +20808,512 @@ body.photo-mode-active .h3-atmo-grade {
   border-color: #38bdf8;
   transform: translateY(-1px);
 }
-.h3-tm-ico { width: 36px; padding: 0; font-size: 14px; }
+.h3-tm-pill:focus-visible {
+  outline: 3px solid rgba(14, 165, 233, 0.65);
+  outline-offset: 2px;
+}
+.h3-tm-ico { width: 44px; height: 44px; padding: 0; font-size: 16px; }
+.h3-tm-pill { min-height: 44px; }
+.h3-tm-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  min-height: 44px;
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(14, 165, 233, 0.55);
+  color: #0c2b52;
+}
+.h3-tm-account[data-auth-state="required"] {
+  background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+  border-color: rgba(255, 255, 255, 0.85);
+  color: #ffffff;
+  box-shadow: 0 8px 22px rgba(2, 132, 199, 0.34);
+}
+.h3-tm-account[data-auth-state="authenticated"] {
+  background: rgba(236, 253, 245, 0.94);
+  border-color: rgba(16, 185, 129, 0.65);
+  color: #065f46;
+}
 .h3-tm-status[data-status="online"] { color: #047857; border-color: rgba(16, 185, 129, 0.65); }
 .h3-tm-status[data-status="connecting"] { color: #b45309; }
+
+/* ============================================================================
+   Mobile-First Title Screen Auth & Account Creation Modal (Large Touch Targets)
+   ============================================================================ */
+.h3-auth-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+  background: rgba(10, 29, 56, 0.52);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  overscroll-behavior: contain;
+}
+.h3-auth-backdrop[hidden] {
+  display: none;
+}
+@media (min-width: 640px) and (min-height: 560px) {
+  .h3-auth-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+}
+.h3-auth-sheet {
+  width: min(100%, 448px);
+  max-height: min(92dvh, 720px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 22px 22px 18px 18px;
+  background: #f8fcff;
+  color: #0f294a;
+  padding: 12px 20px max(20px, env(safe-area-inset-bottom));
+  box-shadow: 0 24px 64px rgba(12, 43, 82, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: h3-auth-sheet-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (min-width: 640px) and (min-height: 560px) {
+  .h3-auth-sheet {
+    border-radius: 20px;
+    padding: 24px 26px 24px;
+  }
+}
+@keyframes h3-auth-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.h3-auth-handle {
+  width: 44px;
+  height: 5px;
+  margin: 0 auto 2px;
+  border-radius: 999px;
+  background: rgba(15, 41, 74, 0.18);
+}
+@media (min-width: 640px) and (min-height: 560px) {
+  .h3-auth-handle { display: none; }
+}
+.h3-auth-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.h3-auth-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.h3-auth-heading {
+  margin: 0;
+  font-family: var(--h3-font-ui);
+  font-size: clamp(21px, 5vw, 25px);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
+  color: #0f294a;
+}
+.h3-auth-subtitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #38587a;
+}
+.h3-auth-close {
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(15, 41, 74, 0.12);
+  background: #ffffff;
+  color: #1e3a5f;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+.h3-auth-close:hover {
+  background: #eef6ff;
+  border-color: #38bdf8;
+}
+.h3-auth-close:focus-visible {
+  outline: 3px solid rgba(14, 165, 233, 0.55);
+  outline-offset: 2px;
+}
+
+/* Large 52px Segmented Mode Switcher */
+.h3-auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 16px;
+  background: #e6f2fc;
+}
+.h3-auth-tabs[hidden] { display: none; }
+.h3-auth-tab {
+  min-height: 52px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #2e5278;
+  font-family: var(--h3-font-ui);
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+.h3-auth-tab.is-active {
+  background: #ffffff;
+  color: #0c2b52;
+  box-shadow: 0 4px 12px rgba(14, 116, 144, 0.14);
+}
+.h3-auth-tab:focus-visible {
+  outline: 3px solid rgba(14, 165, 233, 0.6);
+  outline-offset: 2px;
+}
+
+/* GALXAI Structured Security Alert Banner */
+.h3-auth-alert {
+  border-radius: 14px;
+  border: 1.5px solid #fca5a5;
+  background: #fef2f2;
+  color: #7f1d1d;
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.h3-auth-alert[hidden] { display: none; }
+.h3-auth-alert[data-kind="rate_limited"],
+.h3-auth-alert[data-kind="service_overloaded"],
+.h3-auth-alert[data-kind="offline"] {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #78350f;
+}
+.h3-auth-alert-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.h3-auth-alert-title {
+  font-size: 14px;
+  font-weight: 800;
+}
+.h3-auth-countdown {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(120, 53, 15, 0.12);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.h3-auth-countdown[hidden] { display: none; }
+.h3-auth-alert-msg {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.h3-auth-inline-action {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(15, 41, 74, 0.18);
+  background: #ffffff;
+  color: #0c2b52;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  align-self: flex-start;
+  touch-action: manipulation;
+}
+.h3-auth-inline-action[hidden] { display: none; }
+.h3-auth-ref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(127, 29, 29, 0.14);
+  font-size: 12px;
+}
+.h3-auth-ref-row[hidden] { display: none; }
+.h3-auth-ref-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.h3-auth-ref-copy {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Large 54px Mobile-First Inputs (16px font stops iOS Safari auto-zoom) */
+.h3-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.h3-auth-form[hidden] { display: none; }
+.h3-auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.h3-auth-field[hidden] { display: none; }
+.h3-auth-label {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #183a61;
+}
+.h3-auth-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 54px;
+  padding: 0 16px;
+  border-radius: 14px;
+  border: 2px solid #cbe0f4;
+  background: #ffffff;
+  color: #0f294a;
+  font-family: var(--h3-font-ui);
+  font-size: 16px;
+  font-weight: 600;
+  caret-color: #0284c7;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.h3-auth-input::placeholder {
+  color: #6b88a8;
+  font-weight: 500;
+}
+.h3-auth-input:focus {
+  outline: none;
+  border-color: #0284c7;
+  box-shadow: 0 0 0 4px rgba(14, 165, 233, 0.24);
+}
+.h3-auth-pw-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.h3-auth-input-pw {
+  padding-right: 58px;
+}
+.h3-auth-pw-toggle {
+  position: absolute;
+  right: 4px;
+  width: 48px;
+  height: 48px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #2e5278;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.h3-auth-pw-toggle:hover {
+  background: #eef6ff;
+  color: #0284c7;
+}
+.h3-auth-pw-toggle:focus-visible {
+  outline: 3px solid rgba(14, 165, 233, 0.55);
+}
+
+/* Password Strength Bar */
+.h3-auth-strength {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+.h3-auth-strength[hidden] { display: none; }
+.h3-auth-strength-bars {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+.h3-auth-strength-bars span {
+  height: 5px;
+  border-radius: 999px;
+  background: #d8e7f5;
+  transition: background 0.18s ease;
+}
+.h3-auth-strength[data-score="1"] .h3-auth-strength-bars span.is-lit { background: #dc2626; }
+.h3-auth-strength[data-score="2"] .h3-auth-strength-bars span.is-lit { background: #d97706; }
+.h3-auth-strength[data-score="3"] .h3-auth-strength-bars span.is-lit { background: #0284c7; }
+.h3-auth-strength[data-score="4"] .h3-auth-strength-bars span.is-lit { background: #059669; }
+.h3-auth-strength-lbl {
+  font-size: 12px;
+  font-weight: 800;
+  color: #38587a;
+  min-width: 58px;
+  text-align: right;
+}
+
+/* 56px Primary CTA & 48px Secondary Touch Targets */
+.h3-auth-primary-btn {
+  width: 100%;
+  min-height: 56px;
+  padding: 0 20px;
+  margin-top: 4px;
+  border: none;
+  border-radius: 15px;
+  background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+  color: #ffffff;
+  font-family: var(--h3-font-ui);
+  font-size: 16.5px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 10px 24px rgba(2, 132, 199, 0.32);
+  transition: transform 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
+}
+.h3-auth-primary-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+.h3-auth-primary-btn:active:not(:disabled) {
+  transform: scale(0.988);
+}
+.h3-auth-primary-btn:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.h3-auth-primary-btn:focus-visible {
+  outline: 3px solid #0c2b52;
+  outline-offset: 2px;
+}
+
+/* Authenticated Account Sheet */
+.h3-auth-account-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.h3-auth-account-view[hidden] { display: none; }
+.h3-auth-profile-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #ecfdf5;
+  border: 1.5px solid rgba(16, 185, 129, 0.35);
+}
+.h3-auth-profile-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: #059669;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 48px;
+}
+.h3-auth-profile-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.h3-auth-acc-name {
+  font-size: 18px;
+  font-weight: 900;
+  color: #064e3b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.h3-auth-acc-meta {
+  font-size: 13px;
+  font-weight: 700;
+  color: #047857;
+}
+.h3-auth-session-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.h3-auth-secondary-btn,
+.h3-auth-danger-btn,
+.h3-auth-offline-btn {
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 13px;
+  font-family: var(--h3-font-ui);
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.h3-auth-secondary-btn {
+  border: 1.5px solid #cbe0f4;
+  background: #ffffff;
+  color: #0f294a;
+}
+.h3-auth-secondary-btn:hover { background: #eef6ff; }
+.h3-auth-danger-btn {
+  border: 1.5px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+.h3-auth-danger-btn:hover { background: #fee2e2; }
+.h3-auth-footer {
+  border-top: 1px solid #dbeaf7;
+  padding-top: 12px;
+}
+.h3-auth-offline-btn {
+  width: 100%;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: #2e5278;
+}
+.h3-auth-offline-btn:hover {
+  background: #e6f2fc;
+  color: #0f294a;
+}
+.h3-auth-secondary-btn:focus-visible,
+.h3-auth-danger-btn:focus-visible,
+.h3-auth-offline-btn:focus-visible {
+  outline: 3px solid rgba(14, 165, 233, 0.55);
+  outline-offset: 2px;
+}
 
 /* Signature Slanted Upper-Left Brand & Spinning Halo */
 .h3-tm-brand {
