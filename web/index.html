@@ -15,14 +15,19 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <link rel="preload" as="image" type="image/webp" href="/title/title_daylight_campus.webp" fetchpriority="high" />
     <link rel="preload" as="image" type="image/webp" href="/splash/splash-keyart-sky.webp" />
+    <link rel="stylesheet" href="/src/ui/elswordHud.css" />
     <title>HEAV3NS</title>
     <style>
-      /* Critical first-paint Title Menu shell (boots directly to Title Menu — zero redundant splash screen) */
-      html, body { background: #dff3ff; margin: 0; padding: 0; }
+      /* Critical first-paint Title Menu guard (zero FOUC, zero flicker, zero background leak) */
+      html, body { background: #dff3ff; margin: 0; padding: 0; overflow: hidden; }
+      body.title-menu-active > :not(#el-title-menu):not(#el-rotate-hint):not(#win-server):not(#win-help) {
+        visibility: hidden;
+        pointer-events: none;
+      }
       #el-title-menu {
         position: fixed; inset: 0; z-index: 9000;
         display: flex; flex-direction: column; justify-content: space-between;
-        background: url("/title/title_daylight_campus.webp") center / cover no-repeat, #dff3ff;
+        background-color: #dff3ff;
         color: #0c2b52;
         font-family: "Segoe UI", Tahoma, sans-serif;
         overflow: hidden;
@@ -230,13 +235,13 @@
     <div id="el-combo" class="el-combo-box" aria-live="polite" aria-hidden="true">
       <div class="el-combo-top">
         <div id="el-combo-digits" class="el-combo-digits"></div>
-        <img id="el-combo-rank" class="el-combo-rank" src="" alt="" loading="lazy" decoding="async" />
+        <img id="el-combo-rank" class="el-combo-rank" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" loading="lazy" decoding="async" />
       </div>
       <div class="el-combo-lbl">COMBO</div>
       <div class="el-combo-bar"><div id="el-combo-bar-fill" class="el-combo-bar-fill"></div></div>
     </div>
     <div id="el-cutin" class="el-cutin-box" aria-hidden="true">
-      <img id="el-cutin-art" class="el-cutin-art" src="" alt="" loading="lazy" decoding="async" />
+      <img id="el-cutin-art" class="el-cutin-art" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" loading="lazy" decoding="async" />
       <div id="el-cutin-title" class="el-cutin-title"></div>
     </div>
 

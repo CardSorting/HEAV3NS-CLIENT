@@ -181,7 +181,7 @@ test("Combat HUD CSS enables HP/MP plate, Z/X + Dynamic Auto-Rotating Skills and
   assert.match(css, /body\.dungeon-active\s+#el-status/);
   assert.match(css, /body\.dungeon-active\s+\.mob-right-cluster/);
   assert.match(css, /body\.dungeon-active\s+#mob-action-dock/);
-  assert.match(css, /body\.dungeon-active\s+#mob-top-actions\s+#mob-btn-map/);
+  assert.match(css, /body\.dungeon-active\s+#mob-top-actions/);
   assert.match(css, /body\.dungeon-active\s+#el-combo/);
   assert.match(css, /body\.mobile-ui\.dungeon-active\s+#el-chat\.imvu-chat/);
 
@@ -2060,9 +2060,105 @@ test("Pass 7: Smooth mob death shader dissolve (0 blink-out), Bip01 root-motion 
 
     const rendererSrc = fs.readFileSync(path.resolve(__dirname, "../src/scene/renderer.ts"), "utf8");
     assert.ok(rendererSrc.includes("cachedCanvasRect"), "ElswordRenderer must cache canvas rect instead of calling getBoundingClientRect() twice every frame");
+
+    // 5. Strict in-dungeon menu/modal lock + large ceremonial Dungeon Clear Modal invariants
+    const { WindowManagerWidget } = await import("../src/hud/widgets/utilityWidgets.ts");
+    const { HudEventBus } = await import("../src/hud/eventBus.ts");
+    const wm = new WindowManagerWidget();
+    const bus = new HudEventBus();
+    wm["ctx"] = { bus, callbacks: {}, getInventory: () => null };
+    wm.toggleWindow("win-bag");
+    assert.equal(wm.getOpenWindowId(), "win-bag");
+    wm.setAllWindowsLocked(true);
+    assert.equal(wm.getOpenWindowId(), null, "Locking windows on dungeon entry must close open inventory immediately");
+    for (const blocked of [
+      "win-bag",
+      "win-worlds",
+      "win-dungeons",
+      "win-shop",
+      "win-skill",
+      "win-guild",
+      "win-companions",
+      "win-sparring",
+      "win-pvp",
+      "win-hub",
+      "win-server",
+      "win-help",
+    ]) {
+      wm.toggleWindow(blocked);
+      assert.equal(wm.getOpenWindowId(), null, `Window '${blocked}' must stay strictly blocked inside dungeons`);
+    }
+    wm.setAllWindowsLocked(false);
+    wm.toggleWindow("win-bag");
+    assert.equal(wm.getOpenWindowId(), "win-bag", "Unlocking after dungeon exit restores normal window access");
+
+    const cssSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
+    assert.match(
+      cssSrc,
+      /body\.dungeon-active\s+#mob-top-actions[\s\S]*?body\.dungeon-active\s+\.el-window[\s\S]*?display:\s*none\s*!important/,
+      "body.dungeon-active must hide top-right menus, minimap, atmosphere popover, and modal windows"
+    );
+    assert.match(
+      cssSrc,
+      /\.dg-clear-card\.dg-clear-ceremony[\s\S]*?width:\s*min\(980px,\s*94vw\)/,
+      "Dungeon Clear Ceremony modal must be large (up to 980px / 94vw)"
+    );
+
+    const uiSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/dungeonUi.ts"), "utf8");
+    assert.ok(uiSrc.includes("dg-clear-ceremony"), "DungeonController must render ceremonial clear modal");
+    assert.ok(uiSrc.includes("dg-rank-medallion"), "DungeonController must render giant rank medallion");
+    assert.ok(uiSrc.includes("dg-clear-rays"), "DungeonController must render victory cathedral rays");
+    assert.ok(uiSrc.includes("VICTORY · DUNGEON CLEARED"), "DungeonController must render ceremonial victory header");
   } finally {
     if (!origDocument) {
       delete globalThis.document;
     }
   }
+
+  // 5. Strict in-dungeon menu/modal lock + large ceremonial Dungeon Clear Modal invariants
+  const { WindowManagerWidget } = await import("../src/hud/widgets/utilityWidgets.ts");
+  const wm = new WindowManagerWidget();
+  wm["ctx"] = { bus: { emit: () => {} }, callbacks: {}, getInventory: () => null };
+  wm.toggleWindow("win-bag");
+  assert.equal(wm.getOpenWindowId(), "win-bag");
+  wm.setAllWindowsLocked(true);
+  assert.equal(wm.getOpenWindowId(), null, "Locking windows on dungeon entry must close open inventory immediately");
+  for (const blocked of [
+    "win-bag",
+    "win-worlds",
+    "win-dungeons",
+    "win-shop",
+    "win-skill",
+    "win-guild",
+    "win-companions",
+    "win-sparring",
+    "win-pvp",
+    "win-hub",
+    "win-server",
+    "win-help",
+  ]) {
+    wm.toggleWindow(blocked);
+    assert.equal(wm.getOpenWindowId(), null, `Window '${blocked}' must stay strictly blocked inside dungeons`);
+  }
+  wm.setAllWindowsLocked(false);
+  wm.toggleWindow("win-bag");
+  assert.equal(wm.getOpenWindowId(), "win-bag", "Unlocking after dungeon exit restores normal window access");
+
+  const cssSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
+  assert.match(
+    cssSrc,
+    /body\.dungeon-active\s+#mob-top-actions[\s\S]*?body\.dungeon-active\s+\.el-window[\s\S]*?display:\s*none\s*!important/,
+    "body.dungeon-active must hide top-right menus, minimap, atmosphere popover, and modal windows"
+  );
+  assert.match(
+    cssSrc,
+    /\.dg-clear-card\.dg-clear-ceremony[\s\S]*?width:\s*min\(980px,\s*94vw\)/,
+    "Dungeon Clear Ceremony modal must be large (up to 980px / 94vw)"
+  );
+
+  const uiSrc = fs.readFileSync(path.resolve(__dirname, "../src/ui/dungeonUi.ts"), "utf8");
+  assert.ok(uiSrc.includes("dg-clear-ceremony"), "DungeonController must render ceremonial clear modal");
+  assert.ok(uiSrc.includes("dg-rank-medallion"), "DungeonController must render giant rank medallion");
+  assert.ok(uiSrc.includes("dg-clear-rays"), "DungeonController must render victory cathedral rays");
+  assert.ok(uiSrc.includes("VICTORY · DUNGEON CLEARED"), "DungeonController must render ceremonial victory header");
 });

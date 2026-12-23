@@ -636,6 +636,7 @@ export class WindowManagerWidget implements HudWidget {
   private ctx!: HudContext;
   private openWindowId: string | null = null;
   private overlayWindowId: string | null = null;
+  private allWindowsLocked = false;
   private readonly disabledWindowIds = new Set<string>();
   private readonly sparringOverlayAllowed = new Set<string>(["win-bag", "win-shop"]);
   private readonly closingTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -680,6 +681,18 @@ export class WindowManagerWidget implements HudWidget {
 
   public isWindowOpen(id: string): boolean {
     return this.openWindowId === id || this.overlayWindowId === id;
+  }
+
+  /** Hard lock used during active Dungeon runs: immediately closes all menus/modals and blocks re-opening. */
+  public setAllWindowsLocked(locked: boolean): void {
+    this.allWindowsLocked = locked;
+    if (locked && (this.openWindowId !== null || this.overlayWindowId !== null)) {
+      this.closeWindows(true);
+    }
+  }
+
+  public isAllWindowsLocked(): boolean {
+    return this.allWindowsLocked;
   }
 
   public setWindowDisabled(id: string, disabled: boolean): void {
@@ -774,7 +787,7 @@ export class WindowManagerWidget implements HudWidget {
   }
 
   public toggleWindow(id: string): void {
-    if (this.disabledWindowIds.has(id)) {
+    if (this.allWindowsLocked || this.disabledWindowIds.has(id)) {
       return;
     }
     // Live In-Room Outfit Swapping: when Sparring Room (`#win-sparring`) is open,

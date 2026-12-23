@@ -123,6 +123,14 @@ export class ElswordHud {
     this.getWidget<WindowManagerWidget>("windowManager")?.toggleWindow(id);
   }
 
+  public setAllWindowsLocked(locked: boolean): void {
+    this.getWidget<WindowManagerWidget>("windowManager")?.setAllWindowsLocked(locked);
+  }
+
+  public isAllWindowsLocked(): boolean {
+    return this.getWidget<WindowManagerWidget>("windowManager")?.isAllWindowsLocked() ?? false;
+  }
+
   public getOpenWindowId(): string | null {
     return this.getWidget<WindowManagerWidget>("windowManager")?.getOpenWindowId() ?? null;
   }

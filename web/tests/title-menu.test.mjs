@@ -24,6 +24,8 @@ test("title menu assets exist as valid non-trivial WebP files on disk", () => {
 test("index.html boots directly into #el-title-menu (zero broken #el-splash overlay) with zero legacy leaks", () => {
   const html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
   assert.equal(html.includes('id="el-splash"'), false, "broken first #el-splash loading screen must be removed");
+  assert.ok(html.includes('rel="stylesheet" href="/src/ui/elswordHud.css"'), "elswordHud.css must load render-blocking in <head> to prevent FOUC/flicker");
+  assert.equal(html.includes('src=""'), false, "index.html must contain ZERO empty src=\"\" broken-image tags");
   assert.ok(html.includes('class="title-menu-active mobile-ui"'), "body must start directly in title-menu-active");
   const titleIdx = html.indexOf('id="el-title-menu"');
   const lobbyIdx = html.indexOf('id="el-lobby-root"');

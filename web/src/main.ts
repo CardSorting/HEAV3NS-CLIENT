@@ -5,7 +5,6 @@
  * Level 65 PvP start with all skills unlocked, 2nd-class creation lobby, Item Bag (I), Character (U),
  * Skill Tree (K), Cash Shop (M), and live production KNC/UDP networking.
  */
-import "./ui/elswordHud.css";
 import { SkillAudioPlayer } from "./audio/skillAudio";
 import { DungeonCombatAudioPlayer } from "./audio/dungeonAudio";
 import { WorldBgmPlayer, WORLD_BGM_TRACKS, type BgmTrackId } from "./audio/worldBgm";
@@ -144,6 +143,9 @@ async function bootstrap(): Promise<void> {
   let dungeonWorldSwapInFlight = false;
   let lastDungeonHudSync = 0;
   let lastDungeonImpactFxAt = 0;
+  const isDungeonLocked = (): boolean =>
+    Boolean(activeDungeonRuntime) ||
+    (typeof document !== "undefined" && document.body.classList.contains("dungeon-active"));
   let worldMapRef: WorldMapController | null = null;
   let guildRef: GuildController | null = null;
   let companionRef: CompanionController | null = null;
@@ -713,6 +715,7 @@ async function bootstrap(): Promise<void> {
           renderer.dungeonMobs.clearAll();
           dungeonRef?.clearLiveRunHud();
           document.body.classList.remove("dungeon-active");
+          hud.setAllWindowsLocked(false);
           syncActiveHeroCombatPolicy();
         }
         // Preserve Daylight Over Astralyn while on the initial Splash / Title Menu!
@@ -884,6 +887,7 @@ async function bootstrap(): Promise<void> {
   };
 
   document.getElementById("mob-btn-lobby")?.addEventListener("click", () => {
+    if (isDungeonLocked()) return;
     void returnToLobbyBuffered();
   });
 
@@ -961,7 +965,7 @@ async function bootstrap(): Promise<void> {
   });
   posePickerRef = posePicker;
   document.getElementById("mob-btn-pose")?.addEventListener("click", () => {
-    if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+    if (isDungeonLocked() || pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
     if (hud.isWindowOpen("win-hub")) hud.closeWindows();
     const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
     posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
@@ -1076,6 +1080,7 @@ async function bootstrap(): Promise<void> {
     if (inLobby) return;
     if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
       e.preventDefault();
+      if (isDungeonLocked()) return;
       cmdPaletteRef?.toggle();
       return;
     }
@@ -1098,10 +1103,12 @@ async function bootstrap(): Promise<void> {
     }
     if (e.code === "F9" || ((e.key === "c" || e.key === "C") && e.shiftKey && !e.ctrlKey && !e.metaKey)) {
       e.preventDefault();
+      if (isDungeonLocked()) return;
       photoModeRef?.toggle();
       return;
     }
     if ((e.key === "w" || e.key === "W") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (isDungeonLocked()) return;
       const combatActive = resolveEffectiveCombatEnabled(
         activeCharacterProfile?.capabilities.combatEnabled ?? false
       );
@@ -1113,7 +1120,7 @@ async function bootstrap(): Promise<void> {
       }
     }
     if ((e.key === "b" || e.key === "B") && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
+      if (isDungeonLocked() || pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
       const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
       posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
       economyLedger.recordCommissionActivity("pose_or_photo");
@@ -1147,7 +1154,7 @@ async function bootstrap(): Promise<void> {
   window.addEventListener(
     "pointerdown",
     (e) => {
-      if (inLobby) return;
+      if (inLobby || isDungeonLocked()) return;
       if (e.button !== 0 && e.pointerType === "mouse") return;
       if (pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
       if (activePinchPointers.size >= 2 || performance.now() < suppressHeroTapUntil) {
@@ -1417,7 +1424,10 @@ async function bootstrap(): Promise<void> {
     if (nextOpen) renderAtmoPopover();
     uiSfx.play(nextOpen ? "open" : "close");
   };
-  document.getElementById("mob-btn-atmo")?.addEventListener("click", toggleAtmoPopover);
+  document.getElementById("mob-btn-atmo")?.addEventListener("click", () => {
+    if (isDungeonLocked()) return;
+    toggleAtmoPopover();
+  });
   document.getElementById("btn-atmo-close")?.addEventListener("click", () => {
     if (atmoPopover) atmoPopover.hidden = true;
     uiSfx.play("close");
@@ -1479,6 +1489,7 @@ async function bootstrap(): Promise<void> {
   });
   photoModeRef = photoMode;
   document.getElementById("mob-btn-photo")?.addEventListener("click", () => {
+    if (isDungeonLocked()) return;
     if (hud.isWindowOpen("win-hub")) hud.closeWindows();
     photoMode.toggle();
   });
@@ -1665,10 +1676,12 @@ async function bootstrap(): Promise<void> {
   });
   wishCtrlRef = wishCtrl;
   document.getElementById("mob-btn-wish")?.addEventListener("click", () => {
+    if (isDungeonLocked()) return;
     uiSfx.play(wishCtrl.isOpen() ? "close" : "open");
     void wishCtrl.toggle();
   });
   document.querySelector<HTMLButtonElement>('[data-hub-action="wish"]')?.addEventListener("click", () => {
+    if (isDungeonLocked()) return;
     if (hud.isWindowOpen("win-hub")) hud.closeWindows();
     uiSfx.play("open");
     void wishCtrl.open();
@@ -1742,6 +1755,7 @@ async function bootstrap(): Promise<void> {
   );
   cmdPaletteRef = cmdPalette;
   document.getElementById("mob-btn-cmd")?.addEventListener("click", () => {
+    if (isDungeonLocked()) return;
     uiSfx.play("open");
     cmdPalette.toggle();
   });
@@ -2203,6 +2217,13 @@ async function bootstrap(): Promise<void> {
               activeWorldPortals = [];
               npcDialogRef?.closeDialog(false);
               posePicker.close();
+              petEmotePopoverRef?.close();
+              wishCtrlRef?.close();
+              photoModeRef?.close();
+              cmdPaletteRef?.close();
+              const atmoPop = document.getElementById("el-atmo-popover");
+              if (atmoPop) atmoPop.hidden = true;
+              hud.setAllWindowsLocked(true);
               document.body.classList.add("dungeon-active");
 
               // Load dungeon def + mobs manifest + authentic SFX manifest + skill tree + FX catalog in parallel!
@@ -2298,6 +2319,7 @@ async function bootstrap(): Promise<void> {
           dungeonWorldSwapInFlight = false;
           renderer.dungeonMobs.clearAll();
           document.body.classList.remove("dungeon-active");
+          hud.setAllWindowsLocked(false);
           syncActiveHeroCombatPolicy();
           touchControls.syncLayoutMode();
           throw err;
@@ -2321,6 +2343,7 @@ async function bootstrap(): Promise<void> {
         renderer.dungeonMobs.clearAll();
         dungeonCtrl.clearLiveRunHud();
         document.body.classList.remove("dungeon-active");
+        hud.setAllWindowsLocked(false);
         syncActiveHeroCombatPolicy();
         touchControls.syncLayoutMode();
         await lazyAssets.ensure("worlds_manifest");
@@ -2334,6 +2357,7 @@ async function bootstrap(): Promise<void> {
       onSelectRewardChest(chestIndex) {
         const chest = activeDungeonRuntime?.selectRewardChest(chestIndex);
         if (chest) {
+          uiSfx.play("open");
           hud.appendChat(`[REWARD] Opened Dungeon Cube #${chestIndex + 1}: ${chest.itemName} (+${chest.edBonus.toLocaleString()} ED)!`, "system");
         }
       },
@@ -3052,7 +3076,7 @@ async function bootstrap(): Promise<void> {
     });
   }
   document.getElementById("mob-btn-pvp")?.addEventListener("click", () => {
-    if (inLobby || !INITIAL_RELEASE_POLICY.pvpQueueEnabled) return;
+    if (inLobby || isDungeonLocked() || !INITIAL_RELEASE_POLICY.pvpQueueEnabled) return;
     if (activeCharacterProfile && !activeCharacterProfile.capabilities.pvpEligible) return;
     hud.toggleWindow("win-pvp");
   });
@@ -3069,6 +3093,7 @@ async function bootstrap(): Promise<void> {
   };
   input.onInteractNpc = () => {
     if (!inLobby && !modalBlocked) {
+      if (isDungeonLocked()) return;
       if (hud.isWindowOpen("win-dungeons")) {
         hud.toggleWindow("win-dungeons");
         return;
@@ -3084,7 +3109,7 @@ async function bootstrap(): Promise<void> {
     }
   };
   input.onToggleQuickMount = () => {
-    if (inLobby || modalBlocked || portraitLocked) return;
+    if (inLobby || modalBlocked || portraitLocked || isDungeonLocked()) return;
     void renderer.companions.ensureManifest().then(() => {
       const res = companionState.toggleMount();
       if (res.reason) {
@@ -3100,6 +3125,7 @@ async function bootstrap(): Promise<void> {
     });
   };
   input.onToggleWindow = (winId) => {
+    if (isDungeonLocked()) return;
     if (inLobby && winId !== "win-server") return;
     if (
       winId === "win-skill" &&
@@ -3140,18 +3166,21 @@ async function bootstrap(): Promise<void> {
     if (rawMsg.startsWith("/")) {
       const lowerCmd = rawMsg.toLowerCase();
       if (lowerCmd === "/pet" || lowerCmd === "/pets") {
+        if (isDungeonLocked()) { inpChat.value = ""; return; }
         companionRef?.setTab("pets");
         hud.toggleWindow("win-companions");
         inpChat.value = "";
         return;
       }
       if (lowerCmd === "/mount" || lowerCmd === "/mounts") {
+        if (isDungeonLocked()) { inpChat.value = ""; return; }
         companionRef?.setTab("mounts");
         hud.toggleWindow("win-companions");
         inpChat.value = "";
         return;
       }
       if (lowerCmd === "/ride") {
+        if (isDungeonLocked()) { inpChat.value = ""; return; }
         void renderer.companions.ensureManifest().then(() => {
           const res = companionState.mountUp();
           hud.appendChat(
@@ -3910,6 +3939,7 @@ async function bootstrap(): Promise<void> {
               dungeonTransitionInFlight = false;
             });
         } else if (tr.kind === "dungeon_clear") {
+          uiSfx.play("unlock");
           dungeonCtrl.showClearScorecard(tr.scorecard);
           hud.appendChat(
             `[DUNGEON CLEAR] ${tr.scorecard.dungeonName} — Rank ${tr.scorecard.overallGrade} (${tr.scorecard.clearTimeSecs}s · +${tr.scorecard.totalExp.toLocaleString()} EXP · +${tr.scorecard.totalEd.toLocaleString()} ED)!`,
