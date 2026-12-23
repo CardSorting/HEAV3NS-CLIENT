@@ -142,6 +142,7 @@ async function bootstrap(): Promise<void> {
   let dungeonRef: DungeonController | null = null;
   let activeDungeonRuntime: DungeonRuntimeController | null = null;
   let dungeonTransitionInFlight = false;
+  let dungeonWorldSwapInFlight = false;
   let lastDungeonHudSync = 0;
   let lastDungeonImpactFxAt = 0;
   let worldMapRef: WorldMapController | null = null;
@@ -2108,7 +2109,10 @@ async function bootstrap(): Promise<void> {
     stageIdx: number,
     subStageIdx: number
   ): Promise<void> => {
+    dungeonWorldSwapInFlight = true;
     rt.beginStageTransition();
+    // Synchronously purge previous stage's mobs, curtains, portals, projectiles, and drops!
+    renderer.dungeonMobs.clearAll();
     const hooks = getDungeonPrefetchHooks();
     const targetSt =
       rt.dungeon.stages.find((s) => s.stage_idx === stageIdx) ?? rt.dungeon.stages[0];
@@ -2116,60 +2120,67 @@ async function bootstrap(): Promise<void> {
       targetSt?.sub_stages.some((sub) => sub.npcs.some((n) => n.boss_gauge || n.show_boss_name))
     );
     let stageBossNpcId: number | null = null;
-    await pageTransitions.runBuffered(
-      {
-        kicker: rt.dungeon.name.toUpperCase(),
-        title: `Stage ${stageIdx + 1} / ${rt.dungeon.stages.length}`,
-        lore: isBossStage ? `Boss Chamber — ${rt.dungeon.boss_name}` : undefined,
-        postcardUrl: getPostcardForZone("ruben_village"),
-        fadeInMs: 180,
-        minHoldMs: 200,
-      },
-      async () => {
-        const [bundle] = await Promise.all([
-          dungeonLazyLoader.loadStageBundle(rt.dungeon, stageIdx, hooks),
-          dungeonAudio.ensureLoaded(),
-        ]);
-        const st = bundle.stage;
-        if (!st?.world) return;
-        playDungeonStageBgm(rt, stageIdx, st.world.bgm_path, isBossStage);
-        // Download & parse World GLB + unique Stage Mob Prototypes IN PARALLEL for maximum speed!
-        await Promise.all([
-          renderer.switchWorldStage(
-            `dungeon_w_${st.world_id}`,
-            `/staging/assets/${st.world.glb_path}`,
-            bundle.linemap.segments,
-            {
-              isArena: true,
-              atmosphere: {
-                skyColor: st.world.atmosphere.sky_color,
-                fogColor: st.world.atmosphere.fog_color,
-                fogNear: st.world.atmosphere.fog_near,
-                fogFar: st.world.atmosphere.fog_far,
-              },
-            }
-          ),
-          renderer.dungeonMobs.prefetchMobGlbs(bundle.uniqueMobGlbPaths, true),
-        ]);
-        const entered = rt.enterStage(stageIdx, subStageIdx, bundle.linemap);
-        stageBossNpcId = entered.mobs.find((m) => m.isBoss)?.npcId ?? null;
-        dungeonAudio.prewarmHitAndMobSfx(entered.mobs.map((m) => m.npcId));
-        activeStageWorldId = bundle.linemap.world_id;
-        activeStageLineMap = bundle.linemap.segments;
-        activeStageSpawn = [...entered.spawnPos];
-        activeStageLandHeight = bundle.linemap.land_height - 400;
-        pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
-        core.resetHitReaction();
-        await renderer.dungeonMobs.syncSubStageMobs(entered.mobs, bundle.mobsManifest.mobs);
-        syncPlayerArenaHpBar(rt.playerHp, rt.playerMaxHp);
-        hud.update(pose, 0);
-        if (activeEquippedSlots.length === 8) {
-          dynamicSkillRotator.syncPose(pose, 0);
-          touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
+    try {
+      await pageTransitions.runBuffered(
+        {
+          kicker: rt.dungeon.name.toUpperCase(),
+          title: `Stage ${stageIdx + 1} / ${rt.dungeon.stages.length}`,
+          lore: isBossStage ? `Boss Chamber — ${rt.dungeon.boss_name}` : undefined,
+          postcardUrl: getPostcardForZone("ruben_village"),
+          fadeInMs: 180,
+          minHoldMs: 200,
+        },
+        async () => {
+          const [bundle] = await Promise.all([
+            dungeonLazyLoader.loadStageBundle(rt.dungeon, stageIdx, hooks),
+            dungeonAudio.ensureLoaded(),
+          ]);
+          const st = bundle.stage;
+          if (!st?.world) return;
+          playDungeonStageBgm(rt, stageIdx, st.world.bgm_path, isBossStage);
+          // Download & parse World GLB + unique Stage Mob Prototypes IN PARALLEL for maximum speed!
+          await Promise.all([
+            renderer.switchWorldStage(
+              `dungeon_w_${st.world_id}`,
+              `/staging/assets/${st.world.glb_path}`,
+              bundle.linemap.segments,
+              {
+                isArena: true,
+                atmosphere: {
+                  skyColor: st.world.atmosphere.sky_color,
+                  fogColor: st.world.atmosphere.fog_color,
+                  fogNear: st.world.atmosphere.fog_near,
+                  fogFar: st.world.atmosphere.fog_far,
+                },
+              }
+            ),
+            renderer.dungeonMobs.prefetchMobGlbs(bundle.uniqueMobGlbPaths, true),
+          ]);
+          const entered = rt.enterStage(stageIdx, subStageIdx, bundle.linemap);
+          stageBossNpcId =
+            entered.mobs.find((m) => m.isBoss || m.isSubBoss)?.npcId ?? null;
+          dungeonAudio.prewarmHitAndMobSfx(entered.mobs.map((m) => m.npcId));
+          activeStageWorldId = bundle.linemap.world_id;
+          activeStageLineMap = bundle.linemap.segments;
+          activeStageSpawn = [...entered.spawnPos];
+          activeStageLandHeight = bundle.linemap.land_height - 400;
+          pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
+          core.resetHitReaction();
+          // Snap 2.5D camera cleanly to the new stage's exact spawn & rail normal on Frame 0!
+          renderer.snapCameraToNextFrame();
+          await renderer.dungeonMobs.syncSubStageMobs(entered.mobs, bundle.mobsManifest.mobs);
+          syncPlayerArenaHpBar(rt.playerHp, rt.playerMaxHp);
+          hud.update(pose, 0);
+          if (activeEquippedSlots.length === 8) {
+            dynamicSkillRotator.syncPose(pose, 0);
+            touchControls.updateDynamicSkills(dynamicSkillRotator.getSnapshots());
+          }
+          setStageHeaderLabels(rt.dungeon.name, `Stage ${stageIdx + 1}/${rt.dungeon.stages.length}`);
         }
-        setStageHeaderLabels(rt.dungeon.name, `Stage ${stageIdx + 1}/${rt.dungeon.stages.length}`);
-      }
-    );
+      );
+    } finally {
+      dungeonWorldSwapInFlight = false;
+    }
     // ONLY unlock mob targeting after world + linemap + 3D mob rigs & curtain are 100% ready!
     if (activeDungeonRuntime === rt) {
       rt.markStageAssetsReady();
@@ -2268,14 +2279,17 @@ async function bootstrap(): Promise<void> {
               await Promise.all(stageTasks);
 
               const entered = rt.enterStage(firstStageIdx, firstSubIdx, bundle.linemap);
-              firstStageBossNpcId = entered.mobs.find((m) => m.isBoss)?.npcId ?? null;
+              firstStageBossNpcId =
+                entered.mobs.find((m) => m.isBoss || m.isSubBoss)?.npcId ?? null;
               dungeonAudio.prewarmHitAndMobSfx(entered.mobs.map((m) => m.npcId));
+              renderer.dungeonMobs.clearAll();
               activeStageWorldId = bundle.linemap.world_id;
               activeStageLineMap = bundle.linemap.segments;
               activeStageSpawn = [...entered.spawnPos];
               activeStageLandHeight = bundle.linemap.land_height - 400;
               pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
               core.resetHitReaction();
+              renderer.snapCameraToNextFrame();
               await renderer.dungeonMobs.syncSubStageMobs(entered.mobs, mobsManifest.mobs);
               hud.update(pose, 0);
               syncPlayerArenaHpBar(rt.playerHp, rt.playerMaxHp);
@@ -2299,6 +2313,7 @@ async function bootstrap(): Promise<void> {
         } catch (err) {
           activeDungeonRuntime = null;
           dungeonTransitionInFlight = false;
+          dungeonWorldSwapInFlight = false;
           renderer.dungeonMobs.clearAll();
           document.body.classList.remove("dungeon-active");
           syncActiveHeroCombatPolicy();
@@ -2320,6 +2335,7 @@ async function bootstrap(): Promise<void> {
       async onLeaveDungeon() {
         activeDungeonRuntime = null;
         dungeonTransitionInFlight = false;
+        dungeonWorldSwapInFlight = false;
         renderer.dungeonMobs.clearAll();
         dungeonCtrl.clearLiveRunHud();
         document.body.classList.remove("dungeon-active");
@@ -3361,8 +3377,8 @@ async function bootstrap(): Promise<void> {
     const dt = Math.min((now - lastT) / 1000, 0.05);
     lastT = now;
 
-    // Suspend 3D world loop while in Character Select / Create Lobby so only LobbyStage3D renders
-    if (inLobby || !pose) {
+    // Suspend 3D world loop while in Character Select / Create Lobby or mid-atomic Dungeon stage world swap
+    if (inLobby || !pose || dungeonWorldSwapInFlight) {
       requestAnimationFrame(frame);
       return;
     }
@@ -3379,6 +3395,16 @@ async function bootstrap(): Promise<void> {
           : 0;
 
       const sampled = input.sample(dt, rmDx);
+      // Enforce closed dungeon sub-stage curtain barriers so player cannot walk past into unspawned sub1!
+      if (
+        activeDungeonRuntime &&
+        sampled.move_x !== 0 &&
+        activeDungeonRuntime.isInputBlockedByClosedCurtain(pose, sampled.move_x)
+      ) {
+        sampled.move_x = 0;
+        sampled.sprint = false;
+        if ((sampled.root_motion_dx ?? 0) > 0) sampled.root_motion_dx = 0;
+      }
       // Defense-in-depth WASM sanitizer: peaceful Town (ADR-0009) & visual-only showcase heroes can never dispatch combat actions.
       if (!resolveCurrentEffectiveCombat() && !activeEpicBrain) {
         sampled.attack_z = false;
@@ -3838,7 +3864,8 @@ async function bootstrap(): Promise<void> {
           dungeonTransitionInFlight = true;
           const rtRef = activeDungeonRuntime;
           const next = rtRef.enterSubStageInSameWorld(tr.nextSubStageIdx);
-          const subBossNpcId = next.mobs.find((m) => m.isBoss)?.npcId ?? null;
+          const subBossMob = next.mobs.find((m) => m.isBoss || m.isSubBoss) ?? null;
+          const subBossNpcId = subBossMob?.npcId ?? null;
           dungeonAudio.prewarmHitAndMobSfx(next.mobs.map((m) => m.npcId));
           if (next.spawnPos && pose) {
             const dMove = Math.hypot(
@@ -3846,10 +3873,11 @@ async function bootstrap(): Promise<void> {
               pose.pos[1] - next.spawnPos[1],
               pose.pos[2] - next.spawnPos[2]
             );
-            if (dMove > 900) {
+            if (dMove > 1400) {
               activeStageSpawn = [...next.spawnPos];
               pose = core.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
               core.resetHitReaction();
+              renderer.snapCameraToNextFrame();
             }
           }
           const mobsManifest = dungeonLazyLoader.getCachedMobsManifest();
@@ -3863,12 +3891,27 @@ async function bootstrap(): Promise<void> {
                 if (subBossNpcId !== null) {
                   dungeonAudio.playMobIntro(subBossNpcId);
                 }
+                dungeonCtrl.syncLiveRunHud({
+                  def: rtRef.dungeon,
+                  stageIdx: rtRef.stageIdx,
+                  subStageIdx: rtRef.subStageIdx,
+                  elapsedSecs: dgRes.elapsedSecs,
+                  clearedNodes: dgRes.clearedNodes,
+                  goDirection: "none",
+                  bossMob: subBossMob,
+                  readiness: rtRef.readiness,
+                  spawnGraceRemainingSecs: 0,
+                  stageNotice: subBossMob ? `⚠️ ${subBossMob.name} appeared!` : null,
+                });
               }
             })
             .finally(() => {
               dungeonTransitionInFlight = false;
             });
-          hud.appendChat(`[DUNGEON] Advanced to Stage ${dgRes.stageIdx + 1} · Room ${tr.nextSubStageIdx + 1}`, "combat");
+          hud.appendChat(
+            `[DUNGEON] Advanced to Stage ${dgRes.stageIdx + 1} · Room ${tr.nextSubStageIdx + 1}${subBossMob ? ` — ${subBossMob.name} appeared!` : ""}`,
+            "combat"
+          );
         } else if (tr.kind === "stage") {
           dungeonTransitionInFlight = true;
           const rtRef = activeDungeonRuntime;

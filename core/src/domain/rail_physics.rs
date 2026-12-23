@@ -35,9 +35,68 @@ pub fn find_segment(graph: &WorldLineMapGraph, line_num: u16) -> Option<&LineSeg
     graph.segments.iter().find(|s| s.line_num == line_num)
 }
 
-/// Returns a consistent screen-right unit XZ tangent `(tx, tz)` for `seg`.
-/// If a Lua segment is authored right-to-left (`end.x < start.x`), flips the sign so
-/// `move_x = +1` always moves smoothly right across segment seams without oscillating.
+/// Returns `+1.0` if moving forward (screen-right) increases `t` along `seg.start -> seg.end`,
+/// or `-1.0` if `seg` was authored reversed relative to its travel direction.
+///
+/// Crucially, preserves **continuous rail-chain orientation** across curved, 90°, 180°, and 360°
+/// spiral dungeon stages (`world_381`, `world_121`, `world_166`, `world_274`, `world_305..307`,
+/// `world_543`) so `move_x = +1` NEVER reverses or oscillates when a curved rail bends past `dx = 0`!
+pub fn rail_forward_t_sign(graph: &WorldLineMapGraph, seg: &LineSegment) -> f32 {
+    // In KOG `CKTDGLineMap`, EVERY linked rail chain (`before_line >= 0 || next_line >= 0`)
+    // is authored strictly in forward travel order (`start -> end` along `before_line -> next_line`),
+    // including 180°/360° spiral towers (`world_381`, `world_166`, `world_305..307`, `world_543`).
+    // Never invert linked chains when they curve into `-X`!
+    if seg.before_line >= 0 || seg.next_line >= 0 {
+        return 1.0;
+    }
+
+    // Isolated platform (`before_line < 0 && next_line < 0`): align with nearest linked rail chain
+    // in 3D so jumping onto a floating platform above a spiral/curved track NEVER flips controls 180°!
+    let mid = seg.midpoint();
+    let Some(raw_tan) = seg.tangent_xz() else {
+        return 1.0;
+    };
+    let mut best_ref: Option<(&LineSegment, f32)> = None;
+    for cand in &graph.segments {
+        if cand.line_num == seg.line_num
+            || !cand.is_player_walkable()
+            || (cand.before_line < 0 && cand.next_line < 0)
+        {
+            continue;
+        }
+        let (proj, xz_sq) = cand.project_xz(mid[0], mid[2]);
+        let dy = (mid[1] - proj[1]).abs();
+        if xz_sq <= 900.0 * 900.0 && dy <= 700.0 {
+            let score = xz_sq + dy * dy;
+            if best_ref.map(|b| score < b.1).unwrap_or(true) {
+                best_ref = Some((cand, score));
+            }
+        }
+    }
+    if let Some((ref_seg, _)) = best_ref {
+        if let Some([rx, rz]) = ref_seg.tangent_xz() {
+            let dot = raw_tan[0] * rx + raw_tan[1] * rz;
+            return if dot < -0.15 { -1.0 } else { 1.0 };
+        }
+    }
+
+    if seg.end[0] - seg.start[0] < -1e-2 {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
+/// Returns the continuous forward unit XZ tangent `(tx, tz)` for `seg` inside `graph`.
+pub fn rail_forward_tangent_xz(graph: &WorldLineMapGraph, seg: &LineSegment) -> [f32; 2] {
+    let Some([tx, tz]) = seg.tangent_xz() else {
+        return [1.0, 0.0];
+    };
+    let sign = rail_forward_t_sign(graph, seg);
+    [tx * sign, tz * sign]
+}
+
+/// Legacy single-segment helper preserved for external callers without a graph reference.
 pub fn screen_right_tangent_xz(seg: &LineSegment) -> [f32; 2] {
     let dx = seg.end[0] - seg.start[0];
     let dz = seg.end[2] - seg.start[2];
@@ -54,7 +113,7 @@ pub fn screen_right_tangent_xz(seg: &LineSegment) -> [f32; 2] {
     }
 }
 
-/// Returns `+1.0` if moving screen-right increases `t` along `seg.start -> seg.end`, else `-1.0`.
+/// Legacy single-segment sign helper preserved for external callers.
 pub fn screen_right_t_sign(seg: &LineSegment) -> f32 {
     if seg.end[0] - seg.start[0] < -1e-2 {
         -1.0
@@ -237,11 +296,14 @@ pub fn has_drop_through_below(
 
 /// Finds an implicit touching continuation segment when Lua left `BEFORE_LINE`/`NEXT_LINE == -1`
 /// on a continuous multi-segment floor seam.
-fn find_touching_continuation(
-    graph: &WorldLineMapGraph,
+/// Rejects overlapping duplicate rails (e.g. `world_79` L0/L7, `world_397` L1/L37) by requiring
+/// the continuation's inward direction from the shared endpoint to advance along `out_dir_xz`.
+fn find_touching_continuation<'a>(
+    graph: &'a WorldLineMapGraph,
     from_line: u16,
     edge_pos: [f32; 3],
-) -> Option<(&LineSegment, bool)> {
+    out_dir_xz: [f32; 2],
+) -> Option<(&'a LineSegment, bool)> {
     let mut best: Option<(&LineSegment, bool, f32)> = None;
     for seg in &graph.segments {
         if seg.line_num == from_line || !seg.is_player_walkable() {
@@ -250,7 +312,16 @@ fn find_touching_continuation(
         let ds = dist_3d(edge_pos, seg.start);
         let de = dist_3d(edge_pos, seg.end);
         let (enter_start, d) = if ds <= de { (true, ds) } else { (false, de) };
-        if d <= SEAM_SNAP_DIST_CM && best.map(|b| d < b.2).unwrap_or(true) {
+        if d > SEAM_SNAP_DIST_CM {
+            continue;
+        }
+        if let Some([tx, tz]) = seg.tangent_xz() {
+            let inward = if enter_start { [tx, tz] } else { [-tx, -tz] };
+            if inward[0] * out_dir_xz[0] + inward[1] * out_dir_xz[1] <= 0.15 {
+                continue;
+            }
+        }
+        if best.map(|b| d < b.2).unwrap_or(true) {
             best = Some((seg, enter_start, d));
         }
     }
@@ -275,7 +346,7 @@ pub fn step_grounded_rail(
     let Some(mut seg) = find_segment(graph, cur_line).filter(|s| s.is_player_walkable()) else {
         let (fl, fp) = find_best_segment_3d(graph, pos);
         let tang = find_segment(graph, fl)
-            .map(screen_right_tangent_xz)
+            .map(|s| rail_forward_tangent_xz(graph, s))
             .unwrap_or([1.0, 0.0]);
         return GroundStepResult {
             line_index: fl,
@@ -287,7 +358,7 @@ pub fn step_grounded_rail(
     };
 
     let mut t = project_param_t(seg, pos);
-    let mut rem_t_signed = screen_ds * screen_right_t_sign(seg);
+    let mut rem_t_signed = screen_ds * rail_forward_t_sign(graph, seg);
 
     for _hop in 0..8 {
         let len = seg.length_xz().max(1.0);
@@ -299,7 +370,7 @@ pub fn step_grounded_rail(
                 pos: seg.point_at(t_next),
                 stepped_off_ledge: false,
                 hit_wall: false,
-                tangent_xz: screen_right_tangent_xz(seg),
+                tangent_xz: rail_forward_tangent_xz(graph, seg),
             };
         }
 
@@ -323,32 +394,40 @@ pub fn step_grounded_rail(
                 pos: edge_pos,
                 stepped_off_ledge: false,
                 hit_wall: true,
-                tangent_xz: screen_right_tangent_xz(seg),
+                tangent_xz: rail_forward_tangent_xz(graph, seg),
             };
         }
 
-        // 2. Explicit linked neighbor segment (`>= 0`)
+        // 2. Explicit linked neighbor segment (`>= 0`), rejecting corrupted distant links (> 160 cm)
         if linked_id >= 0 {
             if let Some(next_seg) = find_segment(graph, linked_id as u16)
                 .filter(|s| s.is_player_walkable() && s.line_num != seg.line_num)
             {
                 let ds = dist_3d(edge_pos, next_seg.start);
                 let de = dist_3d(edge_pos, next_seg.end);
-                seg = next_seg;
-                if ds <= de {
-                    t = 0.0;
-                    rem_t_signed = excess;
-                } else {
-                    t = 1.0;
-                    rem_t_signed = -excess;
+                if ds.min(de) <= 160.0 {
+                    seg = next_seg;
+                    if ds <= de {
+                        t = 0.0;
+                        rem_t_signed = excess;
+                    } else {
+                        t = 1.0;
+                        rem_t_signed = -excess;
+                    }
+                    continue;
                 }
-                continue;
             }
         }
 
-        // 3. Implicit touching floor seam continuation (3D dist <= 48 cm)
+        // 3. Implicit touching floor seam continuation (3D dist <= 48 cm, forward direction only)
+        let [tx_cur, tz_cur] = seg.tangent_xz().unwrap_or([1.0, 0.0]);
+        let out_dir = if crossed_end {
+            [tx_cur, tz_cur]
+        } else {
+            [-tx_cur, -tz_cur]
+        };
         if let Some((next_seg, enter_start)) =
-            find_touching_continuation(graph, seg.line_num, edge_pos)
+            find_touching_continuation(graph, seg.line_num, edge_pos, out_dir)
         {
             seg = next_seg;
             if enter_start {
@@ -362,8 +441,6 @@ pub fn step_grounded_rail(
         }
 
         // 4. Open endpoint (`-1`): either an elevated ledge drop-off OR an outer stage wall!
-        let [tx, tz] = seg.tangent_xz().unwrap_or([1.0, 0.0]);
-        let out_dir = if crossed_end { [tx, tz] } else { [-tx, -tz] };
         if has_lower_platform_below(graph, edge_pos, out_dir, seg.line_num)
             || has_adjacent_pit(graph, edge_pos)
         {
@@ -377,7 +454,7 @@ pub fn step_grounded_rail(
                 ],
                 stepped_off_ledge: true,
                 hit_wall: false,
-                tangent_xz: screen_right_tangent_xz(seg),
+                tangent_xz: rail_forward_tangent_xz(graph, seg),
             };
         }
 
@@ -387,7 +464,7 @@ pub fn step_grounded_rail(
             pos: edge_pos,
             stepped_off_ledge: false,
             hit_wall: true,
-            tangent_xz: screen_right_tangent_xz(seg),
+            tangent_xz: rail_forward_tangent_xz(graph, seg),
         };
     }
 
@@ -396,7 +473,7 @@ pub fn step_grounded_rail(
         pos: seg.point_at(t),
         stepped_off_ledge: false,
         hit_wall: false,
-        tangent_xz: screen_right_tangent_xz(seg),
+        tangent_xz: rail_forward_tangent_xz(graph, seg),
     }
 }
 
@@ -424,7 +501,15 @@ pub fn step_airborne_rail(
     let mut best_horiz_line = cur_line;
     let mut best_horiz_pt = [cand_x, cand_y, cand_z];
     let mut best_horiz_sq = f32::INFINITY;
-    let clearance_y = prev_pos[1].max(cand_y) + 24.0;
+    // Allow ascending fighters (`vel_y > 0`) to track horizontally toward raised next-tier ledges
+    // that their ballistic jump apex can physically clear (e.g. Tree of El Stage 1 L6->L7 +240cm),
+    // while still blocking truly unreachable solid cliff walls!
+    let apex_boost = if vel_y > 0.0 {
+        (vel_y * vel_y) / (2.0 * 4000.0)
+    } else {
+        0.0
+    };
+    let clearance_y = prev_pos[1].max(cand_y + apex_boost) + 28.0;
 
     for seg in &graph.segments {
         if !seg.is_player_walkable() {
@@ -530,7 +615,7 @@ pub fn step_airborne_rail(
 
         if let Some(ll) = landed_line {
             let tang = find_segment(graph, ll)
-                .map(screen_right_tangent_xz)
+                .map(|s| rail_forward_tangent_xz(graph, s))
                 .unwrap_or([1.0, 0.0]);
             return AirStepResult {
                 line_index: ll,
@@ -543,7 +628,7 @@ pub fn step_airborne_rail(
     }
 
     let tang = find_segment(graph, best_horiz_line)
-        .map(screen_right_tangent_xz)
+        .map(|s| rail_forward_tangent_xz(graph, s))
         .unwrap_or([1.0, 0.0]);
     AirStepResult {
         line_index: best_horiz_line,

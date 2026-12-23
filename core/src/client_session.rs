@@ -10,12 +10,13 @@ use crate::combat::{
     MAX_MP, SKILL_SLOT_COUNT,
 };
 use crate::domain::companion_nav::{
-    LineSegment, WorldLineMapGraph, WorldSpawnPoint, LINE_TYPE_POTAL,
+    LineSegment, WorldLineMapGraph, WorldSpawnPoint, LINE_TYPE_JUMP_UP_ABS, LINE_TYPE_JUMP_UP_REL,
+    LINE_TYPE_POTAL,
 };
 use crate::domain::companion_physics::{CharacterPhysicsPriors, CompanionKinematics};
 use crate::domain::rail_physics::{
-    find_best_segment_3d, find_segment, has_drop_through_below, screen_right_tangent_xz,
-    step_airborne_rail, step_grounded_rail,
+    find_best_segment_3d, find_segment, has_drop_through_below, rail_forward_t_sign,
+    rail_forward_tangent_xz, step_airborne_rail, step_grounded_rail,
 };
 use crate::knc_security::{
     decrypt_inner, deserialize_event, serialize_event, try_encrypt_frame, KReader, KWriter,
@@ -232,12 +233,18 @@ pub struct LineSegmentInput {
     pub next_line: i32,
     pub start: [f32; 3],
     pub end: [f32; 3],
+    #[serde(default)]
+    pub line_set: i32,
     #[serde(default = "default_true")]
     pub can_down: bool,
     #[serde(default = "default_neg_one")]
     pub teleport_line: i32,
     #[serde(default)]
     pub potal_group: i32,
+    #[serde(default)]
+    pub jump_speed_x: f32,
+    #[serde(default)]
+    pub jump_speed_y: f32,
 }
 
 impl Default for LineSegmentInput {
@@ -249,9 +256,12 @@ impl Default for LineSegmentInput {
             next_line: -1,
             start: [0.0; 3],
             end: [0.0; 3],
+            line_set: 0,
             can_down: true,
             teleport_line: -1,
             potal_group: 0,
+            jump_speed_x: 0.0,
+            jump_speed_y: 0.0,
         }
     }
 }
@@ -800,13 +810,13 @@ impl ClientSession {
                 enabled: true,
                 before_line: s.before_line,
                 next_line: s.next_line,
-                line_set: 0,
+                line_set: s.line_set,
                 potal_group: s.potal_group,
                 start: s.start,
                 end: s.end,
                 teleport_line: s.teleport_line,
-                jump_speed_x: 0.0,
-                jump_speed_y: 0.0,
+                jump_speed_x: s.jump_speed_x,
+                jump_speed_y: s.jump_speed_y,
                 can_down: s.can_down,
                 can_pass: true,
             })
@@ -856,7 +866,7 @@ impl ClientSession {
         let kin = self.kin.as_mut()?;
         let cur_seg = find_segment(graph, kin.line_index)
             .or_else(|| graph.segments.first())?;
-        let [tx, tz] = screen_right_tangent_xz(cur_seg);
+        let [tx, tz] = rail_forward_tangent_xz(graph, cur_seg);
 
         self.hit_reaction.apply(input, kin, &mut self.combat, tx, tz);
         let kin_copy = *kin;
@@ -884,7 +894,7 @@ impl ClientSession {
 
         let cur_seg = find_segment(graph, kin.line_index)
             .or_else(|| graph.segments.first())?;
-        let [tx, tz] = screen_right_tangent_xz(cur_seg);
+        let [tx, tz] = rail_forward_tangent_xz(graph, cur_seg);
 
         if self.hit_reaction.step(dt, kin, graph, tx, tz) {
             // Player is in authoritative hitstun / aerial launch / juggle / knockdown / standup:
@@ -1002,7 +1012,7 @@ impl ClientSession {
                 kin.vel_y = 0.0;
             }
 
-            // Authentic KOG `LT_POTAL` warp (e.g. Spiral Corridor front <-> back corridor) with 1.0s cooldown
+            // Authentic KOG `LT_POTAL` warp & `LT_JUMP_UP_REL/ABS` spring jump pads
             if kin.on_ground && self.portal_cooldown <= 0.0 {
                 if let Some(pseg) = find_segment(graph, kin.line_index) {
                     if pseg.line_type == LINE_TYPE_POTAL && pseg.teleport_line >= 0 {
@@ -1014,6 +1024,26 @@ impl ClientSession {
                             kin.vel_y = 0.0;
                             self.portal_cooldown = 1.0;
                         }
+                    } else if matches!(
+                        pseg.line_type,
+                        LINE_TYPE_JUMP_UP_REL | LINE_TYPE_JUMP_UP_ABS
+                    ) {
+                        let [ptx, ptz] = rail_forward_tangent_xz(graph, pseg);
+                        let jvy = if pseg.jump_speed_y > 100.0 {
+                            pseg.jump_speed_y
+                        } else {
+                            2150.0
+                        };
+                        let jvx = if pseg.jump_speed_x.abs() > 1.0 {
+                            pseg.jump_speed_x
+                        } else {
+                            320.0
+                        };
+                        kin.vel_x = ptx * jvx;
+                        kin.vel_z = ptz * jvx;
+                        kin.vel_y = jvy;
+                        kin.on_ground = false;
+                        self.portal_cooldown = 0.35;
                     }
                 }
             }
@@ -1077,9 +1107,8 @@ impl ClientSession {
         let seg = find_segment(graph, kin.line_index)
             .or_else(|| graph.segments.first());
         let tangent = if let Some(s) = seg {
-            let [tx, tz] = screen_right_tangent_xz(s);
-            let dy = (s.end[1] - s.start[1])
-                * if s.end[0] - s.start[0] < -1e-2 { -1.0 } else { 1.0 };
+            let [tx, tz] = rail_forward_tangent_xz(graph, s);
+            let dy = (s.end[1] - s.start[1]) * rail_forward_t_sign(graph, s);
             let hl = (s.end[0] - s.start[0]).hypot(s.end[2] - s.start[2]).max(1e-3);
             let l = (1.0 + (dy / hl).powi(2)).sqrt();
             [tx / l, (dy / hl) / l, tz / l]

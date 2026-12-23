@@ -282,13 +282,23 @@ export class DungeonMobEntity {
     maxX: number
   ): { x: number; y: number; z: number; tangent: [number, number, number] } {
     const cx = Math.max(minX, Math.min(maxX, x));
+    let bestX = cx;
     let bestY = y;
     let bestZ = z;
     let bestTan: [number, number, number] = [1, 0, 0];
     let bestScore = Infinity;
 
     for (const s of segments) {
-      if (s.line_type !== 0 && s.line_type !== 2 && s.line_type !== 7) continue;
+      if (
+        s.line_type !== 0 &&
+        s.line_type !== 2 &&
+        s.line_type !== 4 &&
+        s.line_type !== 5 &&
+        s.line_type !== 7 &&
+        s.line_type !== 8
+      ) {
+        continue;
+      }
       const dx = s.end[0] - s.start[0];
       const dy = s.end[1] - s.start[1];
       const dz = s.end[2] - s.start[2];
@@ -303,14 +313,19 @@ export class DungeonMobEntity {
       const score = xzSq + vertPen;
       if (score < bestScore) {
         bestScore = score;
+        bestX = px;
         bestY = py;
         bestZ = pz;
         const len = Math.hypot(dx, dz) || 1;
-        const sign = dx < -1e-2 ? -1 : 1;
+        // Preserve continuous authored KOG rail direction (`start -> end`) on linked chains
+        // so mobs on 90°/180°/360° spirals (`world_381` L13..L33) never flip backwards!
+        const isIsolatedReversed =
+          s.before_line < 0 && s.next_line < 0 && dx < -10 && Math.abs(dx) > Math.abs(dz) * 1.5;
+        const sign = isIsolatedReversed ? -1 : 1;
         bestTan = [(dx / len) * sign, 0, (dz / len) * sign];
       }
     }
-    return { x: cx, y: bestY, z: bestZ, tangent: bestTan };
+    return { x: bestX, y: bestY, z: bestZ, tangent: bestTan };
   }
 
   /** Advances mob AI, 2.5D LineMap physics, attack windows & bone-locked hitboxes by `dt` seconds. */
@@ -492,9 +507,10 @@ export class DungeonMobEntity {
 
       const aggroRange = Math.max(this.tpl.ai.target_range, this.isBoss ? 2200 : 1200);
       if (dist <= aggroRange) {
-        // Face player
-        if (Math.abs(dx) > 16) {
-          this.isRight = dx >= 0;
+        // Project player offset onto the local 2.5D rail tangent so curved/spiral/Z-axis stages work!
+        const alongDot = dx * this.tangent[0] + dz * this.tangent[2];
+        if (Math.abs(alongDot) > 16) {
+          this.isRight = alongDot >= 0;
         }
 
         // Try selecting an off-cooldown attack whose authentic KOG trigger_range covers the player
@@ -525,8 +541,8 @@ export class DungeonMobEntity {
           this.attackCooldowns.set(pickedAttack.state_name, Math.max(1.1, pickedAttack.cooldown));
           this.setState("attack", [pickedAttack.anim_name, "Attack", "Combo1"], false, this.attackDuration);
         } else if (horizDist > Math.max(95, this.tpl.ai.dest_gap * 0.85)) {
-          // Chase player along the stage rail
-          const dir = dx >= 0 ? 1 : -1;
+          // Chase player along the local 2.5D stage rail tangent (works identically on X, Z, and spiral tracks!)
+          const dir = alongDot >= 0 ? 1 : -1;
           const useRun = horizDist > 360;
           const spd = Math.max(
             180,

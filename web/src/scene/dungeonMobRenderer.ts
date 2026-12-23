@@ -114,6 +114,7 @@ export class DungeonMobVisualManager {
   private readonly projMeshes = new Map<number, THREE.Mesh>();
   private readonly dropMeshes = new Map<number, THREE.Mesh>();
   private readonly curtainMeshes: THREE.Mesh[] = [];
+  private lastCurtainKey = "";
   private exitPortalMesh: THREE.Group | null = null;
 
   // Shared static GPU resources (allocated once, shared by ALL mobs/drops/projectiles!)
@@ -411,6 +412,7 @@ export class DungeonMobVisualManager {
       this.fxGroup.remove(cm);
     }
     this.curtainMeshes.length = 0;
+    this.lastCurtainKey = "";
 
     if (this.exitPortalMesh) {
       this.fxGroup.remove(this.exitPortalMesh);
@@ -850,7 +852,9 @@ export class DungeonMobVisualManager {
       }
     }
 
-    if (this.curtainMeshes.length !== opts.activeCurtainLines.length) {
+    const curtainKey = opts.activeCurtainLines.join(",");
+    if (curtainKey !== this.lastCurtainKey) {
+      this.lastCurtainKey = curtainKey;
       for (const cm of this.curtainMeshes) {
         this.fxGroup.remove(cm);
       }

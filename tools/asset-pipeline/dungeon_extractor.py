@@ -453,10 +453,15 @@ def parse_dungeon_linemap_lua(
             }
         )
 
-    walkable = [s for s in segments if s["line_type"] == 0] or segments
-    # Default player spawn: lowest index in start_positions (typically 0 or 1), else leftmost walkable
-    if start_positions:
-        sp0 = min(start_positions, key=lambda s: s["index"])
+    walkable = [s for s in segments if s["line_type"] in (0, 2, 4, 5, 8)] or segments
+    walkable_line_nums = {s["line_num"] for s in walkable}
+    # Default player spawn: lowest index in start_positions lying on a PLAYER-WALKABLE segment
+    # (NEVER `LT_MONSTER_ROAD` type 7 or `LT_WALL` type 1, fixing worlds 289, 379, 441, 446, 465, 541!)
+    walkable_starts = [
+        sp for sp in start_positions if sp["line_index"] in walkable_line_nums
+    ]
+    if walkable_starts:
+        sp0 = min(walkable_starts, key=lambda s: s["index"])
         spawn = list(sp0["pos"])
     elif walkable:
         leftmost = min(walkable, key=lambda s: min(s["start"][0], s["end"][0]))
@@ -1619,9 +1624,26 @@ def build_dungeon_assets(
 
         # Reconcile KOG legacy script CC_KILL_NPC_TYPE typos where ALL clear conditions target
         # NPC IDs that never spawn in that sub-stage (e.g., Tree of El Stage 2 targeting NUI_PPORU_GIANT_WHITE
-        # [134] when NUI_BENDERS_NORMAL [5] is the actual spawned boss!).
-        for st in parsed["stages"]:
+        # [134] when NUI_BENDERS_NORMAL [5] is the actual spawned boss!) AND patch invalid -1 NEXT_STAGE indices.
+        valid_stage_indices = {st["stage_idx"] for st in parsed["stages"]}
+        for st_pos, st in enumerate(parsed["stages"]):
+            next_seq_stage = (
+                parsed["stages"][st_pos + 1]["stage_idx"]
+                if st_pos + 1 < len(parsed["stages"])
+                else -1
+            )
             for sub in st["sub_stages"]:
+                for cc in sub["clear_conds"]:
+                    for ns in cc["next_stages"]:
+                        if ns["clear_type"] in (1, 2, 3) and ns["next_stage_idx"] not in valid_stage_indices:
+                            if next_seq_stage >= 0:
+                                ns["next_stage_idx"] = next_seq_stage
+                                ns["next_sub_stage_idx"] = 0
+                            else:
+                                ns["clear_type"] = 4
+                                ns["clear_type_name"] = "CT_GAME"
+                                ns["next_stage_idx"] = 0
+                                ns["next_sub_stage_idx"] = 0
                 spawned_ids = {npc["npc_id"] for npc in sub["npcs"]}
                 boss_ids = [
                     npc["npc_id"]

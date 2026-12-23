@@ -594,6 +594,13 @@ export class ElswordRenderer {
     return stats.finalMeshCount;
   }
 
+  /** Resets 2.5D camera smoothing & normal continuity so the next rendered frame snaps cleanly to the active pose. */
+  public snapCameraToNextFrame(): void {
+    this.visualFootOffsetY = 0;
+    this.camInit = false;
+    this.prevCamNormal = { x: 0, z: 1 };
+  }
+
   /** Hot-swaps the active 3D stage (Towns, Rest Areas, Hamel Ship, or PvP Arena) with full GPU disposal & caching. */
   async switchWorldStage(
     worldKey: string,

@@ -175,6 +175,42 @@ class TestDungeonPipelineArtifacts(unittest.TestCase):
                         broken.append((d["slug"], st["stage_idx"], sub["sub_stage_idx"]))
         self.assertEqual(broken, [], f"Sub-stages with unsatisfiable CC_KILL_NPC_TYPE: {broken}")
 
+    def test_all_263_worlds_spawn_on_walkable_segments_and_stage_graphs_valid(self) -> None:
+        bad_spawns = []
+        bad_transitions = []
+        checked_worlds = set()
+        for d in self.manifest["dungeons"]:
+            dd = json.loads((ASSETS_ROOT / d["def_path"]).read_text(encoding="utf-8"))
+            stage_ids = {st["stage_idx"] for st in dd["stages"]}
+            for st in dd["stages"]:
+                w = st["world"]
+                wid = w["world_id"]
+                if wid not in checked_worlds:
+                    checked_worlds.add(wid)
+                    lm = json.loads((ASSETS_ROOT / w["linemap_path"]).read_text(encoding="utf-8"))
+                    walkable = [s for s in lm["segments"] if s["line_type"] in (0, 2, 4, 5, 8)]
+                    sp = lm["spawn"]
+                    best_d = 1e9
+                    for s in walkable:
+                        dx = s["end"][0] - s["start"][0]
+                        dy = s["end"][1] - s["start"][1]
+                        dz = s["end"][2] - s["start"][2]
+                        l2 = dx * dx + dz * dz
+                        t = max(0.0, min(1.0, ((sp[0] - s["start"][0]) * dx + (sp[2] - s["start"][2]) * dz) / l2)) if l2 > 1e-4 else 0.0
+                        px, py, pz = s["start"][0] + dx * t, s["start"][1] + dy * t, s["start"][2] + dz * t
+                        dist = ((sp[0] - px) ** 2 + (sp[1] - py) ** 2 + (sp[2] - pz) ** 2) ** 0.5
+                        if dist < best_d:
+                            best_d = dist
+                    if best_d > 300.0:
+                        bad_spawns.append((wid, d["slug"], st["stage_idx"], round(best_d, 1)))
+                for sub in st["sub_stages"]:
+                    for cc in sub["clear_conds"]:
+                        for ns in cc["next_stages"]:
+                            if ns["clear_type"] in (1, 2, 3) and ns["next_stage_idx"] not in stage_ids:
+                                bad_transitions.append((d["slug"], st["stage_idx"], sub["sub_stage_idx"], ns))
+        self.assertEqual(bad_spawns, [], f"Worlds spawning >3m off player-walkable rails: {bad_spawns}")
+        self.assertEqual(bad_transitions, [], f"Stages with broken NEXT_STAGE targets: {bad_transitions}")
+
 
 if __name__ == "__main__":
     unittest.main()

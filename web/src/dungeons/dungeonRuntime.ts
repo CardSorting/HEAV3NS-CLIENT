@@ -600,7 +600,41 @@ export class DungeonRuntimeController {
     return { minX, maxX, landHeight: lm.land_height };
   }
 
-  /** Computes the exit portal 3D position: Priority 1 = destroyed Gate anchor, Priority 2 = `END_LINE_SET`,
+  /**
+   * Returns true if `moveX` would push the player across a currently CLOSED `CURTAIN_GROUP`
+   * barrier into an unspawned sub-stage room (`sub0` -> `sub1` before clearing `sub0`).
+   * Walking AWAY from the closed curtain is always permitted.
+   */
+  public isInputBlockedByClosedCurtain(playerPose: PlayerPose, moveX: -1 | 0 | 1): boolean {
+    if (moveX === 0 || this.subStageCleared || this.dungeonCleared) return false;
+    const lm = this.stageLineMap;
+    const sub = this.getCurrentSubStage();
+    if (!lm || !sub || sub.curtains.length === 0) return false;
+
+    const dirX = playerPose.tangent[0] * moveX;
+    const dirZ = playerPose.tangent[2] * moveX;
+
+    for (const c of sub.curtains) {
+      const seg = lm.segments.find((s) => s.line_num === c.line_index);
+      if (!seg) continue;
+      const mx = (seg.start[0] + seg.end[0]) * 0.5;
+      const mz = (seg.start[2] + seg.end[2]) * 0.5;
+      const toX = mx - playerPose.pos[0];
+      const toZ = mz - playerPose.pos[2];
+      const dist = Math.hypot(toX, toZ);
+      const movingTowardCurtain = toX * dirX + toZ * dirZ > 12;
+      if (dist <= 220 && movingTowardCurtain) {
+        return true;
+      }
+      // Also prevent pushing further past a closed exit curtain (`at_start === false`) if already standing on it
+      if (!c.at_start && playerPose.line_index === c.line_index && moveX > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Computes the exit portal 3D position: Priority 1 = destroyed Gate anchor, Priority 2 = lowest `END_LINE_SET` floor,
    * Priority 3 = walkable endpoint farthest from stage spawn (or `GO_TYPE` edge). */
   public getExitPortalPosition(): [number, number, number] | null {
     const lm = this.stageLineMap;
@@ -613,10 +647,15 @@ export class DungeonRuntimeController {
 
     if (sub.end_line_set >= 0) {
       const endSegs = lm.segments.filter(
-        (s) => s.line_type === 0 && (s.line_set ?? 0) === sub.end_line_set
+        (s) =>
+          (s.line_type === 0 || s.line_type === 2 || s.line_type === 8) &&
+          (s.line_set ?? 0) === sub.end_line_set
       );
       if (endSegs.length > 0) {
-        const seg = endSegs[0];
+        // Pick the lowest walkable segment in `end_line_set` so elevated ceiling platforms never trap the portal!
+        const seg = endSegs.reduce((a, b) =>
+          Math.min(a.start[1], a.end[1]) <= Math.min(b.start[1], b.end[1]) ? a : b
+        );
         return [
           (seg.start[0] + seg.end[0]) * 0.5,
           (seg.start[1] + seg.end[1]) * 0.5,
@@ -1156,7 +1195,7 @@ export class DungeonRuntimeController {
             playerPose.pos[2] - exitPortalPos[2]
           );
           const portalVertDist = Math.abs(playerPose.pos[1] - exitPortalPos[1]);
-          const inPortal = portalHorizDist <= 230 && portalVertDist <= 260;
+          const inPortal = portalHorizDist <= 240 && portalVertDist <= 280;
           const portalLineCleared = this.matchedClearCondCode === 5;
           // Destroyed Gate room advances smoothly once player is right at the shattered Gate
           const clearedGateNearby = Boolean(
@@ -1165,7 +1204,36 @@ export class DungeonRuntimeController {
               portalHorizDist <= 380 &&
               portalVertDist <= 280
           );
-          if (inPortal || portalLineCleared || clearedGateNearby) {
+
+          // Bulletproof `CT_SUB_STAGE` crossing detection across ALL 185 multi-sub-stage stages:
+          // Stepping onto ANY segment in `end_line_set` OR `nextSub.main_line_set`, OR passing within
+          // 320cm horizontally of any `end_line_set` segment immediately spawns the next sub-stage & its secondary boss!
+          let crossedSubStageBoundary = false;
+          if (nextTarget.clear_type === 0 && nextTarget.next_stage_idx === this.stageIdx && this.stageLineMap && sub) {
+            const playerSeg = this.stageLineMap.segments.find((s) => s.line_num === playerPose.line_index);
+            const nextSub = this.getCurrentStage().sub_stages.find(
+              (s) => s.sub_stage_idx === nextTarget.next_sub_stage_idx
+            );
+            const playerSet = playerSeg?.line_set ?? -999;
+            if (
+              (sub.end_line_set >= 0 && playerSet === sub.end_line_set) ||
+              (nextSub && nextSub.main_line_set >= 0 && playerSet === nextSub.main_line_set)
+            ) {
+              crossedSubStageBoundary = true;
+            } else if (sub.end_line_set >= 0) {
+              for (const seg of this.stageLineMap.segments) {
+                if ((seg.line_set ?? 0) !== sub.end_line_set) continue;
+                const mx = (seg.start[0] + seg.end[0]) * 0.5;
+                const mz = (seg.start[2] + seg.end[2]) * 0.5;
+                if (Math.hypot(playerPose.pos[0] - mx, playerPose.pos[2] - mz) <= 320) {
+                  crossedSubStageBoundary = true;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (inPortal || portalLineCleared || clearedGateNearby || crossedSubStageBoundary) {
             if (nextTarget.clear_type === 0 && nextTarget.next_stage_idx === this.stageIdx) {
               pendingTransition = {
                 kind: "sub_stage",

@@ -11,6 +11,7 @@ import {
   resolveHeroHitType,
 } from "../src/audio/dungeonAudio.ts";
 import { WorldBgmPlayer } from "../src/audio/worldBgm.ts";
+import { WasmCoreBridge } from "../src/wasm/coreBridge.ts";
 import {
   buildMobActiveAttackVolumes,
   buildMobHurtSpheres,
@@ -1432,4 +1433,223 @@ test("Pass 4: Authentic DamageSound.lua surface matrix, per-mob SFX & Dungeon BG
   assert.equal(bgm.getSnapshot().trackId, "ruben_village");
   assert.equal(bgm.getSnapshot().customUrl, null);
   bgm.dispose();
+});
+
+test("Pass 5: Live compiled WASM walk across ALL 263 dungeon worlds (0 oscillation traps, 0 ring-outs, Tree of El Stage 1 full spiral traversal)", async () => {
+  const wasmPath = path.resolve(__dirname, "../public/wasm/elsword_client_core.wasm");
+  const wasmBytes = fs.readFileSync(wasmPath);
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    arrayBuffer: async () =>
+      wasmBytes.buffer.slice(wasmBytes.byteOffset, wasmBytes.byteOffset + wasmBytes.byteLength),
+  });
+  let core;
+  try {
+    core = await WasmCoreBridge.load("/wasm/elsword_client_core.wasm");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  const manifest = loadJson("dungeons_manifest.json");
+  const checked = new Set();
+  const traps = [];
+  const ringOuts = [];
+  const stuckBothWays = [];
+
+  for (const entry of manifest.dungeons) {
+    const def = loadJson(entry.def_path);
+    for (const st of def.stages) {
+      const wid = st.world.world_id;
+      if (checked.has(wid)) continue;
+      checked.add(wid);
+
+      const lm = loadJson(st.world.linemap_path);
+      // Test walking in BOTH directions (+1 and -1) so right-to-left stages (world_161, world_147) are validated too
+      let bestMoved = 0;
+      for (const dir of [1, -1]) {
+        let pose = core.loadLineMap(wid, lm.segments, lm.spawn);
+        const startPos = [...pose.pos];
+        let prevTan = [...pose.tangent];
+        let tanFlips = 0;
+        let lineOsc = 0;
+        let prevLine = pose.line_index;
+        let prevPrevLine = -1;
+        for (let f = 0; f < 160; f++) {
+          pose = core.stepPlayer({ move_x: dir, sprint: true, jump: false, dt: 0.016 });
+          const moved = Math.hypot(pose.pos[0] - startPos[0], pose.pos[2] - startPos[2]);
+          if (moved > bestMoved) bestMoved = moved;
+          if (pose.pos[1] < lm.land_height - 580) {
+            ringOuts.push({ wid, slug: entry.slug, stage: st.stage_idx, dir, y: Math.round(pose.pos[1]) });
+            break;
+          }
+          const dot = prevTan[0] * pose.tangent[0] + prevTan[2] * pose.tangent[2];
+          if (dot < -0.5) tanFlips++;
+          prevTan = [...pose.tangent];
+          if (pose.line_index !== prevLine) {
+            if (pose.line_index === prevPrevLine) lineOsc++;
+            prevPrevLine = prevLine;
+            prevLine = pose.line_index;
+          }
+        }
+        if (tanFlips > 0 || lineOsc >= 3) {
+          traps.push({ wid, slug: entry.slug, stage: st.stage_idx, dir, tanFlips, lineOsc });
+        }
+      }
+      if (bestMoved < 80) {
+        stuckBothWays.push({ wid, slug: entry.slug, stage: st.stage_idx, bestMoved });
+      }
+    }
+  }
+
+  assert.equal(checked.size, 263, "Must audit all 263 unique dungeon worlds in live WASM");
+  assert.deepEqual(traps, [], `Zero 180-deg tangent flips or oscillation traps allowed across 263 worlds`);
+  assert.deepEqual(ringOuts, [], `Zero ring-out fall loops allowed across 263 worlds`);
+  assert.deepEqual(stuckBothWays, [], `Every dungeon world must permit smooth player movement from spawn`);
+
+  // End-to-end live WASM traversal of Tree of El Stage 1 (world_381) spiral:
+  // Spawn on L4 -> walk to L6 -> jump +240cm onto L7 -> walk continuously around 90-deg bend L11->L12->L13..L33!
+  const lm381 = loadJson("dungeons/worlds/world_381.linemap.json");
+  let p381 = core.loadLineMap(381, lm381.segments, lm381.spawn);
+  let reachedL7 = false;
+  let reachedSpiralUpper = false;
+  for (let f = 0; f < 650; f++) {
+    const needJump = p381.line_index === 6 && p381.on_ground && p381.pos[0] > 2150;
+    p381 = core.stepPlayer({ move_x: 1, sprint: true, jump: needJump, dt: 0.016 });
+    if (p381.line_index >= 7) reachedL7 = true;
+    if (p381.line_index >= 18) reachedSpiralUpper = true;
+  }
+  assert.equal(reachedL7, true, "Player must cleanly jump +240cm from L6 onto L7 in Tree of El Stage 1");
+  assert.equal(reachedSpiralUpper, true, "Player must smoothly traverse past 90-deg spiral bend L12->L13..L33 without reversing!");
+});
+
+test("Pass 5: Secondary bosses spawn reliably on sub0->sub1 transitions & curtains block premature passage", () => {
+  const manifest = loadJson("dungeons_manifest.json");
+  const mobsManifest = loadJson(manifest.mobs_manifest_path);
+
+  // Banthus Cave Stage 0: sub0 (mls=0, curtain L11 at set=1) -> sub1 (mls=2, Secondary Boss NUI_PPORU_GIANT_RED [28]!)
+  const caveDef = loadJson("dungeons/defs/elder_banthus_cave.json");
+  const st0Lm = loadJson(caveDef.stages[0].world.linemap_path);
+  const rt = new DungeonRuntimeController({
+    dungeon: caveDef,
+    mobTemplates: mobsManifest.mobs,
+    playerMaxHp: 12000,
+    playerAtk: 15000,
+    seed: 123,
+  });
+
+  const sub0 = rt.enterStage(0, 0, st0Lm, { autoReady: true });
+  assert.ok(sub0.mobs.length >= 6);
+
+  // 1. Before sub0 is cleared, closed curtain L11 ([5750..6750]) MUST block moving right into sub1!
+  const nearCurtainPose = makeIdlePose([6120, 1316, 0]);
+  assert.equal(
+    rt.isInputBlockedByClosedCurtain(nearCurtainPose, 1),
+    true,
+    "Closed sub0 curtain must block walking right into unspawned sub1"
+  );
+  assert.equal(
+    rt.isInputBlockedByClosedCurtain(nearCurtainPose, -1),
+    false,
+    "Player must always be able to walk away (left) from a closed curtain"
+  );
+
+  // 2. Defeat all active combat mobs in sub0 (tracking live mob pos after knockback!)
+  let stepSeq = 10;
+  let liveMobs = sub0.mobs;
+  for (let round = 0; round < 180; round++) {
+    const aliveTarget = liveMobs.find(
+      (m) => m.alive && m.active && m.classType !== "NCT_THING_GATE" && m.classType !== "NCT_THING_BOX"
+    );
+    if (!aliveTarget) break;
+    const strike = {
+      ...makeIdlePose([aliveTarget.pos[0] - 45, aliveTarget.pos[1], aliveTarget.pos[2]]),
+      anim_clip: "SP2a_FlameGeyser",
+      anim_time: (round % 5) * 0.16,
+      anim_loop: false,
+      action_seq: stepSeq++,
+      attack_active: true,
+      hit_triggered: true,
+      is_special_active: true,
+      awakened_secs: 10,
+      active_action_name: "Flame Geyser",
+    };
+    const r = rt.tick(0.18, strike, { heroId: "elsword" });
+    liveMobs = r.mobs;
+    if (r.subStageCleared) break;
+  }
+
+  // 3. Walk across end_line_set=1 (line 11) -> MUST immediately emit `sub_stage` transition to sub1!
+  const crossPose = { ...makeIdlePose([6250, 1316, 0]), line_index: 11 };
+  const crossRes = rt.tick(0.05, crossPose, { heroId: "elsword" });
+  assert.equal(crossRes.subStageCleared, true, "sub0 must be cleared after defeating all active mobs");
+  assert.equal(
+    rt.isInputBlockedByClosedCurtain(nearCurtainPose, 1),
+    false,
+    "Cleared sub0 curtain must open immediately"
+  );
+  assert.equal(
+    crossRes.pendingTransition?.kind,
+    "sub_stage",
+    "Crossing opened end_line_set must trigger CT_SUB_STAGE to sub1"
+  );
+  assert.equal(crossRes.pendingTransition?.nextSubStageIdx, 1);
+
+  // 4. Enter sub1 -> Secondary Boss NUI_PPORU_GIANT_RED (NPC 28) MUST spawn active with valid hurtboxes & Boss HUD!
+  const sub1 = rt.enterSubStageInSameWorld(1, { autoReady: true });
+  const redPporu = sub1.mobs.find((m) => m.npcId === 28 && m.isSubBoss);
+  assert.ok(redPporu, "Secondary Boss NUI_PPORU_GIANT_RED (NPC 28) must spawn in Banthus Cave st0.sub1!");
+  assert.equal(redPporu.alive, true);
+  assert.equal(redPporu.active, true);
+  assert.ok(redPporu.hurtSpheres.length > 0, "Secondary boss must have valid KSM hurtboxes");
+
+  const sub1Tick = rt.tick(0.05, makeIdlePose([7200, 1076, 0]), { heroId: "elsword" });
+  assert.equal(
+    sub1Tick.bossMob?.npcId,
+    28,
+    "Secondary boss must surface in live HUD bossMob telemetry!"
+  );
+
+  // 5. Verify Shadow Forest Stage 1 sub1 Secondary Boss (NUI_GHOST_CLOWN_THUNDER, NPC 208)
+  const sfDef = loadJson("dungeons/defs/elder_shadow_forest.json");
+  const sfSt1Lm = loadJson(sfDef.stages[1].world.linemap_path);
+  const rtSf = new DungeonRuntimeController({
+    dungeon: sfDef,
+    mobTemplates: mobsManifest.mobs,
+    seed: 55,
+  });
+  rtSf.enterStage(1, 0, sfSt1Lm, { autoReady: true });
+  const sfSub1 = rtSf.enterSubStageInSameWorld(1, { autoReady: true });
+  const ghostClown = sfSub1.mobs.find((m) => m.npcId === 208 && m.isSubBoss);
+  assert.ok(ghostClown && ghostClown.alive && ghostClown.active, "Secondary Boss NUI_GHOST_CLOWN_THUNDER must spawn in Shadow Forest st1.sub1!");
+
+  // 6. Verify DungeonMobVisualManager updates curtain positions even when curtain count stays 1 -> 1 across rooms!
+  const scene = new THREE.Scene();
+  const dummyGlobals = {
+    uLightDir: { value: new THREE.Vector3(0, 1, 0) },
+    uLightColor: { value: new THREE.Color(1, 1, 1) },
+    uAmbientColor: { value: new THREE.Color(0.6, 0.6, 0.6) },
+    uShadowTint: { value: new THREE.Color(0.5, 0.5, 0.6) },
+    uOutlineColor: { value: new THREE.Color(0, 0, 0) },
+    uRimColor: { value: new THREE.Color(1, 1, 1) },
+    uFogColor: { value: new THREE.Color(0.5, 0.6, 0.7) },
+    uFogNear: { value: 10 },
+    uFogFar: { value: 100 },
+  };
+  const mgr = new DungeonMobVisualManager(scene, dummyGlobals, 1, 0.01);
+  const cam = new THREE.PerspectiveCamera();
+  const mockSegs = [
+    { line_num: 7, line_type: 0, before_line: -1, next_line: -1, start: [1000, 0, 0], end: [1200, 0, 0] },
+    { line_num: 19, line_type: 0, before_line: -1, next_line: -1, start: [5000, 0, 0], end: [5200, 0, 0] },
+  ];
+  mgr.update({ mobs: [], projectiles: [], drops: [], activeCurtainLines: [7], segments: mockSegs, exitPortalPos: null, dt: 0.016, camera: cam });
+  const fxGroup = scene.getObjectByName("DungeonStageFxGroup");
+  assert.equal(fxGroup.children.length, 1);
+  assert.ok(Math.abs(fxGroup.children[0].position.x - 11.0) < 0.05);
+  mgr.update({ mobs: [], projectiles: [], drops: [], activeCurtainLines: [19], segments: mockSegs, exitPortalPos: null, dt: 0.016, camera: cam });
+  assert.equal(fxGroup.children.length, 1);
+  assert.ok(
+    Math.abs(fxGroup.children[0].position.x - 51.0) < 0.05,
+    "Curtain mesh must relocate when activeCurtainLines changes from [7] to [19] with same length!"
+  );
 });

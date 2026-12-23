@@ -299,3 +299,92 @@ fn cc_kill_npc_type_and_keycode_never_auto_clear_when_zero_targets_spawned() {
         "CC_KILL_KEYCODE_NPC with 0 spawned matching keycodes must NEVER auto-clear"
     );
 }
+
+#[test]
+fn spiral_rail_chain_and_raised_ledge_jump_never_oscillate_or_wall_clamp() {
+    use elsword_client_core::domain::companion_nav::{LineSegment, WorldLineMapGraph};
+    use elsword_client_core::domain::rail_physics::{
+        rail_forward_tangent_xz, step_airborne_rail, step_grounded_rail,
+    };
+
+    // Exact Tree of El Stage 1 (world_381) L6 -> L7 (+240cm jump) -> L11(+dx) -> L12(0) -> L13(-dx) -> L14(-dx)
+    let segs = vec![
+        LineSegment {
+            line_num: 6,
+            before_line: -1,
+            next_line: -1,
+            start: [2151.0, 458.0, -1030.0],
+            end: [2181.0, 458.0, -979.0],
+            ..Default::default()
+        },
+        LineSegment {
+            line_num: 7,
+            before_line: -1,
+            next_line: 11,
+            start: [2181.0, 698.0, -979.0],
+            end: [2205.0, 698.0, -905.0],
+            ..Default::default()
+        },
+        LineSegment {
+            line_num: 11,
+            before_line: 7,
+            next_line: 12,
+            start: [2205.0, 698.0, -905.0],
+            end: [2304.0, 742.0, -488.0],
+            ..Default::default()
+        },
+        LineSegment {
+            line_num: 12,
+            before_line: 11,
+            next_line: 13,
+            start: [2304.0, 742.0, -488.0],
+            end: [2304.0, 790.0, -51.0],
+            ..Default::default()
+        },
+        LineSegment {
+            line_num: 13,
+            before_line: 12,
+            next_line: 14,
+            start: [2304.0, 790.0, -51.0],
+            end: [2300.0, 849.0, 62.0],
+            ..Default::default()
+        },
+        LineSegment {
+            line_num: 14,
+            before_line: 13,
+            next_line: -1,
+            start: [2300.0, 849.0, 62.0],
+            end: [2288.0, 885.0, 169.0],
+            ..Default::default()
+        },
+    ];
+    let graph = WorldLineMapGraph::from_segments(381, segs, 310.0);
+
+    // 1. Jumping up +240cm from L6 (Y=458) toward L7 (Y=698) must NOT mid-air wall-clamp!
+    let air = step_airborne_rail(
+        &graph,
+        6,
+        [2175.0, 458.0, -990.0],
+        2192.0,
+        540.0,
+        -942.0,
+        1420.0,
+    );
+    assert!(!air.hit_wall, "Ballistic jump up onto reachable L7 (+240cm) must not wall-clamp mid-air");
+    assert_eq!(air.line_index, 7);
+
+    // 2. Walking forward (screen_ds > 0) around the 90-degree bend L11(+dx) -> L12(0) -> L13(-dx) -> L14(-dx)
+    //    must NEVER flip tangent 180 deg or oscillate back onto L11/L12!
+    let mut line = 11u16;
+    let mut pos = [2250.0f32, 720.0, -700.0];
+    let mut prev_tan = rail_forward_tangent_xz(&graph, graph.get_line(11).unwrap());
+    for _ in 0..80 {
+        let res = step_grounded_rail(&graph, line, pos, 18.0);
+        let dot = prev_tan[0] * res.tangent_xz[0] + prev_tan[1] * res.tangent_xz[1];
+        assert!(dot > 0.5, "Spiral rail tangent must remain continuous without 180 deg flip (dot={dot})");
+        prev_tan = res.tangent_xz;
+        line = res.line_index;
+        pos = res.pos;
+    }
+    assert_eq!(line, 14, "Walking right around spiral bend must reach final segment L14 cleanly");
+}
