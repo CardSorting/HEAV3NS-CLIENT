@@ -629,10 +629,13 @@ export class LobbyController {
     });
 
     // Lock the behind-hero studio spotlight & monumental watermark onto the exact 3D hero center!
-    const heroCx = Math.round(safeX + safeW * 0.5);
-    const heroCy = Math.round(safeY + safeH * 0.5);
+    const rootRect = this.rootEl.getBoundingClientRect();
+    const heroCx = Math.round(safeX - rootRect.left + safeW * 0.5);
+    const heroCy = Math.round(safeY - rootRect.top + safeH * 0.5);
+    const stageBottomPx = Math.round(rect.bottom - rootRect.top + 6);
     this.rootEl.style.setProperty("--lob-hero-cx", `${heroCx}px`);
     this.rootEl.style.setProperty("--lob-hero-cy", `${heroCy}px`);
+    this.rootEl.style.setProperty("--lob-stage-bottom", `${stageBottomPx}px`);
   }
 
   /** Smoothly crossfades between Lobby Character Select and Create screens. */

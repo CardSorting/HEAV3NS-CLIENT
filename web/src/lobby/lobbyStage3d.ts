@@ -639,10 +639,12 @@ export class LobbyStage3D {
     const h = Math.max(160, parent.clientHeight);
     const safeRect = this.customSafeRect ?? computeLobbySafeRect(w, h, this.framingMode);
     const zt = this.zoomBlend;
-    const fullH = this.heroWorldHeight;
-    const closeH = Math.min(1.16, fullH * 0.6);
+    // Include pedestal vertical overhang (~0.24m below feet in perspective) in Full-Body mode
+    // so the entire celestial astrolabe ring & crystals rest cleanly above the bottom dock!
+    const fullH = this.heroWorldHeight + 0.24;
+    const closeH = Math.min(1.26, this.heroWorldHeight * 0.64);
     const worldHeight = fullH + (closeH - fullH) * zt;
-    const worldWidth = 1.44 + (1.02 - 1.44) * zt;
+    const worldWidth = 1.52 + (1.06 - 1.52) * zt;
     const framing = computeShowcaseCameraFraming({
       viewportW: w,
       viewportH: h,
@@ -650,19 +652,20 @@ export class LobbyStage3D {
       fovDeg: this.camera.fov,
       worldHeight,
       worldWidth,
-      heightFillRatio: 0.87 + 0.03 * zt,
+      heightFillRatio: 0.87 + 0.02 * zt,
       widthFillRatio: 0.86,
-      verticalCenterBias: 0.515 - 0.015 * zt,
-      minDist: 1.85 + (2.55 - 1.85) * (1 - zt),
+      verticalCenterBias: 0.5,
+      minDist: 1.95 + (2.6 - 1.95) * (1 - zt),
       maxDist: 9.2,
     });
 
     const dollyOffset = this.entrancePulse * this.entrancePulse * (0.52 - 0.2 * zt);
-    const fullLookY = this.heroCenterY;
-    const closeLookY = fullLookY + fullH * 0.19;
+    // Center Full-Body vertical midpoint across [-0.22m pedestal front lip .. heroWorldHeight head top]
+    const fullLookY = this.heroCenterY - 0.1;
+    const closeLookY = this.heroCenterY + this.heroWorldHeight * 0.16;
     this.baseLookY = fullLookY + (closeLookY - fullLookY) * zt;
     // Heroic eye-level cinema perspective (slight +0.08m elevation instead of looking down from above)
-    this.baseCamY = this.baseLookY + 0.09 - 0.05 * zt;
+    this.baseCamY = this.baseLookY + 0.08 - 0.04 * zt;
     this.baseCameraDist = framing.distance;
     this.camera.position.set(
       this.parallaxX,

@@ -6198,6 +6198,7 @@ body.lobby-mode #el-cutin {
   position: absolute;
   inset: 0;
   background:
+    radial-gradient(ellipse 34% 38% at 10% 18%, rgba(4, 7, 15, 0.56) 0%, transparent 100%),
     radial-gradient(ellipse 46% 62% at var(--lob-hero-cx, 38%) var(--lob-hero-cy, 46%), rgba(6, 10, 20, 0.0) 0%, rgba(6, 10, 20, 0.44) 58%, rgba(4, 7, 15, 0.88) 100%),
     linear-gradient(180deg, rgba(6, 10, 20, 0.68) 0%, rgba(6, 10, 20, 0.06) 24%, rgba(6, 10, 20, 0.22) 76%, rgba(4, 7, 15, 0.88) 100%);
 }
@@ -6218,6 +6219,18 @@ body.lobby-mode #el-cutin {
   position: absolute;
   inset: 0;
   z-index: 2;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0px,
+    #000 var(--lob-stage-bottom, 100%),
+    transparent calc(var(--lob-stage-bottom, 100%) + 18px)
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0px,
+    #000 var(--lob-stage-bottom, 100%),
+    transparent calc(var(--lob-stage-bottom, 100%) + 18px)
+  );
 }
 .lob-stage-canvas {
   width: 100%;
@@ -6615,10 +6628,9 @@ body.lobby-mode #el-cutin {
   flex-direction: column;
   align-items: flex-start;
   gap: clamp(3px, 0.5dvh, 7px);
-  padding: clamp(4px, 0.6dvh, 8px) clamp(6px, 0.7vw, 10px);
+  padding: 2px 0;
   border: none;
-  border-radius: 12px;
-  background: radial-gradient(ellipse at 0% 35%, rgba(6, 10, 22, 0.62) 0%, rgba(6, 10, 22, 0.18) 68%, transparent 100%);
+  background: none;
   max-width: min(clamp(220px, 30vw, 410px), 100%);
 }
 .lob-id-kicker {
@@ -7180,7 +7192,7 @@ body.lobby-mode #el-cutin {
   display: grid;
   grid-template-columns: repeat(var(--lob-vis-cols, 8), minmax(0, 1fr));
   gap: clamp(6px, 0.8vw, 12px);
-  padding: clamp(8px, 1.05dvh, 13px) clamp(10px, 1.1vw, 16px);
+  padding: clamp(12px, 1.45dvh, 16px) clamp(10px, 1.1vw, 16px) clamp(8px, 1.0dvh, 12px);
   overflow: visible;
   align-items: stretch;
 }
@@ -7237,11 +7249,11 @@ body.lobby-mode #el-cutin {
   opacity: 1;
   filter: none;
   overflow: visible;
-  transform: translateY(-7px) scale(1.055);
+  transform: translateY(-4px) scale(1.038);
   border-color: var(--char-accent, #fde047);
   box-shadow:
     0 0 0 2px var(--char-accent, #fde047),
-    0 14px 32px color-mix(in srgb, var(--char-accent, #fde047) 42%, rgba(0, 0, 0, 0.76));
+    0 12px 28px color-mix(in srgb, var(--char-accent, #fde047) 42%, rgba(0, 0, 0, 0.76));
   z-index: 4;
 }
 .lob-gc-clip {
@@ -7253,15 +7265,15 @@ body.lobby-mode #el-cutin {
 }
 .lob-gc-pointer {
   position: absolute;
-  top: -9px;
+  top: -7px;
   left: 50%;
   transform: translateX(-50%);
   width: 0;
   height: 0;
-  border-left: 7px solid transparent;
-  border-right: 7px solid transparent;
-  border-bottom: 8px solid var(--char-accent, #fde047);
-  filter: drop-shadow(0 -2px 6px var(--char-accent, #fde047));
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-bottom: 6px solid var(--char-accent, #fde047);
+  filter: drop-shadow(0 -2px 5px var(--char-accent, #fde047));
   pointer-events: none;
   z-index: 5;
 }
