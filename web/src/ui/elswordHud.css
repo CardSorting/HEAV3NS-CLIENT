@@ -7868,7 +7868,7 @@ body.lobby-mode #el-cutin {
   .lob-spin-hint { font-size: 9px; bottom: 5px; right: 6px; padding: 2px 7px; }
 
   .lob-demo-dossier {
-    align-self: stretch;
+    align-self: center;
   }
   .lob-dos-banner {
     height: clamp(42px, 11.5dvh, 54px);
@@ -7879,10 +7879,10 @@ body.lobby-mode #el-cutin {
   .lob-dos-title { font-size: clamp(13px, 1.6vw, 16px); }
   .lob-dos-del { width: 26px; height: 26px; top: 6px; right: 6px; }
   .lob-dos-body {
-    flex: 1;
-    justify-content: space-between;
+    flex: 0 1 auto;
+    justify-content: center;
     padding: 5px 8px;
-    gap: 4px;
+    gap: 5px;
   }
   .lob-dos-stats {
     display: grid;
@@ -8010,7 +8010,7 @@ body.lobby-mode #el-cutin {
   .lob-info-name { font-size: clamp(15px, 1.8vw, 18px); }
 }
 
-@media (max-height: 410px) {
+@media (max-height: 360px) {
   .lob-demo-dossier .lob-loop-strip { display: none; }
 }
 

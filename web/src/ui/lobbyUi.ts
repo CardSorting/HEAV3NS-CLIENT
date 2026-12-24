@@ -556,7 +556,8 @@ export class LobbyController {
       this.state.openCreateLobby(defaultHeroId);
     } else if (mode === "select") {
       this.state.openSelectScreen();
-      this.selectDockTab = "roster";
+      // Showcase all 8 heroes immediately when a player has only their starter slot; show My Roster when they have alts
+      this.selectDockTab = this.state.roster.length <= 1 ? "heroes" : "roster";
       const sel = this.state.getSelectedCharacter();
       if (sel) {
         const idx = this.state.roster.findIndex((c) => c.uid === sel.uid);

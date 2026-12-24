@@ -379,8 +379,8 @@ export class LobbyStage3D {
     const h = Math.max(160, parent.clientHeight);
     const safeRect = this.customSafeRect ?? computeLobbySafeRect(w, h, this.framingMode);
     const zt = this.zoomBlend;
-    const worldHeight = 2.15 + (1.06 - 2.15) * zt;
-    const worldWidth = 1.55 + (0.98 - 1.55) * zt;
+    const worldHeight = 2.15 + (1.32 - 2.15) * zt;
+    const worldWidth = 1.55 + (1.12 - 1.55) * zt;
     const framing = computeShowcaseCameraFraming({
       viewportW: w,
       viewportH: h,
@@ -388,16 +388,16 @@ export class LobbyStage3D {
       fovDeg: this.camera.fov,
       worldHeight,
       worldWidth,
-      heightFillRatio: 0.78 + 0.06 * zt,
+      heightFillRatio: 0.78 + 0.04 * zt,
       widthFillRatio: 0.78,
-      verticalCenterBias: 0.53 - 0.03 * zt,
-      minDist: 2.15 + (3.6 - 2.15) * (1 - zt),
+      verticalCenterBias: 0.53 - 0.02 * zt,
+      minDist: 2.45 + (3.6 - 2.45) * (1 - zt),
       maxDist: 9.8,
     });
 
     const dollyOffset = this.entrancePulse * this.entrancePulse * (0.58 - 0.22 * zt);
-    this.baseLookY = 0.92 + (1.36 - 0.92) * zt;
-    this.baseCamY = this.baseLookY + 0.24 - 0.1 * zt;
+    this.baseLookY = 0.92 + (1.24 - 0.92) * zt;
+    this.baseCamY = this.baseLookY + 0.24 - 0.08 * zt;
     this.baseCameraDist = framing.distance;
     this.camera.position.set(0, this.baseCamY, this.baseCameraDist + dollyOffset);
     this.camera.lookAt(0, this.baseLookY, 0);

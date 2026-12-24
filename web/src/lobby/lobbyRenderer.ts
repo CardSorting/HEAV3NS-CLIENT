@@ -683,15 +683,16 @@ export function renderLobbyChrome(
       ? sanitizeBrandText(activeChar.nickname)
       : activeHeroName;
     const confirmingChar =
-      !isHeroShowcase && pendingDeleteUid && sel && pendingDeleteUid === sel.uid ? sel : null;
+      pendingDeleteUid && activeChar && pendingDeleteUid === activeChar.uid ? activeChar : null;
 
     // Build LARGE zero-scroll panoramic portrait cards for either My Roster or All 8 Heroes
+    // Always preserve crisp 8-column (or 9-column when 8 owned + Recruit) portrait proportions — never stretch 1-2 cards wide!
     const dockCards: string[] = [];
     let paginationHtml = "";
     let visibleColCount = 8;
 
     if (isHeroShowcase) {
-      visibleColCount = state.manifest.characters.length;
+      visibleColCount = Math.max(8, state.manifest.characters.length);
       for (const h of state.manifest.characters) {
         const hSc = h.secondClasses?.[0];
         const isSelHero = h.id === previewTpl.id;
@@ -722,8 +723,8 @@ export function renderLobbyChrome(
     } else {
       const pageSlice = computeRosterPageSlice(state.roster, selectUi.rosterPage, ROSTER_PAGE_SIZE);
       const canAddSlot = state.roster.length < MAX_CHARACTER_SLOTS;
-      // Show all characters on current page + 1 Large "+ NEW" recruit tile in ONE zero-scroll row
-      visibleColCount = Math.min(9, Math.max(2, pageSlice.items.length + (canAddSlot ? 1 : 0)));
+      // Preserve crisp 8-column portrait proportions (9 when 8 owned + Recruit) so 1-3 characters never stretch horizontally
+      visibleColCount = Math.max(8, pageSlice.items.length + (canAddSlot ? 1 : 0));
 
       for (const ch of pageSlice.items) {
         const tpl = state.getTemplate(ch.characterId) ?? previewTpl;
@@ -911,8 +912,8 @@ export function renderLobbyChrome(
                 <div class="lob-dos-title">${escapeHtml(activeClassDisplay)}</div>
               </div>
               ${
-                !isHeroShowcase && sel
-                  ? `<button type="button" class="lob-dos-del${confirmingChar ? " pending" : ""}" data-delete-uid="${sel.uid}" title="Remove ${escapeHtml(sanitizeBrandText(sel.nickname))}" aria-label="Remove ${escapeHtml(sanitizeBrandText(sel.nickname))}">${SVG_ICONS.trash}</button>`
+                activeChar
+                  ? `<button type="button" class="lob-dos-del${confirmingChar ? " pending" : ""}" data-delete-uid="${activeChar.uid}" title="Remove ${escapeHtml(sanitizeBrandText(activeChar.nickname))}" aria-label="Remove ${escapeHtml(sanitizeBrandText(activeChar.nickname))}">${SVG_ICONS.trash}</button>`
                   : ""
               }
             </div>
