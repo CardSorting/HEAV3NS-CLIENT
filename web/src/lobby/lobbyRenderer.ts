@@ -1,13 +1,16 @@
 /**
- * Modern Anime / Gacha Landscape Character Select & 2nd-Class Creation Renderer (`lobbyRenderer.ts`).
+ * AAA Anime / Gacha Panoramic Character Select & 2nd-Class Creation Renderer (`lobbyRenderer.ts`).
  *
  * Inspired by Zenless Zone Zero, Wuthering Waves, and Honkai: Star Rail:
  *   - Strictly Landscape-First across all viewports (mobile landscape, tablet, laptop, desktop, ultrawide/4K).
- *   - Full-bleed unobstructed 3D Hero Stage (`.lob-stage-viewport`) mathematically framed via
- *     exact `camera.setViewOffset` so zero chrome ever clips head, weapons, or pedestal.
- *   - Authored inline SVG iconography (zero OS-inconsistent emoji glyphs), PvP/Town role transparency,
- *     safe two-step inline character deletion, live inline nickname validation + lore name randomizer,
- *     and full scroll-position preservation across both axes.
+ *   - Character Select puts the LIVE 3D Hero Stage front-and-center with flanking `‹`/`›` switchers,
+ *     a translucent right-side High-Octane Hero Demo Dossier (2nd-job Cut-In, 3-step combat loop,
+ *     animated combat power bars, interactive signature skill trio, and primary Enter/Recruit CTA),
+ *     and a ZERO-SCROLL Panoramic Bottom Dock of LARGE AAA Gacha Portrait Icons!
+ *   - Dual instant-switch dock modes (`My Roster` with 8-per-page zero-scroll pagination + `All 8 Heroes`
+ *     live showcase) so players can audition every hero in the game at high octane with zero scrolling.
+ *   - Character Creation displays all 8 heroes simultaneously (zero scrolling) with live inline
+ *     nickname validation, Astralyn lore name randomizer, and Show-Don't-Tell PvP pedagogy.
  */
 import { isCharacterPvpEligible } from "../characters/heroes/index.ts";
 import {
@@ -33,6 +36,10 @@ import type {
 } from "./types.ts";
 
 export type LobbyCreateMobileTab = "create" | "kit";
+export type LobbySelectDockTab = "roster" | "heroes";
+export type LobbyCameraZoomMode = "full" | "closeup";
+
+export const ROSTER_PAGE_SIZE = 8;
 
 export interface LobbyDomActions {
   onSelectCreateTemplate: (charId: string) => void;
@@ -41,13 +48,19 @@ export interface LobbyDomActions {
   onNicknameInput: (value: string) => void;
   onRandomizeNickname?: () => void;
   onConfirmCreate: () => void;
-  onOpenCreateLobby: () => void;
+  onOpenCreateLobby: (heroId?: string) => void;
   onOpenSelectScreen: () => void;
   onSelectRosterChar: (uid: string) => void;
+  onPreviewHeroInSelect?: (heroId: string) => void;
+  onSelectDockTab?: (tab: LobbySelectDockTab) => void;
+  onStepRosterPage?: (delta: -1 | 1) => void;
+  onStepShowcaseItem?: (delta: -1 | 1) => void;
   onRequestDeleteRosterChar?: (uid: string) => void;
   onCancelDeleteRosterChar?: () => void;
   onDeleteRosterChar: (uid: string) => void;
   onPlayReadyPose: () => void;
+  onTriggerSkillDemo?: () => void;
+  onToggleCameraZoom?: () => void;
   onToggleOutfitPreview?: () => void;
   onStartGame: (char: SavedLobbyCharacter) => void;
 }
@@ -57,26 +70,41 @@ export interface LobbyOutfitBadgeState {
   label: string;
 }
 
-export interface LobbyRenderOptions {
-  enteringWorld?: boolean;
-  createMobileTab?: LobbyCreateMobileTab;
-  outfitState?: LobbyOutfitBadgeState;
-  pendingDeleteUid?: string | null;
+export interface LobbySelectUiState {
+  dockTab: LobbySelectDockTab;
+  rosterPage: number;
+  previewHeroId: string | null;
+  cameraZoom: LobbyCameraZoomMode;
+  transitionSeq: number;
 }
+
+const DEFAULT_SELECT_UI: LobbySelectUiState = {
+  dockTab: "roster",
+  rosterPage: 0,
+  previewHeroId: null,
+  cameraZoom: "full",
+  transitionSeq: 0,
+};
 
 const SVG_ICONS = {
   back: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg>`,
+  chevLeft: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>`,
+  chevRight: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>`,
   plus: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>`,
-  plusLg: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
+  plusLg: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
   play: `<svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6.2 4.6a1 1 0 0 1 1.5-.86l8.2 5.4a1 1 0 0 1 0 1.72l-8.2 5.4a1 1 0 0 1-1.5-.86V4.6Z"/></svg>`,
+  camera: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9.2" cy="9.2" r="5"/><path d="m16.5 16.5-3.4-3.4"/><path d="M9.2 7v4.4M7 9.2h4.4"/></svg>`,
+  cameraOut: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9.2" cy="9.2" r="5"/><path d="m16.5 16.5-3.4-3.4"/><path d="M7 9.2h4.4"/></svg>`,
   wardrobe: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 4.5a2.5 2.5 0 0 0 5 0"/><path d="M7.5 4.5 4 7l1.8 2.8L7 9v7h6V9l1.2.8L16 7l-3.5-2.5"/></svg>`,
-  trash: `<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6h11M8 6V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V6m-6.2 0 .7 9.6a1 1 0 0 0 1 .9h5a1 1 0 0 0 1-.9L14.2 6"/></svg>`,
+  trash: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6h11M8 6V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V6m-6.2 0 .7 9.6a1 1 0 0 0 1 .9h5a1 1 0 0 0 1-.9L14.2 6"/></svg>`,
   sword: `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.8 3.2 2 2-7.8 7.8-2.6.6.6-2.6 7.8-7.8Z"/><path d="m5.5 11.5 3 3M3.5 16.5l2.5-2.5"/></svg>`,
   village: `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 9.5 10 4l6.5 5.5"/><path d="M5.5 8.5v7.5h9V8.5"/><path d="M8.5 16v-4h3v4"/></svg>`,
   spark: `<svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M10 2.2 12 8l5.8 2-5.8 2-2 5.8-2-5.8L2.2 10 8 8l2-5.8Z"/></svg>`,
   chart: `<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15.5h12M6.5 15.5v-5M10 15.5v-9M13.5 15.5v-7"/></svg>`,
   dice: `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="2.5"/><circle cx="7.3" cy="7.3" r="1" fill="currentColor" stroke="none"/><circle cx="12.7" cy="7.3" r="1" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="7.3" cy="12.7" r="1" fill="currentColor" stroke="none"/><circle cx="12.7" cy="12.7" r="1" fill="currentColor" stroke="none"/></svg>`,
   spin: `<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.7-4.2"/><path d="M16 4.2v3.3h-3.3"/></svg>`,
+  users: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="7" r="2.8"/><path d="M2.8 16c.5-2.6 2.3-4 4.7-4s4.2 1.4 4.7 4"/><circle cx="13.8" cy="7.8" r="2.2"/><path d="M13.5 12.2c1.8.2 3.2 1.3 3.7 3.8"/></svg>`,
+  grid: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="5.5" height="5.5" rx="1.2"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1.2"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1.2"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1.2"/></svg>`,
 } as const;
 
 const LORE_NAME_POOL: Readonly<Record<string, readonly string[]>> = {
@@ -116,6 +144,27 @@ export function generateAstralynNickname(
     }
   }
   return `Hero${Math.abs(seed % 900) + 100}`;
+}
+
+/**
+ * Pure zero-scroll roster pagination helper (Node-testable):
+ * Slices the player's roster into clean non-scrolling panoramic pages of `ROSTER_PAGE_SIZE` (8).
+ */
+export function computeRosterPageSlice<T>(
+  items: readonly T[],
+  requestedPage: number,
+  pageSize = ROSTER_PAGE_SIZE
+): { page: number; totalPages: number; items: T[]; startIndex: number } {
+  const safeSize = Math.max(1, pageSize);
+  const totalPages = Math.max(1, Math.ceil(items.length / safeSize));
+  const page = Math.max(0, Math.min(totalPages - 1, Math.floor(requestedPage)));
+  const startIndex = page * safeSize;
+  return {
+    page,
+    totalPages,
+    items: items.slice(startIndex, startIndex + safeSize),
+    startIndex,
+  };
 }
 
 function escapeHtml(s: string): string {
@@ -256,6 +305,26 @@ function renderMiniRangeFingerprint(zones: [number, number, number], accent: str
   </div>`;
 }
 
+function renderDossierStatBars(sc: LobbySecondClassSpec): string {
+  const rows: Array<{ label: string; value: number }> = [
+    { label: "NEUTRAL", value: sc.pvpMetrics.neutral },
+    { label: "CATCH", value: sc.pvpMetrics.catch },
+    { label: "BURST", value: sc.pvpMetrics.burst },
+    { label: "SPEED", value: sc.pvpMetrics.mobility },
+  ];
+  return `<div class="lob-dos-stats">
+    ${rows
+      .map(
+        (r) => `<div class="lob-stat-row">
+          <span class="lob-stat-lbl">${r.label}</span>
+          <span class="lob-stat-track"><i class="lob-stat-fill" style="width:${Math.max(12, Math.min(100, r.value))}%;"></i></span>
+          <span class="lob-stat-val">${r.value}</span>
+        </div>`
+      )
+      .join("")}
+  </div>`;
+}
+
 function evaluateNicknameUiState(
   draft: string,
   roster: readonly SavedLobbyCharacter[]
@@ -290,12 +359,17 @@ export function renderLobbyChrome(
   enteringWorld = false,
   createMobileTab: LobbyCreateMobileTab = "create",
   outfitState: LobbyOutfitBadgeState = { enabled: true, label: "" },
-  pendingDeleteUid: string | null = null
+  pendingDeleteUid: string | null = null,
+  selectUi: LobbySelectUiState = DEFAULT_SELECT_UI
 ): void {
   const outfitEnabled = outfitState.enabled;
   const outfitLabel = outfitState.label;
-  const activeTpl: LobbyCharacterTemplate = state.getActivePreviewTemplate();
-  const desiredBg = getHeroLobbyBackdropUrl(activeTpl.id);
+  const isHeroShowcase = state.screen === "select" && selectUi.dockTab === "heroes";
+  const previewTpl: LobbyCharacterTemplate =
+    isHeroShowcase && selectUi.previewHeroId
+      ? (state.getTemplate(selectUi.previewHeroId) ?? state.getActivePreviewTemplate())
+      : state.getActivePreviewTemplate();
+  const desiredBg = getHeroLobbyBackdropUrl(previewTpl.id);
   if (desiredBg && bgImgEl.getAttribute("src") !== desiredBg) {
     bgImgEl.setAttribute("src", desiredBg);
   }
@@ -320,7 +394,10 @@ export function renderLobbyChrome(
     ? `<div class="lob-feedback ${state.feedbackKind}" role="status" aria-live="polite">${escapeHtml(sanitizeBrandText(state.feedbackMessage))}</div>`
     : "";
 
+  const isCloseup = selectUi.cameraZoom === "closeup";
+
   if (state.screen === "create") {
+    const activeTpl = state.getActivePreviewTemplate();
     const secondClasses = state.getSecondClasses(activeTpl.id);
     const activeSc = state.getActiveCreateSecondClass() ?? secondClasses[0] ?? null;
     const accent = activeSc?.accent ?? activeTpl.accent;
@@ -334,7 +411,7 @@ export function renderLobbyChrome(
         const active = c.id === activeTpl.id;
         const cSc = c.secondClasses?.[0];
         const heroDisplayName = getHeroDisplayName(c.id, c.name);
-        const classDisplaySub = cSc ? getClassDisplayName(cSc.id, cSc.name) : c.weaponLabel;
+        const classDisplaySub = cSc ? getClassShortCode(cSc.id, cSc.shortCode) : c.weaponLabel;
         const portrait = cSc?.cutinImage ?? (active && c.buttonOverImage ? c.buttonOverImage : c.buttonImage);
         const bespokePortrait = getHeroPortraitUrl(c.id);
         return `<button
@@ -343,6 +420,7 @@ export function renderLobbyChrome(
           data-pick-char="${c.id}"
           style="--char-accent:${cSc?.accent ?? c.accent};"
           aria-pressed="${active}"
+          title="${escapeHtml(heroDisplayName)} — ${escapeHtml(cSc ? getClassDisplayName(cSc.id, cSc.name) : c.title)}"
         >
           <div class="lob-pick-art">
             <img src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portrait}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(heroDisplayName)}" />
@@ -486,12 +564,12 @@ export function renderLobbyChrome(
       <header class="lob-topbar">
         <div class="lob-brand">
           <span class="lob-logo-pill">HEAV3NS</span>
-          <span class="lob-title">NEW FIGHTER</span>
+          <span class="lob-title">RECRUIT FIGHTER</span>
         </div>
         <div class="lob-top-actions">
           ${
             state.roster.length > 0
-              ? `<button type="button" class="lob-nav-btn" data-action="go-select">${SVG_ICONS.back}<span>Roster (${state.roster.length}/${MAX_CHARACTER_SLOTS})</span></button>`
+              ? `<button type="button" class="lob-nav-btn" data-action="go-select">${SVG_ICONS.back}<span>Character Select (${state.roster.length}/${MAX_CHARACTER_SLOTS})</span></button>`
               : ""
           }
           <span class="lob-srv-pill ${statusCls}" aria-label="Online Status">
@@ -504,11 +582,14 @@ export function renderLobbyChrome(
 
       <div class="lob-create-grid lob-tab-${createMobileTab}">
         <aside class="lob-roster-rail" aria-label="Playable Heroes">
-          <div class="lob-panel-head">HEROES (${state.manifest.characters.length})</div>
+          <div class="lob-panel-head">ALL HEROES (${state.manifest.characters.length})</div>
           <div class="lob-pick-list">${rosterButtons}</div>
         </aside>
 
-        <div class="lob-stage-viewport" data-stage-viewport="1">
+        <div class="lob-stage-viewport" data-stage-viewport="1" style="--char-accent:${accent};">
+          <div class="lob-stage-flash" data-transition-seq="${selectUi.transitionSeq}" aria-hidden="true"></div>
+          <button type="button" class="lob-stage-arrow prev" data-action="step-prev" title="Previous Hero (←)" aria-label="Previous Hero">${SVG_ICONS.chevLeft}</button>
+          <button type="button" class="lob-stage-arrow next" data-action="step-next" title="Next Hero (→)" aria-label="Next Hero">${SVG_ICONS.chevRight}</button>
           <div class="lob-hero-identity" style="--char-accent:${accent};">
             <div class="lob-id-kicker">
               <span class="lob-id-lv">LV.${PVP_START_LEVEL}</span>
@@ -518,7 +599,8 @@ export function renderLobbyChrome(
             <div class="lob-id-row">
               <div class="lob-id-name">${escapeHtml(activeScDisplayName)}</div>
               <div class="lob-fab-group">
-                <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose (R)" aria-label="Play Ready Pose">${SVG_ICONS.play}</button>
+                <button type="button" class="lob-pose-fab" data-action="play-pose" title="Action Demo (R)" aria-label="Play Action Demo">${SVG_ICONS.play}</button>
+                <button type="button" class="lob-cam-fab${isCloseup ? " active" : ""}" data-action="toggle-zoom" aria-pressed="${isCloseup}" title="${isCloseup ? "Full-Body View (V)" : "Hero Close-Up (V)"}" aria-label="${isCloseup ? "Switch to Full-Body View" : "Switch to Hero Close-Up"}">${isCloseup ? SVG_ICONS.cameraOut : SVG_ICONS.camera}</button>
                 <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look (O)" : "Preview Winter Atelier Package (O)"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Winter Atelier Package"}">${SVG_ICONS.wardrobe}</button>
               </div>
             </div>
@@ -575,82 +657,144 @@ export function renderLobbyChrome(
       </div>
     `;
   } else {
-    // Flagship Modern Anime/Gacha Landscape Character Select Screen
+    // =========================================================================
+    // TRUE AAA ANIME GACHA PANORAMIC CHARACTER SELECT & HIGH-OCTANE SHOWCASE
+    // Full-Bleed 3D Demo Stage + Floating Hero Dossier + Zero-Scroll LARGE Icons
+    // =========================================================================
     const sel = state.getSelectedCharacter();
-    const selSc = state.getSelectedSecondClass();
-    const selAccent = selSc?.accent ?? activeTpl.accent;
-    const selEligible = sel
-      ? resolveEffectivePvpEligible(isCharacterPvpEligible(sel.characterId, sel.secondClassId))
-      : false;
+    const ownedMatchForPreview = isHeroShowcase
+      ? (state.roster.find((c) => c.characterId === previewTpl.id) ?? null)
+      : sel;
+    const activeChar: SavedLobbyCharacter | null = isHeroShowcase ? ownedMatchForPreview : sel;
+    const activeSc: LobbySecondClassSpec | null = isHeroShowcase
+      ? state.getDefaultSecondClass(previewTpl.id)
+      : state.getSelectedSecondClass();
+    const activeAccent = activeSc?.accent ?? previewTpl.accent;
+    const activeEligible = resolveEffectivePvpEligible(
+      isCharacterPvpEligible(previewTpl.id, activeChar?.secondClassId ?? activeSc?.id)
+    );
+    const activeHeroName = getHeroDisplayName(previewTpl.id, previewTpl.name);
+    const activeClassDisplay = activeSc
+      ? getClassDisplayName(activeSc.id, activeSc.name)
+      : activeChar
+        ? getClassDisplayName(activeChar.secondClassId ?? activeChar.classTitle, activeChar.classTitle)
+        : previewTpl.title;
+    const activeTitleName = activeChar
+      ? sanitizeBrandText(activeChar.nickname)
+      : activeHeroName;
     const confirmingChar =
-      pendingDeleteUid && sel && pendingDeleteUid === sel.uid ? sel : null;
+      !isHeroShowcase && pendingDeleteUid && sel && pendingDeleteUid === sel.uid ? sel : null;
 
-    const gachaCards: string[] = [];
-    for (let i = 0; i < state.roster.length; i++) {
-      const ch = state.roster[i];
-      const tpl = state.getTemplate(ch.characterId) ?? activeTpl;
-      const chSc = state.getSecondClass(ch.characterId, ch.secondClassId);
-      const isSel = sel?.uid === ch.uid;
-      const isPendingDel = confirmingChar?.uid === ch.uid;
-      const portraitPath =
-        ch.cutinImage ??
-        chSc?.cutinImage ??
-        (isSel && tpl.buttonOverImage ? tpl.buttonOverImage : tpl.buttonImage);
-      const bespokePortrait = getHeroPortraitUrl(ch.characterId);
-      const cardAccent = chSc?.accent ?? tpl.accent;
+    // Build LARGE zero-scroll panoramic portrait cards for either My Roster or All 8 Heroes
+    const dockCards: string[] = [];
+    let paginationHtml = "";
+    let visibleColCount = 8;
 
-      const chDisplayNick = sanitizeBrandText(ch.nickname);
-      const chDisplayShort = chSc ? getClassShortCode(chSc.id, chSc.shortCode) : getClassDisplayName(ch.classTitle);
+    if (isHeroShowcase) {
+      visibleColCount = state.manifest.characters.length;
+      for (const h of state.manifest.characters) {
+        const hSc = h.secondClasses?.[0];
+        const isSelHero = h.id === previewTpl.id;
+        const hOwned = state.roster.find((c) => c.characterId === h.id);
+        const hName = getHeroDisplayName(h.id, h.name);
+        const hShort = hSc ? getClassShortCode(hSc.id, hSc.shortCode) : h.weaponLabel;
+        const hAccent = hSc?.accent ?? h.accent;
+        const fallbackPortrait = hSc?.cutinImage ?? h.buttonOverImage ?? h.buttonImage;
+        const bespokePortrait = getHeroPortraitUrl(h.id);
 
-      gachaCards.push(`<div
-        class="lob-gacha-card filled${isSel ? " selected" : ""}"
-        data-select-uid="${ch.uid}"
-        role="button"
-        tabindex="0"
-        aria-pressed="${isSel}"
-        style="--char-accent:${cardAccent};"
-      >
-        <img class="lob-gc-art" src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portraitPath}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(chDisplayNick)}" />
-        <div class="lob-gc-scrim"></div>
-        <span class="lob-gc-lv">Lv.${ch.level}</span>
-        ${
-          isSel
-            ? `<button type="button" class="lob-gc-del${isPendingDel ? " pending" : ""}" data-delete-uid="${ch.uid}" title="Delete ${escapeHtml(chDisplayNick)}" aria-label="Delete ${escapeHtml(chDisplayNick)}">${SVG_ICONS.trash}</button>`
-            : ""
-        }
-        <div class="lob-gc-foot">
-          <div class="lob-gc-nick">${escapeHtml(chDisplayNick)}</div>
-          <div class="lob-gc-cls">${escapeHtml(chDisplayShort)}</div>
-        </div>
-      </div>`);
+        dockCards.push(`<button
+          type="button"
+          class="lob-gacha-card filled hero-demo${isSelHero ? " selected" : ""}${hOwned ? " is-owned" : ""}"
+          data-preview-hero="${h.id}"
+          aria-pressed="${isSelHero}"
+          style="--char-accent:${hAccent};"
+        >
+          <img class="lob-gc-art" src="${bespokePortrait}" data-fallback-src="${baseUrl}/${fallbackPortrait}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(hName)}" />
+          <div class="lob-gc-scrim"></div>
+          <span class="lob-gc-lv${hOwned ? " owned" : ""}">${hOwned ? "OWNED" : `LV.${PVP_START_LEVEL}`}</span>
+          <div class="lob-gc-foot">
+            <div class="lob-gc-nick">${escapeHtml(hName)}</div>
+            <div class="lob-gc-cls">${escapeHtml(hShort)}</div>
+          </div>
+          <span class="lob-gc-bar" aria-hidden="true"></span>
+        </button>`);
+      }
+    } else {
+      const pageSlice = computeRosterPageSlice(state.roster, selectUi.rosterPage, ROSTER_PAGE_SIZE);
+      const canAddSlot = state.roster.length < MAX_CHARACTER_SLOTS;
+      // Show all characters on current page + 1 Large "+ NEW" recruit tile in ONE zero-scroll row
+      visibleColCount = Math.min(9, Math.max(2, pageSlice.items.length + (canAddSlot ? 1 : 0)));
+
+      for (const ch of pageSlice.items) {
+        const tpl = state.getTemplate(ch.characterId) ?? previewTpl;
+        const chSc = state.getSecondClass(ch.characterId, ch.secondClassId);
+        const isSel = sel?.uid === ch.uid;
+        const portraitPath =
+          ch.cutinImage ??
+          chSc?.cutinImage ??
+          (isSel && tpl.buttonOverImage ? tpl.buttonOverImage : tpl.buttonImage);
+        const bespokePortrait = getHeroPortraitUrl(ch.characterId);
+        const cardAccent = chSc?.accent ?? tpl.accent;
+        const chDisplayNick = sanitizeBrandText(ch.nickname);
+        const chDisplayShort = chSc
+          ? getClassShortCode(chSc.id, chSc.shortCode)
+          : getClassDisplayName(ch.classTitle);
+
+        dockCards.push(`<div
+          class="lob-gacha-card filled${isSel ? " selected" : ""}"
+          data-select-uid="${ch.uid}"
+          role="button"
+          tabindex="0"
+          aria-pressed="${isSel}"
+          style="--char-accent:${cardAccent};"
+        >
+          <img class="lob-gc-art" src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portraitPath}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(chDisplayNick)}" />
+          <div class="lob-gc-scrim"></div>
+          <span class="lob-gc-lv">Lv.${ch.level}</span>
+          <div class="lob-gc-foot">
+            <div class="lob-gc-nick">${escapeHtml(chDisplayNick)}</div>
+            <div class="lob-gc-cls">${escapeHtml(chDisplayShort)}</div>
+          </div>
+          <span class="lob-gc-bar" aria-hidden="true"></span>
+        </div>`);
+      }
+
+      if (canAddSlot) {
+        dockCards.push(`<button
+          type="button"
+          class="lob-gacha-card add-slot"
+          data-action="go-create"
+          aria-label="Recruit new Lv.${PVP_START_LEVEL} 2nd-class fighter"
+        >
+          <span class="lob-gc-plus">${SVG_ICONS.plusLg}</span>
+          <span class="lob-gc-add-lbl">RECRUIT</span>
+        </button>`);
+      }
+
+      if (pageSlice.totalPages > 1) {
+        paginationHtml = `<div class="lob-dock-pager" aria-label="Roster Pages">
+          <button type="button" class="lob-page-btn" data-page-delta="-1" ${pageSlice.page <= 0 ? "disabled" : ""} aria-label="Previous Roster Page">${SVG_ICONS.back}</button>
+          <span class="lob-page-ind">${pageSlice.page + 1} / ${pageSlice.totalPages}</span>
+          <button type="button" class="lob-page-btn" data-page-delta="1" ${pageSlice.page >= pageSlice.totalPages - 1 ? "disabled" : ""} aria-label="Next Roster Page">${SVG_ICONS.chevRight}</button>
+        </div>`;
+      }
     }
 
-    if (state.roster.length < MAX_CHARACTER_SLOTS) {
-      gachaCards.push(`<button
-        type="button"
-        class="lob-gacha-card add-slot"
-        data-action="go-create"
-        aria-label="Create new Lv.${PVP_START_LEVEL} 2nd-class fighter"
-      >
-        <span class="lob-gc-plus">${SVG_ICONS.plusLg}</span>
-        <span class="lob-gc-add-lbl">NEW</span>
-      </button>`);
-    }
-
+    const canEnterDirect = Boolean(activeChar);
     const enterIcon = enteringWorld
       ? ""
-      : selEligible
-        ? SVG_ICONS.sword
-        : SVG_ICONS.village;
+      : canEnterDirect
+        ? activeEligible
+          ? SVG_ICONS.sword
+          : SVG_ICONS.village
+        : SVG_ICONS.plus;
     const enterLabel = enteringWorld
-      ? `ENTERING WORLD...`
-      : selEligible
-        ? `ENTER WORLD`
-        : `ENTER VILLAGE`;
-
-    const selDisplayNick = sel ? sanitizeBrandText(sel.nickname) : "";
-    const selDisplayClass = sel ? getClassDisplayName(sel.secondClassId ?? sel.classTitle, sel.classTitle) : "";
-    const selHeroName = getHeroDisplayName(activeTpl.id, activeTpl.name);
+      ? "ENTERING WORLD..."
+      : canEnterDirect
+        ? activeEligible
+          ? "ENTER WORLD"
+          : "ENTER VILLAGE"
+        : `RECRUIT ${activeHeroName.toUpperCase()}`;
 
     const deleteConfirmHtml = confirmingChar
       ? `<div class="lob-del-confirm" role="alert">
@@ -662,13 +806,58 @@ export function renderLobbyChrome(
         </div>`
       : "";
 
+    const dossierLoopHtml = activeSc
+      ? `<div class="lob-loop-strip" style="--sc-accent:${activeAccent};">
+          ${activeSc.gameplanLoop
+            .map(
+              (step, idx) =>
+                `<span class="lob-loop-node"><i>${idx + 1}</i>${escapeHtml(step)}</span>${
+                  idx < activeSc.gameplanLoop.length - 1
+                    ? `<span class="lob-loop-arrow" aria-hidden="true">›</span>`
+                    : ""
+                }`
+            )
+            .join("")}
+        </div>`
+      : "";
+
+    const dossierKitHtml = activeSc
+      ? `<div class="lob-dos-kit-row">
+          ${activeSc.kitPreview
+            .map(
+              (kp) => `<button
+                type="button"
+                class="lob-dos-kit-btn"
+                data-action="skill-demo"
+                title="${escapeHtml(kp.name)} — ${escapeHtml(kp.role)} (${kp.zone.toUpperCase()} range) · Tap for Action Demo"
+              >
+                <img src="${baseUrl}/${kp.icon}" alt="${escapeHtml(kp.name)}" />
+                <div class="lob-dos-kit-copy">
+                  <span class="lob-dos-kit-name">${escapeHtml(kp.name)}</span>
+                  <span class="lob-dos-kit-role">${escapeHtml(kp.role)}</span>
+                </div>
+              </button>`
+            )
+            .join("")}
+        </div>`
+      : "";
+
+    const showFlankArrows = isHeroShowcase
+      ? state.manifest.characters.length > 1
+      : state.roster.length > 1;
+
     chromeEl.innerHTML = `
       <header class="lob-topbar">
         <div class="lob-brand">
           <span class="lob-logo-pill">HEAV3NS</span>
-          <span class="lob-title">CHARACTER SELECT</span>
+          <span class="lob-title">${isHeroShowcase ? "HERO SHOWCASE" : "CHARACTER SELECT"}</span>
         </div>
         <div class="lob-top-actions">
+          ${
+            state.roster.length < MAX_CHARACTER_SLOTS
+              ? `<button type="button" class="lob-nav-btn" data-action="go-create">${SVG_ICONS.plus}<span>Recruit Hero</span></button>`
+              : ""
+          }
           <span class="lob-srv-pill ${statusCls}" aria-label="Online Status">
             <i class="lob-srv-dot" aria-hidden="true"></i>${statusLabel}
           </span>
@@ -677,62 +866,118 @@ export function renderLobbyChrome(
 
       ${feedbackHtml}
 
-      <div class="lob-select-grid">
-        <div class="lob-stage-viewport" data-stage-viewport="1">
-          ${
-            sel
-              ? `<div class="lob-hero-identity" style="--char-accent:${selAccent};">
-                  <div class="lob-id-kicker">
-                    <span class="lob-id-lv">LV.${sel.level}</span>
-                    <span class="lob-id-class">${escapeHtml(selDisplayClass)}</span>
-                    <span class="lob-id-role-badge ${selEligible ? "pvp" : "town"}">${selEligible ? "PvP Arena Ready" : "Town Showcase"}</span>
-                  </div>
-                  <div class="lob-id-row">
-                    <div class="lob-id-name">${escapeHtml(selDisplayNick)}</div>
-                    <div class="lob-fab-group">
-                      <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose (R)" aria-label="Play Ready Pose">${SVG_ICONS.play}</button>
-                      <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look (O)" : "Show Equipped Wardrobe (O)"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Show Equipped Wardrobe"}">${SVG_ICONS.wardrobe}</button>
-                    </div>
-                  </div>
-                  <div class="lob-id-sub">${escapeHtml(selHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">${escapeHtml(outfitLabel)}</span>` : ""} · ${selEligible ? "PvP Arena &amp; Astralyn Realms" : "Astralyn Realms"}</div>
-                </div>`
-              : ""
-          }
-          <span class="lob-spin-hint" aria-hidden="true">${SVG_ICONS.spin}<span>Drag 360°</span></span>
-        </div>
+      <div class="lob-select-grid" style="--char-accent:${activeAccent};">
+        <div class="lob-select-stage-row">
+          <div class="lob-stage-viewport" data-stage-viewport="1">
+            <div class="lob-stage-flash" data-transition-seq="${selectUi.transitionSeq}" aria-hidden="true"></div>
+            ${
+              showFlankArrows
+                ? `<button type="button" class="lob-stage-arrow prev" data-action="step-prev" title="Previous Character (←)" aria-label="Previous Character">${SVG_ICONS.chevLeft}</button>
+                   <button type="button" class="lob-stage-arrow next" data-action="step-next" title="Next Character (→)" aria-label="Next Character">${SVG_ICONS.chevRight}</button>`
+                : ""
+            }
+            <div class="lob-hero-identity" style="--char-accent:${activeAccent};">
+              <div class="lob-id-kicker">
+                <span class="lob-id-lv">LV.${activeChar?.level ?? PVP_START_LEVEL}</span>
+                <span class="lob-id-class">${escapeHtml(activeClassDisplay)}</span>
+                <span class="lob-id-role-badge ${activeEligible ? "pvp" : "town"}">${activeEligible ? "PvP Arena Ready" : "Town Showcase"}</span>
+              </div>
+              <div class="lob-id-row">
+                <div class="lob-id-name">${escapeHtml(activeTitleName)}</div>
+                <div class="lob-fab-group">
+                  <button type="button" class="lob-pose-fab" data-action="play-pose" title="Action Demo (R)" aria-label="Play Action Demo">${SVG_ICONS.play}</button>
+                  <button type="button" class="lob-cam-fab${isCloseup ? " active" : ""}" data-action="toggle-zoom" aria-pressed="${isCloseup}" title="${isCloseup ? "Full-Body View (V)" : "Hero Close-Up (V)"}" aria-label="${isCloseup ? "Switch to Full-Body View" : "Switch to Hero Close-Up"}">${isCloseup ? SVG_ICONS.cameraOut : SVG_ICONS.camera}</button>
+                  <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look (O)" : "Show Equipped Wardrobe (O)"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Show Equipped Wardrobe"}">${SVG_ICONS.wardrobe}</button>
+                </div>
+              </div>
+              <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">${escapeHtml(outfitLabel)}</span>` : ""} · ${activeEligible ? "PvP Arena &amp; Astralyn Realms" : "Astralyn Realms"}</div>
+            </div>
+            <span class="lob-spin-hint" aria-hidden="true">${SVG_ICONS.spin}<span>Drag 360°</span></span>
+          </div>
 
-        <aside class="lob-select-dock" aria-label="Character Roster">
-          <div class="lob-dock-head">
-            <span class="lob-dock-title">ROSTER</span>
-            <div class="lob-dock-head-right">
+          <aside class="lob-demo-dossier" aria-label="Hero Demonstration Dossier" style="--char-accent:${activeAccent};">
+            <div class="lob-dos-banner">
               ${
-                state.roster.length < MAX_CHARACTER_SLOTS
-                  ? `<button type="button" class="lob-dock-new-btn" data-action="go-create" aria-label="Create new character">${SVG_ICONS.plus}<span>New</span></button>`
+                activeSc?.cutinImage
+                  ? `<img class="lob-dos-cutin" src="${baseUrl}/${activeSc.cutinImage}" alt="${escapeHtml(activeClassDisplay)}" />`
                   : ""
               }
-              <span class="lob-dock-count">${state.roster.length} / ${MAX_CHARACTER_SLOTS}</span>
+              <div class="lob-dos-scrim"></div>
+              <div class="lob-dos-head-copy">
+                <div class="lob-dos-pills">
+                  <span class="lob-pill arch">${escapeHtml(activeSc?.archetype ?? previewTpl.weaponLabel)}</span>
+                  <span class="lob-pill">${escapeHtml(previewTpl.weaponLabel)}</span>
+                </div>
+                <div class="lob-dos-title">${escapeHtml(activeClassDisplay)}</div>
+              </div>
+              ${
+                !isHeroShowcase && sel
+                  ? `<button type="button" class="lob-dos-del${confirmingChar ? " pending" : ""}" data-delete-uid="${sel.uid}" title="Remove ${escapeHtml(sanitizeBrandText(sel.nickname))}" aria-label="Remove ${escapeHtml(sanitizeBrandText(sel.nickname))}">${SVG_ICONS.trash}</button>`
+                  : ""
+              }
+            </div>
+
+            ${deleteConfirmHtml}
+
+            <div class="lob-dos-body">
+              ${dossierLoopHtml}
+              ${activeSc ? renderDossierStatBars(activeSc) : ""}
+              ${dossierKitHtml}
+            </div>
+
+            <div class="lob-dock-cta">
+              <button
+                type="button"
+                class="lob-cta-primary ${canEnterDirect ? "start" : "recruit"}"
+                data-action="${canEnterDirect ? "start-game" : "recruit-preview"}"
+                data-recruit-hero="${previewTpl.id}"
+                ${enteringWorld ? "disabled" : ""}
+              >
+                ${enterIcon}<span>${enterLabel}</span>
+                ${canEnterDirect && activeChar && !enteringWorld ? `<em class="lob-cta-who">${escapeHtml(sanitizeBrandText(activeChar.nickname))}</em>` : ""}
+              </button>
+            </div>
+          </aside>
+        </div>
+
+        <section class="lob-select-dock" aria-label="Character Selector Bar">
+          <div class="lob-dock-head">
+            <div class="lob-dock-tabs" role="tablist" aria-label="Selector View">
+              <button
+                type="button"
+                class="lob-dock-tab${!isHeroShowcase ? " active" : ""}"
+                data-dock-tab="roster"
+                role="tab"
+                aria-selected="${!isHeroShowcase}"
+              >${SVG_ICONS.users}<span>My Roster</span><em class="lob-tab-badge">${state.roster.length}/${MAX_CHARACTER_SLOTS}</em></button>
+              <button
+                type="button"
+                class="lob-dock-tab${isHeroShowcase ? " active" : ""}"
+                data-dock-tab="heroes"
+                role="tab"
+                aria-selected="${isHeroShowcase}"
+              >${SVG_ICONS.grid}<span>All ${state.manifest.characters.length} Heroes</span></button>
+            </div>
+            <div class="lob-dock-head-right">
+              ${paginationHtml}
+              <span class="lob-dock-kbd-hint" aria-hidden="true">← / → Switch · R Demo · V Zoom</span>
             </div>
           </div>
-          ${deleteConfirmHtml}
-          <div class="lob-gacha-strip">${gachaCards.join("")}</div>
-          <div class="lob-dock-cta">
-            <button type="button" class="lob-cta-primary start" data-action="start-game" ${!sel || enteringWorld ? "disabled" : ""}>
-              ${enterIcon}<span>${enterLabel}</span>
-              ${sel && !enteringWorld ? `<em class="lob-cta-who">${escapeHtml(selDisplayNick)}</em>` : ""}
-            </button>
-          </div>
-        </aside>
+          <div class="lob-gacha-strip" style="--lob-vis-cols:${visibleColCount};">${dockCards.join("")}</div>
+        </section>
       </div>
     `;
   }
 
-  // Restore BOTH scroll axes on portrait strips & pedagogy pane, and bind smooth drag-to-scroll
+  // Restore scroll positions on scrollable panes (Creation pedagogy & fallback strips)
   const newStrip = chromeEl.querySelector<HTMLElement>(".lob-gacha-strip, .lob-pick-list");
   if (newStrip) {
     const isVertical = newStrip.scrollHeight > newStrip.clientHeight + 4;
     if (prevStripScrollLeft > 0 && !isVertical) newStrip.scrollLeft = prevStripScrollLeft;
     if (prevStripScrollTop > 0 && isVertical) newStrip.scrollTop = prevStripScrollTop;
-    bindDragScroll(newStrip, isVertical ? "y" : "x");
+    if (newStrip.scrollWidth > newStrip.clientWidth + 4 || isVertical) {
+      bindDragScroll(newStrip, isVertical ? "y" : "x");
+    }
   }
   const pedScroll = chromeEl.querySelector<HTMLElement>(".lob-ped-scroll");
   if (pedScroll) {
@@ -779,7 +1024,7 @@ export function renderLobbyChrome(
       if (actions.onRandomizeNickname) {
         actions.onRandomizeNickname();
       } else {
-        const nextName = generateAstralynNickname(activeTpl.id, state.roster);
+        const nextName = generateAstralynNickname(previewTpl.id, state.roster);
         actions.onNicknameInput(nextName);
         if (nickInput) {
           nickInput.value = nextName;
@@ -803,7 +1048,34 @@ export function renderLobbyChrome(
       );
   });
 
-  // Show-Don't-Tell interactive pedagogy: hovering/tapping a signature skill pulses its Arena Range Band zone!
+  chromeEl.querySelectorAll<HTMLButtonElement>("[data-dock-tab]").forEach((btn) => {
+    btn.onclick = () =>
+      actions.onSelectDockTab?.(btn.dataset.dockTab === "heroes" ? "heroes" : "roster");
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>("[data-preview-hero]").forEach((btn) => {
+    btn.onclick = () => actions.onPreviewHeroInSelect?.(btn.dataset.previewHero ?? "elsword");
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>("[data-page-delta]").forEach((btn) => {
+    btn.onclick = () =>
+      actions.onStepRosterPage?.(btn.dataset.pageDelta === "-1" ? -1 : 1);
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="step-prev"]').forEach((btn) => {
+    btn.onclick = () => actions.onStepShowcaseItem?.(-1);
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="step-next"]').forEach((btn) => {
+    btn.onclick = () => actions.onStepShowcaseItem?.(1);
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="toggle-zoom"]').forEach((btn) => {
+    btn.onclick = () => actions.onToggleCameraZoom?.();
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="skill-demo"]').forEach((btn) => {
+    btn.onclick = () => {
+      if (actions.onTriggerSkillDemo) actions.onTriggerSkillDemo();
+      else actions.onPlayReadyPose();
+    };
+  });
+
+  // Show-Don't-Tell interactive pedagogy on Create screen
   const setActiveZone = (zone: string | null) => {
     chromeEl.querySelectorAll<SVGElement>("[data-zone-col]").forEach((col) => {
       col.classList.toggle("pulse-zone", zone !== null && col.dataset.zoneCol === zone);
@@ -819,6 +1091,7 @@ export function renderLobbyChrome(
     tile.onclick = () => {
       const already = tile.classList.contains("active-zone");
       setActiveZone(already ? null : z);
+      actions.onTriggerSkillDemo?.();
     };
   });
 
@@ -866,6 +1139,9 @@ export function renderLobbyChrome(
   chromeEl.querySelectorAll<HTMLElement>('[data-action="go-create"]').forEach((el) => {
     el.onclick = () => actions.onOpenCreateLobby();
   });
+  chromeEl.querySelectorAll<HTMLElement>('[data-action="recruit-preview"]').forEach((el) => {
+    el.onclick = () => actions.onOpenCreateLobby(el.dataset.recruitHero);
+  });
   chromeEl.querySelectorAll<HTMLElement>('[data-action="go-select"]').forEach((el) => {
     el.onclick = () => actions.onOpenSelectScreen();
   });
@@ -880,8 +1156,13 @@ export function renderLobbyChrome(
   });
   chromeEl.querySelectorAll<HTMLElement>('[data-action="start-game"]').forEach((el) => {
     el.onclick = () => {
-      const sel = state.getSelectedCharacter();
-      if (sel) actions.onStartGame(sel);
+      const targetChar = isHeroShowcase
+        ? (state.roster.find((c) => c.characterId === previewTpl.id) ?? null)
+        : state.getSelectedCharacter();
+      if (targetChar) {
+        state.selectCharacter(targetChar.uid);
+        actions.onStartGame(targetChar);
+      }
     };
   });
 }

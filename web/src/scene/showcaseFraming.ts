@@ -77,8 +77,18 @@ export function computeLobbySafeRect(
     };
   }
   if (cls === "mobile-landscape") {
-    const topH = 40;
-    const rightPanelW = mode === "select" ? Math.round(w * 0.44) : Math.round(w * 0.50);
+    const topH = 38;
+    if (mode === "select") {
+      const dossierW = Math.max(232, Math.min(314, Math.round(w * 0.34)));
+      const bottomDockH = Math.max(96, Math.min(126, Math.round(h * 0.28)));
+      return {
+        x: 16,
+        y: topH,
+        width: Math.max(160, w - dossierW - 28),
+        height: Math.max(140, h - topH - bottomDockH - 12),
+      };
+    }
+    const rightPanelW = Math.round(w * 0.50);
     return {
       x: 12,
       y: topH,
@@ -86,7 +96,7 @@ export function computeLobbySafeRect(
       height: Math.max(140, h - topH - 12),
     };
   }
-  // Desktop & Landscape Tablets (> 540px tall) — mirrors 1920px ultrawide cinema frame & 1140px 2-col create collapse
+  // Desktop & Landscape Tablets (> 540px tall) — mirrors 1920px ultrawide cinema frame & panoramic bottom icon bar
   const topH = Math.max(38, Math.min(56, Math.round(h * 0.054)));
   const stageW = Math.min(w, 1920);
   const stageLeft = Math.round((w - stageW) * 0.5);
@@ -94,20 +104,21 @@ export function computeLobbySafeRect(
   const gap = Math.max(8, Math.min(20, Math.round(w * 0.012)));
 
   if (mode === "select") {
-    const rightPanelW =
+    const dossierW =
       w <= 1140
-        ? Math.max(272, Math.min(412, Math.round(w * 0.39)))
-        : Math.max(304, Math.min(500, Math.round(w * 0.31)));
+        ? Math.max(270, Math.min(356, Math.round(w * 0.34)))
+        : Math.max(300, Math.min(412, Math.round(w * 0.275)));
+    const bottomDockH = Math.max(132, Math.min(194, Math.round(h * 0.21)));
     return {
-      x: stageLeft + padX,
+      x: stageLeft + padX + 24,
       y: topH + 8,
-      width: Math.max(220, stageW - rightPanelW - padX * 2 - gap),
-      height: Math.max(200, h - topH - 28),
+      width: Math.max(220, stageW - dossierW - padX * 2 - gap - 48),
+      height: Math.max(200, h - topH - bottomDockH - 24),
     };
   }
   if (w <= 1140) {
-    // 2-column Create layout on landscape tablets (Stage Left | Hero Pill Strip + Pedagogy Card Right)
-    const rightPanelW = Math.max(304, Math.min(444, Math.round(w * 0.45)));
+    // 2-column Create layout on landscape tablets (Stage Left | Zero-Scroll 8-Hero Bar + Pedagogy Card Right)
+    const rightPanelW = Math.max(318, Math.min(456, Math.round(w * 0.46)));
     return {
       x: stageLeft + padX,
       y: topH + 8,
@@ -115,7 +126,7 @@ export function computeLobbySafeRect(
       height: Math.max(200, h - topH - 28),
     };
   }
-  const leftRailW = Math.max(192, Math.min(272, Math.round(w * 0.165)));
+  const leftRailW = Math.max(216, Math.min(296, Math.round(w * 0.185)));
   const rightPanelW = Math.max(328, Math.min(456, Math.round(w * 0.28)));
   return {
     x: stageLeft + padX + leftRailW + gap,

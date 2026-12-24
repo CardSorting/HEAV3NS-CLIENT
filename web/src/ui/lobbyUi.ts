@@ -1,10 +1,11 @@
 /**
- * Character Creation Lobby & Character Select Screen Controller (`LobbyController`).
+ * Character Creation Lobby & AAA Panoramic Character Select Controller (`LobbyController`).
  *
  * Bridges `LobbyState` + `LobbyStage3D` + `renderLobbyChrome` with the main HEAV3NS
  * client lifecycle (hiding gameplay HUD while in Lobby, suspending Lobby WebGL loop
- * when entering Ruben Village or while portrait-locked, keyboard navigation, safe two-step
- * deletion, and live geometric 3D safe-rect framing across all landscape viewports).
+ * when entering Ruben Village or while portrait-locked, zero-scroll panoramic roster/hero
+ * showcase switching, Full-Body ↔ Close-Up camera toggle, keyboard navigation, safe
+ * two-step deletion, and live geometric 3D safe-rect framing across all landscape viewports).
  */
 import { getClassDisplayName, sanitizeBrandText } from "../branding/brandIdentity";
 import {
@@ -13,9 +14,12 @@ import {
 } from "../inventory/starterCostumes";
 import type { EquipSlotId, InventoryItem } from "../inventory/types";
 import {
+  ROSTER_PAGE_SIZE,
   generateAstralynNickname,
   renderLobbyChrome,
+  type LobbyCameraZoomMode,
   type LobbyCreateMobileTab,
+  type LobbySelectDockTab,
 } from "../lobby/lobbyRenderer";
 import { LobbyState } from "../lobby/lobbyState";
 import { LobbyStage3D } from "../lobby/lobbyStage3d";
@@ -103,6 +107,11 @@ export class LobbyController {
   private enteringWorld = false;
   private portraitLocked = false;
   private createMobileTab: LobbyCreateMobileTab = "create";
+  private selectDockTab: LobbySelectDockTab = "roster";
+  private rosterPage = 0;
+  private previewHeroId: string | null = null;
+  private cameraZoom: LobbyCameraZoomMode = "full";
+  private transitionSeq = 0;
   private outfitPreviewEnabled = true;
   private pendingDeleteUid: string | null = null;
   private pendingGearManifest: { manifest: GearManifest; baseUrl: string } | null = null;
@@ -184,7 +193,7 @@ export class LobbyController {
     window.addEventListener("keydown", onKeyDown);
     this.cleanupListeners.push(() => window.removeEventListener("keydown", onKeyDown));
 
-    // Open in Character Select Screen by default (with 1-click Create Character Lobby)
+    // Open in Character Select Screen by default (with 1-click All-8 Hero Showcase & Recruit)
     this.openScreen("select");
     return manifest;
   }
@@ -206,6 +215,43 @@ export class LobbyController {
       this.stage?.start();
       requestAnimationFrame(() => this.syncStageSafeRect());
     }
+  }
+
+  private stepShowcaseItem(delta: -1 | 1): void {
+    const st = this.state;
+    if (!st) return;
+    if (st.screen === "create") {
+      const chars = st.manifest.characters;
+      if (chars.length <= 1) return;
+      const curIdx = Math.max(
+        0,
+        chars.findIndex((c) => c.id === st.createTemplateId)
+      );
+      const nextIdx = (curIdx + delta + chars.length) % chars.length;
+      this.selectCreateHero(chars[nextIdx].id);
+      return;
+    }
+    if (this.selectDockTab === "heroes") {
+      const chars = st.manifest.characters;
+      if (chars.length <= 1) return;
+      const curId = this.previewHeroId ?? st.getActivePreviewTemplate().id;
+      const curIdx = Math.max(
+        0,
+        chars.findIndex((c) => c.id === curId)
+      );
+      const nextIdx = (curIdx + delta + chars.length) % chars.length;
+      this.previewHeroInSelect(chars[nextIdx].id);
+      return;
+    }
+    const roster = st.roster;
+    if (roster.length <= 1) return;
+    const curIdx = Math.max(
+      0,
+      roster.findIndex((c) => c.uid === st.selectedUid)
+    );
+    const nextIdx = (curIdx + delta + roster.length) % roster.length;
+    this.rosterPage = Math.floor(nextIdx / ROSTER_PAGE_SIZE);
+    this.selectRosterChar(roster[nextIdx].uid);
   }
 
   private handleLobbyKeyDown(e: KeyboardEvent): void {
@@ -239,7 +285,12 @@ export class LobbyController {
 
     if (e.code === "KeyR") {
       e.preventDefault();
-      this.stage?.playReadyAction();
+      this.stage?.triggerShowcasePulse();
+      return;
+    }
+    if (e.code === "KeyV") {
+      e.preventDefault();
+      this.toggleCameraZoom();
       return;
     }
     if (e.code === "KeyO") {
@@ -248,61 +299,55 @@ export class LobbyController {
       return;
     }
 
-    if (this.state.screen === "select") {
-      const roster = this.state.roster;
-      if (roster.length === 0) return;
-      if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowUp") {
+    if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const delta: -1 | 1 = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+      this.stepShowcaseItem(delta);
+      return;
+    }
+
+    if (this.state.screen === "select" && e.key === "Enter" && !this.pendingDeleteUid) {
+      if (!(activeEl instanceof HTMLButtonElement)) {
         e.preventDefault();
-        const curIdx = Math.max(
-          0,
-          roster.findIndex((c) => c.uid === this.state?.selectedUid)
-        );
-        const delta = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
-        const nextIdx = (curIdx + delta + roster.length) % roster.length;
-        this.selectRosterChar(roster[nextIdx].uid, true);
-      } else if (e.key === "Enter" && !this.pendingDeleteUid) {
-        // Only intercept Enter when focus isn't already on a distinct button (e.g. + New / Delete)
-        if (!(activeEl instanceof HTMLButtonElement)) {
-          e.preventDefault();
+        if (this.selectDockTab === "heroes" && this.previewHeroId) {
+          const owned = this.state.roster.find((c) => c.characterId === this.previewHeroId);
+          if (owned) {
+            this.state.selectCharacter(owned.uid);
+            void this.enterWorld(owned);
+          } else {
+            this.switchLobbyMode("create", this.previewHeroId);
+          }
+        } else {
           void this.enterWorldWithSelected();
         }
-      }
-    } else if (this.state.screen === "create") {
-      const chars = this.state.manifest.characters;
-      if (chars.length === 0) return;
-      if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const curIdx = Math.max(
-          0,
-          chars.findIndex((c) => c.id === this.state?.createTemplateId)
-        );
-        const delta = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
-        const nextIdx = (curIdx + delta + chars.length) % chars.length;
-        this.selectCreateHero(chars[nextIdx].id, true);
       }
     }
   }
 
-  private scrollActiveItemIntoView(): void {
-    const active = this.chromeEl?.querySelector<HTMLElement>(
-      ".lob-gacha-card.selected, .lob-char-pick.active"
-    );
-    active?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  private getActiveSelectPreviewTemplate() {
+    const st = this.state!;
+    if (st.screen === "select" && this.selectDockTab === "heroes" && this.previewHeroId) {
+      return st.getTemplate(this.previewHeroId) ?? st.getActivePreviewTemplate();
+    }
+    return st.getActivePreviewTemplate();
   }
 
-  private selectRosterChar(uid: string, scrollIntoView = false): void {
+  private selectRosterChar(uid: string): void {
     const st = this.state;
     if (!st) return;
     if (this.pendingDeleteUid && this.pendingDeleteUid !== uid) {
       this.pendingDeleteUid = null;
     }
     const ch = st.selectCharacter(uid);
+    const idx = st.roster.findIndex((c) => c.uid === uid);
+    if (idx >= 0) {
+      this.rosterPage = Math.floor(idx / ROSTER_PAGE_SIZE);
+    }
+    this.selectDockTab = "roster";
+    this.transitionSeq += 1;
     const selSc = st.getSelectedSecondClass();
     if (selSc?.accent) this.stage?.setAccentColor(selSc.accent);
     this.render();
-    if (scrollIntoView) {
-      requestAnimationFrame(() => this.scrollActiveItemIntoView());
-    }
     if (ch) {
       const nextTpl = st.getActivePreviewTemplate();
       void this.stage?.showCharacter(
@@ -313,19 +358,71 @@ export class LobbyController {
     }
   }
 
-  private selectCreateHero(charId: string, scrollIntoView = false): void {
+  private previewHeroInSelect(heroId: string): void {
+    const st = this.state;
+    if (!st) return;
+    const tpl = st.getTemplate(heroId);
+    if (!tpl) return;
+    this.pendingDeleteUid = null;
+    this.selectDockTab = "heroes";
+    this.previewHeroId = tpl.id;
+    this.transitionSeq += 1;
+    const sc = st.getDefaultSecondClass(tpl.id);
+    if (sc?.accent) this.stage?.setAccentColor(sc.accent);
+    else this.stage?.setAccentColor(tpl.accent);
+    this.render();
+    void this.stage?.showCharacter(
+      tpl,
+      true,
+      this.resolveStageEquipped(tpl.id, "select")
+    );
+  }
+
+  private selectDockTabMode(tab: LobbySelectDockTab): void {
+    const st = this.state;
+    if (!st || this.selectDockTab === tab) return;
+    this.pendingDeleteUid = null;
+    this.selectDockTab = tab;
+    this.transitionSeq += 1;
+    if (tab === "heroes") {
+      const curTpl = st.getActivePreviewTemplate();
+      this.previewHeroId = this.previewHeroId ?? curTpl.id;
+      const tpl = st.getTemplate(this.previewHeroId) ?? curTpl;
+      const sc = st.getDefaultSecondClass(tpl.id);
+      if (sc?.accent) this.stage?.setAccentColor(sc.accent);
+      this.render();
+      void this.stage?.showCharacter(tpl, true, this.resolveStageEquipped(tpl.id, "select"));
+    } else {
+      const sel = st.getSelectedCharacter();
+      if (sel) {
+        const idx = st.roster.findIndex((c) => c.uid === sel.uid);
+        if (idx >= 0) this.rosterPage = Math.floor(idx / ROSTER_PAGE_SIZE);
+      }
+      const selSc = st.getSelectedSecondClass();
+      if (selSc?.accent) this.stage?.setAccentColor(selSc.accent);
+      this.render();
+      const tpl = st.getActivePreviewTemplate();
+      void this.stage?.showCharacter(tpl, true, this.resolveStageEquipped(tpl.id, "select"));
+    }
+  }
+
+  private selectCreateHero(charId: string): void {
     const st = this.state;
     if (!st) return;
     const tpl = st.selectCreateTemplate(charId);
+    this.transitionSeq += 1;
     const sc = st.getActiveCreateSecondClass();
     if (sc?.accent) this.stage?.setAccentColor(sc.accent);
     this.render();
-    if (scrollIntoView) {
-      requestAnimationFrame(() => this.scrollActiveItemIntoView());
-    }
     if (tpl) {
       void this.stage?.showCharacter(tpl, true, this.resolveStageEquipped(tpl.id, st.screen));
     }
+  }
+
+  private toggleCameraZoom(): void {
+    this.cameraZoom = this.cameraZoom === "full" ? "closeup" : "full";
+    this.stage?.setCameraZoomMode(this.cameraZoom);
+    this.render();
   }
 
   private toggleOutfitPreview(): void {
@@ -333,7 +430,7 @@ export class LobbyController {
     if (!st) return;
     this.outfitPreviewEnabled = !this.outfitPreviewEnabled;
     this.render();
-    const tpl = st.getActivePreviewTemplate();
+    const tpl = this.getActiveSelectPreviewTemplate();
     void this.stage?.showCharacter(tpl, false, this.resolveStageEquipped(tpl.id, st.screen));
   }
 
@@ -400,36 +497,38 @@ export class LobbyController {
     }
     const idEl = vpEl.querySelector<HTMLElement>(".lob-hero-identity");
     const idRect = idEl ? idEl.getBoundingClientRect() : null;
-    // Always reserve clean clearance for the bottom-left editorial nameplate so the 3D pedestal never collides with text
-    const baseMargin = Math.max(12, Math.round(rect.height * 0.025));
-    const reserveBottom = idRect
-      ? Math.max(baseMargin, Math.min(rect.height * 0.28, idRect.height + 14))
-      : baseMargin;
+    // Reserve clean bottom clearance for the editorial nameplate so 3D boots/pedestal never collide with text
+    const baseMargin = Math.max(10, Math.round(rect.height * 0.025));
+    const reserveBottom =
+      idRect && this.cameraZoom === "full"
+        ? Math.max(baseMargin, Math.min(rect.height * 0.30, idRect.height + 12))
+        : baseMargin;
     this.stage.setSafeRect({
-      x: rect.left + 8,
+      x: rect.left + 28,
       y: rect.top + 6,
-      width: Math.max(100, rect.width - 16),
+      width: Math.max(100, rect.width - 56),
       height: Math.max(110, rect.height - reserveBottom - 8),
     });
   }
 
   /** Smoothly crossfades between Lobby Character Select and Create screens. */
-  public switchLobbyMode(mode: "select" | "create"): void {
-    if (!this.state || this.state.screen === mode || this.enteringWorld) return;
+  public switchLobbyMode(mode: "select" | "create", defaultHeroId?: string): void {
+    if (!this.state || this.enteringWorld) return;
+    if (this.state.screen === mode && !defaultHeroId) return;
     if (this.modeSwitchTimer !== null) {
       clearTimeout(this.modeSwitchTimer);
       this.modeSwitchTimer = null;
     }
     const seq = ++this.modeSwitchSeq;
     if (!this.chromeEl || this.state.screen === "world") {
-      this.openScreen(mode);
+      this.openScreen(mode, defaultHeroId);
       return;
     }
     this.chromeEl.classList.add("is-switching");
     this.modeSwitchTimer = setTimeout(() => {
       this.modeSwitchTimer = null;
       if (seq !== this.modeSwitchSeq) return;
-      this.openScreen(mode);
+      this.openScreen(mode, defaultHeroId);
       if (typeof requestAnimationFrame === "function") {
         requestAnimationFrame(() => {
           if (seq === this.modeSwitchSeq) {
@@ -439,10 +538,10 @@ export class LobbyController {
       } else {
         this.chromeEl?.classList.remove("is-switching");
       }
-    }, 200);
+    }, 180);
   }
 
-  public openScreen(mode: LobbyScreenMode): void {
+  public openScreen(mode: LobbyScreenMode, defaultHeroId?: string): void {
     if (!this.state) return;
     if (this.modeSwitchTimer !== null) {
       clearTimeout(this.modeSwitchTimer);
@@ -450,10 +549,20 @@ export class LobbyController {
     }
     this.pendingDeleteUid = null;
     this.createMobileTab = "create";
+    this.cameraZoom = "full";
+    this.stage?.setCameraZoomMode("full");
+
     if (mode === "create") {
-      this.state.openCreateLobby();
+      this.state.openCreateLobby(defaultHeroId);
     } else if (mode === "select") {
       this.state.openSelectScreen();
+      this.selectDockTab = "roster";
+      const sel = this.state.getSelectedCharacter();
+      if (sel) {
+        const idx = this.state.roster.findIndex((c) => c.uid === sel.uid);
+        this.rosterPage = idx >= 0 ? Math.floor(idx / ROSTER_PAGE_SIZE) : 0;
+        this.previewHeroId = sel.characterId;
+      }
     } else {
       this.state.screen = "world";
     }
@@ -476,7 +585,7 @@ export class LobbyController {
       if (!this.portraitLocked) {
         this.stage?.start();
       }
-      const previewTpl = this.state.getActivePreviewTemplate();
+      const previewTpl = this.getActiveSelectPreviewTemplate();
       const showPromise =
         this.stage?.showCharacter(
           previewTpl,
@@ -525,7 +634,7 @@ export class LobbyController {
   public render(): void {
     if (!this.state || !this.chromeEl || !this.bgImgEl) return;
     const st = this.state;
-    const activePreviewTpl = st.getActivePreviewTemplate();
+    const activePreviewTpl = this.getActiveSelectPreviewTemplate();
     const activeWardrobe = this.resolveHeroWardrobe(activePreviewTpl.id, st.screen);
     const outfitLabel = describeHeroOutfitLabel(
       activePreviewTpl.id,
@@ -544,7 +653,7 @@ export class LobbyController {
           const sc = st.selectCreateSecondClass(secondClassId);
           if (sc) {
             this.stage?.setAccentColor(sc.accent);
-            this.stage?.playReadyAction();
+            this.stage?.triggerShowcasePulse();
             this.render();
           }
         },
@@ -579,6 +688,10 @@ export class LobbyController {
             this.cb.onLog(
               `[LOBBY] Created Lv.${res.character.level} '${sanitizeBrandText(res.character.nickname)}' (${getClassDisplayName(res.character.classTitle)}) — All Skills Unlocked`
             );
+            this.selectDockTab = "roster";
+            const idx = st.roster.findIndex((c) => c.uid === res.character?.uid);
+            this.rosterPage = idx >= 0 ? Math.floor(idx / ROSTER_PAGE_SIZE) : 0;
+            this.transitionSeq += 1;
             this.cb.onModeChanged?.(st.screen);
             this.stage?.setFramingMode(st.screen === "create" ? "create" : "select");
             const selSc = st.getSelectedSecondClass();
@@ -595,13 +708,21 @@ export class LobbyController {
             this.chromeEl?.querySelector<HTMLInputElement>("#lobby-nick-input")?.focus();
           }
         },
-        onOpenCreateLobby: () => {
-          this.switchLobbyMode("create");
+        onOpenCreateLobby: (heroId) => {
+          this.switchLobbyMode("create", heroId);
         },
         onOpenSelectScreen: () => {
           this.switchLobbyMode("select");
         },
         onSelectRosterChar: (uid) => this.selectRosterChar(uid),
+        onPreviewHeroInSelect: (heroId) => this.previewHeroInSelect(heroId),
+        onSelectDockTab: (tab) => this.selectDockTabMode(tab),
+        onStepRosterPage: (delta) => {
+          const totalPages = Math.max(1, Math.ceil(st.roster.length / ROSTER_PAGE_SIZE));
+          this.rosterPage = Math.max(0, Math.min(totalPages - 1, this.rosterPage + delta));
+          this.render();
+        },
+        onStepShowcaseItem: (delta) => this.stepShowcaseItem(delta),
         onRequestDeleteRosterChar: (uid) => {
           this.pendingDeleteUid = this.pendingDeleteUid === uid ? null : uid;
           this.render();
@@ -613,6 +734,8 @@ export class LobbyController {
         onDeleteRosterChar: (uid) => {
           this.pendingDeleteUid = null;
           st.deleteCharacter(uid);
+          const totalPages = Math.max(1, Math.ceil(st.roster.length / ROSTER_PAGE_SIZE));
+          this.rosterPage = Math.min(this.rosterPage, totalPages - 1);
           this.cb.onModeChanged?.(st.screen);
           this.stage?.setFramingMode(st.screen === "create" ? "create" : "select");
           this.render();
@@ -624,8 +747,12 @@ export class LobbyController {
           );
         },
         onPlayReadyPose: () => {
-          this.stage?.playReadyAction();
+          this.stage?.triggerShowcasePulse();
         },
+        onTriggerSkillDemo: () => {
+          this.stage?.triggerShowcasePulse();
+        },
+        onToggleCameraZoom: () => this.toggleCameraZoom(),
         onToggleOutfitPreview: () => this.toggleOutfitPreview(),
         onStartGame: (char) => {
           void this.enterWorld(char);
@@ -637,7 +764,14 @@ export class LobbyController {
         enabled: this.outfitPreviewEnabled,
         label: outfitLabel,
       },
-      this.pendingDeleteUid
+      this.pendingDeleteUid,
+      {
+        dockTab: this.selectDockTab,
+        rosterPage: this.rosterPage,
+        previewHeroId: this.previewHeroId,
+        cameraZoom: this.cameraZoom,
+        transitionSeq: this.transitionSeq,
+      }
     );
 
     // Measure actual live `.lob-stage-viewport` after DOM paint so 3D hero is framed with 0px overlap

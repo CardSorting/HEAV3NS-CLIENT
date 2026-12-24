@@ -52,6 +52,7 @@ export class LobbyStage3D {
   private readonly charHolder = new THREE.Group();
   private readonly contactShadow: THREE.Mesh;
   private readonly ringMesh: THREE.Mesh;
+  private readonly shockwaveMesh: THREE.Mesh;
   private readonly outerAstrolabe = new THREE.Group();
   private readonly pedestalMotes: THREE.Points;
 
@@ -69,6 +70,12 @@ export class LobbyStage3D {
 
   private baseUrl = "/staging/assets";
   private framingMode: "create" | "select" = "select";
+  private cameraZoomMode: "full" | "closeup" = "full";
+  private zoomBlend = 0;
+  private entrancePulse = 0;
+  private baseCameraDist = 4.75;
+  private baseLookY = 0.92;
+  private baseCamY = 1.16;
   private customSafeRect: ShowcaseSafeRect | null = null;
   private running = false;
   private rafId = 0;
@@ -174,6 +181,22 @@ export class LobbyStage3D {
     this.ringMesh.position.y = 0.008;
     this.pedestalGroup.add(this.ringMesh);
 
+    const shockGeo = new THREE.RingGeometry(0.78, 0.96, 64);
+    shockGeo.rotateX(-Math.PI / 2);
+    const shockMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+      depthWrite: false,
+    });
+    this.shockwaveMesh = new THREE.Mesh(shockGeo, shockMat);
+    this.shockwaveMesh.position.y = 0.014;
+    this.shockwaveMesh.visible = false;
+    this.pedestalGroup.add(this.shockwaveMesh);
+
     const moteCount = 18;
     const motePositions = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
@@ -237,10 +260,33 @@ export class LobbyStage3D {
     if (mat && hex) {
       mat.color.set(hex);
     }
+    const shockMat = this.shockwaveMesh.material as THREE.MeshBasicMaterial;
+    if (shockMat && hex) {
+      shockMat.color.set(hex);
+    }
     const moteMat = this.pedestalMotes.material as THREE.PointsMaterial;
     if (moteMat && hex) {
       moteMat.color.set(hex);
     }
+  }
+
+  public setCameraZoomMode(mode: "full" | "closeup"): void {
+    if (this.cameraZoomMode === mode) return;
+    this.cameraZoomMode = mode;
+    this.resize();
+  }
+
+  public getCameraZoomMode(): "full" | "closeup" {
+    return this.cameraZoomMode;
+  }
+
+  public triggerShowcasePulse(): void {
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    this.entrancePulse = reducedMotion ? 0 : 1.0;
+    this.shockwaveMesh.visible = !reducedMotion;
+    this.playReadyAction();
   }
 
   private bindPointerTurntable(): void {
@@ -326,6 +372,39 @@ export class LobbyStage3D {
     this.resize();
   }
 
+  private applyCameraFraming(): void {
+    const parent = this.canvas.parentElement;
+    if (!parent) return;
+    const w = Math.max(120, parent.clientWidth);
+    const h = Math.max(160, parent.clientHeight);
+    const safeRect = this.customSafeRect ?? computeLobbySafeRect(w, h, this.framingMode);
+    const zt = this.zoomBlend;
+    const worldHeight = 2.15 + (1.06 - 2.15) * zt;
+    const worldWidth = 1.55 + (0.98 - 1.55) * zt;
+    const framing = computeShowcaseCameraFraming({
+      viewportW: w,
+      viewportH: h,
+      safeRect,
+      fovDeg: this.camera.fov,
+      worldHeight,
+      worldWidth,
+      heightFillRatio: 0.78 + 0.06 * zt,
+      widthFillRatio: 0.78,
+      verticalCenterBias: 0.53 - 0.03 * zt,
+      minDist: 2.15 + (3.6 - 2.15) * (1 - zt),
+      maxDist: 9.8,
+    });
+
+    const dollyOffset = this.entrancePulse * this.entrancePulse * (0.58 - 0.22 * zt);
+    this.baseLookY = 0.92 + (1.36 - 0.92) * zt;
+    this.baseCamY = this.baseLookY + 0.24 - 0.1 * zt;
+    this.baseCameraDist = framing.distance;
+    this.camera.position.set(0, this.baseCamY, this.baseCameraDist + dollyOffset);
+    this.camera.lookAt(0, this.baseLookY, 0);
+    this.camera.setViewOffset(w, h, framing.offsetX, framing.offsetY, w, h);
+    this.camera.updateProjectionMatrix();
+  }
+
   public resize(): void {
     const parent = this.canvas.parentElement;
     if (!parent) return;
@@ -333,28 +412,7 @@ export class LobbyStage3D {
     const h = Math.max(160, parent.clientHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.camera.aspect = w / h;
-
-    const safeRect = this.customSafeRect ?? computeLobbySafeRect(w, h, this.framingMode);
-    const framing = computeShowcaseCameraFraming({
-      viewportW: w,
-      viewportH: h,
-      safeRect,
-      fovDeg: this.camera.fov,
-      worldHeight: 2.15,
-      worldWidth: 1.55,
-      heightFillRatio: 0.78,
-      widthFillRatio: 0.78,
-      verticalCenterBias: 0.53,
-      minDist: 3.6,
-      maxDist: 9.8,
-    });
-
-    const lookY = 0.92;
-    const camY = lookY + 0.24;
-    this.camera.position.set(0, camY, framing.distance);
-    this.camera.lookAt(0, lookY, 0);
-    this.camera.setViewOffset(w, h, framing.offsetX, framing.offsetY, w, h);
-    this.camera.updateProjectionMatrix();
+    this.applyCameraFraming();
     this.renderer.setSize(w, h, false);
   }
 
@@ -475,8 +533,16 @@ export class LobbyStage3D {
 
     // Face camera cleanly (+X forward in KOG coordinates -> rotate Y by -PI/2 so character faces +Z camera!)
     gltf.scene.rotation.y = -Math.PI / 2;
-    this.yaw = -0.14;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    this.spinVelocity = 0;
     this.targetYaw = -0.14;
+    this.yaw = playReady && !reducedMotion ? -0.44 : -0.14;
+    if (playReady && !reducedMotion) {
+      this.entrancePulse = 1.0;
+      this.shockwaveMesh.visible = true;
+    }
 
     this.mixer = new THREE.AnimationMixer(gltf.scene);
     this.waitAction = null;
@@ -629,11 +695,37 @@ export class LobbyStage3D {
       clipName: this.readyTimer > 0 ? "LobbyReadyAction" : "LobbyWait",
     });
 
-    const pulse = 0.55 + 0.2 * Math.sin(this.shaderGlobals.uTime.value * 2.5);
-    (this.ringMesh.material as THREE.MeshBasicMaterial).opacity = pulse;
-    this.outerAstrolabe.rotation.y += dt * 0.22;
-    this.pedestalMotes.rotation.y -= dt * 0.16;
-    this.pedestalMotes.position.y = Math.sin(this.shaderGlobals.uTime.value * 1.4) * 0.06;
+    const targetZoom = this.cameraZoomMode === "closeup" ? 1 : 0;
+    const zoomDelta = targetZoom - this.zoomBlend;
+    let cameraDirty = false;
+    if (Math.abs(zoomDelta) > 0.002) {
+      this.zoomBlend += zoomDelta * Math.min(1, dt * 8.5);
+      cameraDirty = true;
+    } else if (this.zoomBlend !== targetZoom) {
+      this.zoomBlend = targetZoom;
+      cameraDirty = true;
+    }
+    if (this.entrancePulse > 0) {
+      this.entrancePulse = Math.max(0, this.entrancePulse - dt * 1.85);
+      cameraDirty = true;
+      const t = 1 - this.entrancePulse;
+      const scale = 0.85 + t * 1.38;
+      this.shockwaveMesh.scale.set(scale, 1, scale);
+      (this.shockwaveMesh.material as THREE.MeshBasicMaterial).opacity =
+        this.entrancePulse * this.entrancePulse * 0.72;
+      if (this.entrancePulse <= 0) {
+        this.shockwaveMesh.visible = false;
+      }
+    }
+    if (cameraDirty) {
+      this.applyCameraFraming();
+    }
+
+    const pulse = 0.55 + 0.2 * Math.sin(this.shaderGlobals.uTime.value * 2.5) + this.entrancePulse * 0.22;
+    (this.ringMesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, pulse);
+    this.outerAstrolabe.rotation.y += dt * (0.22 + this.entrancePulse * 1.45);
+    this.pedestalMotes.rotation.y -= dt * (0.16 + this.entrancePulse * 1.1);
+    this.pedestalMotes.position.y = Math.sin(this.shaderGlobals.uTime.value * 1.4) * 0.06 + this.entrancePulse * 0.14;
 
     this.renderer.render(this.scene, this.camera);
   }

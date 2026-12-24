@@ -25,7 +25,11 @@ import {
   PVP_START_LEVEL,
   validateNickname,
 } from "../src/lobby/lobbyState.ts";
-import { generateAstralynNickname } from "../src/lobby/lobbyRenderer.ts";
+import {
+  ROSTER_PAGE_SIZE,
+  computeRosterPageSlice,
+  generateAstralynNickname,
+} from "../src/lobby/lobbyRenderer.ts";
 import { createShaderGlobals } from "../src/scene/characterShaders.ts";
 import {
   EquipmentVisualManager,
@@ -412,15 +416,45 @@ test("Lobby wardrobe read-only queries, outfit labels, and zero-flash wiring con
   assert.match(mainSrc, /lobby\.setGearManifest\(/);
   assert.match(mainSrc, /setPortraitLocked\(/);
 
-  // Zenith UX & hardening contracts: safe 2-step delete, keyboard nav, dual-axis scroll preservation, zero broken src=""
+  // Zenith UX & hardening contracts: AAA panoramic showcase, zero-scroll pagination, camera zoom, shockwave pulse, safe 2-step delete
+  assert.match(rendererSrc, /lob-demo-dossier/);
+  assert.match(rendererSrc, /lob-stage-arrow/);
+  assert.match(rendererSrc, /lob-stage-flash/);
+  assert.match(rendererSrc, /data-dock-tab="heroes"/);
   assert.match(rendererSrc, /lob-del-confirm/);
   assert.match(rendererSrc, /data-confirm-delete-uid/);
   assert.match(rendererSrc, /prevStripScrollTop/);
   assert.match(rendererSrc, /data-action="randomize-nick"/);
+  assert.match(stageSrc, /setCameraZoomMode/);
+  assert.match(stageSrc, /triggerShowcasePulse/);
+  assert.match(stageSrc, /shockwaveMesh/);
   assert.equal(uiSrc.includes('src=""'), false, "lobbyUi.ts must not render empty src=\"\" on #lobby-bg-img");
   assert.match(uiSrc, /handleLobbyKeyDown/);
   assert.match(uiSrc, /setPortraitLocked/);
+  assert.match(uiSrc, /toggleCameraZoom/);
   assert.match(uiSrc, /dispose\(/);
+});
+
+test("computeRosterPageSlice paginates 1-16 character slots into zero-scroll pages of 8 cleanly", () => {
+  assert.equal(ROSTER_PAGE_SIZE, 8);
+  const six = [1, 2, 3, 4, 5, 6];
+  const pSix = computeRosterPageSlice(six, 0);
+  assert.equal(pSix.totalPages, 1);
+  assert.equal(pSix.page, 0);
+  assert.deepEqual(pSix.items, six);
+
+  const sixteen = Array.from({ length: 16 }, (_, i) => i + 1);
+  const p0 = computeRosterPageSlice(sixteen, -5);
+  assert.equal(p0.totalPages, 2);
+  assert.equal(p0.page, 0);
+  assert.equal(p0.items.length, 8);
+  assert.equal(p0.items[0], 1);
+
+  const p1 = computeRosterPageSlice(sixteen, 99);
+  assert.equal(p1.page, 1);
+  assert.equal(p1.items.length, 8);
+  assert.equal(p1.items[0], 9);
+  assert.equal(p1.items[7], 16);
 });
 
 test("generateAstralynNickname produces unique valid 2-12 char names across all 8 heroes even when pool is exhausted", () => {
