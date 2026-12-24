@@ -41,6 +41,14 @@ export type LobbyCameraZoomMode = "full" | "closeup";
 
 export const ROSTER_PAGE_SIZE = 8;
 
+export interface LobbyActiveSkillDemo {
+  name: string;
+  role: string;
+  zone: "close" | "mid" | "long";
+  icon: string;
+  seq: number;
+}
+
 export interface LobbyDomActions {
   onSelectCreateTemplate: (charId: string) => void;
   onSelectSecondClass: (secondClassId: string) => void;
@@ -59,7 +67,11 @@ export interface LobbyDomActions {
   onCancelDeleteRosterChar?: () => void;
   onDeleteRosterChar: (uid: string) => void;
   onPlayReadyPose: () => void;
-  onTriggerSkillDemo?: () => void;
+  onTriggerSkillDemo?: (skillIdx: number) => void;
+  onOpenQuickRecruit?: (heroId: string) => void;
+  onCancelQuickRecruit?: () => void;
+  onConfirmQuickRecruit?: (heroId: string, nickname: string) => void;
+  onRetryStageLoad?: () => void;
   onToggleCameraZoom?: () => void;
   onToggleOutfitPreview?: () => void;
   onStartGame: (char: SavedLobbyCharacter) => void;
@@ -76,6 +88,10 @@ export interface LobbySelectUiState {
   previewHeroId: string | null;
   cameraZoom: LobbyCameraZoomMode;
   transitionSeq: number;
+  activeSkillDemo: LobbyActiveSkillDemo | null;
+  quickRecruitHeroId: string | null;
+  stageLoading: boolean;
+  stageError: string | null;
 }
 
 const DEFAULT_SELECT_UI: LobbySelectUiState = {
@@ -84,6 +100,10 @@ const DEFAULT_SELECT_UI: LobbySelectUiState = {
   previewHeroId: null,
   cameraZoom: "full",
   transitionSeq: 0,
+  activeSkillDemo: null,
+  quickRecruitHeroId: null,
+  stageLoading: false,
+  stageError: null,
 };
 
 const SVG_ICONS = {
@@ -401,9 +421,14 @@ export function renderLobbyChrome(
     const secondClasses = state.getSecondClasses(activeTpl.id);
     const activeSc = state.getActiveCreateSecondClass() ?? secondClasses[0] ?? null;
     const accent = activeSc?.accent ?? activeTpl.accent;
-    const createEligible = resolveEffectivePvpEligible(
-      isCharacterPvpEligible(activeTpl.id, activeSc?.id)
-    );
+    const createCombatParity = isCharacterPvpEligible(activeTpl.id, activeSc?.id);
+    const createEligible = resolveEffectivePvpEligible(createCombatParity);
+    const createRoleBadgeCls = createCombatParity ? "pvp" : "town";
+    const createRoleBadgeLabel = createEligible
+      ? "PvP Arena Ready"
+      : createCombatParity
+        ? "Combat & Dungeons"
+        : "Town Showcase";
     const nickUi = evaluateNicknameUiState(state.nicknameDraft, state.roster);
 
     const rosterButtons = state.manifest.characters
@@ -587,6 +612,7 @@ export function renderLobbyChrome(
         </aside>
 
         <div class="lob-stage-viewport" data-stage-viewport="1" style="--char-accent:${accent};">
+          <div class="lob-stage-watermark" aria-hidden="true">${escapeHtml(activeHeroName.toUpperCase())}</div>
           <div class="lob-stage-flash" data-transition-seq="${selectUi.transitionSeq}" aria-hidden="true"></div>
           <button type="button" class="lob-stage-arrow prev" data-action="step-prev" title="Previous Hero (←)" aria-label="Previous Hero">${SVG_ICONS.chevLeft}</button>
           <button type="button" class="lob-stage-arrow next" data-action="step-next" title="Next Hero (→)" aria-label="Next Hero">${SVG_ICONS.chevRight}</button>
@@ -594,7 +620,7 @@ export function renderLobbyChrome(
             <div class="lob-id-kicker">
               <span class="lob-id-lv">LV.${PVP_START_LEVEL}</span>
               <span class="lob-id-class">${escapeHtml(activeSc?.archetype ?? activeTpl.weaponLabel)}</span>
-              <span class="lob-id-role-badge ${createEligible ? "pvp" : "town"}">${createEligible ? "PvP Arena Ready" : "Town Showcase"}</span>
+              <span class="lob-id-role-badge ${createRoleBadgeCls}">${createRoleBadgeLabel}</span>
             </div>
             <div class="lob-id-row">
               <div class="lob-id-name">${escapeHtml(activeScDisplayName)}</div>
@@ -670,9 +696,17 @@ export function renderLobbyChrome(
       ? state.getDefaultSecondClass(previewTpl.id)
       : state.getSelectedSecondClass();
     const activeAccent = activeSc?.accent ?? previewTpl.accent;
-    const activeEligible = resolveEffectivePvpEligible(
-      isCharacterPvpEligible(previewTpl.id, activeChar?.secondClassId ?? activeSc?.id)
+    const activeCombatParity = isCharacterPvpEligible(
+      previewTpl.id,
+      activeChar?.secondClassId ?? activeSc?.id
     );
+    const activeEligible = resolveEffectivePvpEligible(activeCombatParity);
+    const activeRoleBadgeCls = activeCombatParity ? "pvp" : "town";
+    const activeRoleBadgeLabel = activeEligible
+      ? "PvP Arena Ready"
+      : activeCombatParity
+        ? "Combat & Dungeons"
+        : "Town Showcase";
     const activeHeroName = getHeroDisplayName(previewTpl.id, previewTpl.name);
     const activeClassDisplay = activeSc
       ? getClassDisplayName(activeSc.id, activeSc.name)
@@ -826,11 +860,11 @@ export function renderLobbyChrome(
       ? `<div class="lob-dos-kit-row">
           ${activeSc.kitPreview
             .map(
-              (kp) => `<button
+              (kp, idx) => `<button
                 type="button"
-                class="lob-dos-kit-btn"
-                data-action="skill-demo"
-                title="${escapeHtml(kp.name)} — ${escapeHtml(kp.role)} (${kp.zone.toUpperCase()} range) · Tap for Action Demo"
+                class="lob-dos-kit-btn${selectUi.activeSkillDemo?.name === kp.name ? " is-active" : ""}"
+                data-skill-demo-idx="${idx}"
+                title="${escapeHtml(kp.name)} — ${escapeHtml(kp.role)} (${kp.zone.toUpperCase()} range) · Tap for Live Voice & Action Demo"
               >
                 <img src="${baseUrl}/${kp.icon}" alt="${escapeHtml(kp.name)}" />
                 <div class="lob-dos-kit-copy">
@@ -842,6 +876,77 @@ export function renderLobbyChrome(
             .join("")}
         </div>`
       : "";
+
+    const quickRecruitOpen =
+      !canEnterDirect &&
+      selectUi.quickRecruitHeroId === previewTpl.id &&
+      state.roster.length < MAX_CHARACTER_SLOTS;
+    const qrNickUi = quickRecruitOpen
+      ? evaluateNicknameUiState(state.nicknameDraft, state.roster)
+      : null;
+    const qrInputStateCls =
+      qrNickUi?.status === "ok"
+        ? " is-valid"
+        : qrNickUi?.status === "err"
+          ? " is-invalid"
+          : "";
+
+    const quickRecruitHtml = quickRecruitOpen && qrNickUi
+      ? `<div class="lob-quick-recruit" role="form" aria-label="Quick Recruit ${escapeHtml(activeHeroName)}">
+          <div class="lob-qr-head">
+            <span>Name your ${escapeHtml(activeHeroName)}</span>
+            <button type="button" class="lob-qr-lab-btn" data-action="recruit-preview" data-recruit-hero="${previewTpl.id}">Full Kit Lab ↗</button>
+          </div>
+          <div class="lob-nick-wrap">
+            <input
+              id="lobby-nick-input"
+              type="text"
+              maxlength="12"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="words"
+              spellcheck="false"
+              enterkeyhint="done"
+              class="lob-nick-input${qrInputStateCls}"
+              value="${escapeHtml(state.nicknameDraft)}"
+              placeholder="Fighter name (2–12 chars)"
+              aria-label="Fighter nickname"
+              aria-describedby="lobby-nick-hint"
+              aria-invalid="${qrNickUi.status === "err"}"
+            />
+            <button type="button" class="lob-rand-btn" data-action="randomize-nick" title="Generate Astralyn Name" aria-label="Generate random fighter name">${SVG_ICONS.dice}</button>
+          </div>
+          <div class="lob-nick-meta">
+            <span id="lobby-nick-hint" class="lob-nick-hint ${qrNickUi.status === "ok" ? "ok" : qrNickUi.status === "err" ? "err" : ""}">${escapeHtml(qrNickUi.message)}</span>
+            <span id="lobby-nick-count" class="lob-nick-count">${qrNickUi.len}/12</span>
+          </div>
+          <div class="lob-qr-actions">
+            <button type="button" class="lob-del-cancel" data-action="cancel-quick-recruit">Cancel</button>
+            <button type="button" class="lob-cta-primary" data-action="confirm-quick-recruit" data-recruit-hero="${previewTpl.id}">
+              ${SVG_ICONS.sword}<span>Recruit ${escapeHtml(activeHeroName)}</span>
+            </button>
+          </div>
+        </div>`
+      : "";
+
+    const skillSpotlightHtml = selectUi.activeSkillDemo
+      ? `<div class="lob-skill-spotlight" data-demo-seq="${selectUi.activeSkillDemo.seq}" role="status" aria-live="polite" style="--char-accent:${activeAccent};">
+          <img src="${baseUrl}/${selectUi.activeSkillDemo.icon}" alt="${escapeHtml(selectUi.activeSkillDemo.name)}" />
+          <div class="lob-spot-copy">
+            <div class="lob-spot-kicker">
+              <span class="lob-spot-role">${escapeHtml(selectUi.activeSkillDemo.role)}</span>
+              <span class="lob-spot-zone">${selectUi.activeSkillDemo.zone.toUpperCase()} RANGE</span>
+            </div>
+            <div class="lob-spot-name">${escapeHtml(selectUi.activeSkillDemo.name)}</div>
+          </div>
+        </div>`
+      : "";
+
+    const stageLoadingHtml = selectUi.stageLoading
+      ? `<div class="lob-stage-loading" role="status" aria-live="polite"><i class="lob-stage-spinner" aria-hidden="true"></i><span>Loading ${escapeHtml(activeHeroName)}...</span></div>`
+      : selectUi.stageError
+        ? `<div class="lob-stage-error" role="alert"><span>${escapeHtml(selectUi.stageError)}</span><button type="button" class="lob-retry-btn" data-action="retry-stage">Retry</button></div>`
+        : "";
 
     const showFlankArrows = isHeroShowcase
       ? state.manifest.characters.length > 1
@@ -870,7 +975,10 @@ export function renderLobbyChrome(
       <div class="lob-select-grid" style="--char-accent:${activeAccent};">
         <div class="lob-select-stage-row">
           <div class="lob-stage-viewport" data-stage-viewport="1">
+            <div class="lob-stage-watermark" aria-hidden="true">${escapeHtml(activeHeroName.toUpperCase())}</div>
             <div class="lob-stage-flash" data-transition-seq="${selectUi.transitionSeq}" aria-hidden="true"></div>
+            ${skillSpotlightHtml}
+            ${stageLoadingHtml}
             ${
               showFlankArrows
                 ? `<button type="button" class="lob-stage-arrow prev" data-action="step-prev" title="Previous Character (←)" aria-label="Previous Character">${SVG_ICONS.chevLeft}</button>
@@ -881,7 +989,7 @@ export function renderLobbyChrome(
               <div class="lob-id-kicker">
                 <span class="lob-id-lv">LV.${activeChar?.level ?? PVP_START_LEVEL}</span>
                 <span class="lob-id-class">${escapeHtml(activeClassDisplay)}</span>
-                <span class="lob-id-role-badge ${activeEligible ? "pvp" : "town"}">${activeEligible ? "PvP Arena Ready" : "Town Showcase"}</span>
+                <span class="lob-id-role-badge ${activeRoleBadgeCls}">${activeRoleBadgeLabel}</span>
               </div>
               <div class="lob-id-row">
                 <div class="lob-id-name">${escapeHtml(activeTitleName)}</div>
@@ -891,7 +999,7 @@ export function renderLobbyChrome(
                   <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look (O)" : "Show Equipped Wardrobe (O)"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Show Equipped Wardrobe"}">${SVG_ICONS.wardrobe}</button>
                 </div>
               </div>
-              <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">${escapeHtml(outfitLabel)}</span>` : ""} · ${activeEligible ? "PvP Arena &amp; Astralyn Realms" : "Astralyn Realms"}</div>
+              <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">${escapeHtml(outfitLabel)}</span>` : ""} · ${activeCombatParity ? "Dungeons &amp; Astralyn Realms" : "Astralyn Realms"}</div>
             </div>
             <span class="lob-spin-hint" aria-hidden="true">${SVG_ICONS.spin}<span>Drag 360°</span></span>
           </div>
@@ -921,23 +1029,31 @@ export function renderLobbyChrome(
             ${deleteConfirmHtml}
 
             <div class="lob-dos-body">
-              ${dossierLoopHtml}
-              ${activeSc ? renderDossierStatBars(activeSc) : ""}
-              ${dossierKitHtml}
+              ${
+                quickRecruitOpen
+                  ? quickRecruitHtml
+                  : `${dossierLoopHtml}
+                     ${activeSc ? renderDossierStatBars(activeSc) : ""}
+                     ${dossierKitHtml}`
+              }
             </div>
 
-            <div class="lob-dock-cta">
-              <button
-                type="button"
-                class="lob-cta-primary ${canEnterDirect ? "start" : "recruit"}"
-                data-action="${canEnterDirect ? "start-game" : "recruit-preview"}"
-                data-recruit-hero="${previewTpl.id}"
-                ${enteringWorld ? "disabled" : ""}
-              >
-                ${enterIcon}<span>${enterLabel}</span>
-                ${canEnterDirect && activeChar && !enteringWorld ? `<em class="lob-cta-who">${escapeHtml(sanitizeBrandText(activeChar.nickname))}</em>` : ""}
-              </button>
-            </div>
+            ${
+              quickRecruitOpen
+                ? ""
+                : `<div class="lob-dock-cta">
+                    <button
+                      type="button"
+                      class="lob-cta-primary ${canEnterDirect ? "start" : "recruit"}"
+                      data-action="${canEnterDirect ? "start-game" : "open-quick-recruit"}"
+                      data-recruit-hero="${previewTpl.id}"
+                      ${enteringWorld ? "disabled" : ""}
+                    >
+                      ${enterIcon}<span>${enterLabel}</span>
+                      ${canEnterDirect && activeChar && !enteringWorld ? `<em class="lob-cta-who">${escapeHtml(sanitizeBrandText(activeChar.nickname))}</em>` : ""}
+                    </button>
+                  </div>`
+            }
           </aside>
         </div>
 
@@ -1015,7 +1131,11 @@ export function renderLobbyChrome(
     nickInput.onkeydown = (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        actions.onConfirmCreate();
+        if (state.screen === "select" && selectUi.quickRecruitHeroId && actions.onConfirmQuickRecruit) {
+          actions.onConfirmQuickRecruit(selectUi.quickRecruitHeroId, nickInput.value);
+        } else {
+          actions.onConfirmCreate();
+        }
       }
     };
   }
@@ -1069,12 +1189,49 @@ export function renderLobbyChrome(
   chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="toggle-zoom"]').forEach((btn) => {
     btn.onclick = () => actions.onToggleCameraZoom?.();
   });
-  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="skill-demo"]').forEach((btn) => {
+  chromeEl.querySelectorAll<HTMLButtonElement>("[data-skill-demo-idx]").forEach((btn) => {
     btn.onclick = () => {
-      if (actions.onTriggerSkillDemo) actions.onTriggerSkillDemo();
+      const idx = Number(btn.dataset.skillDemoIdx ?? "0");
+      if (actions.onTriggerSkillDemo) actions.onTriggerSkillDemo(Number.isFinite(idx) ? idx : 0);
       else actions.onPlayReadyPose();
     };
   });
+  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="open-quick-recruit"]').forEach((btn) => {
+    btn.onclick = () => {
+      const hid = btn.dataset.recruitHero ?? previewTpl.id;
+      if (actions.onOpenQuickRecruit) actions.onOpenQuickRecruit(hid);
+      else actions.onOpenCreateLobby(hid);
+    };
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="cancel-quick-recruit"]').forEach((btn) => {
+    btn.onclick = () => actions.onCancelQuickRecruit?.();
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="confirm-quick-recruit"]').forEach((btn) => {
+    btn.onclick = () => {
+      const hid = btn.dataset.recruitHero ?? previewTpl.id;
+      const val = nickInput?.value ?? state.nicknameDraft;
+      if (actions.onConfirmQuickRecruit) actions.onConfirmQuickRecruit(hid, val);
+      else actions.onOpenCreateLobby(hid);
+    };
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="retry-stage"]').forEach((btn) => {
+    btn.onclick = () => actions.onRetryStageLoad?.();
+  });
+
+  // Mouse-wheel quick character cycling over the zero-scroll panoramic bottom dock
+  const selectDockEl = chromeEl.querySelector<HTMLElement>(".lob-select-dock");
+  if (selectDockEl && actions.onStepShowcaseItem) {
+    let lastWheelAt = 0;
+    selectDockEl.onwheel = (e: WheelEvent) => {
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (Math.abs(delta) < 12) return;
+      const now = performance.now();
+      if (now - lastWheelAt < 180) return;
+      lastWheelAt = now;
+      e.preventDefault();
+      actions.onStepShowcaseItem?.(delta > 0 ? 1 : -1);
+    };
+  }
 
   // Show-Don't-Tell interactive pedagogy on Create screen
   const setActiveZone = (zone: string | null) => {
@@ -1085,14 +1242,14 @@ export function renderLobbyChrome(
       tile.classList.toggle("active-zone", zone !== null && tile.dataset.kitZone === zone);
     });
   };
-  chromeEl.querySelectorAll<HTMLButtonElement>("[data-kit-zone]").forEach((tile) => {
+  chromeEl.querySelectorAll<HTMLButtonElement>("[data-kit-zone]").forEach((tile, idx) => {
     const z = tile.dataset.kitZone ?? null;
     tile.onmouseenter = () => setActiveZone(z);
     tile.onmouseleave = () => setActiveZone(null);
     tile.onclick = () => {
       const already = tile.classList.contains("active-zone");
       setActiveZone(already ? null : z);
-      actions.onTriggerSkillDemo?.();
+      actions.onTriggerSkillDemo?.(idx);
     };
   });
 

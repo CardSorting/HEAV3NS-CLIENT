@@ -30,6 +30,7 @@ import {
   computeRosterPageSlice,
   generateAstralynNickname,
 } from "../src/lobby/lobbyRenderer.ts";
+import { computeCanonicalFrontYaw } from "../src/lobby/lobbyStage3d.ts";
 import { createShaderGlobals } from "../src/scene/characterShaders.ts";
 import {
   EquipmentVisualManager,
@@ -428,11 +429,71 @@ test("Lobby wardrobe read-only queries, outfit labels, and zero-flash wiring con
   assert.match(stageSrc, /setCameraZoomMode/);
   assert.match(stageSrc, /triggerShowcasePulse/);
   assert.match(stageSrc, /shockwaveMesh/);
+  assert.match(stageSrc, /energyPillarMesh/);
+  assert.match(stageSrc, /prewarmHeroes/);
+  assert.match(stageSrc, /computeCanonicalFrontYaw/);
+  assert.match(rendererSrc, /lob-stage-watermark/);
+  assert.match(rendererSrc, /lob-skill-spotlight/);
+  assert.match(rendererSrc, /lob-quick-recruit/);
+  assert.match(rendererSrc, /Combat & Dungeons/);
   assert.equal(uiSrc.includes('src=""'), false, "lobbyUi.ts must not render empty src=\"\" on #lobby-bg-img");
   assert.match(uiSrc, /handleLobbyKeyDown/);
   assert.match(uiSrc, /setPortraitLocked/);
   assert.match(uiSrc, /toggleCameraZoom/);
+  assert.match(uiSrc, /playHeroSkillVoice/);
+  assert.match(uiSrc, /prewarmHeroes/);
   assert.match(uiSrc, /dispose\(/);
+});
+
+test("LIVE THREE.JS ALL-8-HEROES FRONT-FACING PROOF: computeCanonicalFrontYaw aims every hero Face directly toward +Z camera", async () => {
+  if (typeof globalThis.self === "undefined") globalThis.self = globalThis;
+  const manifest = loadManifest();
+  const loader = new GLTFLoader();
+
+  for (const tpl of manifest.characters) {
+    const buf = stripEmbeddedTexturesForNodeGltf(
+      fs.readFileSync(path.join(STAGING_ASSETS, tpl.lobbyGlb))
+    );
+    const gltf = await loader.parseAsync(buf, "");
+    const waitClip = gltf.animations.find((a) => a.name === tpl.waitClip) ?? gltf.animations[0];
+    const yaw = computeCanonicalFrontYaw(gltf.scene, waitClip, 0);
+
+    // Apply computed yaw, evaluate wait clip, and prove world-space Face normal points strictly toward +Z (dot >= 0.96)
+    gltf.scene.rotation.y = yaw;
+    const mixer = new THREE.AnimationMixer(gltf.scene);
+    mixer.clipAction(waitClip).reset().play();
+    mixer.setTime(0.5);
+    gltf.scene.updateMatrixWorld(true);
+
+    let faceMesh = null;
+    gltf.scene.traverse((o) => {
+      if (!faceMesh && o.isSkinnedMesh && /face/i.test(o.name)) faceMesh = o;
+    });
+    assert.ok(faceMesh, `${tpl.id} lobby GLB missing skinned Face mesh`);
+    const pos = faceMesh.geometry.attributes.position;
+    const norm = faceMesh.geometry.attributes.normal;
+    const avg = new THREE.Vector3();
+    const v0 = new THREE.Vector3();
+    const v1 = new THREE.Vector3();
+    const n0 = new THREE.Vector3();
+    const rotQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    for (let i = 0; i < pos.count; i += 4) {
+      v0.fromBufferAttribute(pos, i);
+      v1.copy(v0);
+      faceMesh.applyBoneTransform(i, v1);
+      n0.fromBufferAttribute(norm, i);
+      const tip = v0.clone().addScaledVector(n0, 0.01);
+      faceMesh.applyBoneTransform(i, tip);
+      avg.add(tip.sub(v1).normalize().applyQuaternion(rotQuat));
+    }
+    avg.y = 0;
+    avg.normalize();
+    assert.ok(
+      avg.z >= 0.96,
+      `${tpl.id} face forward Z after computeCanonicalFrontYaw must be >= 0.96 (got ${avg.z.toFixed(3)}, yaw=${(yaw * 180 / Math.PI).toFixed(1)}deg)`
+    );
+    mixer.stopAllAction();
+  }
 });
 
 test("computeRosterPageSlice paginates 1-16 character slots into zero-scroll pages of 8 cleanly", () => {

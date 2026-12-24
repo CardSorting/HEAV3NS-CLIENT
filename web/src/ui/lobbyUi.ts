@@ -17,10 +17,13 @@ import {
   ROSTER_PAGE_SIZE,
   generateAstralynNickname,
   renderLobbyChrome,
+  type LobbyActiveSkillDemo,
   type LobbyCameraZoomMode,
   type LobbyCreateMobileTab,
   type LobbySelectDockTab,
 } from "../lobby/lobbyRenderer";
+import { UiSfxPlayer } from "../audio/uiSfx";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl";
 import { LobbyState } from "../lobby/lobbyState";
 import { LobbyStage3D } from "../lobby/lobbyStage3d";
 import type { LobbyManifest, LobbyScreenMode, SavedLobbyCharacter } from "../lobby/types";
@@ -37,6 +40,7 @@ export interface LobbyCallbacks {
   onModeChanged?: (mode: LobbyScreenMode) => void;
   getHeroEquipped?: (heroId: string) => Partial<Record<EquipSlotId, InventoryItem>>;
   loadGearManifest?: () => Promise<GearManifest | null>;
+  uiSfx?: UiSfxPlayer;
   onLog: (msg: string) => void;
 }
 
@@ -97,6 +101,8 @@ function createFallbackLobbyManifest(): LobbyManifest {
 export class LobbyController {
   private readonly rootEl: HTMLElement;
   private readonly cb: LobbyCallbacks;
+  private readonly sfx: UiSfxPlayer;
+  private readonly ownsSfx: boolean;
   private baseUrl = "/staging/assets";
   public state: LobbyState | null = null;
   private stage: LobbyStage3D | null = null;
@@ -112,6 +118,12 @@ export class LobbyController {
   private previewHeroId: string | null = null;
   private cameraZoom: LobbyCameraZoomMode = "full";
   private transitionSeq = 0;
+  private activeSkillDemo: LobbyActiveSkillDemo | null = null;
+  private skillDemoTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeVoiceAudio: HTMLAudioElement | null = null;
+  private quickRecruitHeroId: string | null = null;
+  private stageLoading = false;
+  private stageError: string | null = null;
   private outfitPreviewEnabled = true;
   private pendingDeleteUid: string | null = null;
   private pendingGearManifest: { manifest: GearManifest; baseUrl: string } | null = null;
@@ -123,6 +135,8 @@ export class LobbyController {
   constructor(rootEl: HTMLElement, cb: LobbyCallbacks) {
     this.rootEl = rootEl;
     this.cb = cb;
+    this.ownsSfx = !cb.uiSfx;
+    this.sfx = cb.uiSfx ?? new UiSfxPlayer(true);
   }
 
   public async load(baseUrl = "/staging/assets"): Promise<LobbyManifest> {
@@ -167,6 +181,14 @@ export class LobbyController {
           this.pendingGearManifest.baseUrl
         );
       }
+      this.stage.setLoadingStateHandler((loading, error) => {
+        if (this.stageLoading === loading && this.stageError === error) return;
+        this.stageLoading = loading;
+        this.stageError = error;
+        if (this.state && this.state.screen !== "world") {
+          this.render();
+        }
+      });
     }
 
     const onViewportResize = () => {
@@ -195,7 +217,79 @@ export class LobbyController {
 
     // Open in Character Select Screen by default (with 1-click All-8 Hero Showcase & Recruit)
     this.openScreen("select");
+    this.stage?.prewarmHeroes(manifest.characters);
     return manifest;
+  }
+
+  private playHeroSkillVoice(voiceRelPath?: string): void {
+    if (!voiceRelPath || this.sfx.isMuted() || typeof Audio === "undefined") return;
+    try {
+      if (this.activeVoiceAudio) {
+        this.activeVoiceAudio.pause();
+        this.activeVoiceAudio.currentTime = 0;
+        this.activeVoiceAudio = null;
+      }
+      const url = resolveCdnAssetUrl(`${this.baseUrl}/${voiceRelPath}`);
+      const audio = new Audio(url);
+      audio.volume = Math.min(0.65, Math.max(0.25, this.sfx.getVolume() * 0.95));
+      this.activeVoiceAudio = audio;
+      void audio.play().catch(() => {
+        // Ignore browser autoplay block prior to gesture
+      });
+    } catch {
+      // Non-fatal in headless / restricted audio contexts
+    }
+  }
+
+  private triggerSkillDemo(skillIdx: number): void {
+    const st = this.state;
+    if (!st) return;
+    const tpl = this.getActiveSelectPreviewTemplate();
+    const sc =
+      st.screen === "create"
+        ? st.getActiveCreateSecondClass()
+        : this.selectDockTab === "heroes"
+          ? st.getDefaultSecondClass(tpl.id)
+          : st.getSelectedSecondClass();
+    const kp = sc?.kitPreview?.[skillIdx] ?? sc?.kitPreview?.[0] ?? null;
+    const matchingSkill =
+      (kp ? tpl.skills?.find((s) => s.slot === kp.slot) : null) ??
+      tpl.skills?.[skillIdx] ??
+      tpl.skills?.[0] ??
+      null;
+
+    this.sfx.play("click");
+    this.playHeroSkillVoice(matchingSkill?.voice);
+    this.stage?.triggerShowcasePulse();
+
+    if (kp && st.screen === "select") {
+      if (this.skillDemoTimer !== null) {
+        clearTimeout(this.skillDemoTimer);
+      }
+      this.activeSkillDemo = {
+        name: kp.name,
+        role: kp.role,
+        zone: kp.zone,
+        icon: kp.icon,
+        seq: ++this.transitionSeq,
+      };
+      this.render();
+      this.skillDemoTimer = setTimeout(() => {
+        this.skillDemoTimer = null;
+        this.activeSkillDemo = null;
+        if (this.state && this.state.screen === "select") {
+          this.render();
+        }
+      }, 2400);
+    }
+  }
+
+  private clearSkillDemoState(): void {
+    if (this.skillDemoTimer !== null) {
+      clearTimeout(this.skillDemoTimer);
+      this.skillDemoTimer = null;
+    }
+    this.activeSkillDemo = null;
   }
 
   private teardownListeners(): void {
@@ -268,6 +362,12 @@ export class LobbyController {
       activeEl instanceof HTMLSelectElement;
 
     if (e.key === "Escape") {
+      if (this.quickRecruitHeroId) {
+        e.preventDefault();
+        this.quickRecruitHeroId = null;
+        this.render();
+        return;
+      }
       if (this.pendingDeleteUid) {
         e.preventDefault();
         this.pendingDeleteUid = null;
@@ -285,7 +385,7 @@ export class LobbyController {
 
     if (e.code === "KeyR") {
       e.preventDefault();
-      this.stage?.triggerShowcasePulse();
+      this.triggerSkillDemo(0);
       return;
     }
     if (e.code === "KeyV") {
@@ -338,6 +438,9 @@ export class LobbyController {
     if (this.pendingDeleteUid && this.pendingDeleteUid !== uid) {
       this.pendingDeleteUid = null;
     }
+    this.quickRecruitHeroId = null;
+    this.clearSkillDemoState();
+    this.sfx.play("click");
     const ch = st.selectCharacter(uid);
     const idx = st.roster.findIndex((c) => c.uid === uid);
     if (idx >= 0) {
@@ -364,6 +467,9 @@ export class LobbyController {
     const tpl = st.getTemplate(heroId);
     if (!tpl) return;
     this.pendingDeleteUid = null;
+    this.quickRecruitHeroId = null;
+    this.clearSkillDemoState();
+    this.sfx.play("click");
     this.selectDockTab = "heroes";
     this.previewHeroId = tpl.id;
     this.transitionSeq += 1;
@@ -382,6 +488,9 @@ export class LobbyController {
     const st = this.state;
     if (!st || this.selectDockTab === tab) return;
     this.pendingDeleteUid = null;
+    this.quickRecruitHeroId = null;
+    this.clearSkillDemoState();
+    this.sfx.play("click");
     this.selectDockTab = tab;
     this.transitionSeq += 1;
     if (tab === "heroes") {
@@ -420,6 +529,7 @@ export class LobbyController {
   }
 
   private toggleCameraZoom(): void {
+    this.sfx.play("click");
     this.cameraZoom = this.cameraZoom === "full" ? "closeup" : "full";
     this.stage?.setCameraZoomMode(this.cameraZoom);
     this.render();
@@ -428,6 +538,7 @@ export class LobbyController {
   private toggleOutfitPreview(): void {
     const st = this.state;
     if (!st) return;
+    this.sfx.play("equip");
     this.outfitPreviewEnabled = !this.outfitPreviewEnabled;
     this.render();
     const tpl = this.getActiveSelectPreviewTemplate();
@@ -548,6 +659,8 @@ export class LobbyController {
       this.modeSwitchTimer = null;
     }
     this.pendingDeleteUid = null;
+    this.quickRecruitHeroId = null;
+    this.clearSkillDemoState();
     this.createMobileTab = "create";
     this.cameraZoom = "full";
     this.stage?.setCameraZoomMode("full");
@@ -671,7 +784,8 @@ export class LobbyController {
           }
         },
         onRandomizeNickname: () => {
-          const tpl = st.getActivePreviewTemplate();
+          this.sfx.play("diceRoll");
+          const tpl = this.getActiveSelectPreviewTemplate();
           st.nicknameDraft = generateAstralynNickname(tpl.id, st.roster, Date.now() + st.roster.length * 7);
           if (st.feedbackKind === "err") st.feedbackMessage = "";
           this.render();
@@ -685,6 +799,7 @@ export class LobbyController {
             st.createSecondClassId
           );
           if (res.ok && res.character) {
+            this.sfx.play("unlock");
             this.cb.onCharacterCreated?.(res.character);
             this.cb.onLog(
               `[LOBBY] Created Lv.${res.character.level} '${sanitizeBrandText(res.character.nickname)}' (${getClassDisplayName(res.character.classTitle)}) — All Skills Unlocked`
@@ -708,6 +823,51 @@ export class LobbyController {
             this.render();
             this.chromeEl?.querySelector<HTMLInputElement>("#lobby-nick-input")?.focus();
           }
+        },
+        onOpenQuickRecruit: (heroId) => {
+          this.sfx.play("open");
+          this.quickRecruitHeroId = heroId;
+          st.nicknameDraft = generateAstralynNickname(heroId, st.roster, Date.now() + st.roster.length * 13);
+          st.feedbackMessage = "";
+          this.render();
+          const input = this.chromeEl?.querySelector<HTMLInputElement>("#lobby-nick-input");
+          input?.focus();
+          input?.select();
+        },
+        onCancelQuickRecruit: () => {
+          this.sfx.play("close");
+          this.quickRecruitHeroId = null;
+          this.render();
+        },
+        onConfirmQuickRecruit: (heroId, nickname) => {
+          const defaultSc = st.getDefaultSecondClass(heroId);
+          const res = st.createCharacter(heroId, nickname, defaultSc?.id);
+          if (res.ok && res.character) {
+            this.sfx.play("unlock");
+            this.quickRecruitHeroId = null;
+            this.cb.onCharacterCreated?.(res.character);
+            this.cb.onLog(
+              `[LOBBY] Recruited Lv.${res.character.level} '${sanitizeBrandText(res.character.nickname)}' (${getClassDisplayName(res.character.classTitle)}) — All Skills Unlocked`
+            );
+            const idx = st.roster.findIndex((c) => c.uid === res.character?.uid);
+            this.rosterPage = idx >= 0 ? Math.floor(idx / ROSTER_PAGE_SIZE) : 0;
+            this.previewHeroId = res.character.characterId;
+            this.transitionSeq += 1;
+            this.render();
+            void this.stage?.showCharacter(
+              st.getActivePreviewTemplate(),
+              true,
+              this.resolveStageEquipped(res.character.characterId, "select")
+            );
+          } else {
+            this.render();
+            this.chromeEl?.querySelector<HTMLInputElement>("#lobby-nick-input")?.focus();
+          }
+        },
+        onRetryStageLoad: () => {
+          this.stageError = null;
+          const tpl = this.getActiveSelectPreviewTemplate();
+          void this.stage?.showCharacter(tpl, true, this.resolveStageEquipped(tpl.id, st.screen));
         },
         onOpenCreateLobby: (heroId) => {
           this.switchLobbyMode("create", heroId);
@@ -748,14 +908,15 @@ export class LobbyController {
           );
         },
         onPlayReadyPose: () => {
-          this.stage?.triggerShowcasePulse();
+          this.triggerSkillDemo(0);
         },
-        onTriggerSkillDemo: () => {
-          this.stage?.triggerShowcasePulse();
+        onTriggerSkillDemo: (skillIdx) => {
+          this.triggerSkillDemo(skillIdx);
         },
         onToggleCameraZoom: () => this.toggleCameraZoom(),
         onToggleOutfitPreview: () => this.toggleOutfitPreview(),
         onStartGame: (char) => {
+          this.sfx.play("warp");
           void this.enterWorld(char);
         },
       },
@@ -772,6 +933,10 @@ export class LobbyController {
         previewHeroId: this.previewHeroId,
         cameraZoom: this.cameraZoom,
         transitionSeq: this.transitionSeq,
+        activeSkillDemo: this.activeSkillDemo,
+        quickRecruitHeroId: this.quickRecruitHeroId,
+        stageLoading: this.stageLoading,
+        stageError: this.stageError,
       }
     );
 
@@ -784,7 +949,13 @@ export class LobbyController {
       clearTimeout(this.modeSwitchTimer);
       this.modeSwitchTimer = null;
     }
+    this.clearSkillDemoState();
+    if (this.activeVoiceAudio) {
+      this.activeVoiceAudio.pause();
+      this.activeVoiceAudio = null;
+    }
     this.teardownListeners();
+    if (this.ownsSfx) this.sfx.dispose();
     this.stage?.dispose();
     this.stage = null;
   }

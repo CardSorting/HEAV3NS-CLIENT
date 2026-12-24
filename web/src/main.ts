@@ -909,6 +909,7 @@ async function bootstrap(): Promise<void> {
     loadGearManifest() {
       return lazyAssets.ensure<GearManifest | null>("gear_manifest");
     },
+    uiSfx,
     onLog(msg) {
       hud.appendChat(msg, "system");
     },

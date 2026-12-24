@@ -8,25 +8,25 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { buildStarterCostumeEquipped } from "../inventory/starterCostumes";
-import type { EquipSlotId, InventoryItem } from "../inventory/types";
-import type { IdlePoseController } from "../poses/idlePoseController";
+import { buildStarterCostumeEquipped } from "../inventory/starterCostumes.ts";
+import type { EquipSlotId, InventoryItem } from "../inventory/types.ts";
+import type { IdlePoseController } from "../poses/idlePoseController.ts";
 import {
   applyElswordCharacterShader,
   createContactShadowMesh,
   createShaderGlobals,
   disposeShadedObjectTree,
   type ElswordShaderGlobals,
-} from "../scene/characterShaders";
-import { AnimeCharacterLifeRig } from "../scene/animeFaceRig";
-import { EquipmentVisualManager, type GearManifest } from "../scene/equipmentVisuals";
-import { SecondarySpringPhysicsRig } from "../scene/secondarySpringPhysics";
+} from "../scene/characterShaders.ts";
+import { AnimeCharacterLifeRig } from "../scene/animeFaceRig.ts";
+import { EquipmentVisualManager, type GearManifest } from "../scene/equipmentVisuals.ts";
+import { SecondarySpringPhysicsRig } from "../scene/secondarySpringPhysics.ts";
 import {
   computeLobbySafeRect,
   computeShowcaseCameraFraming,
   type ShowcaseSafeRect,
-} from "../scene/showcaseFraming";
-import type { LobbyCharacterTemplate } from "./types";
+} from "../scene/showcaseFraming.ts";
+import type { LobbyCharacterTemplate } from "./types.ts";
 
 const LOBBY_HERO_WEAPON_BONES: Readonly<Record<string, string>> = {
   elsword: "Dummy1_Rhand",
@@ -38,6 +38,74 @@ const LOBBY_HERO_WEAPON_BONES: Readonly<Record<string, string>> = {
   ara: "Dummy3_Weapon",
   elesis: "Dummy3_Weapon",
 };
+
+/**
+ * Computes the exact Y-axis rotation (radians) that aims a KOG Lobby GLB's skinned `Face`
+ * directly toward the `+Z` showcase camera (with a subtle +0.08 rad heroic 3/4 turn).
+ * Eliminates the legacy hardcoded `-Math.PI / 2` sideways/rear-facing bug across all 8 heroes.
+ */
+export function computeCanonicalFrontYaw(
+  root: THREE.Object3D,
+  waitClip?: THREE.AnimationClip | null,
+  heroicOffsetRad = 0.08
+): number {
+  const prevRotY = root.rotation.y;
+  root.rotation.y = 0;
+
+  let tempMixer: THREE.AnimationMixer | null = null;
+  if (waitClip) {
+    tempMixer = new THREE.AnimationMixer(root);
+    const act = tempMixer.clipAction(waitClip);
+    act.reset().play();
+    tempMixer.setTime(Math.min(0.5, Math.max(0.05, waitClip.duration * 0.25)));
+  }
+  root.updateMatrixWorld(true);
+
+  let faceMesh: THREE.SkinnedMesh | null = null;
+  root.traverse((obj) => {
+    if (!faceMesh && (obj as THREE.SkinnedMesh).isSkinnedMesh && /face/i.test(obj.name)) {
+      faceMesh = obj as THREE.SkinnedMesh;
+    }
+  });
+
+  let yaw = -0.55;
+  if (faceMesh) {
+    const fm = faceMesh as THREE.SkinnedMesh;
+    const pos = fm.geometry?.attributes?.position;
+    const norm = fm.geometry?.attributes?.normal;
+    if (pos && norm && pos.count > 0) {
+      const avg = new THREE.Vector3();
+      const v0 = new THREE.Vector3();
+      const v1 = new THREE.Vector3();
+      const n0 = new THREE.Vector3();
+      const step = Math.max(1, Math.floor(pos.count / 90));
+      for (let i = 0; i < pos.count; i += step) {
+        v0.fromBufferAttribute(pos, i);
+        v1.copy(v0);
+        fm.applyBoneTransform(i, v1);
+        n0.fromBufferAttribute(norm, i);
+        const vTip = v0.clone().addScaledVector(n0, 0.01);
+        fm.applyBoneTransform(i, vTip);
+        vTip.sub(v1);
+        if (vTip.lengthSq() > 1e-10) {
+          avg.add(vTip.normalize());
+        }
+      }
+      avg.y = 0;
+      if (avg.lengthSq() > 1e-6) {
+        avg.normalize();
+        yaw = -Math.atan2(avg.x, avg.z) + heroicOffsetRad;
+      }
+    }
+  }
+
+  if (tempMixer) {
+    tempMixer.stopAllAction();
+    tempMixer.uncacheRoot(root);
+  }
+  root.rotation.y = prevRotY;
+  return yaw;
+}
 
 export class LobbyStage3D {
   private readonly canvas: HTMLCanvasElement;
@@ -53,8 +121,15 @@ export class LobbyStage3D {
   private readonly contactShadow: THREE.Mesh;
   private readonly ringMesh: THREE.Mesh;
   private readonly shockwaveMesh: THREE.Mesh;
+  private readonly energyPillarMesh: THREE.Mesh;
+  private readonly accentRimLight: THREE.PointLight;
+  private readonly currentAccentColor = new THREE.Color(0xfde047);
+  private readonly targetAccentColor = new THREE.Color(0xfde047);
   private readonly outerAstrolabe = new THREE.Group();
   private readonly pedestalMotes: THREE.Points;
+  private readonly inflightGlbFetches = new Map<string, Promise<ArrayBuffer | null>>();
+  private onLoadingStateChange: ((loading: boolean, error: string | null) => void) | null = null;
+  private prewarmStarted = false;
 
   private activeCharId = "";
   private activeGlbObj: THREE.Object3D | null = null;
@@ -84,8 +159,8 @@ export class LobbyStage3D {
   private attachedRigSeq = 0;
 
   // Interactive 360° turntable rotation with multi-touch isolation & kinetic inertia
-  private yaw = -0.14;
-  private targetYaw = -0.14;
+  private yaw = 0;
+  private targetYaw = 0;
   private spinVelocity = 0;
   private activePointerId: number | null = null;
   private lastPointerX = 0;
@@ -123,6 +198,9 @@ export class LobbyStage3D {
     const key = new THREE.DirectionalLight(0xfff7e6, 1.25);
     key.position.set(3, 5, 4);
     this.scene.add(key);
+    this.accentRimLight = new THREE.PointLight(0xfde047, 2.2, 7.5, 1.4);
+    this.accentRimLight.position.set(-1.6, 1.85, -1.35);
+    this.scene.add(this.accentRimLight);
 
     // Bespoke HEAV3NS Celestial Astrolabe Lobby Pedestal + Grounded Contact Shadow
     const baseGeo = new THREE.CylinderGeometry(0.95, 1.18, 0.14, 48);
@@ -197,6 +275,47 @@ export class LobbyStage3D {
     this.shockwaveMesh.visible = false;
     this.pedestalGroup.add(this.shockwaveMesh);
 
+    const pillarGeo = new THREE.CylinderGeometry(1.02, 0.94, 2.5, 40, 1, true);
+    const pillarMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0xfde047) },
+        uOpacity: { value: 0.08 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalV = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        void main() {
+          float vertFade = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 2.2) * smoothstep(0.0, 0.08, vUv.y);
+          float edgeSoft = pow(abs(dot(normalize(vNormalV), normalize(vViewDir))), 1.7);
+          float alpha = vertFade * edgeSoft * uOpacity;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+      transparent: true,
+      side: THREE.FrontSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.energyPillarMesh = new THREE.Mesh(pillarGeo, pillarMat);
+    this.energyPillarMesh.position.y = 1.25;
+    this.pedestalGroup.add(this.energyPillarMesh);
+
     const moteCount = 18;
     const motePositions = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
@@ -256,18 +375,62 @@ export class LobbyStage3D {
   }
 
   public setAccentColor(hex: string): void {
-    const mat = this.ringMesh.material as THREE.MeshBasicMaterial;
-    if (mat && hex) {
-      mat.color.set(hex);
-    }
-    const shockMat = this.shockwaveMesh.material as THREE.MeshBasicMaterial;
-    if (shockMat && hex) {
-      shockMat.color.set(hex);
-    }
-    const moteMat = this.pedestalMotes.material as THREE.PointsMaterial;
-    if (moteMat && hex) {
-      moteMat.color.set(hex);
-    }
+    if (!hex) return;
+    this.targetAccentColor.set(hex);
+  }
+
+  public setLoadingStateHandler(
+    fn: ((loading: boolean, error: string | null) => void) | null
+  ): void {
+    this.onLoadingStateChange = fn;
+  }
+
+  private fetchLobbyGlbBuffer(relPath: string): Promise<ArrayBuffer | null> {
+    const cached = this.glbCache.get(relPath);
+    if (cached) return Promise.resolve(cached);
+    const inflight = this.inflightGlbFetches.get(relPath);
+    if (inflight) return inflight;
+    const job = (async (): Promise<ArrayBuffer | null> => {
+      try {
+        const resp = await fetch(`${this.baseUrl}/${relPath}`);
+        if (!resp.ok) return null;
+        const arr = await resp.arrayBuffer();
+        this.glbCache.set(relPath, arr);
+        return arr;
+      } catch {
+        return null;
+      } finally {
+        this.inflightGlbFetches.delete(relPath);
+      }
+    })();
+    this.inflightGlbFetches.set(relPath, job);
+    return job;
+  }
+
+  /**
+   * Low-priority background speculative pre-warming of all 8 hero lobby GLBs so
+   * clicking any LARGE portrait icon switches 3D heroes with near-zero latency.
+   */
+  public prewarmHeroes(templates: readonly LobbyCharacterTemplate[]): void {
+    if (this.prewarmStarted) return;
+    const navConn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (navConn?.saveData) return;
+    this.prewarmStarted = true;
+    const queue = templates.filter((t) => Boolean(t.lobbyGlb) && !this.glbCache.has(t.lobbyGlb));
+    if (queue.length === 0) return;
+
+    let cursor = 0;
+    const pump = async () => {
+      while (cursor < queue.length) {
+        const batch = queue.slice(cursor, cursor + 2);
+        cursor += batch.length;
+        await Promise.all(batch.map((t) => this.fetchLobbyGlbBuffer(t.lobbyGlb)));
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    };
+    setTimeout(() => {
+      void pump();
+    }, 650);
   }
 
   public setCameraZoomMode(mode: "full" | "closeup"): void {
@@ -338,7 +501,7 @@ export class LobbyStage3D {
     };
     const onDblClick = () => {
       this.spinVelocity = 0;
-      this.targetYaw = -0.14;
+      this.targetYaw = 0;
     };
 
     this.canvas.addEventListener("pointerdown", onPointerDown);
@@ -444,8 +607,8 @@ export class LobbyStage3D {
     playReady = true,
     equipped?: Partial<Record<EquipSlotId, InventoryItem>>
   ): Promise<void> {
-    // Accent ring color matches selected character's signature palette
-    (this.ringMesh.material as THREE.MeshBasicMaterial).color.set(tpl.accent);
+    // Accent palette smoothly transitions toward selected hero's signature hue
+    this.targetAccentColor.set(tpl.accent);
 
     const desiredEquipped = equipped ?? buildStarterCostumeEquipped(tpl.id);
     const seq = ++this.loadSeq;
@@ -458,24 +621,25 @@ export class LobbyStage3D {
         await this.equipmentVisuals.syncEquipped(desiredEquipped);
       }
       if (seq !== this.loadSeq) return;
-      if (playReady) this.playReadyAction();
+      this.onLoadingStateChange?.(false, null);
+      if (playReady) this.triggerShowcasePulse();
       return;
     }
 
     if (!tpl.lobbyGlb) return;
-    const glbPromise = (async (): Promise<ArrayBuffer | null> => {
-      const cached = this.glbCache.get(tpl.lobbyGlb);
-      if (cached) return cached;
-      const resp = await fetch(`${this.baseUrl}/${tpl.lobbyGlb}`);
-      if (!resp.ok) return null;
-      const arr = await resp.arrayBuffer();
-      this.glbCache.set(tpl.lobbyGlb, arr);
-      return arr;
-    })();
+    const wasCached = this.glbCache.has(tpl.lobbyGlb);
+    if (!wasCached) {
+      this.onLoadingStateChange?.(true, null);
+    }
+    const glbPromise = this.fetchLobbyGlbBuffer(tpl.lobbyGlb);
     const manifestPromise = this.ensureGearManifest();
 
     const [buf, manifest] = await Promise.all([glbPromise, manifestPromise]);
-    if (!buf || seq !== this.loadSeq) return;
+    if (seq !== this.loadSeq) return;
+    if (!buf) {
+      this.onLoadingStateChange?.(false, `Unable to load 3D showcase for ${tpl.name}.`);
+      return;
+    }
 
     // Parse lobby GLB AND pre-warm all required costume GLBs off-scene while previous hero remains visible!
     const [gltf] = await Promise.all([
@@ -531,14 +695,16 @@ export class LobbyStage3D {
     this.lifeRig.attach(gltf.scene, tpl.id, 4);
     this.springRig.attach(gltf.scene, tpl.id);
 
-    // Face camera cleanly (+X forward in KOG coordinates -> rotate Y by -PI/2 so character faces +Z camera!)
-    gltf.scene.rotation.y = -Math.PI / 2;
+    // Mathematically align hero's skinned Face normal directly toward the +Z showcase camera!
+    const waitClipForFacing =
+      gltf.animations.find((clip) => clip.name === tpl.waitClip) ?? gltf.animations[0] ?? null;
+    gltf.scene.rotation.y = computeCanonicalFrontYaw(gltf.scene, waitClipForFacing);
     const reducedMotion =
       typeof window !== "undefined" &&
       Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
     this.spinVelocity = 0;
-    this.targetYaw = -0.14;
-    this.yaw = playReady && !reducedMotion ? -0.44 : -0.14;
+    this.targetYaw = 0;
+    this.yaw = playReady && !reducedMotion ? -0.32 : 0;
     if (playReady && !reducedMotion) {
       this.entrancePulse = 1.0;
       this.shockwaveMesh.visible = true;
@@ -572,6 +738,7 @@ export class LobbyStage3D {
     this.mixer.update(0);
     this.charHolder.add(gltf.scene);
     this.activeGlbObj = gltf.scene;
+    this.onLoadingStateChange?.(false, null);
 
     // Lazily upgrade Lobby turntable wait pose to the player's saved custom idle or authentic class stance!
     if (this.poseController) {
@@ -720,6 +887,19 @@ export class LobbyStage3D {
     if (cameraDirty) {
       this.applyCameraFraming();
     }
+
+    // Smoothly crossfade stage rim light, pedestal ring, shockwave, volumetric aura, and motes to active hero hue
+    this.currentAccentColor.lerp(this.targetAccentColor, Math.min(1, dt * 8));
+    (this.ringMesh.material as THREE.MeshBasicMaterial).color.copy(this.currentAccentColor);
+    (this.shockwaveMesh.material as THREE.MeshBasicMaterial).color.copy(this.currentAccentColor);
+    const pillarMat = this.energyPillarMesh.material as THREE.ShaderMaterial;
+    (pillarMat.uniforms.uColor.value as THREE.Color).copy(this.currentAccentColor);
+    pillarMat.uniforms.uOpacity.value = 0.09 + this.entrancePulse * this.entrancePulse * 0.34;
+    (this.pedestalMotes.material as THREE.PointsMaterial).color.copy(this.currentAccentColor);
+    this.accentRimLight.color.copy(this.currentAccentColor);
+    this.accentRimLight.intensity = 2.0 + this.entrancePulse * 3.2;
+
+    this.energyPillarMesh.rotation.y -= dt * (0.35 + this.entrancePulse * 1.4);
 
     const pulse = 0.55 + 0.2 * Math.sin(this.shaderGlobals.uTime.value * 2.5) + this.entrancePulse * 0.22;
     (this.ringMesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, pulse);
