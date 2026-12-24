@@ -7971,7 +7971,7 @@ body.lobby-mode #el-cutin {
   .lob-dock-kbd-hint { display: none; }
   .lob-gacha-strip {
     gap: 5px;
-    padding: 6px 8px;
+    padding: 11px 8px 6px;
   }
   .lob-gc-foot { padding: 4px 5px 6px; }
   .lob-gc-nick { font-size: 10.5px; }
@@ -7985,7 +7985,7 @@ body.lobby-mode #el-cutin {
 @container lob-stage (max-width: 380px) {
   .lob-hero-identity {
     max-width: 100%;
-    padding: 6px 10px;
+    padding: 2px 0;
   }
   .lob-id-sub {
     display: none;
@@ -8082,7 +8082,7 @@ body.lobby-mode #el-cutin {
     border-radius: 9px;
   }
   .lob-hero-identity {
-    padding: clamp(2px, 0.5dvh, 5px) clamp(4px, 0.7vw, 8px);
+    padding: 0;
     max-width: min(36vw, 250px);
   }
   .lob-id-name {
@@ -8144,7 +8144,7 @@ body.lobby-mode #el-cutin {
   }
   .lob-dock-kbd-hint { display: none; }
   .lob-gacha-strip {
-    padding: 5px 8px 6px;
+    padding: 11px 8px 6px;
     gap: 5px;
   }
   .lob-gacha-card {
