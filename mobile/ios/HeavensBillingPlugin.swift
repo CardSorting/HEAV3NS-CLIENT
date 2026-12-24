@@ -157,6 +157,12 @@ public class HeavensBillingPlugin: CAPPlugin, CAPBridgedPlugin {
     private func serializeVerification(_ verification: VerificationResult<Transaction>) -> [String: Any]? {
         switch verification {
         case .verified(let tx):
+            let envRaw: String
+            if #available(iOS 16.0, *) {
+                envRaw = tx.environment.rawValue
+            } else {
+                envRaw = tx.environmentStringRepresentation
+            }
             return [
                 "platform": "apple",
                 "status": "purchased",
@@ -164,7 +170,7 @@ public class HeavensBillingPlugin: CAPPlugin, CAPBridgedPlugin {
                 "transactionId": String(tx.id),
                 "originalTransactionId": String(tx.originalID),
                 "signedTransactionInfo": verification.jwsRepresentation,
-                "environment": tx.environment.rawValue,
+                "environment": envRaw,
             ]
         case .unverified:
             return nil
