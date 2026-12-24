@@ -151,11 +151,14 @@ export class LobbyController {
     }
     this.state = new LobbyState(manifest, true);
 
-    // Mount persistent backdrop (transparent 1x1 placeholder -> zero spurious '/' image fetch) + 3D stage + chrome
+    // Mount persistent backdrop (transparent 1x1 placeholder -> zero spurious '/' image fetch),
+    // behind-hero studio bokeh spotlight & monumental watermark (z-index: 1, STRICTLY BEHIND 3D canvas z-index: 2!)
     this.rootEl.innerHTML = `
       <div class="lob-bg-wrap" aria-hidden="true">
         <img id="lobby-bg-img" class="lob-bg-img" src="${TRANSPARENT_PIXEL_URI}" alt="" />
         <div class="lob-bg-vignette"></div>
+        <div id="lobby-bg-spotlight" class="lob-bg-spotlight"></div>
+        <div id="lobby-stage-watermark" class="lob-stage-watermark"></div>
       </div>
       <div class="lob-canvas-layer">
         <canvas id="lobby-stage-canvas" class="lob-stage-canvas"></canvas>
@@ -606,20 +609,30 @@ export class LobbyController {
       this.stage.setSafeRect(null);
       return;
     }
+    // Top-left editorial title lockup leaves the full vertical height of the stage free so the 3D hero dominates!
+    // On tight horizontal stages, gently bias the hero center slightly right of the top-left lockup.
     const idEl = vpEl.querySelector<HTMLElement>(".lob-hero-identity");
     const idRect = idEl ? idEl.getBoundingClientRect() : null;
-    // Reserve clean bottom clearance for the editorial nameplate so 3D boots/pedestal never collide with text
-    const baseMargin = Math.max(10, Math.round(rect.height * 0.025));
-    const reserveBottom =
-      idRect && this.cameraZoom === "full"
-        ? Math.max(baseMargin, Math.min(rect.height * 0.30, idRect.height + 12))
-        : baseMargin;
+    const titleRatio = idRect ? idRect.width / Math.max(1, rect.width) : 0;
+    const leftPad = titleRatio > 0.34 ? Math.min(rect.width * 0.24, Math.round(idRect!.width * 0.56)) : 16;
+    const rightPad = 16;
+    const safeX = rect.left + leftPad;
+    const safeW = Math.max(120, rect.width - leftPad - rightPad);
+    const safeY = rect.top + 4;
+    const safeH = Math.max(120, rect.height - 8);
+
     this.stage.setSafeRect({
-      x: rect.left + 28,
-      y: rect.top + 6,
-      width: Math.max(100, rect.width - 56),
-      height: Math.max(110, rect.height - reserveBottom - 8),
+      x: safeX,
+      y: safeY,
+      width: safeW,
+      height: safeH,
     });
+
+    // Lock the behind-hero studio spotlight & monumental watermark onto the exact 3D hero center!
+    const heroCx = Math.round(safeX + safeW * 0.5);
+    const heroCy = Math.round(safeY + safeH * 0.5);
+    this.rootEl.style.setProperty("--lob-hero-cx", `${heroCx}px`);
+    this.rootEl.style.setProperty("--lob-hero-cy", `${heroCy}px`);
   }
 
   /** Smoothly crossfades between Lobby Character Select and Create screens. */

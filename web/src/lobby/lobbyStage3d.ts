@@ -107,6 +107,53 @@ export function computeCanonicalFrontYaw(
   return yaw;
 }
 
+/**
+ * Measures the live skinned vertical height & midpoint of a lobby character rig in Wait pose
+ * so shorter heroes (Elsword/Chung) and taller rigs (Raven/Elesis) fill the showcase equally.
+ */
+export function computeHeroVisualMetrics(
+  root: THREE.Object3D,
+  waitClip?: THREE.AnimationClip | null
+): { worldHeight: number; centerY: number } {
+  let tempMixer: THREE.AnimationMixer | null = null;
+  if (waitClip) {
+    tempMixer = new THREE.AnimationMixer(root);
+    const act = tempMixer.clipAction(waitClip);
+    act.reset().play();
+    tempMixer.setTime(Math.min(0.5, Math.max(0.05, waitClip.duration * 0.25)));
+  }
+  root.updateMatrixWorld(true);
+
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  root.traverse((obj) => {
+    const sm = obj as THREE.SkinnedMesh;
+    if (sm.isSkinnedMesh && sm.geometry?.attributes?.position) {
+      const pos = sm.geometry.attributes.position;
+      const step = Math.max(1, Math.floor(pos.count / 120));
+      for (let i = 0; i < pos.count; i += step) {
+        v.fromBufferAttribute(pos, i);
+        sm.applyBoneTransform(i, v);
+        v.applyMatrix4(sm.matrixWorld);
+        box.expandByPoint(v);
+      }
+    }
+  });
+
+  if (tempMixer) {
+    tempMixer.stopAllAction();
+    tempMixer.uncacheRoot(root);
+  }
+
+  if (box.isEmpty()) {
+    return { worldHeight: 1.96, centerY: 0.96 };
+  }
+  const rawH = box.max.y - box.min.y;
+  const worldHeight = Math.max(1.82, Math.min(2.24, rawH + 0.1));
+  const centerY = Math.max(0.86, Math.min(1.12, (box.min.y + box.max.y) * 0.5));
+  return { worldHeight, centerY };
+}
+
 export class LobbyStage3D {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
@@ -119,6 +166,7 @@ export class LobbyStage3D {
   private readonly pedestalGroup = new THREE.Group();
   private readonly charHolder = new THREE.Group();
   private readonly contactShadow: THREE.Mesh;
+  private readonly floorHaloMesh: THREE.Mesh;
   private readonly ringMesh: THREE.Mesh;
   private readonly shockwaveMesh: THREE.Mesh;
   private readonly energyPillarMesh: THREE.Mesh;
@@ -130,6 +178,12 @@ export class LobbyStage3D {
   private readonly inflightGlbFetches = new Map<string, Promise<ArrayBuffer | null>>();
   private onLoadingStateChange: ((loading: boolean, error: string | null) => void) | null = null;
   private prewarmStarted = false;
+  private heroWorldHeight = 1.96;
+  private heroCenterY = 0.96;
+  private parallaxTargetX = 0;
+  private parallaxTargetY = 0;
+  private parallaxX = 0;
+  private parallaxY = 0;
 
   private activeCharId = "";
   private activeGlbObj: THREE.Object3D | null = null;
@@ -193,13 +247,13 @@ export class LobbyStage3D {
     this.equipmentVisuals = new EquipmentVisualManager(this.shaderGlobals, 4);
     this.equipmentVisuals.setPreserveDefaultWeaponWhenEmpty(true);
 
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.95);
+    const hemi = new THREE.HemisphereLight(0xeef6ff, 0x1e293b, 1.05);
     this.scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xfff7e6, 1.25);
-    key.position.set(3, 5, 4);
+    const key = new THREE.DirectionalLight(0xfff9ed, 1.38);
+    key.position.set(2.4, 4.4, 4.6);
     this.scene.add(key);
-    this.accentRimLight = new THREE.PointLight(0xfde047, 2.2, 7.5, 1.4);
-    this.accentRimLight.position.set(-1.6, 1.85, -1.35);
+    this.accentRimLight = new THREE.PointLight(0xfde047, 2.6, 8.2, 1.35);
+    this.accentRimLight.position.set(-1.55, 1.85, -1.25);
     this.scene.add(this.accentRimLight);
 
     // Bespoke HEAV3NS Celestial Astrolabe Lobby Pedestal + Grounded Contact Shadow
@@ -341,6 +395,40 @@ export class LobbyStage3D {
     this.contactShadow = createContactShadowMesh();
     this.contactShadow.position.y = 0.005;
     this.pedestalGroup.add(this.contactShadow);
+
+    // Soft additive studio floor halo grounding the astrolabe pedestal cleanly into the stage
+    const haloGeo = new THREE.PlaneGeometry(3.5, 3.5);
+    haloGeo.rotateX(-Math.PI / 2);
+    const haloMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0xfde047) },
+        uOpacity: { value: 0.24 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float d = length(vUv - 0.5) * 2.0;
+          float glow = exp(-d * d * 4.4) * smoothstep(1.0, 0.25, d);
+          gl_FragColor = vec4(uColor, glow * uOpacity);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.floorHaloMesh = new THREE.Mesh(haloGeo, haloMat);
+    this.floorHaloMesh.position.y = -0.11;
+    this.pedestalGroup.add(this.floorHaloMesh);
 
     this.scene.add(this.pedestalGroup);
     this.scene.add(this.charHolder);
@@ -503,6 +591,13 @@ export class LobbyStage3D {
       this.spinVelocity = 0;
       this.targetYaw = 0;
     };
+    const onGlobalPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || this.activePointerId !== null) return;
+      const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
+      const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
+      this.parallaxTargetX = Math.max(-1, Math.min(1, nx)) * 0.11;
+      this.parallaxTargetY = Math.max(-1, Math.min(1, -ny)) * 0.04;
+    };
 
     this.canvas.addEventListener("pointerdown", onPointerDown);
     this.canvas.addEventListener("pointermove", onPointerMove);
@@ -511,6 +606,7 @@ export class LobbyStage3D {
     this.canvas.addEventListener("lostpointercapture", releaseDrag);
     this.canvas.addEventListener("dblclick", onDblClick);
     window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("pointermove", onGlobalPointerMove, { passive: true });
 
     this.cleanupTurntable = () => {
       this.canvas.removeEventListener("pointerdown", onPointerDown);
@@ -520,6 +616,7 @@ export class LobbyStage3D {
       this.canvas.removeEventListener("lostpointercapture", releaseDrag);
       this.canvas.removeEventListener("dblclick", onDblClick);
       window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("pointermove", onGlobalPointerMove);
     };
   }
 
@@ -542,8 +639,10 @@ export class LobbyStage3D {
     const h = Math.max(160, parent.clientHeight);
     const safeRect = this.customSafeRect ?? computeLobbySafeRect(w, h, this.framingMode);
     const zt = this.zoomBlend;
-    const worldHeight = 2.15 + (1.32 - 2.15) * zt;
-    const worldWidth = 1.55 + (1.12 - 1.55) * zt;
+    const fullH = this.heroWorldHeight;
+    const closeH = Math.min(1.16, fullH * 0.6);
+    const worldHeight = fullH + (closeH - fullH) * zt;
+    const worldWidth = 1.44 + (1.02 - 1.44) * zt;
     const framing = computeShowcaseCameraFraming({
       viewportW: w,
       viewportH: h,
@@ -551,18 +650,25 @@ export class LobbyStage3D {
       fovDeg: this.camera.fov,
       worldHeight,
       worldWidth,
-      heightFillRatio: 0.78 + 0.04 * zt,
-      widthFillRatio: 0.78,
-      verticalCenterBias: 0.53 - 0.02 * zt,
-      minDist: 2.45 + (3.6 - 2.45) * (1 - zt),
-      maxDist: 9.8,
+      heightFillRatio: 0.87 + 0.03 * zt,
+      widthFillRatio: 0.86,
+      verticalCenterBias: 0.515 - 0.015 * zt,
+      minDist: 1.85 + (2.55 - 1.85) * (1 - zt),
+      maxDist: 9.2,
     });
 
-    const dollyOffset = this.entrancePulse * this.entrancePulse * (0.58 - 0.22 * zt);
-    this.baseLookY = 0.92 + (1.24 - 0.92) * zt;
-    this.baseCamY = this.baseLookY + 0.24 - 0.08 * zt;
+    const dollyOffset = this.entrancePulse * this.entrancePulse * (0.52 - 0.2 * zt);
+    const fullLookY = this.heroCenterY;
+    const closeLookY = fullLookY + fullH * 0.19;
+    this.baseLookY = fullLookY + (closeLookY - fullLookY) * zt;
+    // Heroic eye-level cinema perspective (slight +0.08m elevation instead of looking down from above)
+    this.baseCamY = this.baseLookY + 0.09 - 0.05 * zt;
     this.baseCameraDist = framing.distance;
-    this.camera.position.set(0, this.baseCamY, this.baseCameraDist + dollyOffset);
+    this.camera.position.set(
+      this.parallaxX,
+      this.baseCamY + this.parallaxY,
+      this.baseCameraDist + dollyOffset
+    );
     this.camera.lookAt(0, this.baseLookY, 0);
     this.camera.setViewOffset(w, h, framing.offsetX, framing.offsetY, w, h);
     this.camera.updateProjectionMatrix();
@@ -695,10 +801,15 @@ export class LobbyStage3D {
     this.lifeRig.attach(gltf.scene, tpl.id, 4);
     this.springRig.attach(gltf.scene, tpl.id);
 
-    // Mathematically align hero's skinned Face normal directly toward the +Z showcase camera!
+    // Mathematically align hero's skinned Face normal directly toward the +Z showcase camera
+    // AND measure actual skinned rig height so every hero fills the showcase equally!
     const waitClipForFacing =
       gltf.animations.find((clip) => clip.name === tpl.waitClip) ?? gltf.animations[0] ?? null;
     gltf.scene.rotation.y = computeCanonicalFrontYaw(gltf.scene, waitClipForFacing);
+    const metrics = computeHeroVisualMetrics(gltf.scene, waitClipForFacing);
+    this.heroWorldHeight = metrics.worldHeight;
+    this.heroCenterY = metrics.centerY;
+    this.applyCameraFraming();
     const reducedMotion =
       typeof window !== "undefined" &&
       Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -884,14 +995,28 @@ export class LobbyStage3D {
         this.shockwaveMesh.visible = false;
       }
     }
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const pxGoal = reducedMotion ? 0 : this.parallaxTargetX;
+    const pyGoal = reducedMotion ? 0 : this.parallaxTargetY;
+    if (Math.abs(pxGoal - this.parallaxX) > 0.0008 || Math.abs(pyGoal - this.parallaxY) > 0.0008) {
+      const k = Math.min(1, dt * 6);
+      this.parallaxX += (pxGoal - this.parallaxX) * k;
+      this.parallaxY += (pyGoal - this.parallaxY) * k;
+      cameraDirty = true;
+    }
     if (cameraDirty) {
       this.applyCameraFraming();
     }
 
-    // Smoothly crossfade stage rim light, pedestal ring, shockwave, volumetric aura, and motes to active hero hue
+    // Smoothly crossfade stage rim light, floor halo, pedestal ring, shockwave, volumetric aura, and motes
     this.currentAccentColor.lerp(this.targetAccentColor, Math.min(1, dt * 8));
     (this.ringMesh.material as THREE.MeshBasicMaterial).color.copy(this.currentAccentColor);
     (this.shockwaveMesh.material as THREE.MeshBasicMaterial).color.copy(this.currentAccentColor);
+    const floorMat = this.floorHaloMesh.material as THREE.ShaderMaterial;
+    (floorMat.uniforms.uColor.value as THREE.Color).copy(this.currentAccentColor);
+    floorMat.uniforms.uOpacity.value = 0.24 + this.entrancePulse * 0.24;
     const pillarMat = this.energyPillarMesh.material as THREE.ShaderMaterial;
     (pillarMat.uniforms.uColor.value as THREE.Color).copy(this.currentAccentColor);
     pillarMat.uniforms.uOpacity.value = 0.09 + this.entrancePulse * this.entrancePulse * 0.34;

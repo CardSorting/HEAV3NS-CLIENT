@@ -6189,16 +6189,29 @@ body.lobby-mode #el-cutin {
   height: 100%;
   object-fit: cover;
   object-position: center 22%;
-  opacity: 0.72;
-  filter: saturate(1.06) contrast(1.04);
+  opacity: 0.68;
+  transform: scale(1.035);
+  filter: blur(2.6px) saturate(0.86) contrast(1.02) brightness(0.74);
   transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1), transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .lob-bg-vignette {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse at 44% 52%, rgba(6, 10, 20, 0.08) 0%, rgba(6, 10, 20, 0.62) 68%, rgba(4, 7, 15, 0.9) 100%),
-    linear-gradient(180deg, rgba(6, 10, 20, 0.72) 0%, rgba(6, 10, 20, 0.08) 22%, rgba(6, 10, 20, 0.2) 78%, rgba(4, 7, 15, 0.84) 100%);
+    radial-gradient(ellipse 46% 62% at var(--lob-hero-cx, 38%) var(--lob-hero-cy, 46%), rgba(6, 10, 20, 0.0) 0%, rgba(6, 10, 20, 0.44) 58%, rgba(4, 7, 15, 0.88) 100%),
+    linear-gradient(180deg, rgba(6, 10, 20, 0.68) 0%, rgba(6, 10, 20, 0.06) 24%, rgba(6, 10, 20, 0.22) 76%, rgba(4, 7, 15, 0.88) 100%);
+}
+.lob-bg-spotlight {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      circle 38vmax at var(--lob-hero-cx, 38%) var(--lob-hero-cy, 48%),
+      color-mix(in srgb, var(--char-accent, #fde047) 20%, transparent) 0%,
+      color-mix(in srgb, var(--char-accent, #fde047) 6%, transparent) 44%,
+      transparent 72%
+    );
+  transition: opacity 0.4s ease;
 }
 
 .lob-canvas-layer {
@@ -6415,11 +6428,21 @@ body.lobby-mode #el-cutin {
   container-name: lob-stage;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: flex-start;
   align-items: flex-start;
-  padding: clamp(6px, 1.1dvh, 14px) clamp(12px, 1.4vw, 22px);
+  padding: clamp(8px, 1.4dvh, 18px) clamp(12px, 1.4vw, 22px);
   pointer-events: none;
   overflow: hidden;
+}
+.lob-stage-top-left {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: clamp(8px, 1.1dvh, 14px);
+  max-width: min(clamp(220px, 30vw, 410px), 100%);
+  pointer-events: none;
 }
 .lob-stage-flash {
   position: absolute;
@@ -6448,34 +6471,33 @@ body.lobby-mode #el-cutin {
 }
 .lob-stage-watermark {
   position: absolute;
-  left: 50%;
-  top: 44%;
+  left: var(--lob-hero-cx, 38%);
+  top: calc(var(--lob-hero-cy, 46%) - 3%);
   transform: translate(-50%, -50%);
-  font-size: clamp(54px, min(11vw, 18dvh), 148px);
+  font-size: clamp(64px, min(12.5vw, 22dvh), 184px);
   font-weight: 900;
   letter-spacing: 0.14em;
-  line-height: 0.9;
+  line-height: 0.88;
   white-space: nowrap;
-  color: color-mix(in srgb, var(--char-accent, #fde047) 10%, rgba(255, 255, 255, 0.06));
-  text-shadow: 0 0 40px color-mix(in srgb, var(--char-accent, #fde047) 14%, transparent);
+  color: color-mix(in srgb, var(--char-accent, #fde047) 14%, rgba(255, 255, 255, 0.07));
+  text-shadow: 0 0 54px color-mix(in srgb, var(--char-accent, #fde047) 22%, transparent);
   pointer-events: none;
   user-select: none;
-  z-index: 0;
+}
+.lob-stage-watermark.is-entering {
   animation: lobWatermarkDrift 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .lob-skill-spotlight {
-  position: absolute;
-  top: clamp(8px, 1.4dvh, 18px);
-  left: clamp(12px, 1.4vw, 22px);
+  position: relative;
   z-index: 6;
   pointer-events: none;
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 13px 7px 8px;
+  padding: 6px 12px 6px 7px;
   border-radius: 12px;
   border: 1.5px solid var(--char-accent, #fde047);
-  background: linear-gradient(135deg, rgba(10, 16, 32, 0.92), rgba(6, 10, 20, 0.84));
+  background: linear-gradient(135deg, rgba(10, 16, 32, 0.9), rgba(6, 10, 20, 0.82));
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -6556,18 +6578,18 @@ body.lobby-mode #el-cutin {
 }
 .lob-stage-arrow {
   position: absolute;
-  top: 50%;
+  top: 52%;
   transform: translateY(-50%);
   z-index: 5;
   pointer-events: auto;
-  width: clamp(34px, 3vw, 44px);
-  height: clamp(54px, 7.8dvh, 76px);
+  width: clamp(32px, 2.8vw, 42px);
+  height: clamp(48px, 7dvh, 68px);
   border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(6, 10, 22, 0.54);
-  color: rgba(248, 250, 252, 0.88);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(6, 10, 22, 0.34);
+  color: rgba(248, 250, 252, 0.78);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -6579,7 +6601,7 @@ body.lobby-mode #el-cutin {
 @media (hover: hover) {
   .lob-stage-arrow:hover {
     border-color: var(--char-accent, #fde047);
-    background: rgba(15, 23, 42, 0.86);
+    background: rgba(15, 23, 42, 0.84);
     color: #fef08a;
     transform: translateY(-50%) scale(1.06);
   }
@@ -6591,15 +6613,13 @@ body.lobby-mode #el-cutin {
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  gap: clamp(3px, 0.45dvh, 6px);
-  padding: clamp(7px, 1dvh, 13px) clamp(11px, 1.2vw, 18px);
-  border: 1px solid color-mix(in srgb, var(--char-accent, #fde047) 44%, rgba(255, 255, 255, 0.12));
-  border-radius: clamp(11px, 1vmin, 14px);
-  background: linear-gradient(155deg, rgba(8, 13, 27, 0.88) 0%, rgba(6, 10, 20, 0.72) 100%);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.56);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  max-width: min(clamp(236px, 34vw, 468px), 100%);
+  align-items: flex-start;
+  gap: clamp(3px, 0.5dvh, 7px);
+  padding: clamp(4px, 0.6dvh, 8px) clamp(6px, 0.7vw, 10px);
+  border: none;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 0% 35%, rgba(6, 10, 22, 0.62) 0%, rgba(6, 10, 22, 0.18) 68%, transparent 100%);
+  max-width: min(clamp(220px, 30vw, 410px), 100%);
 }
 .lob-id-kicker {
   display: flex;
@@ -6623,58 +6643,55 @@ body.lobby-mode #el-cutin {
   letter-spacing: 0.9px;
   text-transform: uppercase;
   color: #fef08a;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92);
 }
 .lob-id-role-badge {
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: clamp(8.5px, min(0.72vw, 1.25dvh), 10.5px);
   font-weight: 800;
   letter-spacing: 0.4px;
   white-space: nowrap;
+  backdrop-filter: blur(6px);
 }
 .lob-id-role-badge.pvp {
-  background: rgba(21, 128, 61, 0.34);
-  border: 1px solid rgba(74, 222, 128, 0.55);
+  background: rgba(21, 128, 61, 0.46);
+  border: 1px solid rgba(74, 222, 128, 0.65);
   color: #dcfce7;
 }
 .lob-id-role-badge.town {
-  background: rgba(30, 64, 175, 0.34);
-  border: 1px solid rgba(96, 165, 250, 0.55);
+  background: rgba(30, 64, 175, 0.46);
+  border: 1px solid rgba(96, 165, 250, 0.65);
   color: #dbeafe;
 }
-.lob-id-row {
-  display: flex;
-  align-items: center;
-  gap: clamp(6px, 0.65vw, 10px);
-  min-width: 0;
-}
 .lob-id-name {
-  font-size: var(--lob-hero-name-size);
+  font-size: clamp(24px, min(3.3vw, 5.4dvh), 46px);
   font-weight: 900;
   color: #ffffff;
-  line-height: 1.06;
-  letter-spacing: -0.02em;
-  text-shadow: 0 3px 14px rgba(0, 0, 0, 0.85);
+  line-height: 1.02;
+  letter-spacing: -0.025em;
+  text-shadow: 0 4px 22px rgba(0, 0, 0, 0.92), 0 0 28px color-mix(in srgb, var(--char-accent, #fde047) 26%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
+  max-width: 100%;
 }
 .lob-id-sub {
   font-size: clamp(10px, min(0.84vw, 1.48dvh), 12.5px);
   font-weight: 700;
-  color: #cbd5e1;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+  color: #e2e8f0;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92);
   line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 100%;
 }
 .lob-fab-group {
   display: inline-flex;
   align-items: center;
-  gap: clamp(4px, 0.45vw, 7px);
+  gap: clamp(5px, 0.55vw, 8px);
+  margin-top: clamp(2px, 0.35dvh, 5px);
   flex-shrink: 0;
 }
 .lob-pose-fab,
@@ -6757,11 +6774,11 @@ body.lobby-mode #el-cutin {
   align-self: center;
   max-height: 100%;
   border-radius: var(--lob-radius);
-  border: 1px solid color-mix(in srgb, var(--char-accent, #fde047) 38%, rgba(255, 255, 255, 0.14));
-  background: linear-gradient(168deg, rgba(10, 16, 32, 0.86), rgba(6, 10, 20, 0.94));
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in srgb, var(--char-accent, #fde047) 34%, rgba(255, 255, 255, 0.12));
+  background: linear-gradient(168deg, rgba(10, 16, 32, 0.76), rgba(6, 10, 20, 0.88));
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   overflow: hidden;
   animation: lobDossierEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -7189,7 +7206,7 @@ body.lobby-mode #el-cutin {
   height: var(--lob-panoramic-card-h);
   border-radius: clamp(10px, 1vmin, 14px);
   overflow: hidden;
-  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
   background: rgba(15, 23, 42, 0.88);
   color: #f8fafc;
   cursor: pointer;
@@ -7200,22 +7217,53 @@ body.lobby-mode #el-cutin {
   padding: 0;
   min-width: 0;
   min-height: 0;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, box-shadow 0.18s ease, filter 0.16s ease;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, box-shadow 0.2s ease, filter 0.18s ease, opacity 0.18s ease;
+}
+/* Focal hierarchy: unselected cards sit subtly calmer so the selected hero pops unmistakably! */
+.lob-gacha-card.filled:not(.selected) {
+  opacity: 0.72;
+  filter: saturate(0.74) brightness(0.84);
 }
 @media (hover: hover) {
   .lob-gacha-card.filled:hover {
-    transform: translateY(-4px) scale(1.025);
+    opacity: 1;
+    filter: none;
+    transform: translateY(-4px) scale(1.03);
     border-color: color-mix(in srgb, var(--char-accent, #fde047) 78%, #ffffff);
     z-index: 2;
   }
 }
 .lob-gacha-card.filled.selected {
-  transform: translateY(-6px) scale(1.04);
+  opacity: 1;
+  filter: none;
+  overflow: visible;
+  transform: translateY(-7px) scale(1.055);
   border-color: var(--char-accent, #fde047);
   box-shadow:
-    0 0 0 1.5px var(--char-accent, #fde047),
-    0 12px 28px color-mix(in srgb, var(--char-accent, #fde047) 30%, rgba(0, 0, 0, 0.72));
-  z-index: 3;
+    0 0 0 2px var(--char-accent, #fde047),
+    0 14px 32px color-mix(in srgb, var(--char-accent, #fde047) 42%, rgba(0, 0, 0, 0.76));
+  z-index: 4;
+}
+.lob-gc-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+.lob-gc-pointer {
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-bottom: 8px solid var(--char-accent, #fde047);
+  filter: drop-shadow(0 -2px 6px var(--char-accent, #fde047));
+  pointer-events: none;
+  z-index: 5;
 }
 .lob-gc-art {
   position: absolute;
@@ -8022,8 +8070,11 @@ body.lobby-mode #el-cutin {
     border-radius: 9px;
   }
   .lob-hero-identity {
-    padding: clamp(4px, 1dvh, 7px) clamp(8px, 1.1vw, 11px);
-    max-width: min(44vw, 310px);
+    padding: clamp(2px, 0.5dvh, 5px) clamp(4px, 0.7vw, 8px);
+    max-width: min(36vw, 250px);
+  }
+  .lob-id-name {
+    font-size: clamp(20px, min(2.8vw, 5.6dvh), 28px);
   }
   .lob-id-sub { display: none; }
   .lob-spin-hint { font-size: 9px; bottom: 5px; right: 6px; padding: 2px 7px; }

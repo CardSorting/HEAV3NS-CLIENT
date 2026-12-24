@@ -430,9 +430,13 @@ test("Lobby wardrobe read-only queries, outfit labels, and zero-flash wiring con
   assert.match(stageSrc, /triggerShowcasePulse/);
   assert.match(stageSrc, /shockwaveMesh/);
   assert.match(stageSrc, /energyPillarMesh/);
+  assert.match(stageSrc, /floorHaloMesh/);
+  assert.match(stageSrc, /computeHeroVisualMetrics/);
   assert.match(stageSrc, /prewarmHeroes/);
   assert.match(stageSrc, /computeCanonicalFrontYaw/);
-  assert.match(rendererSrc, /lob-stage-watermark/);
+  assert.match(uiSrc, /lobby-stage-watermark/);
+  assert.match(uiSrc, /lob-bg-spotlight/);
+  assert.match(rendererSrc, /lob-gc-pointer/);
   assert.match(rendererSrc, /lob-skill-spotlight/);
   assert.match(rendererSrc, /lob-quick-recruit/);
   assert.match(rendererSrc, /Combat & Dungeons/);

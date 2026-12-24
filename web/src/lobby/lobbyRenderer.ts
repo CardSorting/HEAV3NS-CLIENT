@@ -394,6 +394,27 @@ export function renderLobbyChrome(
     bgImgEl.setAttribute("src", desiredBg);
   }
 
+  // Sync the behind-canvas studio spotlight & monumental hero watermark (z-index: 1, strictly behind 3D hero!)
+  const bgWrap = bgImgEl.closest<HTMLElement>(".lob-bg-wrap");
+  const wmHeroName = getHeroDisplayName(previewTpl.id, previewTpl.name).toUpperCase();
+  const wmSc =
+    state.screen === "create"
+      ? state.getActiveCreateSecondClass()
+      : isHeroShowcase
+        ? state.getDefaultSecondClass(previewTpl.id)
+        : state.getSelectedSecondClass();
+  const wmAccent = wmSc?.accent ?? previewTpl.accent;
+  if (bgWrap) {
+    bgWrap.style.setProperty("--char-accent", wmAccent);
+    const wmEl = bgWrap.querySelector<HTMLElement>("#lobby-stage-watermark");
+    if (wmEl && wmEl.textContent !== wmHeroName) {
+      wmEl.textContent = wmHeroName;
+      wmEl.classList.remove("is-entering");
+      void wmEl.offsetWidth;
+      wmEl.classList.add("is-entering");
+    }
+  }
+
   // Preserve nickname input focus & caret across updates
   const focusedNick = document.activeElement?.id === "lobby-nick-input";
   const caretStart = focusedNick ? (document.activeElement as HTMLInputElement).selectionStart : null;
@@ -612,7 +633,6 @@ export function renderLobbyChrome(
         </aside>
 
         <div class="lob-stage-viewport" data-stage-viewport="1" style="--char-accent:${accent};">
-          <div class="lob-stage-watermark" aria-hidden="true">${escapeHtml(activeHeroName.toUpperCase())}</div>
           <div class="lob-stage-flash" data-transition-seq="${selectUi.transitionSeq}" aria-hidden="true"></div>
           <button type="button" class="lob-stage-arrow prev" data-action="step-prev" title="Previous Hero (←)" aria-label="Previous Hero">${SVG_ICONS.chevLeft}</button>
           <button type="button" class="lob-stage-arrow next" data-action="step-next" title="Next Hero (→)" aria-label="Next Hero">${SVG_ICONS.chevRight}</button>
@@ -622,15 +642,13 @@ export function renderLobbyChrome(
               <span class="lob-id-class">${escapeHtml(activeSc?.archetype ?? activeTpl.weaponLabel)}</span>
               <span class="lob-id-role-badge ${createRoleBadgeCls}">${createRoleBadgeLabel}</span>
             </div>
-            <div class="lob-id-row">
-              <div class="lob-id-name">${escapeHtml(activeScDisplayName)}</div>
-              <div class="lob-fab-group">
-                <button type="button" class="lob-pose-fab" data-action="play-pose" title="Action Demo (R)" aria-label="Play Action Demo">${SVG_ICONS.play}</button>
-                <button type="button" class="lob-cam-fab${isCloseup ? " active" : ""}" data-action="toggle-zoom" aria-pressed="${isCloseup}" title="${isCloseup ? "Full-Body View (V)" : "Hero Close-Up (V)"}" aria-label="${isCloseup ? "Switch to Full-Body View" : "Switch to Hero Close-Up"}">${isCloseup ? SVG_ICONS.cameraOut : SVG_ICONS.camera}</button>
-                <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look (O)" : "Preview Winter Atelier Package (O)"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Winter Atelier Package"}">${SVG_ICONS.wardrobe}</button>
-              </div>
+            <div class="lob-id-name">${escapeHtml(activeScDisplayName)}</div>
+            <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">${escapeHtml(outfitLabel)}</span>` : ""}</div>
+            <div class="lob-fab-group">
+              <button type="button" class="lob-pose-fab" data-action="play-pose" title="Action Demo (R)" aria-label="Play Action Demo">${SVG_ICONS.play}</button>
+              <button type="button" class="lob-cam-fab${isCloseup ? " active" : ""}" data-action="toggle-zoom" aria-pressed="${isCloseup}" title="${isCloseup ? "Full-Body View (V)" : "Hero Close-Up (V)"}" aria-label="${isCloseup ? "Switch to Full-Body View" : "Switch to Hero Close-Up"}">${isCloseup ? SVG_ICONS.cameraOut : SVG_ICONS.camera}</button>
+              <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look (O)" : "Preview Winter Atelier Package (O)"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Winter Atelier Package"}">${SVG_ICONS.wardrobe}</button>
             </div>
-            <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">${escapeHtml(outfitLabel)}</span>` : ""} · All Skills Unlocked</div>
           </div>
           <span class="lob-spin-hint" aria-hidden="true">${SVG_ICONS.spin}<span>Drag 360°</span></span>
         </div>
@@ -744,14 +762,17 @@ export function renderLobbyChrome(
           aria-pressed="${isSelHero}"
           style="--char-accent:${hAccent};"
         >
-          <img class="lob-gc-art" src="${bespokePortrait}" data-fallback-src="${baseUrl}/${fallbackPortrait}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(hName)}" />
-          <div class="lob-gc-scrim"></div>
+          <span class="lob-gc-clip" aria-hidden="true">
+            <img class="lob-gc-art" src="${bespokePortrait}" data-fallback-src="${baseUrl}/${fallbackPortrait}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(hName)}" />
+            <span class="lob-gc-scrim"></span>
+            <span class="lob-gc-bar"></span>
+          </span>
           <span class="lob-gc-lv${hOwned ? " owned" : ""}">${hOwned ? "OWNED" : `LV.${PVP_START_LEVEL}`}</span>
           <div class="lob-gc-foot">
             <div class="lob-gc-nick">${escapeHtml(hName)}</div>
             <div class="lob-gc-cls">${escapeHtml(hShort)}</div>
           </div>
-          <span class="lob-gc-bar" aria-hidden="true"></span>
+          ${isSelHero ? `<span class="lob-gc-pointer" aria-hidden="true"></span>` : ""}
         </button>`);
       }
     } else {
@@ -783,14 +804,17 @@ export function renderLobbyChrome(
           aria-pressed="${isSel}"
           style="--char-accent:${cardAccent};"
         >
-          <img class="lob-gc-art" src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portraitPath}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(chDisplayNick)}" />
-          <div class="lob-gc-scrim"></div>
+          <span class="lob-gc-clip" aria-hidden="true">
+            <img class="lob-gc-art" src="${bespokePortrait}" data-fallback-src="${baseUrl}/${portraitPath}" onerror="if(this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';}" alt="${escapeHtml(chDisplayNick)}" />
+            <span class="lob-gc-scrim"></span>
+            <span class="lob-gc-bar"></span>
+          </span>
           <span class="lob-gc-lv">Lv.${ch.level}</span>
           <div class="lob-gc-foot">
             <div class="lob-gc-nick">${escapeHtml(chDisplayNick)}</div>
             <div class="lob-gc-cls">${escapeHtml(chDisplayShort)}</div>
           </div>
-          <span class="lob-gc-bar" aria-hidden="true"></span>
+          ${isSel ? `<span class="lob-gc-pointer" aria-hidden="true"></span>` : ""}
         </div>`);
       }
 
@@ -975,9 +999,7 @@ export function renderLobbyChrome(
       <div class="lob-select-grid" style="--char-accent:${activeAccent};">
         <div class="lob-select-stage-row">
           <div class="lob-stage-viewport" data-stage-viewport="1">
-            <div class="lob-stage-watermark" aria-hidden="true">${escapeHtml(activeHeroName.toUpperCase())}</div>
             <div class="lob-stage-flash" data-transition-seq="${selectUi.transitionSeq}" aria-hidden="true"></div>
-            ${skillSpotlightHtml}
             ${stageLoadingHtml}
             ${
               showFlankArrows
@@ -985,21 +1007,22 @@ export function renderLobbyChrome(
                    <button type="button" class="lob-stage-arrow next" data-action="step-next" title="Next Character (→)" aria-label="Next Character">${SVG_ICONS.chevRight}</button>`
                 : ""
             }
-            <div class="lob-hero-identity" style="--char-accent:${activeAccent};">
-              <div class="lob-id-kicker">
-                <span class="lob-id-lv">LV.${activeChar?.level ?? PVP_START_LEVEL}</span>
-                <span class="lob-id-class">${escapeHtml(activeClassDisplay)}</span>
-                <span class="lob-id-role-badge ${activeRoleBadgeCls}">${activeRoleBadgeLabel}</span>
-              </div>
-              <div class="lob-id-row">
+            <div class="lob-stage-top-left">
+              <div class="lob-hero-identity" style="--char-accent:${activeAccent};">
+                <div class="lob-id-kicker">
+                  <span class="lob-id-lv">LV.${activeChar?.level ?? PVP_START_LEVEL}</span>
+                  <span class="lob-id-class">${escapeHtml(activeClassDisplay)}</span>
+                  <span class="lob-id-role-badge ${activeRoleBadgeCls}">${activeRoleBadgeLabel}</span>
+                </div>
                 <div class="lob-id-name">${escapeHtml(activeTitleName)}</div>
+                <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">${escapeHtml(outfitLabel)}</span>` : ""}</div>
                 <div class="lob-fab-group">
                   <button type="button" class="lob-pose-fab" data-action="play-pose" title="Action Demo (R)" aria-label="Play Action Demo">${SVG_ICONS.play}</button>
                   <button type="button" class="lob-cam-fab${isCloseup ? " active" : ""}" data-action="toggle-zoom" aria-pressed="${isCloseup}" title="${isCloseup ? "Full-Body View (V)" : "Hero Close-Up (V)"}" aria-label="${isCloseup ? "Switch to Full-Body View" : "Switch to Hero Close-Up"}">${isCloseup ? SVG_ICONS.cameraOut : SVG_ICONS.camera}</button>
                   <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look (O)" : "Show Equipped Wardrobe (O)"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Show Equipped Wardrobe"}">${SVG_ICONS.wardrobe}</button>
                 </div>
               </div>
-              <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">${escapeHtml(outfitLabel)}</span>` : ""} · ${activeCombatParity ? "Dungeons &amp; Astralyn Realms" : "Astralyn Realms"}</div>
+              ${skillSpotlightHtml}
             </div>
             <span class="lob-spin-hint" aria-hidden="true">${SVG_ICONS.spin}<span>Drag 360°</span></span>
           </div>
