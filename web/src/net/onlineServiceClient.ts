@@ -173,6 +173,15 @@ export interface IapCatalogProduct {
   total_kching: number;
 }
 
+export interface PromoRedemptionEntry {
+  code: string;
+  title: string;
+  kching_granted: number;
+  astrals_granted: number;
+  blessing_days_granted: number;
+  redeemed_at: string;
+}
+
 export interface IapCatalogResponse {
   ok: boolean;
   currency_conversion_rate: { kching_to_astrals: number; astrals_per_wish: number };
@@ -184,6 +193,26 @@ export interface IapCatalogResponse {
     blessing_expires_at_ms: number | null;
   };
   products: IapCatalogProduct[];
+  promo_history?: PromoRedemptionEntry[];
+}
+
+export interface RedeemPromoCodeResult {
+  ok: boolean;
+  tx_id?: string;
+  receipt_hash?: string;
+  deduplicated?: boolean;
+  code?: string;
+  title?: string;
+  kching_granted?: number;
+  astrals_granted?: number;
+  blessing_days_granted?: number;
+  kching_balance?: number;
+  bonus_kching?: number;
+  astrals?: number;
+  blessing_expires_at_ms?: number | null;
+  redeemed_at?: string;
+  revision?: number;
+  error?: string;
 }
 
 export interface IapVerifyResult {
@@ -838,6 +867,38 @@ export class OnlineServiceClient {
       return raw as unknown as ConvertKcResult;
     } catch {
       return { ok: false, error: "Could not reach server for currency conversion." };
+    }
+  }
+
+  /** Server-authoritative Promo Code / Coupon redemption (`POST /v1/iap/promo/redeem`). */
+  public async redeemPromoCode(
+    code: string,
+    idempotencyKey?: string
+  ): Promise<RedeemPromoCodeResult> {
+    if (!this.token) return { ok: false, error: "Sign in required to redeem promo codes." };
+    const clean = code.trim().toUpperCase();
+    const idem = idempotencyKey?.trim() || generateIdempotencyKey("promo");
+    try {
+      const resp = await this.fetchImpl(`${this.baseUrl}/v1/iap/promo/redeem`, {
+        method: "POST",
+        headers: this.headers(true, { "Idempotency-Key": idem }),
+        body: JSON.stringify({ code: clean }),
+      });
+      const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!resp.ok || raw.ok !== true) {
+        const parsed = parseServerError(resp.status, resp.headers, raw);
+        return { ok: false, error: parsed.message };
+      }
+      if (this.profile && typeof raw.kching_balance === "number") {
+        this.profile = {
+          ...this.profile,
+          kching_balance: raw.kching_balance,
+          revision: typeof raw.revision === "number" ? raw.revision : this.profile.revision,
+        };
+      }
+      return raw as unknown as RedeemPromoCodeResult;
+    } catch {
+      return { ok: false, error: "Could not reach server to redeem promo code." };
     }
   }
 

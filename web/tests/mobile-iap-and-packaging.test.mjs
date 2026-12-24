@@ -235,6 +235,29 @@ test("TopUpModalController exposes Apple 3.1.1(a) Drop Rates, IAP top-up & atomi
         astrals,
       });
     }
+    if (url.endsWith("/v1/iap/promo/redeem")) {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      if (body.code === "ASTRALWELCOME") {
+        balance += 500;
+        astrals += 160;
+        return makeJsonResponse(200, {
+          ok: true,
+          code: "ASTRALWELCOME",
+          title: "Astralyn Welcome Gift",
+          kching_granted: 500,
+          astrals_granted: 160,
+          blessing_days_granted: 0,
+          kching_balance: balance,
+          astrals,
+          blessing_expires_at_ms: null,
+          redeemed_at: "2026-12-24T00:00:00Z",
+        });
+      }
+      return makeJsonResponse(404, {
+        ok: false,
+        error: { code: "not_found", message: "Promo code not found." },
+      });
+    }
     return makeJsonResponse(404, {});
   };
 
@@ -276,13 +299,40 @@ test("TopUpModalController exposes Apple 3.1.1(a) Drop Rates, IAP top-up & atomi
   // Over-budget conversion is cleanly rejected before network call
   const over = await modal.convertKc(5000);
   assert.equal(over.ok, false);
+
+  // Promo Codes tab: client-side validation, valid redemption credit, and server error handling
+  modal.setTab("promo");
+  assert.equal(modal.getSnapshot().tab, "promo");
+
+  const emptyPromo = await modal.redeemPromoCode("   ");
+  assert.equal(emptyPromo.ok, false);
+
+  const invalidCharsPromo = await modal.redeemPromoCode("BAD CODE!!");
+  assert.equal(invalidCharsPromo.ok, false);
+
+  modal.setPromoCodeInput("  astralwelcome ");
+  const promoOk = await modal.redeemPromoCode();
+  assert.equal(promoOk.ok, true);
+  assert.equal(promoOk.kching_granted, 500);
+  assert.equal(promoOk.astrals_granted, 160);
+  assert.equal(modal.getSnapshot().kchingBalance, 1860);
+  assert.equal(modal.getSnapshot().astrals, 4960);
+  assert.equal(modal.getSnapshot().promoHistoryCount, 1);
+  assert.equal(modal.getSnapshot().promoCodeInput, "");
+  assert.equal(updates.length, 3);
+
+  const unknownPromo = await modal.redeemPromoCode("UNKNOWN999");
+  assert.equal(unknownPromo.ok, false);
+  assert.equal(modal.getSnapshot().kchingBalance, 1860);
   modal.dispose();
 
-  // Verify full-width CSS shell (no cramped 520px sheet) & native throw resilience
+  // Verify full-width CSS shell (no cramped 520px sheet) & Promo Codes tab styles
   const css = fs.readFileSync(path.join(WEB_DIR, "src/ui/elswordHud.css"), "utf8");
   assert.ok(css.includes("width: min(96vw, 1140px);"), "Treasury modal must use full-width responsive shell");
   assert.ok(css.includes(".tu-packs-grid"), "Treasury modal must render 3x2 crystal pack showcase grid");
   assert.ok(css.includes(".tu-confirm-card"), "Treasury modal must include purchase confirmation overlay");
+  assert.ok(css.includes(".tu-promo-layout"), "Treasury modal must include Promo Codes tab layout");
+  assert.ok(css.includes(".tu-promo-input"), "Treasury modal must style the promo code input");
 
   const throwingBridge = new PlatformBillingBridge(online, {
     platform: "ios",

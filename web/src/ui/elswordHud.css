@@ -21600,7 +21600,9 @@ body.photo-mode-active .h3-atmo-grade {
 .tu-btn-ghost:focus-visible,
 .tu-preset-chip:focus-visible,
 .tu-step-btn:focus-visible,
-.tu-close-btn:focus-visible {
+.tu-close-btn:focus-visible,
+.tu-promo-input:focus-visible,
+.tu-promo-clear:focus-visible {
   outline: 2.5px solid #0284c7;
   outline-offset: 2px;
 }
@@ -22124,7 +22126,271 @@ body.photo-mode-active .h3-atmo-grade {
 .tu-convert-cta { margin-top: auto; width: 100%; }
 .tu-summary-note { margin: 0; font-size: 12px; color: #4b6888; text-align: center; }
 
-/* Tab 3: Clean 2-Column Wish Rates & Pity */
+/* Tab 3: Promo Codes & Gift Coupon Redemption */
+.tu-promo-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(290px, 0.95fr);
+  gap: 16px;
+  align-items: stretch;
+}
+.tu-promo-left,
+.tu-promo-right {
+  padding: 18px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1.5px solid #d2e4f6;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.tu-promo-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.tu-promo-icon-badge {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  border-radius: 12px;
+  background: #eef6ff;
+  border: 1px solid #c5dff7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tu-promo-icon-badge .tu-ico { width: 24px; height: 24px; }
+.tu-promo-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #476582;
+}
+.tu-promo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tu-promo-label {
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #1e3b5a;
+}
+.tu-promo-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.tu-promo-input {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 46px 0 14px;
+  border-radius: 12px;
+  border: 1.5px solid #bdd7f0;
+  background: #f8fbff;
+  color: #091d38;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  -webkit-user-select: text;
+  user-select: text;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+.tu-promo-input::placeholder {
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #6b88a6;
+}
+.tu-promo-input:hover:not(:disabled) { border-color: #7ab8eb; }
+.tu-promo-input:focus {
+  border-color: #0284c7;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
+  outline: none;
+}
+.tu-promo-input:disabled { opacity: 0.55; cursor: not-allowed; }
+.tu-promo-clear {
+  position: absolute;
+  right: 8px;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 9px;
+  background: #e6f1fb;
+  color: #2f4d6d;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.tu-promo-clear:hover { background: #d2e6f9; color: #091d38; }
+.tu-promo-submit { width: 100%; }
+.tu-promo-receipt {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1.5px solid #86efac;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tu-promo-receipt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tu-promo-code-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: #0c2340;
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+.tu-promo-receipt-ok {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #047857;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.tu-promo-receipt-title { margin: 2px 0 0; font-size: 13.5px; font-weight: 800; color: #064e3b; }
+.tu-promo-receipt-val { margin: 0; font-size: 14px; font-weight: 900; color: #065f46; }
+.tu-promo-note {
+  margin: auto 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f2f8fe;
+  color: #426180;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+.tu-promo-wallet-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.tu-promo-wallet-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #eef6ff;
+  border: 1px solid #c5dff7;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tu-promo-wallet-card.is-astral {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+.tu-promo-wallet-k {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #355475;
+}
+.tu-promo-wallet-k .tu-ico { width: 16px; height: 16px; }
+.tu-promo-wallet-card strong {
+  font-size: 17px;
+  font-weight: 900;
+  color: #091d38;
+}
+.tu-promo-wallet-card strong em {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+  color: #92400e;
+}
+.tu-promo-history-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tu-promo-history-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #091d38;
+}
+.tu-promo-history-head span {
+  font-size: 12px;
+  font-weight: 700;
+  color: #557291;
+}
+.tu-promo-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 230px;
+  overflow-y: auto;
+}
+.tu-promo-history-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f5faff;
+  border: 1px solid #dcebf9;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.tu-promo-history-main,
+.tu-promo-history-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tu-promo-history-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #244363;
+}
+.tu-promo-history-reward {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #0284c7;
+}
+.tu-promo-history-date {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #5b7897;
+}
+.tu-promo-history-empty {
+  flex: 1 1 auto;
+  padding: 20px 14px;
+  border-radius: 12px;
+  background: #f6faff;
+  border: 1px dashed #c6dcf2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 4px;
+}
+.tu-promo-history-empty p { margin: 0; font-size: 13px; font-weight: 800; color: #2f4d6d; }
+.tu-promo-history-empty span { font-size: 12px; color: #5b7897; }
+
+/* Tab 4: Clean 2-Column Wish Rates & Pity */
 .tu-odds-wrap { display: flex; flex-direction: column; gap: 12px; }
 .tu-odds-intro {
   margin: 0;
@@ -22306,11 +22572,12 @@ body.photo-mode-active .h3-atmo-grade {
     order: 3;
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
   }
   .tu-tab { padding: 0 8px; font-size: 12.5px; }
   .tu-store-grid { grid-template-columns: 256px minmax(0, 1fr); gap: 12px; }
   .tu-convert-layout { grid-template-columns: 1fr; }
+  .tu-promo-layout { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
   .tu-store-grid { grid-template-columns: 1fr; }
@@ -22319,6 +22586,9 @@ body.photo-mode-active .h3-atmo-grade {
   .tu-odds-grid { grid-template-columns: 1fr; }
   .tu-subtitle { display: none; }
   .tu-wallet-lbl { display: none; }
+}
+@media (max-width: 560px) {
+  .tu-tabs { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-height: 500px) {
   .tu-shell { max-height: 96vh; border-radius: 14px; }

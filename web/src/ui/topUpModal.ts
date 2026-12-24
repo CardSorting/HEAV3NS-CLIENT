@@ -9,7 +9,10 @@
  *   - Tab 2 (`convert` — Exchange for Wishes): Interactive 1:1 `K-Ching -> Astrals`
  *     workbench (`160 Astrals = 1 Wish`) with quick presets, stepper/slider, and live
  *     Before -> After balance delta preview via `POST /v1/economy/convert-kc`.
- *   - Tab 3 (`odds` — Wish Rates & Pity): Exact Base & Consolidated Pity probabilities
+ *   - Tab 3 (`promo` — Promo Codes): Coupon & gift code redemption form crediting
+ *     K-Ching / Astrals atomically via `POST /v1/iap/promo/redeem`, with live wallet
+ *     summary and server-synced recent redemption history.
+ *   - Tab 4 (`odds` — Wish Rates & Pity): Exact Base & Consolidated Pity probabilities
  *     computed live from `LANE_PITY_RULES` & `analyzeBannerMarkovRates()` (Apple 3.1.1(a)
  *     and Google Play Loot Box disclosure).
  */
@@ -21,9 +24,11 @@ import type {
   IapCatalogProduct,
   IapVerifyResult,
   OnlineServiceClient,
+  PromoRedemptionEntry,
+  RedeemPromoCodeResult,
 } from "../net/onlineServiceClient.ts";
 
-export type TopUpModalTab = "store" | "convert" | "odds";
+export type TopUpModalTab = "store" | "convert" | "promo" | "odds";
 
 export interface TopUpModalCallbacks {
   onBalanceUpdated: (update: {
@@ -48,11 +53,14 @@ export interface TopUpModalSnapshot {
   astrals: number;
   blessingDaysRemaining: number;
   productsCount: number;
+  promoCodeInput: string;
+  promoHistoryCount: number;
   catalogError: string | null;
   statusMessage: string | null;
 }
 
 const ASTRALS_PER_WISH = 160;
+const PROMO_CODE_RE = /^[A-Z0-9_-]{3,32}$/;
 
 const LANE_DISPLAY_NAMES: Record<BannerLaneId, string> = {
   ice_burner: "Limited Starlight Couture",
@@ -96,6 +104,40 @@ const SVG_CLOSE_ICON = `<svg viewBox="0 0 20 20" width="18" height="18" aria-hid
 const SVG_ARROW_ICON = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4 10h12m-4.5-4.5L16 10l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 const SVG_REFRESH_ICON = `<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.76-4.24M16 4v3.5h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+const SVG_PROMO_ICON = `<svg class="tu-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h13a2 2 0 0 1 2 2v2.1a2.4 2.4 0 0 0 0 4.8v2.1a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-2.1a2.4 2.4 0 0 0 0-4.8Z" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.6" stroke-linejoin="round"/><line x1="9.5" y1="6.5" x2="9.5" y2="17.5" stroke="#0284c7" stroke-width="1.4" stroke-dasharray="2.5 2.2"/><path d="M15.2 9.2 16 11.1 17.9 11.9 16 12.7 15.2 14.6 14.4 12.7 12.5 11.9 14.4 11.1Z" fill="#f59e0b"/></svg>`;
+
+function formatPromoDate(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  try {
+    return new Date(ts).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
+function formatPromoRewardSummary(entry: {
+  kching_granted: number;
+  astrals_granted: number;
+  blessing_days_granted: number;
+}): string {
+  const parts: string[] = [];
+  if (entry.kching_granted > 0) {
+    parts.push(`+${entry.kching_granted.toLocaleString()} K-Ching`);
+  }
+  if (entry.astrals_granted > 0) {
+    parts.push(`+${entry.astrals_granted.toLocaleString()} Astrals`);
+  }
+  if (entry.blessing_days_granted > 0) {
+    parts.push(`+${entry.blessing_days_granted}d Blessing`);
+  }
+  return parts.join(" · ") || "Account credited";
+}
 
 /** Progressive geometric crystal-cluster SVG scaled cleanly across the 6 K-Ching pack tiers. */
 function renderCrystalClusterSvg(baseKc: number): string {
@@ -167,6 +209,9 @@ export class TopUpModalController {
   private astrals = 0;
   private blessingExpiresAtMs: number | null = null;
   private products: IapCatalogProduct[] = [];
+  private promoCodeInput = "";
+  private promoHistory: PromoRedemptionEntry[] = [];
+  private lastPromoReceipt: PromoRedemptionEntry | null = null;
   private catalogError: string | null = null;
   private statusMessage: string | null = null;
   private statusIsError = false;
@@ -200,7 +245,7 @@ export class TopUpModalController {
         (e.target as HTMLElement | null)?.closest?.("[role='tablist']")
       ) {
         e.preventDefault();
-        const order: TopUpModalTab[] = ["store", "convert", "odds"];
+        const order: TopUpModalTab[] = ["store", "convert", "promo", "odds"];
         const idx = order.indexOf(this.tab);
         const nextIdx = (idx + (e.key === "ArrowRight" ? 1 : -1) + order.length) % order.length;
         this.setTab(order[nextIdx]);
@@ -250,6 +295,8 @@ export class TopUpModalController {
       astrals: this.astrals,
       blessingDaysRemaining: Math.ceil(remMs / 86_400_000),
       productsCount: this.products.length,
+      promoCodeInput: this.promoCodeInput,
+      promoHistoryCount: this.promoHistory.length,
       catalogError: this.catalogError,
       statusMessage: this.statusMessage,
     };
@@ -313,6 +360,96 @@ export class TopUpModalController {
     this.render();
   }
 
+  public setPromoCodeInput(raw: string): void {
+    this.promoCodeInput = raw.slice(0, 32);
+    this.render();
+  }
+
+  public async redeemPromoCode(codeOverride?: string): Promise<RedeemPromoCodeResult> {
+    if (this.busyProductId) {
+      return { ok: false, error: "Transaction already in progress." };
+    }
+    const raw = (codeOverride !== undefined ? codeOverride : this.promoCodeInput).trim().toUpperCase();
+    if (!raw) {
+      this.statusIsError = true;
+      this.statusMessage = "Enter a promo code to redeem.";
+      this.statusCtaKind = null;
+      this.render();
+      return { ok: false, error: this.statusMessage };
+    }
+    if (!PROMO_CODE_RE.test(raw)) {
+      this.statusIsError = true;
+      this.statusMessage =
+        "Promo codes must be 3–32 characters using letters, numbers, hyphens, or underscores.";
+      this.statusCtaKind = null;
+      this.render();
+      return { ok: false, error: this.statusMessage };
+    }
+    if (!this.online.isAuthenticated()) {
+      this.statusIsError = true;
+      this.statusMessage = "Please sign in to your Astralyn account to redeem promo codes.";
+      this.statusCtaKind = null;
+      this.render();
+      this.cb.onRequireSignIn?.();
+      return { ok: false, error: this.statusMessage };
+    }
+
+    this.busyProductId = "promo";
+    this.statusMessage = null;
+    this.statusCtaKind = null;
+    this.render();
+    try {
+      const res = await this.online.redeemPromoCode(raw);
+      if (!res.ok) {
+        this.statusIsError = true;
+        this.statusMessage = res.error ?? "Promo code could not be redeemed. Please check the code.";
+        return res;
+      }
+      if (typeof res.kching_balance === "number") this.kchingBalance = res.kching_balance;
+      if (typeof res.astrals === "number") this.astrals = res.astrals;
+      if (res.blessing_expires_at_ms !== undefined) {
+        this.blessingExpiresAtMs = res.blessing_expires_at_ms;
+      }
+      this.clampConvertAmount();
+      this.promoCodeInput = "";
+
+      const entry: PromoRedemptionEntry = {
+        code: res.code ?? raw,
+        title: res.title ?? "Promo Reward",
+        kching_granted: res.kching_granted ?? 0,
+        astrals_granted: res.astrals_granted ?? 0,
+        blessing_days_granted: res.blessing_days_granted ?? 0,
+        redeemed_at: res.redeemed_at ?? new Date().toISOString(),
+      };
+      this.lastPromoReceipt = entry;
+      this.promoHistory = [
+        entry,
+        ...this.promoHistory.filter((item) => item.code !== entry.code),
+      ].slice(0, 20);
+
+      const rewardSummary = formatPromoRewardSummary(entry);
+      this.statusIsError = false;
+      this.statusMessage = `Redeemed ${entry.code}: ${rewardSummary} credited to your account.`;
+      if (entry.kching_granted > 0) {
+        this.statusCtaKind = "to_convert";
+      } else if (entry.astrals_granted > 0 && this.cb.onOpenWish) {
+        this.statusCtaKind = "to_wish";
+      } else {
+        this.statusCtaKind = null;
+      }
+      this.cb.onBalanceUpdated({
+        kchingBalance: res.kching_balance,
+        astrals: res.astrals,
+        blessingExpiresAtMs: res.blessing_expires_at_ms,
+      });
+      this.cb.onLog?.(`[STORE] Redeemed promo code ${entry.code} (${rewardSummary}).`);
+      return res;
+    } finally {
+      this.busyProductId = null;
+      this.render();
+    }
+  }
+
   private clampConvertAmount(): void {
     if (this.kchingBalance <= 0) {
       this.convertAmount = ASTRALS_PER_WISH;
@@ -335,6 +472,9 @@ export class TopUpModalController {
         this.kchingBalance = cat.wallet.kching_balance;
         this.astrals = cat.wallet.astrals;
         this.blessingExpiresAtMs = cat.wallet.blessing_expires_at_ms;
+        if (Array.isArray(cat.promo_history)) {
+          this.promoHistory = cat.promo_history;
+        }
         this.catalogError = null;
         this.clampConvertAmount();
         await this.billing.hydrateLocalizedPrices(cat.products);
@@ -513,6 +653,20 @@ export class TopUpModalController {
           this.convertAmount = Math.max(0, Math.min(this.kchingBalance, Math.floor(nextVal)));
           this.updateConvertLiveReadout();
         }
+        return;
+      }
+      if (target?.matches("[data-topup-promo-input]")) {
+        this.promoCodeInput = target.value.slice(0, 32);
+        this.updatePromoLiveControls();
+      }
+    });
+
+    this.rootEl.addEventListener("submit", (e) => {
+      const form = (e.target as HTMLElement | null)?.closest?.("[data-topup-promo-form]");
+      if (form) {
+        e.preventDefault();
+        this.cb.onClickSfx?.();
+        void this.redeemPromoCode();
       }
     });
 
@@ -586,6 +740,17 @@ export class TopUpModalController {
         void this.convertKc(amt);
         return;
       }
+      if (target.closest("[data-topup-promo-clear]")) {
+        this.cb.onClickSfx?.();
+        this.promoCodeInput = "";
+        const inp = this.rootEl?.querySelector<HTMLInputElement>("[data-topup-promo-input]");
+        if (inp) {
+          inp.value = "";
+          inp.focus();
+        }
+        this.updatePromoLiveControls();
+        return;
+      }
       if (target.closest("[data-topup-restore]")) {
         this.cb.onClickSfx?.();
         void this.triggerRestore();
@@ -616,6 +781,20 @@ export class TopUpModalController {
     if (submitBtn) {
       submitBtn.disabled = Boolean(this.busyProductId) || amt <= 0 || amt > this.kchingBalance;
       submitBtn.textContent = `Exchange ${amt.toLocaleString()} K-Ching for ${amt.toLocaleString()} Astrals`;
+    }
+  }
+
+  /** Updates Promo tab button/clear state in-place while typing so focus & caret never jump. */
+  private updatePromoLiveControls(): void {
+    if (!this.rootEl) return;
+    const trimmed = this.promoCodeInput.trim();
+    const submitBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-topup-promo-submit]");
+    if (submitBtn) {
+      submitBtn.disabled = Boolean(this.busyProductId) || trimmed.length < 3;
+    }
+    const clearBtn = this.rootEl.querySelector<HTMLButtonElement>("[data-topup-promo-clear]");
+    if (clearBtn) {
+      clearBtn.hidden = this.promoCodeInput.length === 0;
     }
   }
 
@@ -868,6 +1047,125 @@ export class TopUpModalController {
     `;
   }
 
+  private renderPromoTab(): string {
+    const isBusy = this.busyProductId === "promo";
+    const trimmed = this.promoCodeInput.trim();
+    const canSubmit = !this.busyProductId && trimmed.length >= 3;
+    const currentWishes = Math.floor(this.astrals / ASTRALS_PER_WISH);
+
+    const receiptHtml = this.lastPromoReceipt
+      ? `
+        <div class="tu-promo-receipt" role="status" aria-live="polite">
+          <div class="tu-promo-receipt-top">
+            <span class="tu-promo-code-pill">${escapeHtml(this.lastPromoReceipt.code)}</span>
+            <span class="tu-promo-receipt-ok">Credited</span>
+          </div>
+          <p class="tu-promo-receipt-title">${escapeHtml(this.lastPromoReceipt.title)}</p>
+          <p class="tu-promo-receipt-val">${escapeHtml(formatPromoRewardSummary(this.lastPromoReceipt))}</p>
+        </div>
+      `
+      : "";
+
+    const historyHtml =
+      this.promoHistory.length > 0
+        ? `<ul class="tu-promo-history-list" data-topup-promo-history>
+            ${this.promoHistory
+              .map((entry) => {
+                const dateStr = formatPromoDate(entry.redeemed_at);
+                return `
+                  <li class="tu-promo-history-item">
+                    <div class="tu-promo-history-main">
+                      <span class="tu-promo-code-pill">${escapeHtml(entry.code)}</span>
+                      <span class="tu-promo-history-title">${escapeHtml(entry.title)}</span>
+                    </div>
+                    <div class="tu-promo-history-meta">
+                      <strong class="tu-promo-history-reward">${escapeHtml(formatPromoRewardSummary(entry))}</strong>
+                      ${dateStr ? `<span class="tu-promo-history-date">${escapeHtml(dateStr)}</span>` : ""}
+                    </div>
+                  </li>
+                `;
+              })
+              .join("")}
+          </ul>`
+        : `<div class="tu-promo-history-empty" data-topup-promo-history>
+             <p>No promo codes redeemed on this account yet.</p>
+             <span>Redeemed coupons and credited amounts will appear here.</span>
+           </div>`;
+
+    return `
+      <div class="tu-promo-layout">
+        <section class="tu-promo-left" aria-label="Redeem Promo Code">
+          <div class="tu-promo-head">
+            <div class="tu-promo-icon-badge">${SVG_PROMO_ICON}</div>
+            <div>
+              <h3 class="tu-summary-title">Redeem Promo Code</h3>
+              <p class="tu-promo-desc">Enter an official coupon or event code to credit K-Ching or Astrals straight to your account.</p>
+            </div>
+          </div>
+
+          <form class="tu-promo-form" data-topup-promo-form novalidate>
+            <label class="tu-promo-label" for="tu-promo-code-input">Coupon / Promo Code</label>
+            <div class="tu-promo-field">
+              <input
+                id="tu-promo-code-input"
+                type="text"
+                class="tu-promo-input"
+                data-topup-promo-input
+                value="${escapeHtml(this.promoCodeInput)}"
+                placeholder="Enter promo code (e.g. ASTRALWELCOME)"
+                maxlength="32"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+                ${this.busyProductId ? "disabled" : ""}
+              />
+              <button
+                type="button"
+                class="tu-promo-clear"
+                data-topup-promo-clear
+                aria-label="Clear promo code"
+                ${this.promoCodeInput.length === 0 || this.busyProductId ? "hidden" : ""}
+              >${SVG_CLOSE_ICON}</button>
+            </div>
+
+            <button
+              type="submit"
+              class="tu-btn-primary tu-promo-submit"
+              data-topup-promo-submit
+              ${canSubmit ? "" : "disabled"}
+            >
+              ${isBusy ? "Redeeming Code..." : "Redeem Code"}
+            </button>
+          </form>
+
+          ${receiptHtml}
+
+          <p class="tu-promo-note">Codes are not case-sensitive · Each code may be redeemed once per account and is verified atomically on the server.</p>
+        </section>
+
+        <section class="tu-promo-right" aria-label="Account Balance and Redemption History">
+          <h3 class="tu-summary-title">Account Balance</h3>
+          <div class="tu-promo-wallet-strip">
+            <div class="tu-promo-wallet-card">
+              <div class="tu-promo-wallet-k">${SVG_KCHING_ICON}<span>K-Ching</span></div>
+              <strong>${this.kchingBalance.toLocaleString()}</strong>
+            </div>
+            <div class="tu-promo-wallet-card is-astral">
+              <div class="tu-promo-wallet-k">${SVG_ASTRAL_ICON}<span>Astrals</span></div>
+              <strong>${this.astrals.toLocaleString()} <em>(${currentWishes}W)</em></strong>
+            </div>
+          </div>
+
+          <div class="tu-promo-history-head">
+            <h4>Recent Redemptions</h4>
+            <span>${this.promoHistory.length} claimed</span>
+          </div>
+          ${historyHtml}
+        </section>
+      </div>
+    `;
+  }
+
   private renderOddsTab(): string {
     const oddsRows = buildLootBoxOddsSummary()
       .map(
@@ -963,6 +1261,8 @@ export class TopUpModalController {
       bodyHtml = this.renderStoreTab(remDays);
     } else if (this.tab === "convert") {
       bodyHtml = this.renderConvertTab();
+    } else if (this.tab === "promo") {
+      bodyHtml = this.renderPromoTab();
     } else {
       bodyHtml = this.renderOddsTab();
     }
@@ -997,6 +1297,7 @@ export class TopUpModalController {
           <nav class="tu-tabs" role="tablist" aria-label="Treasury Sections">
             <button type="button" role="tab" aria-selected="${this.tab === "store"}" class="tu-tab${this.tab === "store" ? " is-active" : ""}" data-topup-tab="store">Crystal Shop</button>
             <button type="button" role="tab" aria-selected="${this.tab === "convert"}" class="tu-tab${this.tab === "convert" ? " is-active" : ""}" data-topup-tab="convert">Exchange for Wishes</button>
+            <button type="button" role="tab" aria-selected="${this.tab === "promo"}" class="tu-tab${this.tab === "promo" ? " is-active" : ""}" data-topup-tab="promo">Promo Codes</button>
             <button type="button" role="tab" aria-selected="${this.tab === "odds"}" class="tu-tab${this.tab === "odds" ? " is-active" : ""}" data-topup-tab="odds">Wish Rates &amp; Pity</button>
           </nav>
 

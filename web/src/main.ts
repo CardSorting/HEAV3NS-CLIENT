@@ -3674,6 +3674,15 @@ async function bootstrap(): Promise<void> {
         inpChat.value = "";
         return;
       }
+      if (lowerCmd === "/promo" || lowerCmd === "/coupon") {
+        topUpModal.syncWallet({
+          kchingBalance: cashShop.getWalletBalance(),
+          astrals: economyLedger.getWallet().astrals,
+        });
+        void topUpModal.open("promo");
+        inpChat.value = "";
+        return;
+      }
       if (lowerCmd === "/rates" || lowerCmd === "/odds") {
         topUpModal.syncWallet({
           kchingBalance: cashShop.getWalletBalance(),
