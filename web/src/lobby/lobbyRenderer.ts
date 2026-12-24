@@ -1,18 +1,13 @@
 /**
- * Modern Anime / Gacha Character Select & 2nd-Class Creation Renderer (`lobbyRenderer.ts`).
+ * Modern Anime / Gacha Landscape Character Select & 2nd-Class Creation Renderer (`lobbyRenderer.ts`).
  *
  * Inspired by Zenless Zone Zero, Wuthering Waves, and Honkai: Star Rail:
+ *   - Strictly Landscape-First across all viewports (mobile landscape, tablet, laptop, desktop, ultrawide/4K).
  *   - Full-bleed unobstructed 3D Hero Stage (`.lob-stage-viewport`) mathematically framed via
  *     exact `camera.setViewOffset` so zero chrome ever clips head, weapons, or pedestal.
- *   - Editorial bottom-left hero typography + 1-tap Ready Pose trigger (zero stacked pill clutter).
- *   - Character Select:
- *       * Mobile Portrait: compact bottom gacha portrait strip + `+ NEW` slot + flagship Enter CTA
- *       * Mobile Landscape: true side-by-side 56/44 split with 3×2 gacha portrait grid (zero scroll trap)
- *       * Desktop: sweeping 3D showcase + sleek frosted right 2×3 gacha portrait deck + Enter CTA
- *   - Character Create:
- *       * Mobile Portrait & Landscape: horizontal 8-hero portrait strip + `✦ Create` / `📊 Combat Kit`
- *         2-tab bottom/side sheet so Nickname & Create CTA are ALWAYS above the fold with zero scrolling.
- *       * Desktop: 3-column showcase with full Show-Don't-Tell PvP pedagogy deck.
+ *   - Authored inline SVG iconography (zero OS-inconsistent emoji glyphs), PvP/Town role transparency,
+ *     safe two-step inline character deletion, live inline nickname validation + lore name randomizer,
+ *     and full scroll-position preservation across both axes.
  */
 import { isCharacterPvpEligible } from "../characters/heroes/index.ts";
 import {
@@ -25,7 +20,12 @@ import {
 } from "../branding/brandIdentity.ts";
 import { resolveEffectivePvpEligible } from "../releaseConfig.ts";
 import { bindDragScroll } from "../ui/touchDragScroll.ts";
-import { MAX_CHARACTER_SLOTS, PVP_START_LEVEL, type LobbyState } from "./lobbyState.ts";
+import {
+  MAX_CHARACTER_SLOTS,
+  PVP_START_LEVEL,
+  validateNickname,
+  type LobbyState,
+} from "./lobbyState.ts";
 import type {
   LobbyCharacterTemplate,
   LobbySecondClassSpec,
@@ -39,10 +39,13 @@ export interface LobbyDomActions {
   onSelectSecondClass: (secondClassId: string) => void;
   onSelectCreateMobileTab: (tab: LobbyCreateMobileTab) => void;
   onNicknameInput: (value: string) => void;
+  onRandomizeNickname?: () => void;
   onConfirmCreate: () => void;
   onOpenCreateLobby: () => void;
   onOpenSelectScreen: () => void;
   onSelectRosterChar: (uid: string) => void;
+  onRequestDeleteRosterChar?: (uid: string) => void;
+  onCancelDeleteRosterChar?: () => void;
   onDeleteRosterChar: (uid: string) => void;
   onPlayReadyPose: () => void;
   onToggleOutfitPreview?: () => void;
@@ -52,6 +55,67 @@ export interface LobbyDomActions {
 export interface LobbyOutfitBadgeState {
   enabled: boolean;
   label: string;
+}
+
+export interface LobbyRenderOptions {
+  enteringWorld?: boolean;
+  createMobileTab?: LobbyCreateMobileTab;
+  outfitState?: LobbyOutfitBadgeState;
+  pendingDeleteUid?: string | null;
+}
+
+const SVG_ICONS = {
+  back: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg>`,
+  plus: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>`,
+  plusLg: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
+  play: `<svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6.2 4.6a1 1 0 0 1 1.5-.86l8.2 5.4a1 1 0 0 1 0 1.72l-8.2 5.4a1 1 0 0 1-1.5-.86V4.6Z"/></svg>`,
+  wardrobe: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 4.5a2.5 2.5 0 0 0 5 0"/><path d="M7.5 4.5 4 7l1.8 2.8L7 9v7h6V9l1.2.8L16 7l-3.5-2.5"/></svg>`,
+  trash: `<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6h11M8 6V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V6m-6.2 0 .7 9.6a1 1 0 0 0 1 .9h5a1 1 0 0 0 1-.9L14.2 6"/></svg>`,
+  sword: `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.8 3.2 2 2-7.8 7.8-2.6.6.6-2.6 7.8-7.8Z"/><path d="m5.5 11.5 3 3M3.5 16.5l2.5-2.5"/></svg>`,
+  village: `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 9.5 10 4l6.5 5.5"/><path d="M5.5 8.5v7.5h9V8.5"/><path d="M8.5 16v-4h3v4"/></svg>`,
+  spark: `<svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M10 2.2 12 8l5.8 2-5.8 2-2 5.8-2-5.8L2.2 10 8 8l2-5.8Z"/></svg>`,
+  chart: `<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15.5h12M6.5 15.5v-5M10 15.5v-9M13.5 15.5v-7"/></svg>`,
+  dice: `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="2.5"/><circle cx="7.3" cy="7.3" r="1" fill="currentColor" stroke="none"/><circle cx="12.7" cy="7.3" r="1" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="7.3" cy="12.7" r="1" fill="currentColor" stroke="none"/><circle cx="12.7" cy="12.7" r="1" fill="currentColor" stroke="none"/></svg>`,
+  spin: `<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.7-4.2"/><path d="M16 4.2v3.3h-3.3"/></svg>`,
+} as const;
+
+const LORE_NAME_POOL: Readonly<Record<string, readonly string[]>> = {
+  elsword: ["Vaelion", "Solcrest", "Dawnblade", "Aurelius", "Sunveil", "Radiant"],
+  aisha: ["Lyris", "Starweaver", "Astria", "Celestia", "Vespera", "Lumira"],
+  rena: ["Sylvara", "Galewing", "Zephyra", "Verdant", "Windveil", "Briar"],
+  raven: ["Kaelen", "Duskedge", "Noctis", "Umbra", "Ashen", "Cinder"],
+  eve: ["Seraphis", "Aetheria", "Halcyon", "Valkyra", "Oriana", "Nova"],
+  chung: ["Orindel", "Aegis", "Bastion", "Valiant", "Citadel", "Ward"],
+  ara: ["Hanabi", "Lotus", "Kitsune", "Soraia", "Sakura", "Mirai"],
+  elesis: ["Astrida", "Crimson", "Valerie", "Pyra", "Ignis", "Flare"],
+};
+
+/**
+ * Deterministically picks a unique, valid (2-12 char) Astralyn fighter nickname
+ * tailored to the chosen hero while avoiding every name already in the roster.
+ */
+export function generateAstralynNickname(
+  heroId: string,
+  existingRoster: readonly SavedLobbyCharacter[],
+  seed = Date.now()
+): string {
+  const pool = LORE_NAME_POOL[heroId] ?? LORE_NAME_POOL.elsword;
+  const taken = new Set(existingRoster.map((c) => c.nickname.toLowerCase()));
+  const start = Math.abs(Math.floor(seed)) % pool.length;
+  for (let i = 0; i < pool.length; i++) {
+    const candidate = pool[(start + i) % pool.length];
+    if (!taken.has(candidate.toLowerCase()) && validateNickname(candidate, existingRoster).ok) {
+      return candidate;
+    }
+  }
+  const base = pool[start].slice(0, 9);
+  for (let suffix = 2; suffix < 100; suffix++) {
+    const candidate = `${base}${suffix}`;
+    if (!taken.has(candidate.toLowerCase()) && validateNickname(candidate, existingRoster).ok) {
+      return candidate;
+    }
+  }
+  return `Hero${Math.abs(seed % 900) + 100}`;
 }
 
 function escapeHtml(s: string): string {
@@ -75,7 +139,6 @@ function renderArenaRangeSvg(sc: LobbySecondClassSpec): string {
       const h = Math.max(8, Math.round((z.val / 100) * 44));
       const y = 58 - h;
       const op = (0.22 + (z.val / 100) * 0.68).toFixed(2);
-      // Place numeric value cleanly inside tall bars OR safely above short bars so it NEVER collides with baseline y=58
       const valY = h >= 18 ? y + 13 : Math.max(22, y - 4);
       return `<g class="lob-zone-col" data-zone-col="${z.key}">
         <rect x="${z.x}" y="12" width="68" height="46" rx="6" fill="rgba(255,255,255,0.035)" stroke="rgba(255,255,255,0.09)" stroke-width="1" />
@@ -193,6 +256,26 @@ function renderMiniRangeFingerprint(zones: [number, number, number], accent: str
   </div>`;
 }
 
+function evaluateNicknameUiState(
+  draft: string,
+  roster: readonly SavedLobbyCharacter[]
+): {
+  len: number;
+  status: "empty" | "ok" | "err";
+  message: string;
+} {
+  const trimmed = draft.trim();
+  const len = trimmed.length;
+  if (len === 0) {
+    return { len: 0, status: "empty", message: "2–12 letters, numbers, _ or -" };
+  }
+  const check = validateNickname(draft, roster);
+  if (check.ok) {
+    return { len, status: "ok", message: "Name ready" };
+  }
+  return { len, status: "err", message: check.error ?? "Invalid nickname" };
+}
+
 /**
  * Updates the lobby UI chrome around the persistent full-bleed 3D `<canvas id="lobby-stage-canvas">`
  * without destroying/recreating the WebGL context on clicks or typing.
@@ -206,7 +289,8 @@ export function renderLobbyChrome(
   actions: LobbyDomActions,
   enteringWorld = false,
   createMobileTab: LobbyCreateMobileTab = "create",
-  outfitState: LobbyOutfitBadgeState = { enabled: true, label: "" }
+  outfitState: LobbyOutfitBadgeState = { enabled: true, label: "" },
+  pendingDeleteUid: string | null = null
 ): void {
   const outfitEnabled = outfitState.enabled;
   const outfitLabel = outfitState.label;
@@ -221,8 +305,11 @@ export function renderLobbyChrome(
   const caretStart = focusedNick ? (document.activeElement as HTMLInputElement).selectionStart : null;
   const caretEnd = focusedNick ? (document.activeElement as HTMLInputElement).selectionEnd : null;
 
-  const prevStripScroll =
-    chromeEl.querySelector<HTMLElement>(".lob-gacha-strip, .lob-pick-list")?.scrollLeft ?? 0;
+  // Preserve BOTH horizontal and vertical scroll positions across strips and scrollable pedagogy panes
+  const prevStripEl = chromeEl.querySelector<HTMLElement>(".lob-gacha-strip, .lob-pick-list");
+  const prevStripScrollLeft = prevStripEl?.scrollLeft ?? 0;
+  const prevStripScrollTop = prevStripEl?.scrollTop ?? 0;
+  const prevPedScrollTop = chromeEl.querySelector<HTMLElement>(".lob-ped-scroll")?.scrollTop ?? 0;
 
   const statusLabel =
     serverStatus === "online" ? "ONLINE" : serverStatus === "connecting" ? "SYNC" : "LOCAL";
@@ -237,6 +324,10 @@ export function renderLobbyChrome(
     const secondClasses = state.getSecondClasses(activeTpl.id);
     const activeSc = state.getActiveCreateSecondClass() ?? secondClasses[0] ?? null;
     const accent = activeSc?.accent ?? activeTpl.accent;
+    const createEligible = resolveEffectivePvpEligible(
+      isCharacterPvpEligible(activeTpl.id, activeSc?.id)
+    );
+    const nickUi = evaluateNicknameUiState(state.nicknameDraft, state.roster);
 
     const rosterButtons = state.manifest.characters
       .map((c) => {
@@ -332,7 +423,7 @@ export function renderLobbyChrome(
           <div class="lob-ped-block">
             <div class="lob-ped-head">
               <span class="lob-section-lbl">2.5D ARENA SWEET-SPOT</span>
-              <span class="lob-ped-hint">Tap skill to pulse</span>
+              <span class="lob-ped-hint">Tap skill to highlight</span>
             </div>
             ${renderArenaRangeSvg(activeSc)}
           </div>
@@ -381,8 +472,15 @@ export function renderLobbyChrome(
               )
               .join("")}
           </div>
+          <div class="lob-quick-combos">
+            <span class="lob-section-lbl">CORE INPUTS</span>
+            <div class="lob-quick-combo-row">${renderComboKeycaps(activeSc.signatureCombos.slice(0, 2))}</div>
+          </div>
         </div>`
       : "";
+
+    const inputStateClass =
+      nickUi.status === "ok" ? " is-valid" : nickUi.status === "err" ? " is-invalid" : "";
 
     chromeEl.innerHTML = `
       <header class="lob-topbar">
@@ -393,11 +491,11 @@ export function renderLobbyChrome(
         <div class="lob-top-actions">
           ${
             state.roster.length > 0
-              ? `<button type="button" class="lob-nav-btn" data-action="go-select">← Roster (${state.roster.length}/${MAX_CHARACTER_SLOTS})</button>`
+              ? `<button type="button" class="lob-nav-btn" data-action="go-select">${SVG_ICONS.back}<span>Roster (${state.roster.length}/${MAX_CHARACTER_SLOTS})</span></button>`
               : ""
           }
           <span class="lob-srv-pill ${statusCls}" aria-label="Online Status">
-            ● ${statusLabel}
+            <i class="lob-srv-dot" aria-hidden="true"></i>${statusLabel}
           </span>
         </div>
       </header>
@@ -415,21 +513,24 @@ export function renderLobbyChrome(
             <div class="lob-id-kicker">
               <span class="lob-id-lv">LV.${PVP_START_LEVEL}</span>
               <span class="lob-id-class">${escapeHtml(activeSc?.archetype ?? activeTpl.weaponLabel)}</span>
+              <span class="lob-id-role-badge ${createEligible ? "pvp" : "town"}">${createEligible ? "PvP Arena Ready" : "Town Showcase"}</span>
             </div>
             <div class="lob-id-row">
               <div class="lob-id-name">${escapeHtml(activeScDisplayName)}</div>
-              <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
-              <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Winter Atelier Package"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Winter Atelier Package"}">👗</button>
+              <div class="lob-fab-group">
+                <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose (R)" aria-label="Play Ready Pose">${SVG_ICONS.play}</button>
+                <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look (O)" : "Preview Winter Atelier Package (O)"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Preview Winter Atelier Package"}">${SVG_ICONS.wardrobe}</button>
+              </div>
             </div>
-            <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">✦ ${escapeHtml(outfitLabel)}</span>` : ""} · Instant All-Skills Unlocked</div>
+            <div class="lob-id-sub">${escapeHtml(activeHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">${escapeHtml(outfitLabel)}</span>` : ""} · All Skills Unlocked</div>
           </div>
-          <span class="lob-spin-hint" aria-hidden="true">↔ 360°</span>
+          <span class="lob-spin-hint" aria-hidden="true">${SVG_ICONS.spin}<span>Drag 360°</span></span>
         </div>
 
         <aside class="lob-info-card lob-pedagogy-card" aria-label="2nd Class Visual Pedagogy and Creation" style="--char-accent:${accent};">
           <div class="lob-mob-create-tabs" role="tablist" aria-label="Creation Tabs">
-            <button type="button" class="lob-mtab${createMobileTab === "create" ? " active" : ""}" data-create-tab="create" role="tab" aria-selected="${createMobileTab === "create"}">✦ Create</button>
-            <button type="button" class="lob-mtab${createMobileTab === "kit" ? " active" : ""}" data-create-tab="kit" role="tab" aria-selected="${createMobileTab === "kit"}">📊 Combat Kit</button>
+            <button type="button" class="lob-mtab${createMobileTab === "create" ? " active" : ""}" data-create-tab="create" role="tab" aria-selected="${createMobileTab === "create"}">${SVG_ICONS.spark}<span>Create</span></button>
+            <button type="button" class="lob-mtab${createMobileTab === "kit" ? " active" : ""}" data-create-tab="kit" role="tab" aria-selected="${createMobileTab === "kit"}">${SVG_ICONS.chart}<span>Combat Kit</span></button>
           </div>
 
           <div class="lob-ped-scroll">
@@ -440,18 +541,33 @@ export function renderLobbyChrome(
             ${secondClassArrayHtml}
             ${quickCreateKitHtml}
             <div class="lob-form-row">
-              <input
-                id="lobby-nick-input"
-                type="text"
-                maxlength="12"
-                autocomplete="off"
-                class="lob-nick-input"
-                value="${escapeHtml(state.nicknameDraft)}"
-                placeholder="Fighter nickname (2–12 chars)..."
-                aria-label="Fighter nickname"
-              />
+              <div class="lob-nick-field">
+                <div class="lob-nick-wrap">
+                  <input
+                    id="lobby-nick-input"
+                    type="text"
+                    maxlength="12"
+                    autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="words"
+                    spellcheck="false"
+                    enterkeyhint="done"
+                    class="lob-nick-input${inputStateClass}"
+                    value="${escapeHtml(state.nicknameDraft)}"
+                    placeholder="Fighter name (2–12 chars)"
+                    aria-label="Fighter nickname"
+                    aria-describedby="lobby-nick-hint"
+                    aria-invalid="${nickUi.status === "err"}"
+                  />
+                  <button type="button" class="lob-rand-btn" data-action="randomize-nick" title="Generate Astralyn Name" aria-label="Generate random fighter name">${SVG_ICONS.dice}</button>
+                </div>
+                <div class="lob-nick-meta">
+                  <span id="lobby-nick-hint" class="lob-nick-hint ${nickUi.status === "ok" ? "ok" : nickUi.status === "err" ? "err" : ""}">${escapeHtml(nickUi.message)}</span>
+                  <span id="lobby-nick-count" class="lob-nick-count">${nickUi.len}/12</span>
+                </div>
+              </div>
               <button type="button" class="lob-cta-primary" data-action="confirm-create">
-                ⚔ Create ${escapeHtml(activeScShort)}
+                ${SVG_ICONS.sword}<span>Create ${escapeHtml(activeScShort)}</span>
               </button>
             </div>
           </div>
@@ -459,13 +575,15 @@ export function renderLobbyChrome(
       </div>
     `;
   } else {
-    // Flagship Modern Anime/Gacha Character Select Screen
+    // Flagship Modern Anime/Gacha Landscape Character Select Screen
     const sel = state.getSelectedCharacter();
     const selSc = state.getSelectedSecondClass();
     const selAccent = selSc?.accent ?? activeTpl.accent;
     const selEligible = sel
       ? resolveEffectivePvpEligible(isCharacterPvpEligible(sel.characterId, sel.secondClassId))
       : false;
+    const confirmingChar =
+      pendingDeleteUid && sel && pendingDeleteUid === sel.uid ? sel : null;
 
     const gachaCards: string[] = [];
     for (let i = 0; i < state.roster.length; i++) {
@@ -473,6 +591,7 @@ export function renderLobbyChrome(
       const tpl = state.getTemplate(ch.characterId) ?? activeTpl;
       const chSc = state.getSecondClass(ch.characterId, ch.secondClassId);
       const isSel = sel?.uid === ch.uid;
+      const isPendingDel = confirmingChar?.uid === ch.uid;
       const portraitPath =
         ch.cutinImage ??
         chSc?.cutinImage ??
@@ -496,7 +615,7 @@ export function renderLobbyChrome(
         <span class="lob-gc-lv">Lv.${ch.level}</span>
         ${
           isSel
-            ? `<button type="button" class="lob-gc-del" data-delete-uid="${ch.uid}" title="Delete ${escapeHtml(chDisplayNick)}" aria-label="Delete ${escapeHtml(chDisplayNick)}">✕</button>`
+            ? `<button type="button" class="lob-gc-del${isPendingDel ? " pending" : ""}" data-delete-uid="${ch.uid}" title="Delete ${escapeHtml(chDisplayNick)}" aria-label="Delete ${escapeHtml(chDisplayNick)}">${SVG_ICONS.trash}</button>`
             : ""
         }
         <div class="lob-gc-foot">
@@ -513,20 +632,35 @@ export function renderLobbyChrome(
         data-action="go-create"
         aria-label="Create new Lv.${PVP_START_LEVEL} 2nd-class fighter"
       >
-        <span class="lob-gc-plus">＋</span>
+        <span class="lob-gc-plus">${SVG_ICONS.plusLg}</span>
         <span class="lob-gc-add-lbl">NEW</span>
       </button>`);
     }
 
+    const enterIcon = enteringWorld
+      ? ""
+      : selEligible
+        ? SVG_ICONS.sword
+        : SVG_ICONS.village;
     const enterLabel = enteringWorld
       ? `ENTERING WORLD...`
       : selEligible
-        ? `⚔ ENTER WORLD`
-        : `🏘 ENTER VILLAGE`;
+        ? `ENTER WORLD`
+        : `ENTER VILLAGE`;
 
     const selDisplayNick = sel ? sanitizeBrandText(sel.nickname) : "";
     const selDisplayClass = sel ? getClassDisplayName(sel.secondClassId ?? sel.classTitle, sel.classTitle) : "";
     const selHeroName = getHeroDisplayName(activeTpl.id, activeTpl.name);
+
+    const deleteConfirmHtml = confirmingChar
+      ? `<div class="lob-del-confirm" role="alert">
+          <span class="lob-del-confirm-copy">Remove <strong>${escapeHtml(sanitizeBrandText(confirmingChar.nickname))}</strong>?</span>
+          <div class="lob-del-confirm-actions">
+            <button type="button" class="lob-del-cancel" data-action="cancel-delete">Cancel</button>
+            <button type="button" class="lob-del-yes" data-confirm-delete-uid="${confirmingChar.uid}">Delete</button>
+          </div>
+        </div>`
+      : "";
 
     chromeEl.innerHTML = `
       <header class="lob-topbar">
@@ -536,7 +670,7 @@ export function renderLobbyChrome(
         </div>
         <div class="lob-top-actions">
           <span class="lob-srv-pill ${statusCls}" aria-label="Online Status">
-            ● ${statusLabel}
+            <i class="lob-srv-dot" aria-hidden="true"></i>${statusLabel}
           </span>
         </div>
       </header>
@@ -551,17 +685,20 @@ export function renderLobbyChrome(
                   <div class="lob-id-kicker">
                     <span class="lob-id-lv">LV.${sel.level}</span>
                     <span class="lob-id-class">${escapeHtml(selDisplayClass)}</span>
+                    <span class="lob-id-role-badge ${selEligible ? "pvp" : "town"}">${selEligible ? "PvP Arena Ready" : "Town Showcase"}</span>
                   </div>
                   <div class="lob-id-row">
                     <div class="lob-id-name">${escapeHtml(selDisplayNick)}</div>
-                    <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose" aria-label="Play Ready Pose">🎬</button>
-                    <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look" : "Show Equipped Wardrobe"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Show Equipped Wardrobe"}">👗</button>
+                    <div class="lob-fab-group">
+                      <button type="button" class="lob-pose-fab" data-action="play-pose" title="Play Ready Pose (R)" aria-label="Play Ready Pose">${SVG_ICONS.play}</button>
+                      <button type="button" class="lob-outfit-fab${outfitEnabled ? " active" : ""}" data-action="toggle-outfit" aria-pressed="${outfitEnabled}" title="${outfitEnabled ? "Switch to Base Armor Look (O)" : "Show Equipped Wardrobe (O)"}" aria-label="${outfitEnabled ? "Switch to Base Armor Look" : "Show Equipped Wardrobe"}">${SVG_ICONS.wardrobe}</button>
+                    </div>
                   </div>
-                  <div class="lob-id-sub">${escapeHtml(selHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">✦ ${escapeHtml(outfitLabel)}</span>` : ""} · ${selEligible ? "⚔ PvP Arena &amp; Astralyn Realms" : "🏘 Astralyn Realms"}</div>
+                  <div class="lob-id-sub">${escapeHtml(selHeroName)}${outfitLabel ? ` · <span class="lob-outfit-tag">${escapeHtml(outfitLabel)}</span>` : ""} · ${selEligible ? "PvP Arena &amp; Astralyn Realms" : "Astralyn Realms"}</div>
                 </div>`
               : ""
           }
-          <span class="lob-spin-hint" aria-hidden="true">↔ 360°</span>
+          <span class="lob-spin-hint" aria-hidden="true">${SVG_ICONS.spin}<span>Drag 360°</span></span>
         </div>
 
         <aside class="lob-select-dock" aria-label="Character Roster">
@@ -570,16 +707,17 @@ export function renderLobbyChrome(
             <div class="lob-dock-head-right">
               ${
                 state.roster.length < MAX_CHARACTER_SLOTS
-                  ? `<button type="button" class="lob-dock-new-btn" data-action="go-create" aria-label="Create new character">＋ New</button>`
+                  ? `<button type="button" class="lob-dock-new-btn" data-action="go-create" aria-label="Create new character">${SVG_ICONS.plus}<span>New</span></button>`
                   : ""
               }
               <span class="lob-dock-count">${state.roster.length} / ${MAX_CHARACTER_SLOTS}</span>
             </div>
           </div>
+          ${deleteConfirmHtml}
           <div class="lob-gacha-strip">${gachaCards.join("")}</div>
           <div class="lob-dock-cta">
             <button type="button" class="lob-cta-primary start" data-action="start-game" ${!sel || enteringWorld ? "disabled" : ""}>
-              <span>${enterLabel}</span>
+              ${enterIcon}<span>${enterLabel}</span>
               ${sel && !enteringWorld ? `<em class="lob-cta-who">${escapeHtml(selDisplayNick)}</em>` : ""}
             </button>
           </div>
@@ -588,18 +726,24 @@ export function renderLobbyChrome(
     `;
   }
 
-  // Restore scroll position on portrait strips & bind smooth drag-to-scroll on active axis
+  // Restore BOTH scroll axes on portrait strips & pedagogy pane, and bind smooth drag-to-scroll
   const newStrip = chromeEl.querySelector<HTMLElement>(".lob-gacha-strip, .lob-pick-list");
   if (newStrip) {
     const isVertical = newStrip.scrollHeight > newStrip.clientHeight + 4;
-    if (prevStripScroll > 0 && !isVertical) newStrip.scrollLeft = prevStripScroll;
+    if (prevStripScrollLeft > 0 && !isVertical) newStrip.scrollLeft = prevStripScrollLeft;
+    if (prevStripScrollTop > 0 && isVertical) newStrip.scrollTop = prevStripScrollTop;
     bindDragScroll(newStrip, isVertical ? "y" : "x");
   }
   const pedScroll = chromeEl.querySelector<HTMLElement>(".lob-ped-scroll");
-  if (pedScroll) bindDragScroll(pedScroll, "y");
+  if (pedScroll) {
+    if (prevPedScrollTop > 0) pedScroll.scrollTop = prevPedScrollTop;
+    bindDragScroll(pedScroll, "y");
+  }
 
-  // Bind declarative event handlers
+  // Bind declarative event handlers with zero-reflow surgical nickname validation feedback
   const nickInput = chromeEl.querySelector<HTMLInputElement>("#lobby-nick-input");
+  const nickHintEl = chromeEl.querySelector<HTMLElement>("#lobby-nick-hint");
+  const nickCountEl = chromeEl.querySelector<HTMLElement>("#lobby-nick-count");
   if (nickInput) {
     if (focusedNick) {
       nickInput.focus();
@@ -607,7 +751,21 @@ export function renderLobbyChrome(
         nickInput.setSelectionRange(caretStart, caretEnd);
       }
     }
-    nickInput.oninput = () => actions.onNicknameInput(nickInput.value);
+    nickInput.oninput = () => {
+      const val = nickInput.value;
+      actions.onNicknameInput(val);
+      const next = evaluateNicknameUiState(val, state.roster);
+      nickInput.classList.toggle("is-valid", next.status === "ok");
+      nickInput.classList.toggle("is-invalid", next.status === "err");
+      nickInput.setAttribute("aria-invalid", String(next.status === "err"));
+      if (nickHintEl) {
+        nickHintEl.textContent = next.message;
+        nickHintEl.className = `lob-nick-hint${next.status === "ok" ? " ok" : next.status === "err" ? " err" : ""}`;
+      }
+      if (nickCountEl) {
+        nickCountEl.textContent = `${next.len}/12`;
+      }
+    };
     nickInput.onkeydown = (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
@@ -615,6 +773,22 @@ export function renderLobbyChrome(
       }
     };
   }
+
+  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="randomize-nick"]').forEach((btn) => {
+    btn.onclick = () => {
+      if (actions.onRandomizeNickname) {
+        actions.onRandomizeNickname();
+      } else {
+        const nextName = generateAstralynNickname(activeTpl.id, state.roster);
+        actions.onNicknameInput(nextName);
+        if (nickInput) {
+          nickInput.value = nextName;
+          nickInput.dispatchEvent(new Event("input"));
+          nickInput.focus();
+        }
+      }
+    };
+  });
 
   chromeEl.querySelectorAll<HTMLButtonElement>("[data-pick-char]").forEach((btn) => {
     btn.onclick = () => actions.onSelectCreateTemplate(btn.dataset.pickChar ?? "elsword");
@@ -669,7 +843,24 @@ export function renderLobbyChrome(
   chromeEl.querySelectorAll<HTMLButtonElement>("[data-delete-uid]").forEach((btn) => {
     btn.onclick = (e) => {
       e.stopPropagation();
-      actions.onDeleteRosterChar(btn.dataset.deleteUid ?? "");
+      const uid = btn.dataset.deleteUid ?? "";
+      if (actions.onRequestDeleteRosterChar) {
+        actions.onRequestDeleteRosterChar(uid);
+      } else {
+        actions.onDeleteRosterChar(uid);
+      }
+    };
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>("[data-confirm-delete-uid]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      actions.onDeleteRosterChar(btn.dataset.confirmDeleteUid ?? "");
+    };
+  });
+  chromeEl.querySelectorAll<HTMLButtonElement>('[data-action="cancel-delete"]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      actions.onCancelDeleteRosterChar?.();
     };
   });
   chromeEl.querySelectorAll<HTMLElement>('[data-action="go-create"]').forEach((el) => {

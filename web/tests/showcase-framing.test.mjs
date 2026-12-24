@@ -239,5 +239,73 @@ test("Mobile Landscape-Only Lock strictly blocks portrait play with zero bypasse
   assert.ok(!hudCss.includes("body.lobby-mode #el-rotate-hint"), "Lobby must not hide portrait lock gate");
   assert.ok(!hudCss.includes("body.boutique-open #el-rotate-hint"), "Boutique must not hide portrait lock gate");
   assert.match(hudCss, /body\.portrait-locked\s+#el-rotate-hint\s*\{[^}]*display:\s*flex\s*!important;/);
+  assert.match(
+    hudCss,
+    /@media\s*\(orientation:\s*portrait\)\s*\{\s*body\.mobile-ui\s+#el-rotate-hint/,
+    "Universal @media (orientation: portrait) gate must lock portrait viewports across all screen widths"
+  );
   assert.equal(manifest.orientation, "landscape", "Web App Manifest must declare landscape orientation");
+
+  // Zero dead portrait-stacking lobby CSS, universal dynamic container queries, virtual keyboard guard & 16px no-zoom coarse input
+  const lobbyStart = hudCss.indexOf(".lobby-overlay {");
+  const lobbyEnd = hudCss.indexOf(".el-window.kst-window {", lobbyStart);
+  assert.ok(lobbyStart !== -1 && lobbyEnd > lobbyStart, "Lobby CSS section bounds must be valid");
+  const lobbyCss = hudCss.slice(lobbyStart, lobbyEnd);
+  assert.ok(
+    !lobbyCss.includes("orientation: portrait"),
+    "Landscape-only lobby CSS must not carry dead portrait-stacking media blocks"
+  );
+  assert.ok(lobbyCss.includes("container-name: lob-dock"), "Lobby select dock must declare container query context");
+  assert.ok(lobbyCss.includes("container-name: lob-ped"), "Lobby create pedagogy card must declare container query context");
+  assert.ok(lobbyCss.includes("container-name: lob-stage"), "Lobby stage viewport must declare container query context");
+  assert.ok(lobbyCss.includes("@container lob-dock"), "Lobby dock must adapt cards via container queries");
+  assert.ok(lobbyCss.includes("max-height: 330px"), "Lobby create screen must guard against soft virtual keyboard compression");
+  assert.match(
+    lobbyCss,
+    /@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.lob-nick-input\s*\{[^}]*font-size:\s*16px;/,
+    "Coarse-pointer nickname input must use 16px font-size to prevent iOS Safari focus auto-zoom"
+  );
+});
+
+test("Landscape framing holds across ultrawide/4K & compact phones, and interrupted gesture hardening is wired", () => {
+  const extraLandscapes = [
+    { name: "iPhone SE Landscape 667x375", w: 667, h: 375 },
+    { name: "Laptop 1280x720", w: 1280, h: 720 },
+    { name: "Ultrawide 2560x1080", w: 2560, h: 1080 },
+    { name: "Ultrawide 3440x1440", w: 3440, h: 1440 },
+  ];
+  for (const vp of extraLandscapes) {
+    for (const mode of ["select", "create"]) {
+      const safeRect = computeLobbySafeRect(vp.w, vp.h, mode);
+      const res = computeShowcaseCameraFraming({
+        viewportW: vp.w,
+        viewportH: vp.h,
+        safeRect,
+        fovDeg: 34,
+        worldHeight: 2.15,
+        worldWidth: 1.55,
+        heightFillRatio: 0.78,
+        widthFillRatio: 0.78,
+        verticalCenterBias: 0.53,
+        minDist: 3.6,
+        maxDist: 9.8,
+      });
+      assert.ok(res.projectedBounds.top >= safeRect.y, `${vp.name} [${mode}] top clipped`);
+      assert.ok(res.projectedBounds.bottom <= safeRect.y + safeRect.height, `${vp.name} [${mode}] bottom clipped`);
+      assert.ok(res.projectedBounds.left >= safeRect.x, `${vp.name} [${mode}] left clipped`);
+      assert.ok(res.projectedBounds.right <= safeRect.x + safeRect.width, `${vp.name} [${mode}] right clipped`);
+    }
+  }
+
+  // Interrupted gesture recovery (lostpointercapture + blur + single activePointerId) across drag scroll & 3D turntable
+  const dragSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../src/ui/touchDragScroll.ts"), "utf8");
+  const stageSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../src/lobby/lobbyStage3d.ts"), "utf8");
+  const touchSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../src/input/touchControls.ts"), "utf8");
+
+  assert.ok(dragSrc.includes("lostpointercapture"), "touchDragScroll.ts must recover from lostpointercapture");
+  assert.ok(dragSrc.includes('"blur"'), "touchDragScroll.ts must recover from window blur mid-drag");
+  assert.ok(stageSrc.includes("activePointerId"), "LobbyStage3D turntable must isolate primary pointer against multi-touch jumps");
+  assert.ok(stageSrc.includes("lostpointercapture"), "LobbyStage3D turntable must recover from lostpointercapture");
+  assert.ok(stageSrc.includes('"blur"'), "LobbyStage3D turntable must recover from window blur mid-drag");
+  assert.ok(touchSrc.includes("el.inert = nextPortraitLocked"), "Portrait lock gate must mark obscured roots inert");
 });

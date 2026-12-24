@@ -151,10 +151,29 @@ export function bindDragScroll(el: HTMLElement, axis: "x" | "y"): () => void {
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", finishPointer);
     window.removeEventListener("pointercancel", finishPointer);
+    window.removeEventListener("blur", resetInterruptedDrag);
+  };
+
+  const resetInterruptedDrag = () => {
+    if (activePointerId === null) return;
+    const pid = activePointerId;
+    detachWindowDragListeners();
+    activePointerId = null;
+    dragged = false;
+    velocity = 0;
+    el.classList.remove("is-drag-scrolling");
+    try {
+      if (el.hasPointerCapture?.(pid)) {
+        el.releasePointerCapture(pid);
+      }
+    } catch {
+      // ignore
+    }
   };
 
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (activePointerId !== null) return;
     if (isInteractiveTextControl(e.target)) return;
     stopInertia();
     activePointerId = e.pointerId;
@@ -166,6 +185,7 @@ export function bindDragScroll(el: HTMLElement, axis: "x" | "y"): () => void {
     window.addEventListener("pointermove", onPointerMove, { passive: false });
     window.addEventListener("pointerup", finishPointer);
     window.addEventListener("pointercancel", finishPointer);
+    window.addEventListener("blur", resetInterruptedDrag);
   };
 
   const onPointerMove = (e: PointerEvent) => {
@@ -251,6 +271,7 @@ export function bindDragScroll(el: HTMLElement, axis: "x" | "y"): () => void {
   };
 
   el.addEventListener("pointerdown", onPointerDown);
+  el.addEventListener("lostpointercapture", resetInterruptedDrag);
   el.addEventListener("click", onClickCapture, true);
   el.addEventListener("wheel", onWheel, { passive: false });
   el.addEventListener("dragstart", onDragStart);
@@ -259,6 +280,7 @@ export function bindDragScroll(el: HTMLElement, axis: "x" | "y"): () => void {
     stopInertia();
     detachWindowDragListeners();
     el.removeEventListener("pointerdown", onPointerDown);
+    el.removeEventListener("lostpointercapture", resetInterruptedDrag);
     el.removeEventListener("click", onClickCapture, true);
     el.removeEventListener("wheel", onWheel);
     el.removeEventListener("dragstart", onDragStart);
@@ -314,6 +336,8 @@ export function bindTurntableSpin(
   };
 
   const onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (activePointerId !== null) return;
     stopInertia();
     activePointerId = e.pointerId;
     lastX = e.clientX;
@@ -355,10 +379,26 @@ export function bindTurntableSpin(
     }
   };
 
+  const onInterrupt = () => {
+    if (activePointerId === null) return;
+    const pid = activePointerId;
+    activePointerId = null;
+    velocityPxPerMs = 0;
+    try {
+      if (el.hasPointerCapture?.(pid)) {
+        el.releasePointerCapture(pid);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   el.addEventListener("pointerdown", onPointerDown);
   el.addEventListener("pointermove", onPointerMove);
   el.addEventListener("pointerup", endDrag);
   el.addEventListener("pointercancel", endDrag);
+  el.addEventListener("lostpointercapture", onInterrupt);
+  window.addEventListener("blur", onInterrupt);
 
   return () => {
     stopInertia();
@@ -366,6 +406,8 @@ export function bindTurntableSpin(
     el.removeEventListener("pointermove", onPointerMove);
     el.removeEventListener("pointerup", endDrag);
     el.removeEventListener("pointercancel", endDrag);
+    el.removeEventListener("lostpointercapture", onInterrupt);
+    window.removeEventListener("blur", onInterrupt);
   };
 }
 

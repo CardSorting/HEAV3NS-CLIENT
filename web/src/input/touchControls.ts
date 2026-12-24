@@ -219,8 +219,11 @@ export class MobileTouchControls {
     this.bindMobileActionDockAndPopovers();
     this.bindLandscapeLockButton();
     this.syncLayoutMode();
-    window.addEventListener("resize", () => this.syncLayoutMode());
-    window.addEventListener("orientationchange", () => this.syncLayoutMode());
+    const onViewportChange = () => this.syncLayoutMode();
+    window.addEventListener("resize", onViewportChange);
+    window.addEventListener("orientationchange", onViewportChange);
+    window.visualViewport?.addEventListener("resize", onViewportChange);
+    screen.orientation?.addEventListener?.("change", onViewportChange);
   }
 
   setWindowOpener(fn: (winId: string) => void): void {
@@ -325,24 +328,30 @@ export class MobileTouchControls {
       });
   }
 
-  /** Keeps the unified HUD active across all viewports while enforcing portrait lock strictly on touch/compact mobile devices. */
+  /** Keeps the unified HUD active and enforces strict universal landscape-only orientation across all devices & windows. */
   syncLayoutMode(): void {
-    const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
-    const compact = window.innerWidth <= 1024 || window.innerHeight <= 540;
-    const isMobilePortraitDevice = coarse || compact;
-    const nextPortraitLocked = isMobilePortraitLocked(
-      window.innerWidth,
-      window.innerHeight,
-      isMobilePortraitDevice
-    );
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const nextPortraitLocked = isMobilePortraitLocked(vw, vh, true);
 
     document.body.classList.add("mobile-ui");
     document.body.classList.toggle("portrait-locked", nextPortraitLocked);
+
+    // Prevent keyboard focus & pointer bleed into obscured roots while portrait-locked
+    for (const id of ["el-lobby-root", "el-title-menu", "el-wish-root"]) {
+      const el = document.getElementById(id) as (HTMLElement & { inert?: boolean }) | null;
+      if (el && "inert" in el) {
+        el.inert = nextPortraitLocked;
+      }
+    }
 
     if (nextPortraitLocked) {
       this.activeJoyPointer = null;
       this.jumpLatched = false;
       this.input.setVirtualMove(0, false);
+    } else {
+      const hint = document.getElementById("rot-lock-hint");
+      if (hint && hint.textContent) hint.textContent = "";
     }
     if (nextPortraitLocked !== this.portraitLocked) {
       this.portraitLocked = nextPortraitLocked;
@@ -356,6 +365,8 @@ export class MobileTouchControls {
   }
 
   private async tryLockLandscapeOrientation(): Promise<void> {
+    const hint = document.getElementById("rot-lock-hint");
+    let locked = false;
     try {
       const root = document.documentElement;
       if (root.requestFullscreen && !document.fullscreenElement) {
@@ -368,11 +379,15 @@ export class MobileTouchControls {
       const orient = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
       if (orient?.lock) {
         await orient.lock("landscape");
+        locked = true;
       }
     } catch {
       // Orientation lock unsupported outside fullscreen/PWA; blocking overlay remains active until rotated
     }
     this.syncLayoutMode();
+    if (hint && this.portraitLocked && !locked) {
+      hint.textContent = "Rotate your device sideways or widen this window to enter landscape.";
+    }
   }
 
   private bindLandscapeLockButton(): void {

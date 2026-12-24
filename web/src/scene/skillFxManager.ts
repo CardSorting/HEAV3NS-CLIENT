@@ -408,8 +408,8 @@ export class SkillFxManager implements SkillFxRuntimeHost {
   public async preloadHeroFx(heroId: string): Promise<void> {
     const normHero = heroId.trim().toLowerCase();
     const keys = new Set<string>(CORE_COMBAT_FX_KEYS);
-    // Always include all 15 base fx_manifest.json GLBs (shared across combos, Awakening, Elsword & Elesis)
-    if (this.manifest?.fx) {
+    // Include all 15 base fx_manifest.json GLBs for Elsword & Elesis (who share swordman/flame skills)
+    if ((normHero === "elsword" || normHero === "elesis") && this.manifest?.fx) {
       for (const baseKey of Object.keys(this.manifest.fx)) {
         keys.add(baseKey);
       }

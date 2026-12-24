@@ -86,24 +86,42 @@ export function computeLobbySafeRect(
       height: Math.max(140, h - topH - 12),
     };
   }
-  // Desktop (>= 960px or tall tablet)
-  const topH = 54;
+  // Desktop & Landscape Tablets (> 540px tall) — mirrors 1920px ultrawide cinema frame & 1140px 2-col create collapse
+  const topH = Math.max(38, Math.min(56, Math.round(h * 0.054)));
+  const stageW = Math.min(w, 1920);
+  const stageLeft = Math.round((w - stageW) * 0.5);
+  const padX = Math.max(10, Math.min(28, Math.round(w * 0.015)));
+  const gap = Math.max(8, Math.min(20, Math.round(w * 0.012)));
+
   if (mode === "select") {
-    const rightPanelW = Math.min(410, Math.round(w * 0.30));
+    const rightPanelW =
+      w <= 1140
+        ? Math.max(272, Math.min(412, Math.round(w * 0.39)))
+        : Math.max(304, Math.min(500, Math.round(w * 0.31)));
     return {
-      x: 24,
-      y: topH,
-      width: Math.max(240, w - rightPanelW - 44),
-      height: Math.max(220, h - topH - 28),
+      x: stageLeft + padX,
+      y: topH + 8,
+      width: Math.max(220, stageW - rightPanelW - padX * 2 - gap),
+      height: Math.max(200, h - topH - 28),
     };
   }
-  const leftRailW = 248;
-  const rightPanelW = 360;
+  if (w <= 1140) {
+    // 2-column Create layout on landscape tablets (Stage Left | Hero Pill Strip + Pedagogy Card Right)
+    const rightPanelW = Math.max(304, Math.min(444, Math.round(w * 0.45)));
+    return {
+      x: stageLeft + padX,
+      y: topH + 8,
+      width: Math.max(220, stageW - rightPanelW - padX * 2 - gap),
+      height: Math.max(200, h - topH - 28),
+    };
+  }
+  const leftRailW = Math.max(192, Math.min(272, Math.round(w * 0.165)));
+  const rightPanelW = Math.max(328, Math.min(456, Math.round(w * 0.28)));
   return {
-    x: leftRailW + 16,
-    y: topH,
-    width: Math.max(220, w - leftRailW - rightPanelW - 32),
-    height: Math.max(220, h - topH - 28),
+    x: stageLeft + padX + leftRailW + gap,
+    y: topH + 8,
+    width: Math.max(220, stageW - leftRailW - rightPanelW - padX * 2 - gap * 2),
+    height: Math.max(200, h - topH - 28),
   };
 }
 

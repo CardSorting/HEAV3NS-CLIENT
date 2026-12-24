@@ -617,7 +617,7 @@ test("RemotePlayerManager resolves canonical R2 hero field GLBs at 1.0x meter sc
   const fs = await import("node:fs");
   const path = await import("node:path");
   const src = fs.readFileSync(
-    path.resolve(process.cwd(), "web/src/scene/remotePlayerManager.ts"),
+    path.resolve(import.meta.dirname, "../src/scene/remotePlayerManager.ts"),
     "utf8"
   );
 

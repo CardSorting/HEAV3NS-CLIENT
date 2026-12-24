@@ -76,12 +76,14 @@ export class LobbyStage3D {
   private loadSeq = 0;
   private attachedRigSeq = 0;
 
-  // Interactive 360° turntable rotation
+  // Interactive 360° turntable rotation with multi-touch isolation & kinetic inertia
   private yaw = -0.14;
   private targetYaw = -0.14;
-  private dragging = false;
-  private dragStartX = 0;
-  private dragStartYaw = 0;
+  private spinVelocity = 0;
+  private activePointerId: number | null = null;
+  private lastPointerX = 0;
+  private lastPointerT = 0;
+  private cleanupTurntable: (() => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, baseUrl = "/staging/assets") {
     this.canvas = canvas;
@@ -242,22 +244,74 @@ export class LobbyStage3D {
   }
 
   private bindPointerTurntable(): void {
-    this.canvas.addEventListener("pointerdown", (e) => {
-      this.dragging = true;
-      this.dragStartX = e.clientX;
-      this.dragStartYaw = this.targetYaw;
-      this.canvas.setPointerCapture?.(e.pointerId);
-    });
-    this.canvas.addEventListener("pointermove", (e) => {
-      if (!this.dragging) return;
-      const dx = e.clientX - this.dragStartX;
-      this.targetYaw = this.dragStartYaw + dx * 0.012;
-    });
-    const stopDrag = () => {
-      this.dragging = false;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      if (this.activePointerId !== null) return;
+      this.activePointerId = e.pointerId;
+      this.lastPointerX = e.clientX;
+      this.lastPointerT = performance.now();
+      this.spinVelocity = 0;
+      try {
+        this.canvas.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore capture failure on synthetic events
+      }
     };
-    this.canvas.addEventListener("pointerup", stopDrag);
-    this.canvas.addEventListener("pointercancel", stopDrag);
+    const onPointerMove = (e: PointerEvent) => {
+      if (this.activePointerId === null || e.pointerId !== this.activePointerId) return;
+      const now = performance.now();
+      const dtSec = Math.max(0.004, (now - this.lastPointerT) / 1000);
+      const dx = e.clientX - this.lastPointerX;
+      this.lastPointerX = e.clientX;
+      this.lastPointerT = now;
+      const deltaRad = dx * 0.012;
+      this.targetYaw += deltaRad;
+      this.spinVelocity = this.spinVelocity * 0.45 + (deltaRad / dtSec) * 0.55;
+    };
+    const releaseDrag = (e?: PointerEvent) => {
+      if (this.activePointerId === null) return;
+      if (e && e.pointerId !== this.activePointerId) return;
+      const pid = this.activePointerId;
+      this.activePointerId = null;
+      try {
+        if (this.canvas.hasPointerCapture?.(pid)) {
+          this.canvas.releasePointerCapture(pid);
+        }
+      } catch {
+        // Ignore capture release errors
+      }
+      if (performance.now() - this.lastPointerT > 90) {
+        this.spinVelocity = 0;
+      } else {
+        this.spinVelocity = Math.max(-7.5, Math.min(7.5, this.spinVelocity));
+      }
+    };
+    const onWindowBlur = () => {
+      this.activePointerId = null;
+      this.spinVelocity = 0;
+    };
+    const onDblClick = () => {
+      this.spinVelocity = 0;
+      this.targetYaw = -0.14;
+    };
+
+    this.canvas.addEventListener("pointerdown", onPointerDown);
+    this.canvas.addEventListener("pointermove", onPointerMove);
+    this.canvas.addEventListener("pointerup", releaseDrag);
+    this.canvas.addEventListener("pointercancel", releaseDrag);
+    this.canvas.addEventListener("lostpointercapture", releaseDrag);
+    this.canvas.addEventListener("dblclick", onDblClick);
+    window.addEventListener("blur", onWindowBlur);
+
+    this.cleanupTurntable = () => {
+      this.canvas.removeEventListener("pointerdown", onPointerDown);
+      this.canvas.removeEventListener("pointermove", onPointerMove);
+      this.canvas.removeEventListener("pointerup", releaseDrag);
+      this.canvas.removeEventListener("pointercancel", releaseDrag);
+      this.canvas.removeEventListener("lostpointercapture", releaseDrag);
+      this.canvas.removeEventListener("dblclick", onDblClick);
+      window.removeEventListener("blur", onWindowBlur);
+    };
   }
 
   public setFramingMode(mode: "create" | "select"): void {
@@ -277,6 +331,7 @@ export class LobbyStage3D {
     if (!parent) return;
     const w = Math.max(120, parent.clientWidth);
     const h = Math.max(160, parent.clientHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.camera.aspect = w / h;
 
     const safeRect = this.customSafeRect ?? computeLobbySafeRect(w, h, this.framingMode);
@@ -559,7 +614,12 @@ export class LobbyStage3D {
     this.equipmentVisuals.update(dt, false);
     this.lifeRig.update(dt, { allowBlink: true, allowMicroLife: this.readyTimer <= 0 });
 
-    this.yaw += (this.targetYaw - this.yaw) * Math.min(1, dt * 10);
+    if (this.activePointerId === null && Math.abs(this.spinVelocity) > 0.02) {
+      this.targetYaw += this.spinVelocity * dt;
+      this.spinVelocity *= Math.exp(-5.5 * dt);
+      if (Math.abs(this.spinVelocity) <= 0.02) this.spinVelocity = 0;
+    }
+    this.yaw += (this.targetYaw - this.yaw) * Math.min(1, dt * 11);
     this.charHolder.rotation.y = this.yaw;
     this.springRig.postMixerStep(dt, this.charHolder, {
       onGround: true,
@@ -580,6 +640,8 @@ export class LobbyStage3D {
 
   public dispose(): void {
     this.stop();
+    this.cleanupTurntable?.();
+    this.cleanupTurntable = null;
     this.clearCurrentCharacter();
     this.renderer.dispose();
   }

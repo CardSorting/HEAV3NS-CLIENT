@@ -25,6 +25,7 @@ import {
   PVP_START_LEVEL,
   validateNickname,
 } from "../src/lobby/lobbyState.ts";
+import { generateAstralynNickname } from "../src/lobby/lobbyRenderer.ts";
 import { createShaderGlobals } from "../src/scene/characterShaders.ts";
 import {
   EquipmentVisualManager,
@@ -409,4 +410,37 @@ test("Lobby wardrobe read-only queries, outfit labels, and zero-flash wiring con
   assert.match(rendererSrc, /data-action="toggle-outfit"/);
   assert.match(mainSrc, /getHeroEquipped\(heroId\)/);
   assert.match(mainSrc, /lobby\.setGearManifest\(/);
+  assert.match(mainSrc, /setPortraitLocked\(/);
+
+  // Zenith UX & hardening contracts: safe 2-step delete, keyboard nav, dual-axis scroll preservation, zero broken src=""
+  assert.match(rendererSrc, /lob-del-confirm/);
+  assert.match(rendererSrc, /data-confirm-delete-uid/);
+  assert.match(rendererSrc, /prevStripScrollTop/);
+  assert.match(rendererSrc, /data-action="randomize-nick"/);
+  assert.equal(uiSrc.includes('src=""'), false, "lobbyUi.ts must not render empty src=\"\" on #lobby-bg-img");
+  assert.match(uiSrc, /handleLobbyKeyDown/);
+  assert.match(uiSrc, /setPortraitLocked/);
+  assert.match(uiSrc, /dispose\(/);
+});
+
+test("generateAstralynNickname produces unique valid 2-12 char names across all 8 heroes even when pool is exhausted", () => {
+  const manifest = loadManifest();
+  const st = new LobbyState(manifest, false);
+  for (const ch of manifest.characters) {
+    const generated = generateAstralynNickname(ch.id, st.roster, 3);
+    assert.equal(validateNickname(generated, st.roster).ok, true, `Generated name '${generated}' for ${ch.id} must be valid`);
+  }
+  // Exhaust entire elsword pool and verify numeric fallback stays unique & <= 12 chars
+  const fakeRoster = ["Vaelion", "Solcrest", "Dawnblade", "Aurelius", "Sunveil", "Radiant"].map((nickname, idx) => ({
+    uid: `u_${idx}`,
+    characterId: "elsword",
+    unitClass: 100,
+    nickname,
+    level: 65,
+    classTitle: "Lord Knight",
+    location: "PvP Arena · Ruben",
+    createdAt: idx,
+  }));
+  const fallback = generateAstralynNickname("elsword", fakeRoster, 0);
+  assert.equal(validateNickname(fallback, fakeRoster).ok, true, `Fallback name '${fallback}' must pass validation`);
 });

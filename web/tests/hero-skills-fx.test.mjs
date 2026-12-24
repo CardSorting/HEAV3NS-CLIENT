@@ -477,7 +477,7 @@ test("All 91 FX GLBs carry explicit glTF samplers, straight-alpha PNGs, and zero
   }
 
   // 4. SkillFxManager cross-hero preload deps match real hero_fx_manifest keys & guard boneSpace world spawns
-  const sfxSrc = fs.readFileSync(path.resolve("web/src/scene/skillFxManager.ts"), "utf8");
+  const sfxSrc = fs.readFileSync(path.resolve(__dirname, "../src/scene/skillFxManager.ts"), "utf8");
   for (const reqKey of [
     "elesis_sonic_blade_1",
     "elesis_sonic_blade_2",
@@ -503,7 +503,7 @@ test("All 91 FX GLBs carry explicit glTF samplers, straight-alpha PNGs, and zero
   );
 
   // 5. SlashTraceRibbon uses RGBA vertex colors (itemSize=4), ClampToEdgeWrapping, and CDN URL resolution
-  const stSrc = fs.readFileSync(path.resolve("web/src/scene/slashTrace.ts"), "utf8");
+  const stSrc = fs.readFileSync(path.resolve(__dirname, "../src/scene/slashTrace.ts"), "utf8");
   assert.ok(stSrc.includes("new THREE.BufferAttribute(this.colors, 4)"), "SlashTraceRibbon must use RGBA vertex colors");
   assert.ok(stSrc.includes("THREE.ClampToEdgeWrapping"), "SlashTraceRibbon must clamp ribbon texture edges");
   assert.ok(stSrc.includes("resolveCdnAssetUrl"), "SlashTraceRibbon must resolve R2 CDN asset URLs");

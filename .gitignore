@@ -19,6 +19,7 @@ web/dist/
 web/public/wasm/*.wasm
 web/public/staging/
 *.tsbuildinfo
+.wrangler/
 
 # Python caches
 **/__pycache__/

@@ -215,6 +215,7 @@ async function bootstrap(): Promise<void> {
   let inLobby = true;
   let onTitleScreen = true;
   let modalBlocked = false;
+  let lobbyRef: LobbyController | null = null;
   let portraitLocked = touchControls.isPortraitLocked();
   const syncCombatBlock = () => {
     input.setCombatBlocked(inLobby || modalBlocked || portraitLocked);
@@ -224,6 +225,7 @@ async function bootstrap(): Promise<void> {
     if (locked) {
       posePickerRef?.close();
     }
+    lobbyRef?.setPortraitLocked(locked);
     syncCombatBlock();
   });
   syncCombatBlock();
@@ -911,6 +913,8 @@ async function bootstrap(): Promise<void> {
       hud.appendChat(msg, "system");
     },
   });
+  lobbyRef = lobby;
+  lobby.setPortraitLocked(portraitLocked);
 
   // Register shared 3D Gear & Costume Manifest BEFORE lobby.load so Lobby + Create + World share 1 fetch!
   lazyAssets.register(
