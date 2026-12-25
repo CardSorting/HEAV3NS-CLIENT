@@ -291,6 +291,14 @@ def _parse_item_lua_full(lua_path: pathlib.Path) -> dict[int, dict[str, Any]]:
             h_val = hm_m.group(2).strip()
             if h_val and h_val != "0":
                 hero_models[h_key] = h_val
+        if "m_CommonItemModelNameList" in blk:
+            idx_c = blk.find("m_CommonItemModelNameList")
+            sub_c = blk[idx_c : idx_c + 2400]
+            for cm_m in re.finditer(r'UNIT_TYPE\s*=\s*UNIT_TYPE\["([^"]+)"\]\s*,\s*NAME\s*=\s*"([^"]+)"', sub_c):
+                hk = UNIT_TYPE_TO_HERO.get(cm_m.group(1).strip())
+                hv = cm_m.group(2).strip()
+                if hk and hk != "all" and hv and hv != "0":
+                    hero_models[hk] = hv
 
         out[iid] = {
             "name": nm.group(1).strip() if nm else "",
@@ -306,7 +314,12 @@ def _parse_item_lua_full(lua_path: pathlib.Path) -> dict[int, dict[str, Any]]:
             "attach_bone": am.group(1).strip() if am else "",
             "xet_name": xet,
             "is_fashion": bool(fash_re.search(blk)),
-            "has_attached_fx": ("ATTACHED_MESH" in blk) or ("ATTACHED_PARTICLE" in blk),
+            "has_attached_fx": (
+                ("ATTACHED_MESH" in blk)
+                or ("ATTACHED_PARTICLE" in blk)
+                or ("m_AttachedMeshList" in blk)
+                or ("m_AttachedParticleList" in blk)
+            ),
             "can_hyper": ("m_bCanHyperMode" in blk and "true" in blk.lower()),
         }
     return out
@@ -428,14 +441,25 @@ SLOT_MESH_CONFLICT_TOKENS: dict[str, tuple[str, ...]] = {
 }
 
 RENTAL_OR_JUNK_2015_RE = re.compile(
-    r"\(\s*\d+\s*day|\bday\s*cube|\(old\)|pc\s*bang|\btest\b|^\[cobo\]|^\[ariel\]|"
-    r"\btrial\b|\brental\b|\bexpired\b|\bcube\b|\bpackage\b|\bchest\b|\bpouch\b|\bscroll\b",
+    r"\(\s*\d+\s*day|\b\d+\s*(?:days?|hari|tage|jours|dias)\b|\bday\s*cube|\(old\)|pc\s*bang|\btest\b|"
+    r"^\[cobo\]|^\[ariel\]|\btrial\b|\brental\b|\bexpired\b|\bcube\b|\bpackage\b|\bchest\b|\bpouch\b|"
+    r"\bscroll\b|\bmascote\s+da\b|\bschutzrune\b|\bdes\s+eldrit\b|\bdauerhaft\b",
     re.I,
 )
 PKG_RENTAL_OR_JUNK_2015_RE = re.compile(
-    r"\(\s*\d+\s*day|\(old\)|pc\s*bang|\btest\b|^\[cobo\]|^\[ariel\]|\btrial\b|\brental\b|\bexpired\b",
+    r"\(\s*\d+\s*day|\b\d+\s*(?:days?|hari|tage|jours|dias)\b|\(old\)|pc\s*bang|\btest\b|"
+    r"^\[cobo\]|^\[ariel\]|\btrial\b|\brental\b|\bexpired\b|\bdauerhaft\b",
     re.I,
 )
+
+SLOT_DEFAULT_ATTACH_BONE_2015: dict[str, str] = {
+    "EP_AC_BODY": "Bip01_Spine1",
+    "EP_AC_FACE1": "Bip01_Head",
+    "EP_AC_FACE2": "Bip01_Head",
+    "EP_AC_FACE3": "Bip01_Head",
+    "EP_AC_LEG": "Bip01_Pelvis",
+    "EP_AC_ARM": "Bip01_R_Forearm",
+}
 IB_2015_SERIES_RE = re.compile(
     r"Salvatore|Archangel|Archdevil|Royal Blood|Royal Maid|Royal Servant|Royal Battle|"
     r"El Search Party Officer|Velder Imperial|Evil Tracer|Nasod Battle|Nasod Lightsaber|"
@@ -949,9 +973,10 @@ def extract_cashshop_catalog_and_icons(
             if eq in SLOT_MESH_CONFLICT_TOKENS and any(tok in lm for tok in SLOT_MESH_CONFLICT_TOKENS[eq]):
                 return (False, 0, "")
             if utype != "UT_SKIN":
-                ab = meta.get("attach_bone", "") or HERO_DEFAULT_WEAPON_BONE.get(hid, "Dummy1_Rhand")
+                default_bone = SLOT_DEFAULT_ATTACH_BONE_2015.get(eq, HERO_DEFAULT_WEAPON_BONE.get(hid, "Dummy1_Rhand"))
+                ab = meta.get("attach_bone", "") or default_bone
                 if ab == "0":
-                    ab = HERO_DEFAULT_WEAPON_BONE.get(hid, "Dummy1_Rhand")
+                    ab = default_bone
                 targets = ALL_HERO_IDS if hid == "all" else (hid,)
                 if any(ab.lower() not in hero_bone_sets.get(th, set()) for th in targets):
                     return (False, 0, "")

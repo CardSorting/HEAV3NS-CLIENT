@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
+import math
 import pathlib
 import re
 import struct
@@ -34,6 +35,7 @@ from glb_writer import (
     d3dx_mat_to_gltf_col_major,
     export_modular_animated_gear_glb,
     has_real_scene_motion,
+    has_static_anim_pose_offset,
 )
 from kom import KomIndex
 from ksm import KsmFile, parse_ksm
@@ -73,6 +75,15 @@ HERO_DEFAULT_WEAPON_BONE: dict[str, str] = {
     "all": "Dummy1_Rhand",
 }
 
+SLOT_DEFAULT_ATTACH_BONE: dict[str, str] = {
+    "EP_AC_BODY": "Bip01_Spine1",
+    "EP_AC_FACE1": "Bip01_Head",
+    "EP_AC_FACE2": "Bip01_Head",
+    "EP_AC_FACE3": "Bip01_Head",
+    "EP_AC_LEG": "Bip01_Pelvis",
+    "EP_AC_ARM": "Bip01_R_Forearm",
+}
+
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -97,14 +108,41 @@ def _extract_lua_table(txt: str, key: str) -> str | None:
 
 
 def _parse_xet_change_textures(kom: KomIndex, xet_name: str) -> dict[str, str]:
-    """Parses `g_pXET:AddChangeTexture("old.tga", "new.tga")` rules from a KOM `.XET` script."""
+    """Parses texture swaps from both KOG binary `XET ` v0x0100 (KXETFormatHeader) and
+    plaintext Lua `g_pXET:AddChangeTexture("old.tga", "new.tga")` KOM `.XET` files."""
     if not xet_name or xet_name == "0":
         return {}
     raw = kom.read_bytes(xet_name)
     if not raw:
         return {}
-    txt = raw.decode("latin-1", errors="replace")
     mapping: dict[str, str] = {}
+
+    # 1. KOG preprocessed binary XET v0x0100 (KTDXDeviceXET_Preprocessing.h):
+    #    Header = 36 bytes (<4sIIII4I): magic("XET "), version(0x0100), numChangeTexture, ...
+    #    Followed at offset 36 by numChangeTexture * KXETFormatChangeTexture (<II: orgOff, chgOff)
+    #    Each string offset points to <H wLength followed by wLength UTF-16LE code units + NUL.
+    if len(raw) >= 36 and raw[:4] == b"XET ":
+        _magic, version, num_chg = struct.unpack_from("<4sII", raw, 0)
+        if version == 0x0100 and num_chg > 0 and 36 + num_chg * 8 <= len(raw):
+            def _read_xet_wstr(off: int) -> str:
+                if off <= 0 or off + 2 > len(raw):
+                    return ""
+                wlen = struct.unpack_from("<H", raw, off)[0]
+                end = off + 2 + wlen * 2
+                if wlen == 0 or end > len(raw):
+                    return ""
+                return raw[off + 2 : end].decode("utf-16-le", errors="replace").strip()
+
+            for i in range(num_chg):
+                org_off, chg_off = struct.unpack_from("<II", raw, 36 + i * 8)
+                src = _read_xet_wstr(org_off)
+                dst = _read_xet_wstr(chg_off)
+                if src and dst:
+                    mapping[src.lower()] = dst
+            return mapping
+
+    # 2. Legacy plaintext Lua .XET script
+    txt = raw.decode("latin-1", errors="replace")
     for m in re.finditer(r'AddChangeTexture\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)', txt, re.IGNORECASE):
         src = m.group(1).strip().lower()
         dst = m.group(2).strip()
@@ -564,39 +602,48 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
 
         unit_type = utm.group(1).strip() if utm else "UT_NONE"
         hero_id = UNIT_TYPE_TO_HERO.get(unit_type, "all")
+        equip_pos = eqm.group(1).strip() if eqm else ""
         default_wep_bone = HERO_DEFAULT_WEAPON_BONE.get(hero_id, "Dummy1_Rhand")
-        attach0 = am.group(1).strip() if am and am.group(1).strip() not in ("", "0") else default_wep_bone
+        slot_default_bone = SLOT_DEFAULT_ATTACH_BONE.get(equip_pos, default_wep_bone)
+        attach0 = am.group(1).strip() if am and am.group(1).strip() not in ("", "0") else slot_default_bone
         attach1 = am1.group(1).strip() if am1 and am1.group(1).strip() not in ("", "0") else "Dummy2_Lhand"
 
-        attached_meshes: list[dict[str, str]] = []
-        am_tbl = _extract_lua_table(blk, "ATTACHED_MESH")
-        if am_tbl:
-            for sub in re.finditer(r"\{([^{}]+)\}", am_tbl):
-                sb = sub.group(1)
-                mn = re.search(r'MESH_NAME\s*=\s*"([^"]+)"', sb)
-                bn = re.search(r'BONE_NAME\s*=\s*"([^"]+)"', sb)
-                if mn:
-                    attached_meshes.append(
-                        {
-                            "mesh_name": mn.group(1).strip(),
-                            "bone_name": bn.group(1).strip() if bn else attach0,
-                        }
-                    )
+        attached_meshes: list[dict[str, Any]] = []
+        for tbl_key in ("m_AttachedMeshList", "ATTACHED_MESH"):
+            am_tbl = _extract_lua_table(blk, tbl_key)
+            if am_tbl:
+                for sub in re.finditer(r"\{([^{}]+)\}", am_tbl):
+                    sb = sub.group(1)
+                    mn = re.search(r'MESH_NAME\s*=\s*"([^"]+)"', sb)
+                    bn = re.search(r'BONE_NAME\s*=\s*"([^"]+)"', sb)
+                    jg = re.search(r"JIGGLE\s*=\s*[Tt]rue", sb)
+                    if mn:
+                        mname = mn.group(1).strip()
+                        attached_meshes.append(
+                            {
+                                "mesh_name": mname,
+                                "bone_name": bn.group(1).strip() if bn else attach0,
+                                "jiggle": bool(jg) or ("jiggle_bone" in mname.lower()),
+                            }
+                        )
+                break
 
         attached_particles: list[dict[str, str]] = []
-        ap_tbl = _extract_lua_table(blk, "ATTACHED_PARTICLE")
-        if ap_tbl:
-            for sub in re.finditer(r"\{([^{}]+)\}", ap_tbl):
-                sb = sub.group(1)
-                pn = re.search(r'PARTICLE_NAME\s*=\s*"([^"]+)"', sb)
-                bn = re.search(r'BONE_NAME\s*=\s*"([^"]+)"', sb)
-                if pn:
-                    attached_particles.append(
-                        {
-                            "particle_name": pn.group(1).strip(),
-                            "bone_name": bn.group(1).strip() if bn else (am.group(1).strip() if am else "Bip01_Spine1"),
-                        }
-                    )
+        for tbl_key in ("m_AttachedParticleList", "ATTACHED_PARTICLE"):
+            ap_tbl = _extract_lua_table(blk, tbl_key)
+            if ap_tbl:
+                for sub in re.finditer(r"\{([^{}]+)\}", ap_tbl):
+                    sb = sub.group(1)
+                    pn = re.search(r'PARTICLE_NAME\s*=\s*"([^"]+)"', sb)
+                    bn = re.search(r'BONE_NAME\s*=\s*"([^"]+)"', sb)
+                    if pn:
+                        attached_particles.append(
+                            {
+                                "particle_name": pn.group(1).strip(),
+                                "bone_name": bn.group(1).strip() if bn else (am.group(1).strip() if am else "Bip01_Spine1"),
+                            }
+                        )
+                break
 
         hero_models: dict[str, str] = {}
         for hm_m in hero_mod_re.finditer(blk):
@@ -604,6 +651,17 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
             hv = hm_m.group(2).strip()
             if hv and hv != "0":
                 hero_models[hk] = hv
+        cim_tbl = _extract_lua_table(blk, "m_CommonItemModelNameList")
+        if cim_tbl:
+            for sub in re.finditer(r"\{([^{}]+)\}", cim_tbl):
+                sb = sub.group(1)
+                ut_m = re.search(r'UNIT_TYPE\s*=\s*UNIT_TYPE\["([^"]+)"\]', sb)
+                nm_m = re.search(r'NAME\s*=\s*"([^"]+)"', sb)
+                if ut_m and nm_m:
+                    hk = UNIT_TYPE_TO_HERO.get(ut_m.group(1).strip())
+                    hv = nm_m.group(1).strip()
+                    if hk and hk != "all" and hv and hv != "0":
+                        hero_models[hk] = hv
 
         hero_xets: dict[str, str] = {}
         for hx_m in hero_xet_re.finditer(blk):
@@ -611,21 +669,71 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
             hv = hx_m.group(2).strip()
             if hv and hv != "0":
                 hero_xets[hk] = hv
+        cix_tbl = _extract_lua_table(blk, "m_CommonItemXETNameList")
+        if cix_tbl:
+            for sub in re.finditer(r"\{([^{}]+)\}", cix_tbl):
+                sb = sub.group(1)
+                ut_m = re.search(r'UNIT_TYPE\s*=\s*UNIT_TYPE\["([^"]+)"\]', sb)
+                nm_m = re.search(r'NAME\s*=\s*"([^"]+)"', sb)
+                if ut_m and nm_m:
+                    hk = UNIT_TYPE_TO_HERO.get(ut_m.group(1).strip())
+                    hv = nm_m.group(1).strip()
+                    if hk and hk != "all" and hv and hv != "0":
+                        hero_xets[hk] = hv
 
-        hero_scale_rotates: dict[str, list[float]] = {}
+        # Parse per-hero scale & rotation from BOTH legacy `*_ITEM_SCALE_ROTATE` (degrees)
+        # AND 2015 `m_RenderScaleList` + `m_RenderRotateList` (radians -> converted to degrees!)
+        sr_accum: dict[str, list[float]] = {}
         for sr_m in hero_sr_re.finditer(blk):
             hk = sr_m.group(1).lower()
             spec_str = sr_m.group(2)
             vals = {"SX": 1.0, "SY": 1.0, "SZ": 1.0, "RX": 0.0, "RY": 0.0, "RZ": 0.0}
             for kv in re.finditer(r"(SX|SY|SZ|RX|RY|RZ)\s*:\s*([-+]?\d*\.?\d+)", spec_str, re.I):
                 vals[kv.group(1).upper()] = float(kv.group(2))
+            sr_accum[hk] = [vals["SX"], vals["SY"], vals["SZ"], vals["RX"], vals["RY"], vals["RZ"]]
+
+        rs_tbl = _extract_lua_table(blk, "m_RenderScaleList")
+        if rs_tbl:
+            for sub in re.finditer(r"\{([^{}]+)\}", rs_tbl):
+                sb = sub.group(1)
+                ut_m = re.search(r'UNIT_TYPE\s*=\s*UNIT_TYPE\["([^"]+)"\]', sb)
+                if not ut_m:
+                    continue
+                hk = UNIT_TYPE_TO_HERO.get(ut_m.group(1).strip())
+                if not hk or hk == "all":
+                    continue
+                vec = sr_accum.setdefault(hk, [1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+                for axis_idx, axis_k in enumerate(("X", "Y", "Z")):
+                    am_v = re.search(rf"\b{axis_k}\s*=\s*([-+]?\d*\.?\d+)", sb)
+                    if am_v:
+                        vec[axis_idx] = float(am_v.group(1))
+
+        rr_tbl = _extract_lua_table(blk, "m_RenderRotateList")
+        if rr_tbl:
+            for sub in re.finditer(r"\{([^{}]+)\}", rr_tbl):
+                sb = sub.group(1)
+                ut_m = re.search(r'UNIT_TYPE\s*=\s*UNIT_TYPE\["([^"]+)"\]', sb)
+                if not ut_m:
+                    continue
+                hk = UNIT_TYPE_TO_HERO.get(ut_m.group(1).strip())
+                if not hk or hk == "all":
+                    continue
+                vec = sr_accum.setdefault(hk, [1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+                for axis_idx, axis_k in enumerate(("X", "Y", "Z")):
+                    am_v = re.search(rf"\b{axis_k}\s*=\s*([-+]?\d*\.?\d+)", sb)
+                    if am_v:
+                        # 2015 KItemFormatTemplet stores m_RenderRotateList in radians
+                        vec[3 + axis_idx] = math.degrees(float(am_v.group(1)))
+
+        hero_scale_rotates: dict[str, list[float]] = {}
+        for hk, raw_vec in sr_accum.items():
             vec = [
-                round(vals["SX"], 4),
-                round(vals["SY"], 4),
-                round(vals["SZ"], 4),
-                round(vals["RX"], 3),
-                round(vals["RY"], 3),
-                round(vals["RZ"], 3),
+                round(raw_vec[0], 4),
+                round(raw_vec[1], 4),
+                round(raw_vec[2], 4),
+                round(raw_vec[3], 3),
+                round(raw_vec[4], 3),
+                round(raw_vec[5], 3),
             ]
             if (
                 abs(vec[0] - 1.0) > 1e-3
@@ -654,7 +762,27 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
             if len(nums) >= 3:
                 slash_tip_color = [round(nums[0] / 255.0, 4), round(nums[1] / 255.0, 4), round(nums[2] / 255.0, 4)]
 
-        # Parse per-hero accessory bone offsets (`m_FrameOffsetElswordX`, `m_FrameOffsetAishaY`, etc.)
+        stl_tbl = _extract_lua_table(blk, "m_SlashTraceList")
+        if stl_tbl:
+            for sub in re.finditer(r"\{([^{}]+)\}", stl_tbl):
+                sb = sub.group(1)
+                tp_m = re.search(r"TYPE\s*=\s*(\d+)", sb)
+                cl_m = re.search(r"COLOR\s*=\s*0x([0-9A-Fa-f]{6,8})", sb)
+                if tp_m and cl_m:
+                    tp = int(tp_m.group(1))
+                    argb = int(cl_m.group(1), 16)
+                    rgb = [
+                        round(((argb >> 16) & 0xFF) / 255.0, 4),
+                        round(((argb >> 8) & 0xFF) / 255.0, 4),
+                        round((argb & 0xFF) / 255.0, 4),
+                    ]
+                    if tp == 0 and slash_color is None:
+                        slash_color = rgb
+                    elif tp == 1 and slash_tip_color is None:
+                        slash_tip_color = rgb
+
+        # Parse per-hero accessory bone offsets from BOTH legacy `m_FrameOffset<Hero><XYZ>`
+        # AND 2015 `m_FrameOffsetList`!
         frame_offsets: dict[str, list[float]] = {}
         for om in re.finditer(
             r"m_FrameOffset(Elsword|Aisha|Rena|Raven|Eve|Chung|Ara|Elesis)([XYZ])\s*=\s*([-+]?\d*\.?\d+)",
@@ -667,6 +795,24 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
                 vec = frame_offsets.setdefault(oh, [0.0, 0.0, 0.0])
                 vec[axis] = round(val, 3)
 
+        fol_tbl = _extract_lua_table(blk, "m_FrameOffsetList")
+        if fol_tbl:
+            for sub in re.finditer(r"\{([^{}]+)\}", fol_tbl):
+                sb = sub.group(1)
+                ut_m = re.search(r'UNIT_TYPE\s*=\s*UNIT_TYPE\["([^"]+)"\]', sb)
+                if not ut_m:
+                    continue
+                oh = UNIT_TYPE_TO_HERO.get(ut_m.group(1).strip())
+                if not oh or oh == "all":
+                    continue
+                vec = [0.0, 0.0, 0.0]
+                for axis_idx, axis_k in enumerate(("X", "Y", "Z")):
+                    am_v = re.search(rf"\b{axis_k}\s*=\s*([-+]?\d*\.?\d+)", sb)
+                    if am_v:
+                        vec[axis_idx] = round(float(am_v.group(1)), 3)
+                if any(abs(v) > 1e-4 for v in vec):
+                    frame_offsets[oh] = vec
+
         out[iid] = {
             "model_name": m0,
             "model_name1": m1,
@@ -678,7 +824,7 @@ def _parse_item_models(lua_path: pathlib.Path, needed_ids: set[int]) -> dict[int
             "attach_bone1": attach1,
             "unit_type": unit_type,
             "hero_id": hero_id,
-            "equip_pos": eqm.group(1).strip() if eqm else "",
+            "equip_pos": equip_pos,
             "xet_name": xm.group(1).strip() if xm and xm.group(1).strip() != "0" else "",
             "can_hyper": bool(hyp_re.search(blk)),
             "attached_meshes": attached_meshes,
@@ -712,20 +858,28 @@ def extract_gear_meshes(
         for comp in prod.get("packageItems", []):
             needed_ids.add(int(comp["item_id"]))
 
-    item_lua = elsword_root / "ClientScript" / "Major" / "Item.lua"
-    model_meta = _parse_item_models(item_lua, needed_ids)
-    particle_specs = _parse_particle_sequences(elsword_root)
+    # Authoritative load order: 2015 ClientScript/Major/Item.lua FIRST (contains finalized
+    # Bip01_Spine1 bones, UT_ATTACH_ANIM flags, per-hero offsets/scales/rotates, and FX),
+    # then fill any legacy IDs absent from 2015 using JoySwordCloud 2013 Item.lua!
+    item_lua_2013 = elsword_root / "ClientScript" / "Major" / "Item.lua"
+    model_meta: dict[int, dict[str, Any]] = {}
+    particle_specs: dict[str, dict[str, Any]] = {}
 
     if elsword_root_2015 is not None:
         item_lua_2015 = elsword_root_2015 / "ClientScript" / "Major" / "Item.lua"
-        missing_ids = needed_ids - set(model_meta.keys())
-        if missing_ids and item_lua_2015.exists():
-            model_meta_2015 = _parse_item_models(item_lua_2015, missing_ids)
-            model_meta.update(model_meta_2015)
-            print(f"Resolved {len(model_meta_2015)} additional 2015 gear model definitions from 2015 Item.lua")
-        for pk, pv in _parse_particle_sequences(elsword_root_2015).items():
-            if pk not in particle_specs:
-                particle_specs[pk] = pv
+        if item_lua_2015.exists():
+            model_meta = _parse_item_models(item_lua_2015, needed_ids)
+            print(f"Resolved {len(model_meta)} authoritative gear model definitions from 2015 Item.lua")
+        particle_specs = _parse_particle_sequences(elsword_root_2015)
+
+    missing_ids = needed_ids - set(model_meta.keys())
+    if missing_ids and item_lua_2013.exists():
+        model_meta_2013 = _parse_item_models(item_lua_2013, missing_ids)
+        model_meta.update(model_meta_2013)
+        print(f"Resolved {len(model_meta_2013)} legacy gear model definitions from 2013 Item.lua")
+    for pk, pv in _parse_particle_sequences(elsword_root).items():
+        if pk not in particle_specs:
+            particle_specs[pk] = pv
 
     # Load existing gear_manifest.json to reuse already-verified unchanged GLBs on disk
     prev_entries: dict[str, dict[str, Any]] = {}
@@ -811,8 +965,8 @@ def extract_gear_meshes(
         except Exception:
             return ""
 
-    def export_fx_mesh(mesh_name: str, xet_map: dict[str, str]) -> tuple[str, list[str]]:
-        ck = f"{mesh_name.lower()}|{sorted(xet_map.items())}"
+    def export_fx_mesh(mesh_name: str, xet_map: dict[str, str], solid: bool = False) -> tuple[str, list[str]]:
+        ck = f"v5|{'solid' if solid else 'fx'}|{mesh_name.lower()}|{sorted(xet_map.items())}"
         with lock:
             if ck in fx_mesh_cache:
                 return fx_mesh_cache[ck]
@@ -828,13 +982,14 @@ def extract_gear_meshes(
             return ("", [])
         tex_loader = _make_xet_tex_loader(kom, xet_map)
         fx_clips: list[str] = []
-        if has_real_scene_motion(xscene):
+        has_skin = any(xm.skin_weights and any(m.texture for m in xm.materials) for xm in xms)
+        if has_skin or has_real_scene_motion(xscene) or has_static_anim_pose_offset(xscene):
             glb, fx_clips, _ = export_modular_animated_gear_glb(
                 pathlib.Path(mesh_name).stem,
                 xscene,
                 tex_loader,
-                alpha_blend=True,
-                auto_alpha_mode=False,
+                alpha_blend=not solid,
+                auto_alpha_mode=solid,
                 allow_auto_blend=True,
             )
         else:
@@ -842,7 +997,8 @@ def extract_gear_meshes(
                 pathlib.Path(mesh_name).stem,
                 xms,
                 tex_loader,
-                alpha_blend=True,
+                alpha_blend=not solid,
+                auto_alpha_mode=solid,
             )
         if not glb or glb[:4] != b"glTF":
             return ("", [])
@@ -868,7 +1024,8 @@ def extract_gear_meshes(
     ) -> tuple[str, str, int, str, list[str], list[str], bool]:
         if not model_name:
             return ("", "attached", 0, "", [], [], False)
-        cache_key = f"{prefix}|{hero_id}|{model_name.lower()}|{use_type}|{xet_name.lower()}|{equip_pos}"
+        xet_sig = hashlib.sha256(json.dumps(sorted(xet_map.items())).encode("utf-8")).hexdigest()[:8] if xet_map else "noxet"
+        cache_key = f"v5|{prefix}|{hero_id}|{model_name.lower()}|{use_type}|{xet_name.lower()}|{xet_sig}|{equip_pos}"
         while True:
             with lock:
                 if cache_key in mesh_cache:
@@ -906,7 +1063,8 @@ def extract_gear_meshes(
                     else:
                         is_weapon = equip_pos == "EP_WEAPON_HAND"
                         has_motion = has_real_scene_motion(xscene)
-                        if has_skin or has_motion:
+                        has_static_pose = (not has_motion) and has_static_anim_pose_offset(xscene)
+                        if has_skin or has_motion or has_static_pose:
                             glb, anim_clips, is_self_skinned = export_modular_animated_gear_glb(
                                 f"{prefix}_{hero_id}",
                                 xscene,
@@ -965,21 +1123,32 @@ def extract_gear_meshes(
                 return h
         return None
 
-    def _can_reuse_prev(key: str, info: dict[str, Any]) -> dict[str, Any] | None:
+    def _compute_spec_hash(info: dict[str, Any], xet_map: dict[str, str], hero_xet_maps: dict[str, dict[str, str]]) -> str:
+        payload = {
+            "v": 5,
+            "m0": (info.get("model_name") or "").lower(),
+            "m1": (info.get("model_name1") or "").lower(),
+            "hm": {k: v.lower() for k, v in sorted((info.get("hero_models") or {}).items())},
+            "ut": info.get("use_type", ""),
+            "ab0": (info.get("attach_bone") or "").lower(),
+            "ab1": (info.get("attach_bone1") or "").lower(),
+            "hid": info.get("hero_id", ""),
+            "eq": info.get("equip_pos", ""),
+            "xet": sorted(xet_map.items()),
+            "hxet": {k: sorted(v.items()) for k, v in sorted(hero_xet_maps.items())},
+            "hyp": bool(info.get("can_hyper")),
+            "am": info.get("attached_meshes") or [],
+            "ap": info.get("attached_particles") or [],
+            "off": info.get("frame_offsets") or {},
+            "sr": info.get("hero_scale_rotates") or {},
+            "st": info.get("slash_trace_color"),
+            "stt": info.get("slash_trace_tip_color"),
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:16]
+
+    def _can_reuse_prev(key: str, spec_hash: str) -> dict[str, Any] | None:
         prev = prev_entries.get(key)
-        if not prev:
-            return None
-        hero_id = info.get("hero_id", UNIT_TYPE_TO_HERO.get(info.get("unit_type", "UT_NONE"), "all"))
-        expected_mesh = info.get("model_name", "")
-        if hero_id == "all" and info.get("use_type") == "UT_SKIN":
-            inferred = _infer_hero_from_mesh(expected_mesh)
-            if inferred:
-                hero_id = inferred
-        if prev.get("heroId") != hero_id or prev.get("equipPos") != info.get("equip_pos", ""):
-            return None
-        if hero_id == "eve" and info.get("equip_pos") == "EP_WEAPON_HAND" and not prev.get("secondaryPath"):
-            return None
-        if expected_mesh and prev.get("sourceMesh", "").lower() != expected_mesh.lower():
+        if not prev or prev.get("specHash") != spec_hash:
             return None
         # Verify all referenced files exist on disk
         rel_files = (
@@ -998,9 +1167,6 @@ def extract_gear_meshes(
 
     def process_item(pair: tuple[str, dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
         key, info = pair
-        reused = _can_reuse_prev(key, info)
-        if reused is not None:
-            return (key, reused)
         model_name: str = info.get("model_name", "")
         model_name1: str = info.get("model_name1", "")
         use_type: str = info.get("use_type", "UT_ATTACH_NORMAL")
@@ -1022,6 +1188,14 @@ def extract_gear_meshes(
                     attach_bone1 = "Dummy2_Lhand"
         xet_name: str = info.get("xet_name", "")
         xet_map = get_xet_map(xet_name)
+        hero_models_map: dict[str, str] = info.get("hero_models") or {}
+        hero_xets_map: dict[str, str] = info.get("hero_xets") or {}
+        hero_xet_maps = {hk: get_xet_map(hx) for hk, hx in hero_xets_map.items() if hx}
+        norm_info = {**info, "model_name1": model_name1, "attach_bone1": attach_bone1, "hero_id": hero_id}
+        spec_hash = _compute_spec_hash(norm_info, xet_map, hero_xet_maps)
+        reused = _can_reuse_prev(key, spec_hash)
+        if reused is not None:
+            return (key, reused)
 
         # 1. Export primary gear GLB bound to this hero's exact KSM skeleton (if skinned) or animated/self-skinned attached rig
         rel_path, mode, byte_len, digest, covered_parts, anim_clips, is_self_skinned = export_single_mesh(
@@ -1029,17 +1203,15 @@ def extract_gear_meshes(
         )
         all_anim_clips: list[str] = list(anim_clips)
 
-        # 1a. Export per-hero tailored meshes (`ELSWORD_MODEL_NAME` .. `ELESIS_MODEL_NAME`, e.g. Modern Glasses, Leg Holster!)
+        # 1a. Export per-hero tailored meshes (`ELSWORD_MODEL_NAME` / `m_CommonItemModelNameList`)
         hero_paths: dict[str, str] = {}
-        hero_models_map: dict[str, str] = info.get("hero_models") or {}
-        hero_xets_map: dict[str, str] = info.get("hero_xets") or {}
         if hero_models_map:
             for hk in ("elsword", "aisha", "rena", "raven", "eve", "chung", "ara", "elesis"):
                 hm_name = hero_models_map.get(hk, "")
                 if not hm_name:
                     continue
                 hx_name = hero_xets_map.get(hk, xet_name)
-                hx_map = get_xet_map(hx_name) if hx_name else xet_map
+                hx_map = hero_xet_maps.get(hk) if hk in hero_xet_maps else xet_map
                 hp_rel, hp_mode, hp_len, hp_sha, hp_cov, hp_clips, hp_self_sk = export_single_mesh(
                     hk, hm_name, use_type, hx_name, hx_map, prefix="gear", equip_pos=equip_pos
                 )
@@ -1069,16 +1241,22 @@ def extract_gear_meshes(
                     all_anim_clips.append(c)
             is_self_skinned = is_self_skinned or s_self_sk
 
-        # 2. Export real KOG `ATTACHED_MESH` glowing effect meshes (e.g. Nasod Lightsaber effect1 + effect2!)
+        # 2. Export real KOG `ATTACHED_MESH` / `m_AttachedMeshList` sub-equips (glowing plasma blades + jiggle hair/capes!)
         exported_fx_meshes: list[dict[str, Any]] = []
         for idx_m, am in enumerate(info.get("attached_meshes", [])):
-            fx_rel, fx_clips = export_fx_mesh(am["mesh_name"], xet_map)
+            am_name = am["mesh_name"]
+            is_solid_sub = bool(am.get("jiggle")) or (
+                use_type == "UT_SKIN"
+                and not am_name.lower().startswith("effect")
+                and "effect" not in am_name.lower()
+            )
+            fx_rel, fx_clips = export_fx_mesh(am_name, xet_map, solid=is_solid_sub)
             if fx_rel:
                 fx_obj: dict[str, Any] = {
                     "path": fx_rel,
                     "bone": am["bone_name"],
-                    "sourceMesh": am["mesh_name"],
-                    "blend": "additive",
+                    "sourceMesh": am_name,
+                    "blend": "solid" if is_solid_sub else "additive",
                     "layerIndex": idx_m,
                 }
                 if fx_clips:
@@ -1159,6 +1337,7 @@ def extract_gear_meshes(
             "equipPos": equip_pos,
             "bytes": byte_len,
             "sha256": digest,
+            "specHash": spec_hash,
         }
         if sec_path:
             entry["secondaryPath"] = sec_path
@@ -1234,7 +1413,7 @@ def extract_gear_meshes(
         by_hero_counts[hid] = by_hero_counts.get(hid, 0) + 1
 
     manifest = {
-        "schema_version": 4,
+        "schema_version": 5,
         "gear_count": len(entries),
         "unique_glb_files": len([f for f in referenced_files if f.endswith(".glb")]),
         "skinned_count": skinned_count,

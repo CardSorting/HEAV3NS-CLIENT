@@ -28,13 +28,13 @@ function parseGlbJson(filePath) {
   return JSON.parse(buf.subarray(20, 20 + jsonLen).toString("utf8"));
 }
 
-test("gear_manifest v4 covers ALL 8 heroes + universal accessories with animated gear, self-skinned rigs, dual-model drones, XET swaps, Hyper meshes, and FX", () => {
+test("gear_manifest v5 covers ALL 8 heroes + universal accessories with binary XET swaps, 2015 finalized bones/offsets/rotates, animated gear, self-skinned rigs, dual-model drones, Hyper meshes, and FX", () => {
   const manifest = JSON.parse(fs.readFileSync(GEAR_MANIFEST_PATH, "utf8"));
-  assert.equal(manifest.schema_version, 4);
+  assert.equal(manifest.schema_version, 5);
   assert.ok(manifest.gear_count >= 4500, `Expected >= 4500 recovered 3D gear items, got ${manifest.gear_count}`);
   assert.ok(manifest.animated_gear_count >= 140, `Expected >= 140 animated 3D gear items, got ${manifest.animated_gear_count}`);
   assert.ok(manifest.self_skinned_gear_count >= 60, `Expected >= 60 self-skinned animated accessories, got ${manifest.self_skinned_gear_count}`);
-  assert.ok(manifest.xet_swapped_count >= 1500, `Expected >= 1500 XET texture swaps, got ${manifest.xet_swapped_count}`);
+  assert.ok(manifest.xet_swapped_count >= 3500, `Expected >= 3500 XET texture swaps (plaintext + binary XET v0x0100), got ${manifest.xet_swapped_count}`);
   assert.ok(manifest.hyper_mesh_count >= 40, `Expected >= 40 Hyper Awakening meshes, got ${manifest.hyper_mesh_count}`);
   assert.ok(manifest.dual_model_count >= 100, `Expected >= 100 dual-model weapons/bracelets, got ${manifest.dual_model_count}`);
 
@@ -360,4 +360,150 @@ test("Atomic Double-Buffered Swap guarantees ZERO missing-asset frames during eq
   assert.equal(mgr.getActiveVisualSummary().mountedSlots.Hair, undefined, "Unequip commits synchronously with zero buffer!");
   assert.equal(defaultHair.visible, true, "Default Hair restores synchronously on the exact same frame as unequip!");
   await pUnequip;
+});
+
+test("KOG X2Eqip.cpp D3DX9 LH -> Three.js RH attachment transform parity (exact to < 1e-12) + secondary dual-model & internal FX bone resolution", async () => {
+  // 1. Verify exact matrix parity for D3DXMatrixScaling * D3DXMatrixRotationYawPitchRoll(ry,rx,rz) * D3DXMatrixTranslation
+  //    conjugated by C = diag(1, 1, -1) into Three.js RH column-major Object3D.matrix!
+  const mul4Row = (a, b) => {
+    const o = new Array(16).fill(0);
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        o[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + a[r * 4 + 3] * b[12 + c];
+      }
+    }
+    return o;
+  };
+  const d3dxRef = (sx, sy, sz, rxDeg, ryDeg, rzDeg, ox, oy, oz) => {
+    const rx = (rxDeg * Math.PI) / 180;
+    const ry = (ryDeg * Math.PI) / 180;
+    const rz = (rzDeg * Math.PI) / 180;
+    const cx = Math.cos(rx), sxn = Math.sin(rx);
+    const cy = Math.cos(ry), syn = Math.sin(ry);
+    const cz = Math.cos(rz), szn = Math.sin(rz);
+    const mS = [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1];
+    const mRx = [1, 0, 0, 0, 0, cx, sxn, 0, 0, -sxn, cx, 0, 0, 0, 0, 1];
+    const mRy = [cy, 0, -syn, 0, 0, 1, 0, 0, syn, 0, cy, 0, 0, 0, 0, 1];
+    const mRz = [cz, szn, 0, 0, -szn, cz, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const mT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ox, oy, oz, 1];
+    const mLocal = mul4Row(mul4Row(mS, mul4Row(mul4Row(mRz, mRx), mRy)), mT);
+    const s = [1, 1, -1, 1];
+    const el = new Array(16);
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) el[r * 4 + c] = s[r] * mLocal[r * 4 + c] * s[c];
+    }
+    return new THREE.Matrix4().fromArray(el);
+  };
+
+  const globals = createShaderGlobals();
+  const mgr = new EquipmentVisualManager(globals, 1);
+  const scene = new THREE.Group();
+  const root = new THREE.Group();
+  root.name = "Elsword_Root";
+  scene.add(root);
+  const spineBone = new THREE.Bone();
+  spineBone.name = "Bip01_Spine1";
+  const lHandBone = new THREE.Bone();
+  lHandBone.name = "Dummy2_Lhand";
+  root.add(spineBone);
+  root.add(lHandBone);
+  mgr.attachCharacterRig(scene, "aisha");
+
+  // Mock dual-model item with real Item 30030 Aisha offset/scale/rotate + internal Box01 FX mesh!
+  const mockEntry = {
+    path: "gear/primary.glb",
+    secondaryPath: "gear/secondary.glb",
+    mode: "attached",
+    attachBone: "Bip01_Spine1",
+    secondaryAttachBone: "Dummy2_Lhand",
+    sourceMesh: "TestWing.X",
+    heroId: "all",
+    equipPos: "EP_AC_BODY",
+    bytes: 100,
+    frameOffsets: { aisha: [10, -5, -5] },
+    heroScaleRotates: { aisha: [1.1, 0.95, 1.05, -25, -15, 15] },
+    attachedMeshes: [{ path: "gear/fx_box01.glb", bone: "Box01", sourceMesh: "Effect_Test.Y", blend: "additive", layerIndex: 0 }],
+  };
+  mgr.manifest = { schema_version: 5, gear_count: 1, items: { "9001": mockEntry } };
+  mgr.fetchGlb = async (p) => new TextEncoder().encode(p).buffer;
+  mgr.parseGlbOffScene = async (buf) => {
+    const label = new TextDecoder().decode(buf);
+    const g = new THREE.Group();
+    if (label === "gear/primary.glb") {
+      const box01 = new THREE.Object3D();
+      box01.name = "Box01";
+      box01.position.set(12, 34, 56);
+      g.add(box01);
+    }
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()));
+    return { scene: g, animations: [] };
+  };
+
+  await mgr.syncEquipped({
+    acc_top: { id: "t1", productId: 9001, tab: "accessory", name: "Test Wing", icon: "", qty: 1, desc: "", equipSlot: "acc_top", isCashAvatar: true },
+  });
+
+  const primaryGroup = spineBone.children.find((c) => c.name.startsWith("Equipped_"));
+  const secGroup = lHandBone.children.find((c) => c.name.startsWith("EquippedSec_"));
+  assert.ok(primaryGroup && secGroup, "Both primary and secondary groups must mount on their bones");
+
+  // Check exact matrix parity to < 1e-12 on BOTH primary AND secondary groups!
+  const ref = d3dxRef(1.1, 0.95, 1.05, -25, -15, 15, 10, -5, -5);
+  primaryGroup.updateMatrix();
+  secGroup.updateMatrix();
+  for (let k = 0; k < 16; k++) {
+    assert.ok(
+      Math.abs(primaryGroup.matrix.elements[k] - ref.elements[k]) < 1e-12,
+      `Primary localMove matrix mismatch at [${k}]: ${primaryGroup.matrix.elements[k]} vs ${ref.elements[k]}`
+    );
+    assert.ok(
+      Math.abs(secGroup.matrix.elements[k] - ref.elements[k]) < 1e-12,
+      `Secondary localMove matrix mismatch at [${k}]: ${secGroup.matrix.elements[k]} vs ${ref.elements[k]}`
+    );
+  }
+
+  // Check ATTACHED_MESH on internal gear bone `Box01` attached INSIDE `primaryGroup`'s `Box01` node!
+  const box01Node = primaryGroup.getObjectByName("Box01");
+  assert.ok(box01Node, "Primary gear internal Box01 node must exist");
+  assert.ok(
+    box01Node.children.some((c) => c.name === "GearGlowLayer_0"),
+    "ATTACHED_MESH targeting internal gear bone Box01 must parent under primaryGroup's Box01 node (not raw hero bone)!"
+  );
+});
+
+test("2015 finalized Item.lua regression pins: Ice Burner back accessories on Bip01_Spine1, binary XET swaps, and 2015 List offsets/rotates", () => {
+  const manifest = JSON.parse(fs.readFileSync(GEAR_MANIFEST_PATH, "utf8"));
+
+  // Flagship Ice Burner back accessories MUST mount on Bip01_Spine1 (NEVER legacy 2013 prototype Bip01!)
+  for (const backId of ["88285", "88293", "88301", "88309", "88317", "88325", "88333", "81918", "81919", "81920", "81921", "81922", "81923", "81620", "81621", "81622", "81623", "81624", "81625", "81462", "81463", "81464", "81465", "81467", "88436", "81986"]) {
+    const ent = manifest.items[backId];
+    assert.ok(ent, `Flagship IB back accessory ${backId} must exist in gear_manifest v5`);
+    assert.equal(ent.attachBone, "Bip01_Spine1", `Back accessory ${backId} (${ent.sourceMesh}) must attach to Bip01_Spine1, not ${ent.attachBone}`);
+  }
+
+  // Rena Event Weapon 15 (81410) must attach to Dummy2_Lhand (not Dummy1_Rhand!)
+  if (manifest.items["81410"]) {
+    assert.equal(manifest.items["81410"].attachBone, "Dummy2_Lhand");
+  }
+  // Dual-hand Arm Accessory 243320 must attach secondary hand to Bip01_R_Hand (not duplicate Bip01_L_Hand!)
+  if (manifest.items["243320"]) {
+    assert.equal(manifest.items["243320"].secondaryAttachBone, "Bip01_R_Hand");
+  }
+  // Binary XET v0x0100 texture swaps MUST be decoded & recorded (e.g. 66020, 81470, Elesis Noir Claymore)
+  for (const binXetId of ["66020", "81470", "81471"]) {
+    const ent = manifest.items[binXetId];
+    if (ent) {
+      assert.ok(ent.xet, `Binary XET v0x0100 item ${binXetId} must record decoded xet`);
+    }
+  }
+  // 2015 m_FrameOffsetList + m_RenderScaleList + m_RenderRotateList (converted from radians -> degrees)
+  const arm30178 = manifest.items["30178"];
+  if (arm30178) {
+    assert.ok(arm30178.heroScaleRotates && Object.keys(arm30178.heroScaleRotates).length > 0, "Item 30178 must preserve 2015 m_RenderScaleList");
+  }
+  const arm81468 = manifest.items["81468"];
+  if (arm81468) {
+    assert.equal(arm81468.attachBone, "Bip01_L_Forearm");
+    assert.ok(arm81468.heroScaleRotates && Object.keys(arm81468.heroScaleRotates).length > 0, "Item 81468 must preserve 2015 m_RenderRotateList");
+  }
 });

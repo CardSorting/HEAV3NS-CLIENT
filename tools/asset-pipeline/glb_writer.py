@@ -1709,6 +1709,43 @@ def has_real_scene_motion(xscene: XScene) -> bool:
     return False
 
 
+def has_static_anim_pose_offset(xscene: XScene) -> bool:
+    """Returns True if the first AnimationSet's keyframe 0 differs significantly from the
+    frame's rest FrameTransformMatrix (e.g. static UT_ATTACH_ANIM accessories positioned by
+    keyframe 0 rather than FrameTransformMatrix, like Item 81003)."""
+    if not xscene.anim_sets:
+        return False
+    fmap: dict[str, tuple[float, ...]] = {}
+
+    def _collect(fr: XFrame) -> None:
+        if fr.name:
+            fmap[fr.name.lower()] = fr.local_matrix
+        for ch in fr.children:
+            _collect(ch)
+
+    for rf in xscene.frames:
+        _collect(rf)
+
+    for trk in xscene.anim_sets[0].tracks:
+        if _is_hidden_fx_frame(trk.frame_name):
+            continue
+        lm = fmap.get(trk.frame_name.lower())
+        if lm is None:
+            continue
+        if trk.mat_keys:
+            m0 = trk.mat_keys[0][1]
+            dt = math.sqrt((m0[12] - lm[12]) ** 2 + (m0[13] - lm[13]) ** 2 + (m0[14] - lm[14]) ** 2)
+            dr = max(abs(m0[i] - lm[i]) for i in (0, 1, 2, 4, 5, 6, 8, 9, 10))
+            if dt > 1.0 or dr > 0.05:
+                return True
+        if trk.trans_keys:
+            t0 = trk.trans_keys[0][1]
+            dt = math.sqrt((t0[0] - lm[12]) ** 2 + (t0[1] - lm[13]) ** 2 + (t0[2] - lm[14]) ** 2)
+            if dt > 1.0:
+                return True
+    return False
+
+
 def _dedup_key_series(keys: list[tuple[int, object]]) -> list[tuple[int, object]]:
     """Ensures strictly increasing keyframe ticks (glTF 2.0 requires monotonically increasing input times)."""
     if len(keys) <= 1:
@@ -2078,5 +2115,32 @@ def export_modular_animated_gear_glb(
             cname = aset.name or "Normal"
             gb.animations.append({"name": cname, "channels": channels, "samplers": samplers})
             clip_names.append(cname)
+        elif not has_any_moving_channel and aset is xscene.anim_sets[0]:
+            # Static posed UT_ATTACH_ANIM clip: bake keyframe-0 TRS onto the glTF nodes so
+            # DirectX keyframe-0 placement is preserved even without a runtime AnimationMixer.
+            for trk in aset.tracks:
+                if _is_hidden_fx_frame(trk.frame_name):
+                    continue
+                target_node = frame_name_to_node.get(trk.frame_name)
+                if target_node is None:
+                    target_node = frame_name_to_node.get(trk.frame_name.lower())
+                if target_node is None:
+                    continue
+                nd = gb.nodes[target_node]
+                if trk.mat_keys:
+                    tv, qv, sv = decompose_gltf_mat4(d3dx_mat_to_gltf_col_major(trk.mat_keys[0][1]))
+                    nd["translation"] = [round(tv[0], 6), round(tv[1], 6), round(tv[2], 6)]
+                    nd["rotation"] = [round(qv[0], 6), round(qv[1], 6), round(qv[2], 6), round(qv[3], 6)]
+                    nd["scale"] = [round(sv[0], 6), round(sv[1], 6), round(sv[2], 6)]
+                else:
+                    if trk.trans_keys:
+                        tx, ty, tz = trk.trans_keys[0][1]
+                        nd["translation"] = [round(tx, 6), round(ty, 6), round(-tz, 6)]
+                    if trk.rot_keys:
+                        gq = d3dx_quat_to_gltf(trk.rot_keys[0][1])
+                        nd["rotation"] = [round(gq[0], 6), round(gq[1], 6), round(gq[2], 6), round(gq[3], 6)]
+                    if trk.scale_keys:
+                        sx, sy, sz = trk.scale_keys[0][1]
+                        nd["scale"] = [round(sx, 6), round(sy, 6), round(sz, 6)]
 
     return gb.finish_glb([root_idx]), clip_names, is_self_skinned

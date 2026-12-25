@@ -27,18 +27,32 @@ import {
   computeMountedRiderPose,
 } from "../src/companions/mountSeating.ts";
 import {
+  Companion3DStage,
+  SHOWCASE_MOUNT_ACTIONS,
+  SHOWCASE_PET_ACTIONS,
+  computeCompanionShowcaseFraming,
+  getAvailableMountShowcaseActions,
+  getAvailablePetShowcaseActions,
+  getDefaultShowcaseYaw,
+  resolveShowcaseClip,
+} from "../src/companions/companion3DStage.ts";
+import {
   CompanionController,
-  PET_GALLERY_CATEGORIES,
-  PET_GALLERY_EMOTES,
-  filterCompanionPets,
   getMountGachaTier,
+  getOwnedMountsOrdered,
+  getOwnedPetsOrdered,
   getPetCategory,
   getPetGachaTier,
+  resolveFocusedOwned,
 } from "../src/ui/companionUi.ts";
 import {
   PET_REACTION_BUBBLES,
   buildPetRadialEmotePages,
 } from "../src/ui/petEmotePopoverUi.ts";
+import {
+  MountPosePopoverUi,
+  buildMountRadialActionPages,
+} from "../src/ui/mountPosePopoverUi.ts";
 import {
   RADIAL_PAGE_SIZE,
   computeRadialArcLayout,
@@ -637,35 +651,51 @@ test("Pet Weightless Radial Emote Halo matches Player Pose Halo layout, paginati
   assert.ok(pMob.top >= 10 && pMob.top + 140 <= 380);
 });
 
-test("Anime Gacha Large-Icon Companions Gallery renders locked Item Mall state before purchase and ZERO pet/mount stats after unlock", () => {
+test("Owned-Only Visual Companion Showcase & Live 3D Stage enforce zero locked catalog bloat, adaptive modes, and zero stats", () => {
   const m = loadManifest();
   const state = new CompanionState(false);
   state.loadManifest(m);
 
-  // All 54 pets and 5 mounts map to clean gacha visual tiers & canonical Item Mall K-Ching prices
+  // Verify visual tier, pricing, and clip-backed showcase actions across all 82 pets & 26 mounts
   for (const p of m.pets) {
     assert.ok(["ssr", "sr", "r"].includes(getPetGachaTier(p)), `Invalid tier for pet ${p.id}`);
     assert.ok([1500, 2400, 3800].includes(getPetMallPriceKc(p)), `Invalid Mall price for pet ${p.id}`);
+    assert.ok(
+      ["Mascots", "Mythic", "Arcane", "Event"].includes(getPetCategory(p)),
+      `Invalid category for pet ${p.id}`
+    );
+    const acts = getAvailablePetShowcaseActions(p);
+    assert.ok(acts.length >= 2, `Pet ${p.id} must have >= 2 clip-backed showcase emotes`);
   }
   for (const mt of m.mounts) {
     assert.equal(getMountGachaTier(mt), "ssr");
+    const acts = getAvailableMountShowcaseActions(mt);
+    assert.ok(acts.length >= 2, `Mount ${mt.id} must have >= 2 clip-backed showcase actions`);
   }
   assert.equal(MOUNT_MALL_PRICE_KC, 4800);
-  assert.equal(PET_GALLERY_EMOTES.length, 6);
-  assert.deepEqual(PET_GALLERY_CATEGORIES, ["Mascots", "Mythic", "Arcane", "Event"]);
-  // Verify all 82 pets partition cleanly across the 4 consolidated collections (27 + 19 + 17 + 19 = 82)
-  const catTotals = new Map();
-  for (const p of m.pets) {
-    const c = getPetCategory(p);
-    catTotals.set(c, (catTotals.get(c) ?? 0) + 1);
+  assert.equal(SHOWCASE_PET_ACTIONS.length, 6);
+  assert.equal(SHOWCASE_MOUNT_ACTIONS.length, 4);
+
+  // Pure 3D showcase framing & clip selection checks across desktop & mobile aspect ratios
+  assert.ok(getDefaultShowcaseYaw("pet") < 0 && getDefaultShowcaseYaw("mount") < 0);
+  assert.equal(resolveShowcaseClip(["Wait", "Cute1", "Hello"], ["hello", "cute1"]), "hello");
+  assert.equal(resolveShowcaseClip(["Wait", "Fly_Wait"], ["fly_wait", "wait"]), "fly_wait");
+  for (const [bounds, aspect, flying] of [
+    [{ minX: -0.35, maxX: 0.35, minY: 0, maxY: 0.85, minZ: -0.35, maxZ: 0.35 }, 1.5, false],
+    [{ minX: -0.45, maxX: 0.45, minY: 0, maxY: 1.0, minZ: -0.45, maxZ: 0.45 }, 1.1, true],
+    [{ minX: -1.4, maxX: 1.4, minY: 0, maxY: 1.9, minZ: -0.85, maxZ: 0.85 }, 1.45, false],
+    [{ minX: -1.4, maxX: 1.4, minY: 0, maxY: 1.9, minZ: -0.85, maxZ: 0.85 }, 0.85, false],
+  ]) {
+    const f = computeCompanionShowcaseFraming(bounds, aspect, 32, 1.0, flying);
+    assert.ok(f.distance >= 1.45 && f.distance <= 11.0, `Framing distance out of range: ${f.distance}`);
+    assert.ok(f.camY > f.lookY, "Camera should sit slightly above look target");
+    assert.ok(f.pedestalRadius >= 0.55 && f.pedestalRadius <= 2.15, `Pedestal radius out of bounds: ${f.pedestalRadius}`);
   }
-  assert.equal(catTotals.get("Mascots"), 27);
-  assert.equal(catTotals.get("Mythic"), 19);
-  assert.equal(catTotals.get("Arcane"), 17);
-  assert.equal(catTotals.get("Event"), 19);
-  assert.equal(filterCompanionPets(m.pets, "Mythic", "").length, 19);
-  // Global search works across categories even while viewing another tab
-  assert.ok(filterCompanionPets(m.pets, "Mascots", "miho").some((p) => p.id === "silverfox_miho"));
+
+  // Headless Companion3DStage degrades cleanly without WebGL/DOM
+  const headlessStage = new Companion3DStage();
+  assert.equal(headlessStage.isRunning(), false);
+  assert.doesNotThrow(() => headlessStage.dispose());
 
   const fakeMount = {
     innerHTML: "",
@@ -673,39 +703,148 @@ test("Anime Gacha Large-Icon Companions Gallery renders locked Item Mall state b
     querySelector() {
       return null;
     },
+    querySelectorAll() {
+      return [];
+    },
   };
   const ctrl = new CompanionController(fakeMount, state, { onLog() {}, onClose() {} });
 
-  // Before purchasing in Item Mall: 0/82 pets, 0/26 mounts, locked cards + Unlock in Item Mall CTA!
-  const lockedHtml = fakeMount.innerHTML;
-  assert.ok(lockedHtml.includes("0/82") && lockedHtml.includes("0/26"), "Header must show 0/82 pets and 0/26 mounts at start");
-  assert.ok(lockedHtml.includes("Unlock in Item Mall"), "Locked showcase must direct player to Item Mall");
-  assert.ok(lockedHtml.includes("cg-card") && lockedHtml.includes("is-locked"), "Unowned pets must render locked state");
+  // Mode A (0 pets, 0 mounts): Serene Empty Sanctuary — ZERO locked cards, ZERO KC/Item Mall leaks, ZERO search/filter bloat!
+  const emptyHtml = fakeMount.innerHTML;
+  assert.ok(emptyHtml.includes("cs-empty-sanctuary"), "0 owned pets must render serene empty sanctuary");
+  assert.ok(emptyHtml.includes("Celestial Atelier"), "Empty sanctuary must guide player to Celestial Atelier");
+  for (const forbidden of [
+    "is-locked",
+    "cg-card",
+    "KC",
+    "Item Mall",
+    "Search pets",
+    "data-pet-family",
+    "0/82",
+    "0/26",
+    "cs-dock-wrap",
+  ]) {
+    assert.equal(emptyHtml.includes(forbidden), false, `Empty showcase must NOT render '${forbidden}'`);
+  }
 
-  // Unlock Silverfox Miho + Moby Chariot RT via Item Mall unlock path and verify unlocked render with ZERO stats
+  // Mode B (0 pets, 1 mount): Auto-focuses Mounts tab in Solo Hero Showcase with ZERO redundant grid/dock!
+  state.unlockByCompanionSpec("mount", "larva_yellow", true);
+  assert.equal(ctrl.getTab(), "mounts", "Should auto-focus Mounts tab when user owns 0 pets and 1 mount");
+  const soloMountHtml = fakeMount.innerHTML;
+  assert.ok(soloMountHtml.includes("cs-showcase") && soloMountHtml.includes("is-solo"), "1 owned mount must use solo hero showcase");
+  assert.ok(soloMountHtml.includes('data-cs-stage-host="mount:larva_yellow"'), "Must mount live 3D host for Yellow Larva");
+  assert.ok(soloMountHtml.includes("Yellow Larva") && soloMountHtml.includes("Dismount (V)"), "Solo mount showcase must show Yellow Larva controls");
+  assert.equal(soloMountHtml.includes("cs-dock-wrap"), false, "Solo 1-owned showcase must NOT render redundant collection dock");
+  assert.equal(soloMountHtml.includes("Moby Chariot RT"), false, "Unowned mounts must NEVER appear in Companions showcase");
+  assert.equal(soloMountHtml.includes("data-mount-cmd"), false, "Mount poses/actions must live in the live 3D Mount Radial Halo, not inside #win-companions");
+  assert.ok(soloMountHtml.includes("Click your 3D mount while riding"), "Mount showcase must guide player to click their 3D mount for poses/actions");
+  for (const forbidden of ["Stamina", "Walk 700", "Dash 1000", "Jump 1500", "attack_z", "attack_x", "skill_c", "4,800 KC"]) {
+    assert.equal(soloMountHtml.includes(forbidden), false, `Mount showcase must NOT render clutter '${forbidden}'`);
+  }
+
+  // Switching to empty Pets tab while owning 1 mount offers a quick cross-tab shortcut
+  ctrl.setTab("pets");
+  const emptyPetsWithMountHtml = fakeMount.innerHTML;
+  assert.ok(emptyPetsWithMountHtml.includes("cs-empty-sanctuary"), "Empty Pets tab must render Empty Sanctuary");
+  assert.ok(emptyPetsWithMountHtml.includes("View Your 1 Mount"), "Empty Pets tab should offer quick jump to owned Mount");
+
+  // Mode C (2+ owned pets): Hero 3D Showcase + Owned-Only Visual Dock (active sorted first, ZERO unowned pets!)
+  state.unlockByCompanionSpec("pet", "pporu", false);
   state.unlockByCompanionSpec("pet", "silverfox_miho", true);
-  state.unlockByCompanionSpec("mount", "moby_chariot_rt", true);
+  state.renamePet("silverfox_miho", "Starlight");
+  const orderedPets = getOwnedPetsOrdered(state);
+  assert.equal(orderedPets.length, 2);
+  assert.equal(orderedPets[0].id, "silverfox_miho", "Active summoned pet must sort first in owned dock");
+  assert.equal(resolveFocusedOwned(orderedPets, "unowned_fake_id", "silverfox_miho")?.id, "silverfox_miho");
 
-  const petsHtml = fakeMount.innerHTML;
-  assert.ok(petsHtml.includes("1/82") && petsHtml.includes("1/26"), "Header must reflect 1/82 pets and 1/26 mounts owned");
-  assert.ok(petsHtml.includes("cg-card") && petsHtml.includes("cg-portrait"), "Pets tab must render gacha portrait cards");
-  assert.equal(petsHtml.includes('data-pet-family="All"'), false, "Pets ribbon must not include an All tab");
-  assert.ok(petsHtml.includes("Silverfox Miho"), "Pets tab must showcase active pet");
-  for (const forbidden of ["Satiety", "Affinity", "data-pet-feed", "Hunting Method", "Encouragement", "comp-bars"]) {
-    assert.equal(petsHtml.includes(forbidden), false, `Pets gallery must NOT render stat clutter '${forbidden}'`);
+  const multiPetsHtml = fakeMount.innerHTML;
+  assert.ok(multiPetsHtml.includes("cs-dock-wrap"), "2+ owned pets must render compact visual collection dock");
+  assert.equal(multiPetsHtml.includes("is-solo"), false, "2+ owned pets must not use solo class");
+  assert.ok(multiPetsHtml.includes("Starlight") && multiPetsHtml.includes("Silverfox Miho"), "Must show custom nickname and species subtitle");
+  assert.ok(multiPetsHtml.includes("Pocket Phoru"), "Must show second owned pet in dock");
+  const petTileCount = (multiPetsHtml.match(/data-focus-pet="/g) ?? []).length;
+  assert.equal(petTileCount, 2, `Dock must contain strictly 2 owned pet tiles, got ${petTileCount}`);
+  assert.equal(multiPetsHtml.includes("Ancient Phoru"), false, "Unowned pets must NEVER render in showcase");
+  assert.equal(multiPetsHtml.includes("data-pet-cmd"), false, "Pet emotes must live in the live 3D Pet Radial Halo, not inside #win-companions");
+  for (const forbidden of ["Satiety", "Affinity", "data-pet-feed", "Hunting Method", "Encouragement", "comp-bars", "1,500 KC", "3,800 KC"]) {
+    assert.equal(multiPetsHtml.includes(forbidden), false, `Pets showcase must NOT render stat/store clutter '${forbidden}'`);
   }
 
-  ctrl.setTab("mounts");
-  const mountsHtml = fakeMount.innerHTML;
-  assert.ok(mountsHtml.includes("cg-card is-mount"), "Mounts tab must render large mount gacha cards");
-  assert.ok(mountsHtml.includes("Moby Chariot RT"), "Mounts tab must showcase selected mount");
-  for (const forbidden of ["Stamina", "Walk 700", "Dash 1000", "Jump 1500", "attack_z", "attack_x", "skill_c"]) {
-    assert.equal(mountsHtml.includes(forbidden), false, `Mounts gallery must NOT render stat clutter '${forbidden}'`);
-  }
+  // Owned mounts ordering check when 2 mounts owned
+  state.unlockByCompanionSpec("mount", "moby_chariot_rt", false);
+  const orderedMounts = getOwnedMountsOrdered(state);
+  assert.equal(orderedMounts.length, 2);
+  assert.equal(orderedMounts[0].id, "larva_yellow", "Actively ridden mount must sort first");
 
-  // Verify .comp-window CSS never forces display:flex without .open
+  ctrl.dispose();
+
+  // Verify .comp-window CSS never forces display:flex without .open AND .cs-tile uses explicit non-collapsing height
   const css = fs.readFileSync(path.resolve(__dirname, "../src/ui/elswordHud.css"), "utf8");
   const compWinRule = css.match(/\.comp-window\s*\{[^}]*\}/);
   assert.ok(compWinRule, ".comp-window CSS rule must exist");
   assert.equal(/display\s*:/i.test(compWinRule[0]), false, ".comp-window must not override .el-window display:none");
+  const csTileRule = css.match(/\.cs-tile\s*\{[^}]*\}/);
+  assert.ok(csTileRule && /flex:\s*0\s+0\s+auto/i.test(csTileRule[0]) && /height:\s*108px/i.test(csTileRule[0]), ".cs-tile must declare explicit non-collapsing flex dimensions");
+});
+
+test("Mount Click-to-Pose Weightless Radial Halo exposes all real poses, named attacks & stunts across all 26 mounts", () => {
+  const m = loadManifest();
+
+  // Verify every single one of the 26 mounts generates clean paginated radial pages with zero dead clips
+  for (const mount of m.mounts) {
+    const pages = buildMountRadialActionPages(mount, RADIAL_PAGE_SIZE);
+    assert.ok(pages.length >= 2, `Mount ${mount.id} must have >= 2 radial pages, got ${pages.length}`);
+    assert.equal(pages[0].length, RADIAL_PAGE_SIZE, `Mount ${mount.id} page 1 must fill 5 orbs`);
+    const flat = pages.flat();
+    const ids = new Set(flat.map((a) => a.id));
+    assert.ok(ids.has("habit"), `Mount ${mount.id} must expose Flourish (WaitHabit)`);
+    assert.ok(ids.has("sit"), `Mount ${mount.id} must expose Rest (SitWait)`);
+    assert.ok(ids.has("attack_z"), `Mount ${mount.id} must expose Attack_Z`);
+    assert.ok(ids.has("attack_x"), `Mount ${mount.id} must expose Attack_X`);
+    assert.ok(ids.has("skill_c"), `Mount ${mount.id} must expose Skill_C`);
+    assert.ok(ids.has("start") && ids.has("dash") && ids.has("jump"), `Mount ${mount.id} must expose Entrance, Dash & Leap`);
+    assert.ok(ids.has("dismount"), `Mount ${mount.id} must expose 1-tap Dismount`);
+  }
+
+  // Authentic named attacks & conditional mount-specific stunts
+  const yellowLarva = m.mounts.find((x) => x.id === "larva_yellow");
+  const larvaActions = buildMountRadialActionPages(yellowLarva, RADIAL_PAGE_SIZE).flat();
+  assert.equal(larvaActions.find((a) => a.id === "attack_z")?.label, "Wiggle Slam");
+  assert.equal(larvaActions.find((a) => a.id === "attack_x")?.label, "Sausage Toss");
+  assert.equal(larvaActions.find((a) => a.id === "skill_c")?.label, "Mega Bounce");
+  assert.equal(larvaActions.some((a) => a.id === "air_dash"), false, "Yellow Larva does not have AirDash");
+
+  const iceHameling = m.mounts.find((x) => x.id === "ice_hameling");
+  assert.ok(
+    buildMountRadialActionPages(iceHameling, RADIAL_PAGE_SIZE).flat().some((a) => a.id === "air_dash"),
+    "Ice Hameling must expose its real AirDash stunt"
+  );
+  const cockatigle = m.mounts.find((x) => x.id === "cockatigle");
+  assert.ok(
+    buildMountRadialActionPages(cockatigle, RADIAL_PAGE_SIZE).flat().some((a) => a.id === "double_jump"),
+    "Cockatigle must expose its real DubleJump stunt"
+  );
+  const ponggo = m.mounts.find((x) => x.id === "ponggo_scorpion_r");
+  assert.ok(
+    buildMountRadialActionPages(ponggo, RADIAL_PAGE_SIZE).flat().some((a) => a.id === "pass_dash"),
+    "Ponggo Scorpion must expose its real Pass_Dahs stunt"
+  );
+
+  // Verify CompanionState supports all expanded mount commands cleanly while mounted
+  const state = new CompanionState(false);
+  state.loadManifest(m);
+  state.unlockByCompanionSpec("mount", "larva_yellow", true);
+  for (const cmd of ["habit", "sit", "stand", "start", "attack_z", "attack_x", "skill_c", "dash", "jump"]) {
+    assert.equal(state.issueMountCommand(cmd), true, `Mount command ${cmd} must succeed while mounted`);
+    assert.equal(state.getSnapshot().mountCommand, cmd);
+  }
+
+  // Headless MountPosePopoverUi degrades safely and honors dismount auto-close
+  const popover = new MountPosePopoverUi(null, state, {
+    onOpenCompanions() {},
+    onLog() {},
+  });
+  assert.equal(popover.isOpen(), false);
+  popover.triggerQuickFlourish();
+  assert.equal(state.getSnapshot().mountCommand, "habit");
 });

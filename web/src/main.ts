@@ -109,6 +109,7 @@ import { GuildController } from "./ui/guildUi";
 import { CompanionState } from "./companions/companionState";
 import { CompanionController } from "./ui/companionUi";
 import { PetEmotePopoverUi } from "./ui/petEmotePopoverUi";
+import { MountPosePopoverUi } from "./ui/mountPosePopoverUi";
 import { SparringRoomController } from "./ui/sparringUi";
 import { NpcDialogController } from "./ui/npcDialogUi";
 import type { PvpStageLineMap } from "./pvp/types";
@@ -180,6 +181,7 @@ async function bootstrap(): Promise<void> {
   let guildRef: GuildController | null = null;
   let companionRef: CompanionController | null = null;
   let petEmotePopoverRef: PetEmotePopoverUi | null = null;
+  let mountPosePopoverRef: MountPosePopoverUi | null = null;
   let sparringRef: SparringRoomController | null = null;
   let npcDialogRef: NpcDialogController | null = null;
   let cashShopRef: CashShopController | null = null;
@@ -224,6 +226,7 @@ async function bootstrap(): Promise<void> {
     portraitLocked = locked;
     if (locked) {
       posePickerRef?.close();
+      mountPosePopoverRef?.close();
     }
     lobbyRef?.setPortraitLocked(locked);
     syncCombatBlock();
@@ -235,9 +238,11 @@ async function bootstrap(): Promise<void> {
   const syncShowcaseCamera = () => {
     const showcaseActive = shopModalOpen || bagCostumePreviewActive;
     const sparringVisible = hudRef?.isWindowOpen("win-sparring") ?? false;
+    const companionsVisible = hudRef?.isWindowOpen("win-companions") ?? false;
     renderer.setBoutiqueMode(showcaseActive);
-    // Pause Sparring 3D card rAF while the full-screen 3D Costume Preview or Boutique Runway is active (zero dual-GPU!)
+    // Pause Sparring & Companions 3D rAF while full-screen Boutique Runway / Costume Preview is active (zero dual-GPU!)
     sparringRef?.setWindowVisible(sparringVisible && !showcaseActive);
+    companionRef?.setWindowVisible(companionsVisible && !showcaseActive);
     document.body.classList.toggle("boutique-open", shopModalOpen);
     document.body.classList.toggle("bag-costume-preview", bagCostumePreviewActive);
   };
@@ -280,6 +285,7 @@ async function bootstrap(): Promise<void> {
       if (openWinId) {
         npcDialogRef?.closeDialog(false);
         petEmotePopoverRef?.close();
+        mountPosePopoverRef?.close();
       }
       if (bagOpen) {
         void lazyAssets.ensure("gear_manifest");
@@ -1045,7 +1051,14 @@ async function bootstrap(): Promise<void> {
   document.getElementById("mob-btn-pose")?.addEventListener("click", () => {
     if (isDungeonLocked() || pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
     if (hud.isWindowOpen("win-hub")) hud.closeWindows();
-    const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
+    const studioOpen = document.body.classList.contains("boutique-open");
+    if (!studioOpen && companionState.isMounted()) {
+      posePicker.close();
+      petEmotePopoverRef?.close();
+      mountPosePopoverRef?.toggle(renderer.getPlayerScreenAnchor());
+      return;
+    }
+    const mode = studioOpen ? "studio" : "village";
     posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
   });
   // Gesture-First Field-of-View Zoom (Zero Visible Buttons! Strictly Disabled & Locked in PvP!)
@@ -1199,7 +1212,15 @@ async function bootstrap(): Promise<void> {
     }
     if ((e.key === "b" || e.key === "B") && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (isDungeonLocked() || pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
-      const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
+      const studioOpen = document.body.classList.contains("boutique-open");
+      if (!studioOpen && companionState.isMounted()) {
+        posePicker.close();
+        petEmotePopoverRef?.close();
+        mountPosePopoverRef?.toggle(renderer.getPlayerScreenAnchor());
+        economyLedger.recordCommissionActivity("pose_or_photo");
+        return;
+      }
+      const mode = studioOpen ? "studio" : "village";
       posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
       economyLedger.recordCommissionActivity("pose_or_photo");
       return;
@@ -1255,7 +1276,13 @@ async function bootstrap(): Promise<void> {
         petEmotePopoverRef.close();
       }
       petTapDown = null;
-      if (!renderer.hitTestPlayerAtClientPoint(e.clientX, e.clientY)) {
+      const hitHeroOrMount =
+        renderer.hitTestPlayerAtClientPoint(e.clientX, e.clientY) ||
+        (!modalBlocked && !shopModalOpen && companionState.isMounted() && renderer.hitTestMountAtClientPoint(e.clientX, e.clientY));
+      if (!hitHeroOrMount) {
+        if (mountPosePopoverRef?.isOpen()) {
+          mountPosePopoverRef.close();
+        }
         // Also support direct click/tap on any 3D Town / Rest Area / Guild Hall NPC!
         if (!modalBlocked && npcDialogRef) {
           const hitNpc = renderer.hitTestTownNpcAtClientPoint(e.clientX, e.clientY);
@@ -1282,6 +1309,7 @@ async function bootstrap(): Promise<void> {
         const elapsed = performance.now() - down.t;
         if (dist <= 10 && elapsed <= 420 && renderer.hitTestPetAtClientPoint(e.clientX, e.clientY)) {
           posePicker.close();
+          mountPosePopoverRef?.close();
           npcDialogRef?.closeDialog(false);
           petEmotePopoverRef?.toggle(renderer.getPetScreenAnchor());
         }
@@ -1295,18 +1323,39 @@ async function bootstrap(): Promise<void> {
       const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       const elapsed = performance.now() - down.t;
       if (dist > 10 || elapsed > 420) return;
-      if (!renderer.hitTestPlayerAtClientPoint(e.clientX, e.clientY)) return;
-      const mode = document.body.classList.contains("boutique-open") ? "studio" : "village";
+      const studioOpen = document.body.classList.contains("boutique-open");
+      const hitHeroOrMount =
+        renderer.hitTestPlayerAtClientPoint(e.clientX, e.clientY) ||
+        (!modalBlocked && !studioOpen && companionState.isMounted() && renderer.hitTestMountAtClientPoint(e.clientX, e.clientY));
+      if (!hitHeroOrMount) return;
+      if (!modalBlocked && !studioOpen && companionState.isMounted()) {
+        posePicker.close();
+        petEmotePopoverRef?.close();
+        npcDialogRef?.closeDialog(false);
+        mountPosePopoverRef?.toggle(renderer.getPlayerScreenAnchor());
+        return;
+      }
+      mountPosePopoverRef?.close();
+      const mode = studioOpen ? "studio" : "village";
       posePicker.toggle(mode, renderer.getPlayerScreenAnchor());
     },
     true
   );
-  // Desktop right-click directly on the 3D Pet triggers an instant cute/cheer emote + heart bubble!
+  // Desktop right-click directly on the 3D Pet or 3D Mount triggers an instant flourish/emote!
   viewportEl.addEventListener("contextmenu", (e) => {
     if (inLobby || modalBlocked || shopModalOpen || pvpArenaRef?.getSnapshot()?.phase === "in_arena") return;
     if (renderer.hitTestPetAtClientPoint(e.clientX, e.clientY)) {
       e.preventDefault();
       petEmotePopoverRef?.triggerQuickEmote();
+      return;
+    }
+    if (
+      companionState.isMounted() &&
+      (renderer.hitTestMountAtClientPoint(e.clientX, e.clientY) ||
+        renderer.hitTestPlayerAtClientPoint(e.clientX, e.clientY))
+    ) {
+      e.preventDefault();
+      mountPosePopoverRef?.triggerQuickFlourish();
     }
   });
   let lastPetHoverCheckMs = 0;
@@ -1315,11 +1364,20 @@ async function bootstrap(): Promise<void> {
     const nowMs = performance.now();
     if (nowMs - lastPetHoverCheckMs < 48) return;
     lastPetHoverCheckMs = nowMs;
-    if (inLobby || modalBlocked || shopModalOpen || !renderer.companions.hasVisiblePet()) {
-      viewportEl.classList.remove("pet-hover");
+    if (inLobby || modalBlocked || shopModalOpen) {
+      viewportEl.classList.remove("pet-hover", "mount-hover");
       return;
     }
-    viewportEl.classList.toggle("pet-hover", renderer.hitTestPetAtClientPoint(e.clientX, e.clientY));
+    const overPet =
+      renderer.companions.hasVisiblePet() && renderer.hitTestPetAtClientPoint(e.clientX, e.clientY);
+    const overMount =
+      !overPet &&
+      companionState.isMounted() &&
+      renderer.companions.hasVisibleMount() &&
+      (renderer.hitTestMountAtClientPoint(e.clientX, e.clientY) ||
+        renderer.hitTestPlayerAtClientPoint(e.clientX, e.clientY));
+    viewportEl.classList.toggle("pet-hover", overPet);
+    viewportEl.classList.toggle("mount-hover", overMount);
   });
   window.addEventListener(
     "pointercancel",
@@ -3221,6 +3279,24 @@ async function bootstrap(): Promise<void> {
     }
   );
   petEmotePopoverRef = petEmotePopover;
+
+  const mountPosePopover = new MountPosePopoverUi(
+    document.getElementById("el-mount-popover"),
+    companionState,
+    {
+      onOpenCompanions() {
+        companionCtrl.setTab("mounts");
+        hud.toggleWindow("win-companions");
+      },
+      onLog(msg) {
+        hud.appendChat(msg, "system");
+      },
+      getActiveHold() {
+        return renderer.getActiveMountHold();
+      },
+    }
+  );
+  mountPosePopoverRef = mountPosePopover;
   renderer.companions.setPetReactionHandler((pet, cmd) => {
     petEmotePopover.showReactionBubble(pet, cmd);
   });
@@ -3585,6 +3661,7 @@ async function bootstrap(): Promise<void> {
   input.onCloseWindows = () => {
     npcDialog.closeDialog();
     petEmotePopoverRef?.close();
+    mountPosePopoverRef?.close();
     posePicker.close();
     inpChat.blur();
     hud.closeTopWindow();
@@ -4509,6 +4586,14 @@ async function bootstrap(): Promise<void> {
         posePicker.close();
       } else {
         posePicker.syncAnchor(renderer.getPlayerScreenAnchor());
+      }
+    }
+    if (mountPosePopover.isOpen()) {
+      const studioOpen = document.body.classList.contains("boutique-open");
+      if (studioOpen || !companionState.isMounted() || Math.abs(pose.vel[0]) > 15 || !pose.on_ground) {
+        mountPosePopover.close();
+      } else {
+        mountPosePopover.updateAnchor(renderer.getPlayerScreenAnchor());
       }
     }
     skillAudio.update(pose);

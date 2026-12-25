@@ -110,7 +110,19 @@ export type PetCommandType =
   | "confused"
   | "hungry"
   | "stuffed";
-export type MountCommandType = "habit" | "attack_z" | "attack_x" | "skill_c" | "sit";
+export type MountCommandType =
+  | "habit"
+  | "sit"
+  | "stand"
+  | "start"
+  | "attack_z"
+  | "attack_x"
+  | "skill_c"
+  | "dash"
+  | "jump"
+  | "air_dash"
+  | "double_jump"
+  | "pass_dash";
 export type PetMood = "Special" | "Happy" | "Content" | "Hungry";
 
 export interface PetProgressState {

@@ -15,7 +15,7 @@ export interface AttachedMeshSpec {
   path: string;
   bone: string;
   sourceMesh: string;
-  blend: "additive" | "alpha";
+  blend: "additive" | "alpha" | "solid";
   layerIndex: number;
   hasAnimation?: boolean;
 }
@@ -176,10 +176,11 @@ export class GearParticleEmitter {
   constructor(
     spec: AttachedParticleSpec,
     texture: THREE.Texture | null,
-    meshScene: THREE.Group | null
+    meshScene: THREE.Group | null,
+    attachedToExactBone = false
   ) {
     this.spec = spec;
-    this.baseOffsetCm = resolveParticleAnchorOffsetCm(spec.bone);
+    this.baseOffsetCm = attachedToExactBone ? [0, 0, 0] : resolveParticleAnchorOffsetCm(spec.bone);
     this.root.name = `GearParticle_${spec.name}_${spec.bone}`;
     this.root.position.set(this.baseOffsetCm[0], this.baseOffsetCm[1], this.baseOffsetCm[2]);
 

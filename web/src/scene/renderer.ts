@@ -1111,6 +1111,17 @@ export class ElswordRenderer {
     return this.companions.getActivePetHold();
   }
 
+  /** Returns the active mount's current looped stance hold ("sit" | null) for the Mount Radial Halo. */
+  public getActiveMountHold(): "sit" | null {
+    return this.companions.getActiveMountHold();
+  }
+
+  /** Direct 3D Raycaster + forgiving bounding-sphere hit test on the live 3D Riding Mount. */
+  public hitTestMountAtClientPoint(clientX: number, clientY: number): boolean {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return this.companions.hitTestMountAtClientPoint(clientX, clientY, this.camera, rect);
+  }
+
   /** Projects the active 3D Pet Companion's head/body into viewport CSS pixels (zero per-frame reflows). */
   public getPetScreenAnchor(): PetScreenAnchor {
     const rect = this.getCachedCanvasRect() as DOMRect;

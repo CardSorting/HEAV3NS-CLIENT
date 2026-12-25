@@ -274,6 +274,50 @@ export class CompanionManager {
     return this.petCommandHold;
   }
 
+  public getActiveMountHold(): "sit" | null {
+    return this.mountSitHold ? "sit" : null;
+  }
+
+  public hasVisibleMount(): boolean {
+    return Boolean(this.mountRig && this.mountRig.root.visible && !this.mountHidden);
+  }
+
+  /**
+   * High-precision 3D Raycaster + forgiving bounding-sphere hit test on the live 3D Riding Mount.
+   * Returns true if the click/tap landed directly on the mount's 3D silhouette.
+   */
+  public hitTestMountAtClientPoint(
+    clientX: number,
+    clientY: number,
+    camera: THREE.Camera,
+    rect: DOMRect
+  ): boolean {
+    const rig = this.mountRig;
+    if (!rig || !rig.root.visible || this.mountHidden || rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+
+    this.pointerNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -(((clientY - rect.top) / rect.height) * 2 - 1)
+    );
+    this.raycaster.setFromCamera(this.pointerNdc, camera);
+
+    const meshHits = this.raycaster.intersectObject(rig.root, true);
+    if (meshHits.length > 0) {
+      return true;
+    }
+
+    // Forgiving bounding-sphere fallback around mount body center
+    this.tmpSphereCenter.set(
+      rig.root.position.x,
+      rig.root.position.y + 0.95,
+      rig.root.position.z
+    );
+    this.tmpSphere.set(this.tmpSphereCenter, 1.18);
+    return this.raycaster.ray.intersectsSphere(this.tmpSphere);
+  }
+
   public hasVisiblePet(): boolean {
     return Boolean(this.petRig && this.petRig.root.visible && !this.petHidden);
   }
@@ -824,8 +868,27 @@ export class CompanionManager {
 
   private applyMountCommand(cmd: MountCommandType): void {
     if (!this.mountRig) return;
-    this.mountSitHold = false;
+
+    if (cmd === "stand") {
+      this.mountSitHold = false;
+      this.mountCommandTimer = 0;
+      const wakeClip = this.findMountClip(["standup", "wait"]);
+      if (wakeClip) {
+        const isIdle = wakeClip === "wait";
+        this.playMountClip(wakeClip, isIdle, true);
+        if (!isIdle) {
+          const act = this.mountRig.actions.get(wakeClip);
+          this.mountCommandTimer = Math.min(1.6, Math.max(0.5, act?.getClip().duration ?? 0.75));
+        }
+      }
+      return;
+    }
+
     if (cmd === "sit") {
+      if (this.mountSitHold) {
+        this.applyMountCommand("stand");
+        return;
+      }
       const k = this.findMountClip(["sitwait", "sitdown", "sitready"]);
       if (k) {
         this.mountSitHold = true;
@@ -834,21 +897,44 @@ export class CompanionManager {
       }
       return;
     }
-    const map: Record<Exclude<MountCommandType, "sit">, string[]> = {
+
+    this.mountSitHold = false;
+    if (cmd === "dash") {
+      const k = this.findMountClip(["dash", "walk"]);
+      if (k) {
+        this.playMountClip(k, true, true);
+        this.mountCommandTimer = 1.65;
+      }
+      const sfx = this.mountRig.spec.sfx;
+      this.playSfx(sfx.dash ?? sfx.start);
+      return;
+    }
+
+    const map: Record<Exclude<MountCommandType, "sit" | "stand" | "dash">, string[]> = {
       habit: ["waithabit", "start"],
+      start: ["start", "waithabit"],
       attack_z: ["attack_z", "attack_x", "skill_c"],
       attack_x: ["attack_x", "attack_z", "skill_c"],
       skill_c: ["skill_c", "attack_x", "attack_z"],
+      jump: ["jumpup", "dashjump", "jumpdown"],
+      air_dash: ["airdash", "dashjump", "dash"],
+      double_jump: ["dublejump", "jumpup", "dashjump"],
+      pass_dash: ["pass_dahs", "dash", "waithabit"],
     };
     const k = this.findMountClip(map[cmd]);
     if (k) {
       const act = this.mountRig.actions.get(k);
       this.playMountClip(k, false, true);
-      this.mountCommandTimer = Math.min(2.8, Math.max(0.6, act?.getClip().duration ?? 1.0));
+      this.mountCommandTimer = Math.min(3.0, Math.max(0.65, act?.getClip().duration ?? 1.1));
     }
     const sfx = this.mountRig.spec.sfx;
     if (cmd === "habit") this.playSfx(sfx.habit ?? sfx.start);
-    else this.playSfx(sfx.attack ?? sfx.dash ?? sfx.start);
+    else if (cmd === "start") this.playSfx(sfx.start ?? sfx.habit);
+    else if (cmd === "jump" || cmd === "air_dash" || cmd === "double_jump" || cmd === "pass_dash") {
+      this.playSfx(sfx.dash ?? sfx.habit ?? sfx.start);
+    } else {
+      this.playSfx(sfx.attack ?? sfx.dash ?? sfx.start);
+    }
   }
 
   /**

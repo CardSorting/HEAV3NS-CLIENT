@@ -605,9 +605,62 @@ export class EquipmentVisualManager {
         Number.isFinite(sz) && Math.abs(sz) > 1e-3 ? sz : 1
       );
       const degToRad = Math.PI / 180;
-      // Convert D3DX LH Euler (rx, ry, rz) to Three.js RH (+rx, -ry, -rz)
-      group.rotation.set(rx * degToRad, -ry * degToRad, -rz * degToRad, "YXZ");
+      // Exact KOG X2Eqip.cpp D3DXMatrixRotationYawPitchRoll(ry, rx, rz) LH -> Three.js RH parity:
+      // C * (Rz(rz) * Rx(rx) * Ry(ry))^T * C = Ry_RH(-ry) * Rx_RH(-rx) * Rz_RH(+rz) == Euler(-rx, -ry, +rz, "YXZ")
+      group.rotation.set(-rx * degToRad, -ry * degToRad, rz * degToRad, "YXZ");
     }
+  }
+
+  /**
+   * Resolves the exact parent node for KOG `ATTACHED_MESH` & `ATTACHED_PARTICLE` entries
+   * matching `CX2Eqip::LoadAttached` / `CX2Eqip::AttachParticle`:
+   *   - For `attached` gear (`UT_ATTACH_ANIM` / `UT_ATTACH_NORMAL`), search the gear's own internal
+   *     frame hierarchy first (e.g. `Box01`, `Dummy01`, `Dummy02`, Eve `i=1` secondary drone) so FX
+   *     inherit both internal gear animation AND `applyHeroAttachmentTransform`; fall back to a
+   *     matching hero bone or `normalGroup` itself.
+   *   - For `skinned` gear (`UT_SKIN`), resolve directly on the hero skeleton.
+   */
+  private resolveAttachedFxParent(
+    boneName: string,
+    mode: "skinned" | "attached",
+    normalGroup: THREE.Object3D | null,
+    secondaryNormalGroup: THREE.Object3D | null,
+    layerIndex: number,
+    fallbackHeroBone?: string
+  ): THREE.Object3D {
+    const findInSubtree = (root: THREE.Object3D | null, target: string): THREE.Object3D | null => {
+      if (!root || !target) return null;
+      const needle = target.toLowerCase();
+      let found: THREE.Object3D | null = null;
+      root.traverse((obj) => {
+        if (!found && obj.name && obj.name.toLowerCase() === needle) {
+          found = obj;
+        }
+      });
+      return found;
+    };
+
+    if (mode === "attached") {
+      if (this.activeCharacterId === "eve" && layerIndex === 1 && secondaryNormalGroup) {
+        const hitSec = findInSubtree(secondaryNormalGroup, boneName);
+        if (hitSec) return hitSec;
+        return secondaryNormalGroup;
+      }
+      if (normalGroup) {
+        const hitPrimary = findInSubtree(normalGroup, boneName);
+        if (hitPrimary) return hitPrimary;
+      }
+      if (secondaryNormalGroup) {
+        const hitSec = findInSubtree(secondaryNormalGroup, boneName);
+        if (hitSec) return hitSec;
+      }
+      if (boneName) {
+        const heroBone = this.bonesByName.get(boneName.toLowerCase());
+        if (heroBone) return heroBone;
+      }
+      if (normalGroup) return normalGroup;
+    }
+    return this.resolveTargetBone(boneName, fallbackHeroBone);
   }
 
   private resolveTargetBone(boneName: string, fallbackBone?: string): THREE.Object3D {
@@ -994,6 +1047,7 @@ export class EquipmentVisualManager {
           const secBone = this.resolveTargetBone(d.entry.secondaryAttachBone || "Dummy2_Lhand");
           const sGroup = new THREE.Group();
           sGroup.name = `EquippedSec_${d.slotKey}_${d.gearKey}`;
+          this.applyHeroAttachmentTransform(sGroup, d.entry);
           const secMeshes: THREE.Mesh[] = [];
           sGltf.scene.traverse((obj) => {
             const m = obj as THREE.Mesh;
@@ -1065,6 +1119,7 @@ export class EquipmentVisualManager {
           const secBone = this.resolveTargetBone(d.entry.secondaryAttachBone || "Dummy2_Lhand");
           const shGroup = new THREE.Group();
           shGroup.name = `HyperEquippedSec_${d.slotKey}_${d.gearKey}`;
+          this.applyHeroAttachmentTransform(shGroup, d.entry);
           const shMeshes: THREE.Mesh[] = [];
           shGltf.scene.traverse((obj) => {
             const m = obj as THREE.Mesh;
@@ -1096,17 +1151,58 @@ export class EquipmentVisualManager {
           secondaryHyperGroup = shGroup;
         }
 
-        // 3. Mount real KOG `ATTACHED_MESH` additive glowing layers (e.g. Nasod Lightsaber plasma blade!)
+        // 3. Mount real KOG `ATTACHED_MESH` / `m_AttachedMeshList` layers (glowing plasma blades + solid jiggle sub-equips!)
         const amSpecs = d.entry.attachedMeshes ?? [];
         for (let i = 0; i < amSpecs.length; i++) {
           const spec = amSpecs[i];
           const fGltf = fxGltfs[i];
           if (!fGltf) continue;
-          const fxBone = this.resolveTargetBone(spec.bone, d.entry.attachBone);
-          const handle = buildGlowingAttachedMesh(fGltf.scene, spec.layerIndex, spec.blend);
-          this.attachGearAnimationMixer(fGltf.scene, fGltf.animations, mixers, animClips);
-          fxBone.add(handle.group);
-          glowHandles.push(handle);
+          const fxParent = this.resolveAttachedFxParent(
+            spec.bone,
+            d.entry.mode,
+            normalGroup,
+            secondaryNormalGroup,
+            spec.layerIndex ?? i,
+            d.entry.attachBone
+          );
+          if (spec.blend === "solid") {
+            const subGroup = new THREE.Group();
+            subGroup.name = `GearSolidSub_${spec.layerIndex ?? i}`;
+            const subMeshes: THREE.Mesh[] = [];
+            fGltf.scene.traverse((obj) => {
+              const m = obj as THREE.Mesh;
+              if (m.isMesh) {
+                m.frustumCulled = false;
+                if ((m as THREE.SkinnedMesh).isSkinnedMesh) {
+                  isSelfSkinned = true;
+                }
+                totalVerts += m.geometry.attributes.position?.count ?? 0;
+                subMeshes.push(m);
+              }
+            });
+            subGroup.add(fGltf.scene);
+            fxParent.add(subGroup);
+            subGroup.updateMatrixWorld(true);
+            for (const m of subMeshes) {
+              applyElswordCharacterShader(
+                m,
+                this.shaderGlobals,
+                `${d.slotKey} ${d.item.name} SubEquip`,
+                this.maxAnisotropy
+              );
+            }
+            this.attachGearAnimationMixer(fGltf.scene, fGltf.animations, mixers, animClips);
+            mountedObjects.push(subGroup);
+          } else {
+            const handle = buildGlowingAttachedMesh(
+              fGltf.scene,
+              spec.layerIndex,
+              spec.blend === "alpha" ? "alpha" : "additive"
+            );
+            this.attachGearAnimationMixer(fGltf.scene, fGltf.animations, mixers, animClips);
+            fxParent.add(handle.group);
+            glowHandles.push(handle);
+          }
         }
 
         // 4. Mount real KOG `ATTACHED_PARTICLE` emitters (`PT_3D_PLANE` & `PT_MESH` wisps)
@@ -1114,7 +1210,14 @@ export class EquipmentVisualManager {
         this.texLoader.setCrossOrigin("anonymous");
         for (let i = 0; i < apSpecs.length; i++) {
           const spec = apSpecs[i];
-          const pBone = this.resolveTargetBone(spec.bone, d.entry.attachBone || "Bip01_Spine1");
+          const pBone = this.resolveAttachedFxParent(
+            spec.bone,
+            d.entry.mode,
+            normalGroup,
+            secondaryNormalGroup,
+            i,
+            d.entry.attachBone || "Bip01_Spine1"
+          );
           const tex = spec.texturePath
             ? this.texLoader.load(
                 resolveCdnAssetUrl(`${this.baseUrl}/${spec.texturePath}`),
@@ -1129,7 +1232,9 @@ export class EquipmentVisualManager {
             pMeshScene = pGltf.scene;
             this.attachGearAnimationMixer(pGltf.scene, pGltf.animations, mixers, animClips);
           }
-          const emitter = new GearParticleEmitter(spec, tex, pMeshScene);
+          const attachedToExactBone =
+            Boolean(spec.bone) && pBone.name.toLowerCase() === spec.bone.toLowerCase();
+          const emitter = new GearParticleEmitter(spec, tex, pMeshScene, attachedToExactBone);
           pBone.add(emitter.root);
           particleEmitters.push(emitter);
         }
