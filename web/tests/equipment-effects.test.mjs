@@ -407,7 +407,7 @@ test("KOG X2Eqip.cpp D3DX9 LH -> Three.js RH attachment transform parity (exact 
   lHandBone.name = "Dummy2_Lhand";
   root.add(spineBone);
   root.add(lHandBone);
-  mgr.attachCharacterRig(scene, "aisha");
+  mgr.attachCharacterRig(scene, { heroId: "aisha" });
 
   // Mock dual-model item with real Item 30030 Aisha offset/scale/rotate + internal Box01 FX mesh!
   const mockEntry = {
@@ -440,7 +440,7 @@ test("KOG X2Eqip.cpp D3DX9 LH -> Three.js RH attachment transform parity (exact 
   };
 
   await mgr.syncEquipped({
-    acc_top: { id: "t1", productId: 9001, tab: "accessory", name: "Test Wing", icon: "", qty: 1, desc: "", equipSlot: "acc_top", isCashAvatar: true },
+    back_acc: { id: "t1", productId: 9001, tab: "accessory", name: "Test Wing", icon: "", qty: 1, desc: "", equipSlot: "back_acc", isCashAvatar: true },
   });
 
   const primaryGroup = spineBone.children.find((c) => c.name.startsWith("Equipped_"));
@@ -497,13 +497,14 @@ test("2015 finalized Item.lua regression pins: Ice Burner back accessories on Bi
     }
   }
   // 2015 m_FrameOffsetList + m_RenderScaleList + m_RenderRotateList (converted from radians -> degrees)
-  const arm30178 = manifest.items["30178"];
-  if (arm30178) {
-    assert.ok(arm30178.heroScaleRotates && Object.keys(arm30178.heroScaleRotates).length > 0, "Item 30178 must preserve 2015 m_RenderScaleList");
+  const leg30274 = manifest.items["30274"];
+  if (leg30274) {
+    assert.ok(leg30274.heroScaleRotates && Object.keys(leg30274.heroScaleRotates).length >= 4, "Item 30274 must preserve 2015 m_RenderScaleList");
   }
   const arm81468 = manifest.items["81468"];
   if (arm81468) {
     assert.equal(arm81468.attachBone, "Bip01_L_Forearm");
-    assert.ok(arm81468.heroScaleRotates && Object.keys(arm81468.heroScaleRotates).length > 0, "Item 81468 must preserve 2015 m_RenderRotateList");
+    assert.ok(arm81468.heroScaleRotates?.raven?.[5] === -10, "Item 81468 must decode 2015 m_RenderRotateList radians -> -10 deg");
+    assert.ok(arm81468.frameOffsets && Object.keys(arm81468.frameOffsets).length >= 4, "Item 81468 must preserve 2015 m_FrameOffsetList");
   }
 });

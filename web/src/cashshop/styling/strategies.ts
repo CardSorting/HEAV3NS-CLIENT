@@ -239,9 +239,14 @@ export class CuratedSetStylist implements FashionStylistStrategy {
         ? ["costume_weapon", "back_acc", "head_acc"]
         : ["costume_bottom", "costume_gloves", "costume_shoes", "costume_hair", "costume_weapon", "back_acc", "head_acc"];
 
-      // In Spicy mode, never force drab (ap<=38), face_mask, cyber_visor, chef_novelty, or Scorching hat_hair seeds!
+      // Never seed novelty_gag / mask_gag pieces onto non-novelty outfits; in Spicy mode, also exclude
+      // drab (ap<=38), face_mask, cyber_visor, chef_novelty, or Scorching hat_hair seeds!
+      const nonGagPieces =
+        register !== "novelty_gag"
+          ? cand.pieces.filter((p) => p.register !== "novelty_gag" && p.subRole !== "mask_gag")
+          : cand.pieces;
       const curatedSeeds = ctx.spicyMode
-        ? cand.pieces.filter(
+        ? nonGagPieces.filter(
             (p) =>
               p.appealScore > 38 &&
               p.accVibe !== "face_mask" &&
@@ -249,11 +254,11 @@ export class CuratedSetStylist implements FashionStylistStrategy {
               p.accVibe !== "chef_novelty" &&
               !(ctx.spicyHeat === "scorching" && p.slot === "costume_hair" && p.hairKind === "hat_hair")
           )
-        : cand.pieces;
+        : nonGagPieces;
 
       const assembled = optimizeOutfitWithBeamSearch({
         pool,
-        seedPieces: curatedSeeds.length > 0 ? curatedSeeds : cand.pieces,
+        seedPieces: curatedSeeds.length > 0 ? curatedSeeds : nonGagPieces,
         targetSlots,
         scheme: "exact_set",
         targetTheme: themeId,
