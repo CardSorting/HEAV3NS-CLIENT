@@ -46,7 +46,15 @@ import {
   resolveFocusedOwned,
 } from "../src/ui/companionUi.ts";
 import {
+  CompanionAudioPlayer,
+  resolveMountAcousticArchetype,
+  resolveMountSfxPath,
+  resolvePetSfxPath,
+} from "../src/audio/companionAudio.ts";
+import { setRuntimeAssetCdnBase } from "../src/net/cdnAssetUrl.ts";
+import {
   PET_REACTION_BUBBLES,
+  PetEmotePopoverUi,
   buildPetRadialEmotePages,
 } from "../src/ui/petEmotePopoverUi.ts";
 import {
@@ -847,4 +855,114 @@ test("Mount Click-to-Pose Weightless Radial Halo exposes all real poses, named a
   assert.equal(popover.isOpen(), false);
   popover.triggerQuickFlourish();
   assert.equal(state.getSnapshot().mountCommand, "habit");
+});
+
+test("CompanionAudioPlayer eliminates silent mounts across all 26 mounts & auto-hides pet/companions modals on mount", () => {
+  const m = loadManifest();
+
+  // 1. ZERO-SILENCE GUARANTEE: all 26 mounts resolve valid on-disk OggS files for mount-up, flourish, dash & actions
+  const majorEvents = ["start", "habit", "dash", "attack_z", "attack_x", "skill_c", "jump", "air_dash", "pass_dash"];
+  for (const mount of m.mounts) {
+    const archetype = resolveMountAcousticArchetype(mount);
+    assert.ok(["mech", "bouncy", "winged", "beast"].includes(archetype), `Invalid archetype for ${mount.id}`);
+    for (const ev of majorEvents) {
+      const rel = resolveMountSfxPath(mount, ev);
+      assert.ok(rel, `Mount ${mount.id} must resolve non-null OGG SFX for '${ev}' (zero silent mounts!)`);
+      const fullPath = path.join(STAGING_DIR, rel);
+      assert.equal(fs.existsSync(fullPath), true, `Resolved SFX ${rel} must exist on disk for ${mount.id}`);
+      const hdr = fs.readFileSync(fullPath).subarray(0, 4).toString("ascii");
+      assert.equal(hdr, "OggS", `Resolved SFX ${rel} must be valid OggS Vorbis`);
+    }
+  }
+  assert.equal(resolveMountAcousticArchetype({ id: "larva_yellow", subtitle: "", specialMove: "" }), "bouncy");
+  assert.equal(resolveMountAcousticArchetype({ id: "moby_chariot_rt", subtitle: "", specialMove: "" }), "mech");
+  assert.equal(resolveMountAcousticArchetype({ id: "cockatigle", subtitle: "", specialMove: "" }), "winged");
+  assert.equal(resolveMountAcousticArchetype({ id: "ice_hameling", subtitle: "", specialMove: "" }), "beast");
+
+  // 2. CDN-safe URL rewriting (prevents production R2 silent 404s!) & audio player controls
+  const audio = new CompanionAudioPlayer("/staging/assets");
+  setRuntimeAssetCdnBase("https://play.onjoysword.top/v1/assets");
+  try {
+    assert.equal(
+      audio.resolveUrl("companions/sfx/RidingPet_Lava_Yellow_Dash.ogg"),
+      "https://play.onjoysword.top/v1/assets/companions/sfx/RidingPet_Lava_Yellow_Dash.ogg"
+    );
+  } finally {
+    setRuntimeAssetCdnBase(null);
+  }
+
+  const yellowLarva = m.mounts.find((x) => x.id === "larva_yellow");
+  assert.equal(audio.playMountEvent(yellowLarva, "start"), true);
+  assert.equal(audio.playMountEvent(yellowLarva, "walk_step"), true);
+  assert.equal(audio.playMountEvent(yellowLarva, "land"), true);
+  assert.equal(audio.playMountEvent(yellowLarva, "dismount"), true);
+  const log = audio.getRecentLog();
+  assert.equal(log.find((e) => e.event === "start")?.source, "ogg");
+  assert.equal(log.find((e) => e.event === "walk_step")?.source, "synth");
+  assert.equal(log.find((e) => e.event === "land")?.source, "synth");
+  assert.equal(log.find((e) => e.event === "dismount")?.source, "synth");
+
+  // Mute silences cleanly
+  audio.setMuted(true);
+  assert.equal(audio.playMountEvent(yellowLarva, "habit"), false);
+  audio.setMuted(false);
+  audio.setVolume(2.5);
+  assert.equal(audio.getVolume(), 1);
+  const pporu = m.pets.find((p) => p.id === "pporu");
+  assert.ok(resolvePetSfxPath(pporu, "summon"));
+  audio.dispose();
+
+  // 3. Auto-hide #win-companions (CompanionController) & #el-pet-popover (PetEmotePopoverUi) immediately on mount!
+  const state = new CompanionState(false);
+  state.loadManifest(m);
+  state.unlockByCompanionSpec("pet", "pporu", true);
+  state.unlockByCompanionSpec("mount", "larva_yellow", false);
+
+  let companionsClosedCount = 0;
+  const fakeCompMount = {
+    innerHTML: "",
+    addEventListener() {},
+    querySelector() {
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+  };
+  const ctrl = new CompanionController(fakeCompMount, state, {
+    onLog() {},
+    onClose() {
+      companionsClosedCount++;
+    },
+  });
+  ctrl.setWindowVisible(true);
+
+  const fakePetEl = {
+    hidden: true,
+    innerHTML: "",
+    classList: {
+      add() {},
+      remove() {},
+    },
+    querySelector() {
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+  };
+  const petPopover = new PetEmotePopoverUi(fakePetEl, null, state, {
+    onOpenCompanions() {},
+    onLog() {},
+  });
+  petPopover.open();
+  assert.equal(petPopover.isOpen(), true, "Pet radial halo should be open prior to mounting");
+
+  // Mounting up MUST automatically close BOTH #win-companions (strictly once) AND #el-pet-popover!
+  const res = state.mountUp("larva_yellow");
+  assert.equal(res.ok, true);
+  assert.equal(companionsClosedCount, 1, "Companions modal must auto-hide strictly once on mount");
+  assert.equal(petPopover.isOpen(), false, "Pet emote radial halo must auto-hide immediately on mount");
+  assert.equal(fakePetEl.hidden, true);
+  ctrl.dispose();
 });

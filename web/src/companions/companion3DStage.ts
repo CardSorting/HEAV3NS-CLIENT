@@ -14,6 +14,7 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { CompanionAudioPlayer } from "../audio/companionAudio.ts";
 import type { MountSpec, PetCommandType, PetSpec } from "./types.ts";
 import {
   applyElswordCharacterShader,
@@ -255,7 +256,8 @@ export class Companion3DStage {
   // One-shot / hold animation state
   private oneShotTimer = 0;
   private holdMode: string | null = null;
-  private activeAudio: HTMLAudioElement | null = null;
+  private readonly audio: CompanionAudioPlayer;
+  private readonly ownsAudio: boolean;
 
   // Pointer drag tracking
   private readonly tmpSize = new THREE.Vector2();
@@ -267,9 +269,15 @@ export class Companion3DStage {
   private boundCanvas: HTMLCanvasElement | null = null;
   private visibilityListenerBound = false;
 
-  constructor(assetBase = "/staging/assets", cb: Companion3DStageCallbacks = {}) {
+  constructor(
+    assetBase = "/staging/assets",
+    cb: Companion3DStageCallbacks = {},
+    sharedAudio?: CompanionAudioPlayer
+  ) {
     this.assetBase = assetBase;
     this.cb = cb;
+    this.ownsAudio = !sharedAudio;
+    this.audio = sharedAudio ?? new CompanionAudioPlayer(assetBase);
   }
 
   public isReadyFor(kind: ShowcaseCompanionKind, id: string): boolean {
@@ -555,14 +563,10 @@ export class Companion3DStage {
 
   public playSfxForCurrent(): boolean {
     if (!this.rig) return false;
-    const sfx = this.rig.spec.sfx as Record<string, string | undefined>;
-    const pick =
-      this.rig.kind === "pet"
-        ? sfx.hello ?? sfx.cute ?? sfx.cheer
-        : sfx.habit ?? sfx.start ?? sfx.dash;
-    if (!pick) return false;
-    this.playSfx(pick);
-    return true;
+    if (this.rig.kind === "pet") {
+      return this.audio.playPetEvent(this.rig.spec as PetSpec, "hello");
+    }
+    return this.audio.playMountEvent(this.rig.spec as MountSpec, "habit");
   }
 
   public triggerSignatureReaction(): void {
@@ -596,13 +600,7 @@ export class Companion3DStage {
       this.playClip(clip, false, true);
       this.oneShotTimer = Math.min(3.4, Math.max(0.85, act?.getClip().duration ?? 1.3));
     }
-    const sfx = this.rig.spec.sfx as Record<string, string | undefined>;
-    for (const k of opt.sfxKeys ?? []) {
-      if (sfx[k]) {
-        this.playSfx(sfx[k]!);
-        break;
-      }
-    }
+    this.audio.playPetEvent(this.rig.spec as PetSpec, cmd);
     return true;
   }
 
@@ -613,6 +611,7 @@ export class Companion3DStage {
     if (opt.hold && this.holdMode === actionId) {
       this.holdMode = null;
       this.playIdleClip();
+      this.audio.playMountEvent(this.rig.spec as MountSpec, "stand");
       return true;
     }
     const available = Array.from(this.rig.actions.keys());
@@ -632,38 +631,12 @@ export class Companion3DStage {
       this.playClip(clip, false, true);
       this.oneShotTimer = Math.min(2.8, Math.max(0.85, act?.getClip().duration ?? 1.2));
     }
-    const sfx = this.rig.spec.sfx as Record<string, string | undefined>;
-    for (const k of opt.sfxKeys ?? []) {
-      if (sfx[k]) {
-        this.playSfx(sfx[k]!);
-        break;
-      }
-    }
+    this.audio.playMountEvent(this.rig.spec as MountSpec, actionId);
     return true;
   }
 
-  private playSfx(relPath: string): void {
-    if (!relPath || typeof Audio === "undefined") return;
-    try {
-      this.stopAudio();
-      const audio = new Audio(`${this.assetBase}/${relPath}`);
-      audio.volume = 0.34;
-      this.activeAudio = audio;
-      void audio.play().catch(() => {});
-    } catch {
-      // Ignore autoplay / headless errors
-    }
-  }
-
   private stopAudio(): void {
-    if (this.activeAudio) {
-      try {
-        this.activeAudio.pause();
-      } catch {
-        // ignore
-      }
-      this.activeAudio = null;
-    }
+    // Web Audio voices self-terminate cleanly on completion
   }
 
   private putGlbCache(key: string, buf: ArrayBuffer): void {
@@ -782,6 +755,7 @@ export class Companion3DStage {
       };
 
       this.scene.add(root);
+      this.audio.prewarmSpec(spec);
 
       this.rig = {
         kind,
@@ -950,6 +924,9 @@ export class Companion3DStage {
     this.stop();
     this.unloadRig();
     this.glbCache.clear();
+    if (this.ownsAudio) {
+      this.audio.dispose();
+    }
     if (this.visibilityListenerBound && typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.handleVisibilityChange);
       this.visibilityListenerBound = false;

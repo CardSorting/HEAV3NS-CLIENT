@@ -22,6 +22,7 @@
  */
 import { CompanionState } from "../companions/companionState.ts";
 import { Companion3DStage } from "../companions/companion3DStage.ts";
+import type { CompanionAudioPlayer } from "../audio/companionAudio.ts";
 import type { MountSpec, PetSpec } from "../companions/types.ts";
 import { bindDragScroll } from "./touchDragScroll.ts";
 
@@ -224,6 +225,7 @@ export class CompanionController {
   private focusedMountId: string | null = null;
   private lastKnownActivePetId: string | null = null;
   private lastKnownSelectedMountId: string | null = null;
+  private wasMounted = false;
   private renamingPetId: string | null = null;
   private toast = "";
   private toastErr = false;
@@ -233,34 +235,40 @@ export class CompanionController {
     mount: HTMLElement,
     state: CompanionState,
     cb: CompanionUiCallbacks,
-    assetBase = "/staging/assets"
+    assetBase = "/staging/assets",
+    sharedAudio?: CompanionAudioPlayer
   ) {
     this.mount = mount;
     this.state = state;
     this.cb = cb;
     this.assetBase = assetBase;
-    this.stage3d = new Companion3DStage(assetBase, {
-      onModelReady: (kind, id) => {
-        const host = this.mount.querySelector<HTMLElement>(
-          `[data-cs-stage-host="${kind}:${id}"]`
-        );
-        host?.closest(".cs-stage-box")?.classList.add("is-3d-ready");
+    this.stage3d = new Companion3DStage(
+      assetBase,
+      {
+        onModelReady: (kind, id) => {
+          const host = this.mount.querySelector<HTMLElement>(
+            `[data-cs-stage-host="${kind}:${id}"]`
+          );
+          host?.closest(".cs-stage-box")?.classList.add("is-3d-ready");
+        },
+        onModelTap: (kind, id) => {
+          const name =
+            kind === "pet"
+              ? this.state.getPetProgress(id).nickname || this.state.getPet(id)?.name || "Pet"
+              : this.state.getMount(id)?.name || "Mount";
+          this.setToast(`${name} · ${kind === "pet" ? "Say hi! ✨" : "Flourish! ✨"}`);
+        },
+        onWebGlUnavailable: () => {
+          this.mount.querySelectorAll(".cs-stage-box.is-3d-ready").forEach((el) => {
+            el.classList.remove("is-3d-ready");
+          });
+        },
       },
-      onModelTap: (kind, id) => {
-        const name =
-          kind === "pet"
-            ? this.state.getPetProgress(id).nickname || this.state.getPet(id)?.name || "Pet"
-            : this.state.getMount(id)?.name || "Mount";
-        this.setToast(`${name} · ${kind === "pet" ? "Say hi! ✨" : "Flourish! ✨"}`);
-      },
-      onWebGlUnavailable: () => {
-        this.mount.querySelectorAll(".cs-stage-box.is-3d-ready").forEach((el) => {
-          el.classList.remove("is-3d-ready");
-        });
-      },
-    });
+      sharedAudio
+    );
     this.lastKnownActivePetId = this.state.getActivePet()?.id ?? null;
     this.lastKnownSelectedMountId = this.state.getSelectedMount()?.id ?? null;
+    this.wasMounted = this.state.isMounted();
     this.bindEvents();
     this.state.onChange(() => {
       const nextActivePetId = this.state.getActivePet()?.id ?? null;
@@ -269,13 +277,25 @@ export class CompanionController {
       }
       this.lastKnownActivePetId = nextActivePetId;
 
+      const prevMountId = this.lastKnownSelectedMountId;
       const nextSelectedMountId = this.state.getSelectedMount()?.id ?? null;
-      if (nextSelectedMountId && nextSelectedMountId !== this.lastKnownSelectedMountId) {
+      if (nextSelectedMountId && nextSelectedMountId !== prevMountId) {
         this.focusedMountId = nextSelectedMountId;
       }
       this.lastKnownSelectedMountId = nextSelectedMountId;
 
+      const nowMounted = this.state.isMounted();
+      const justMounted =
+        (!this.wasMounted && nowMounted) ||
+        (nowMounted && Boolean(nextSelectedMountId) && nextSelectedMountId !== prevMountId);
+      this.wasMounted = nowMounted;
+
       this.render();
+      if (justMounted && this.windowVisible) {
+        this.windowVisible = false;
+        this.stage3d.stop();
+        this.cb.onClose();
+      }
     });
     this.render();
     this.loadRecreatedCompanionIcons();
@@ -460,8 +480,12 @@ export class CompanionController {
           const res = this.state.mountUp(mid);
           if (res.ok && res.mount) {
             const msg = `Riding ${res.mount.name}!`;
-            this.setToast(msg);
             this.cb.onLog(`[MOUNT] ${msg}`);
+            if (this.windowVisible) {
+              this.windowVisible = false;
+              this.stage3d.stop();
+              this.cb.onClose();
+            }
           } else if (res.reason) {
             this.setToast(res.reason, true);
           }
@@ -608,8 +632,12 @@ export class CompanionController {
             if (res.reason) this.cb.onLog(`[MOUNT] ${res.reason}`);
           } else if (res.mount) {
             const msg = `Riding ${res.mount.name}!`;
-            this.setToast(msg);
             this.cb.onLog(`[MOUNT] ${msg}`);
+            if (this.windowVisible) {
+              this.windowVisible = false;
+              this.stage3d.stop();
+              this.cb.onClose();
+            }
           }
         }
         return;

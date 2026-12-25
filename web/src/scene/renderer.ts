@@ -177,7 +177,7 @@ export class ElswordRenderer {
 
   public onActionStarted: ((clipName: string) => void) | null = null;
 
-  constructor(canvas: HTMLCanvasElement, worldScale = 0.01) {
+  constructor(canvas: HTMLCanvasElement, worldScale = 0.01, stagingAssetBase = "/staging/assets") {
     this.worldScale = worldScale;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     this.telemetry.attachShaderDiagnostics(this.renderer);
@@ -238,7 +238,8 @@ export class ElswordRenderer {
       this.scene,
       this.shaderGlobals,
       this.maxAnisotropy,
-      this.worldScale
+      this.worldScale,
+      stagingAssetBase
     );
     this.epicNpc = new EpicNpcVisualController(
       this.scene,

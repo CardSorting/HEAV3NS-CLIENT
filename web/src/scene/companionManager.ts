@@ -16,6 +16,7 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { CompanionAudioPlayer } from "../audio/companionAudio.ts";
 import type { CompanionState } from "../companions/companionState";
 import { computeMountSeatLiftY, computeMountedRiderPose } from "../companions/mountSeating";
 import type {
@@ -77,6 +78,7 @@ interface LoadedMountRig {
 }
 
 export class CompanionManager {
+  public readonly audio: CompanionAudioPlayer;
   private readonly group = new THREE.Group();
   private readonly loader = new GLTFLoader();
   private readonly glbCache = new Map<string, ArrayBuffer>();
@@ -120,6 +122,10 @@ export class CompanionManager {
   private lastHandledMountCmdSeq = 0;
   private mountHidden = false;
   private petHidden = false;
+  private mountPrevOnGround = true;
+  private mountPrevDashing = false;
+  private mountStrideTimer = 0;
+  private lastAnnouncedMountId: string | null = null;
 
   // Scratch math objects (0 per-frame heap allocations)
   private readonly tmpSaddlePos = new THREE.Vector3();
@@ -139,7 +145,6 @@ export class CompanionManager {
     riderYaw: 0,
     rideClipName: "Ride_1",
   };
-  private activeAudio: HTMLAudioElement | null = null;
 
   constructor(
     scene: THREE.Scene,
@@ -152,6 +157,7 @@ export class CompanionManager {
     this.maxAnisotropy = maxAnisotropy;
     this.worldScale = worldScale;
     this.assetBase = assetBase;
+    this.audio = new CompanionAudioPlayer(assetBase);
     this.group.name = "CompanionsGroup";
     scene.add(this.group);
   }
@@ -451,22 +457,6 @@ export class CompanionManager {
     }
   }
 
-  private playSfx(relPath?: string): void {
-    if (!relPath || typeof Audio === "undefined") return;
-    try {
-      if (this.activeAudio) {
-        this.activeAudio.pause();
-        this.activeAudio = null;
-      }
-      const audio = new Audio(`${this.assetBase}/${relPath}`);
-      audio.volume = 0.36;
-      this.activeAudio = audio;
-      void audio.play().catch(() => {});
-    } catch {
-      // Ignore autoplay / headless audio errors
-    }
-  }
-
   private syncFromState(): void {
     if (!this.state) return;
     const snap = this.state.getSnapshot();
@@ -476,6 +466,7 @@ export class CompanionManager {
     if (!wantPet) {
       this.unloadPet();
     } else if (this.petRig?.spec.id !== wantPet.id && this.loadingPetId !== wantPet.id) {
+      this.audio.prewarmSpec(wantPet);
       void this.loadPet(wantPet);
     }
 
@@ -489,9 +480,22 @@ export class CompanionManager {
     // 2. Sync Mount
     const wantMount = snap.mounted ? snap.selectedMount : null;
     if (!wantMount) {
+      const prevMountSpec = this.mountRig?.spec ?? null;
       this.unloadMount();
-    } else if (this.mountRig?.spec.id !== wantMount.id && this.loadingMountId !== wantMount.id) {
-      void this.loadMount(wantMount);
+      if (prevMountSpec && this.lastAnnouncedMountId === prevMountSpec.id) {
+        this.audio.playMountEvent(prevMountSpec, "dismount");
+      }
+      this.lastAnnouncedMountId = null;
+    } else {
+      if (this.lastAnnouncedMountId !== wantMount.id) {
+        this.lastAnnouncedMountId = wantMount.id;
+        this.audio.prewarmSpec(wantMount);
+        // Immediate mount-up SFX on state transition so even cold GLB loads have zero audio delay
+        this.audio.playMountEvent(wantMount, "start");
+      }
+      if (this.mountRig?.spec.id !== wantMount.id && this.loadingMountId !== wantMount.id) {
+        void this.loadMount(wantMount);
+      }
     }
 
     if (snap.mountCommandSeq !== this.lastHandledMountCmdSeq) {
@@ -627,7 +631,7 @@ export class CompanionManager {
           this.petCommandTimer = Math.min(2.6, Math.max(0.7, act?.getClip().duration ?? 1.2));
         }
       }
-      this.playSfx(spec.sfx.hello ?? spec.sfx.cute);
+      this.audio.playPetEvent(spec, "summon");
       this.onPetReaction?.(spec, "hello");
     } catch {
       if (seq === this.petLoadSeq) this.loadingPetId = null;
@@ -708,13 +712,15 @@ export class CompanionManager {
       };
       this.mountSitHold = false;
       this.mountCommandTimer = 0;
+      this.mountPrevOnGround = true;
+      this.mountPrevDashing = false;
+      this.mountStrideTimer = 0;
 
       if (startAct) {
         this.playMountClip("start", false, true);
       } else {
         this.playMountClip("wait", true, true);
       }
-      this.playSfx(spec.sfx.start);
     } catch {
       if (seq === this.mountLoadSeq) this.loadingMountId = null;
     }
@@ -859,11 +865,7 @@ export class CompanionManager {
       this.petCommandTimer = Math.min(3.5, Math.max(0.8, act?.getClip().duration ?? 1.4));
     }
 
-    const sfxMap = this.petRig.spec.sfx;
-    if (cmd === "hello" || cmd === "confused") this.playSfx(sfxMap.hello ?? sfxMap.cute);
-    else if (cmd === "cute" || cmd === "cute2" || cmd === "happy") this.playSfx(sfxMap.cute ?? sfxMap.hello);
-    else if (cmd === "cheer") this.playSfx(sfxMap.cheer ?? sfxMap.cute);
-    else if (cmd === "eat" || cmd === "stuffed") this.playSfx(sfxMap.eat ?? sfxMap.cute);
+    this.audio.playPetEvent(this.petRig.spec, cmd);
   }
 
   private applyMountCommand(cmd: MountCommandType): void {
@@ -881,6 +883,7 @@ export class CompanionManager {
           this.mountCommandTimer = Math.min(1.6, Math.max(0.5, act?.getClip().duration ?? 0.75));
         }
       }
+      this.audio.playMountEvent(this.mountRig.spec, "stand");
       return;
     }
 
@@ -895,6 +898,7 @@ export class CompanionManager {
         this.mountCommandTimer = 0;
         this.playMountClip(k, true, true);
       }
+      this.audio.playMountEvent(this.mountRig.spec, "sit");
       return;
     }
 
@@ -905,8 +909,7 @@ export class CompanionManager {
         this.playMountClip(k, true, true);
         this.mountCommandTimer = 1.65;
       }
-      const sfx = this.mountRig.spec.sfx;
-      this.playSfx(sfx.dash ?? sfx.start);
+      this.audio.playMountEvent(this.mountRig.spec, "dash");
       return;
     }
 
@@ -927,14 +930,7 @@ export class CompanionManager {
       this.playMountClip(k, false, true);
       this.mountCommandTimer = Math.min(3.0, Math.max(0.65, act?.getClip().duration ?? 1.1));
     }
-    const sfx = this.mountRig.spec.sfx;
-    if (cmd === "habit") this.playSfx(sfx.habit ?? sfx.start);
-    else if (cmd === "start") this.playSfx(sfx.start ?? sfx.habit);
-    else if (cmd === "jump" || cmd === "air_dash" || cmd === "double_jump" || cmd === "pass_dash") {
-      this.playSfx(sfx.dash ?? sfx.habit ?? sfx.start);
-    } else {
-      this.playSfx(sfx.attack ?? sfx.dash ?? sfx.start);
-    }
+    this.audio.playMountEvent(this.mountRig.spec, cmd);
   }
 
   /**
@@ -1139,6 +1135,31 @@ export class CompanionManager {
     rig.root.visible = true;
     const horizSpeed = Math.hypot(pose.vel[0] * this.worldScale, pose.vel[2] * this.worldScale);
     const velY = pose.vel[1] * this.worldScale;
+    const isDashingNow = pose.on_ground && (horizSpeed > 4.8 || pose.anim_clip.toLowerCase().includes("dash"));
+
+    // Live Mount Locomotion SFX: Jump Liftoff, Landing Thud, Dash Burst, and Rhythmic Moving Strides
+    if (this.mountPrevOnGround && !pose.on_ground && velY > 0.3) {
+      this.audio.playMountEvent(rig.spec, "jump");
+    } else if (!this.mountPrevOnGround && pose.on_ground) {
+      this.audio.playMountEvent(rig.spec, "land");
+      this.mountStrideTimer = 0;
+    }
+    if (!this.mountPrevDashing && isDashingNow) {
+      this.audio.playMountEvent(rig.spec, "dash");
+      this.mountStrideTimer = 0;
+    }
+    if (pose.on_ground && horizSpeed > 0.45) {
+      this.mountStrideTimer += dt;
+      const strideInterval = isDashingNow ? 0.25 : 0.39;
+      if (this.mountStrideTimer >= strideInterval) {
+        this.mountStrideTimer = 0;
+        this.audio.playMountEvent(rig.spec, isDashingNow ? "dash_step" : "walk_step");
+      }
+    } else {
+      this.mountStrideTimer = 0.22;
+    }
+    this.mountPrevOnGround = pose.on_ground;
+    this.mountPrevDashing = isDashingNow;
 
     if (horizSpeed > 0.35 || !pose.on_ground) {
       this.mountSitHold = false;
@@ -1205,5 +1226,6 @@ export class CompanionManager {
     this.unloadMount();
     this.glbCache.clear();
     this.riderClipsCache.clear();
+    this.audio.dispose();
   }
 }

@@ -116,6 +116,7 @@ export class PetEmotePopoverUi {
   private readonly cb: PetEmotePopoverCallbacks;
 
   private openState = false;
+  private wasMounted = false;
   private pageIndex = 0;
   private closingTimer: number | null = null;
   private bubbleTimer = 0;
@@ -140,7 +141,14 @@ export class PetEmotePopoverUi {
     this.state = state;
     this.cb = cb;
 
+    this.wasMounted = this.state.isMounted();
     this.state.onChange(() => {
+      const nowMounted = this.state.isMounted();
+      const justMounted = !this.wasMounted && nowMounted;
+      this.wasMounted = nowMounted;
+      if (justMounted) {
+        this.close();
+      }
       if (!this.state.getActivePet()) {
         this.close();
         this.hideBubble();

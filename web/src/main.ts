@@ -204,7 +204,7 @@ async function bootstrap(): Promise<void> {
   const input = new InputController();
   const touchControls = new MobileTouchControls(input);
   const viewportEl = $<HTMLCanvasElement>("viewport");
-  const renderer = new ElswordRenderer(viewportEl, 0.01);
+  const renderer = new ElswordRenderer(viewportEl, 0.01, stagingAssetBase);
   renderer.atmosphere.attachGradeElement(document.getElementById("el-atmo-grade"));
   const poseController = new IdlePoseController();
   const companionState = new CompanionState();
@@ -489,6 +489,9 @@ async function bootstrap(): Promise<void> {
   const uiSfx = new UiSfxPlayer();
   uiSfxRef = uiSfx;
   uiSfx.attachAutoUnlock();
+  renderer.companions.audio.attachAutoUnlock();
+  renderer.companions.audio.setMuted(uiSfx.isMuted());
+  renderer.companions.audio.setVolume(uiSfx.getVolume());
   dungeonAudio.setMuted(uiSfx.isMuted());
   dungeonAudio.setVolume(uiSfx.getVolume());
   const biomeAmbience = new BiomeAmbiencePlayer();
@@ -522,19 +525,21 @@ async function bootstrap(): Promise<void> {
     biomeAmbience.setZone(zoneKey);
     syncAmbUi();
   };
-  window.addEventListener("pointerdown", () => { biomeAmbience.unlockAndStart(); dungeonAudio.unlock(); }, { once: true });
-  window.addEventListener("keydown", () => { biomeAmbience.unlockAndStart(); dungeonAudio.unlock(); }, { once: true });
+  window.addEventListener("pointerdown", () => { biomeAmbience.unlockAndStart(); dungeonAudio.unlock(); renderer.companions.audio.unlock(); }, { once: true });
+  window.addEventListener("keydown", () => { biomeAmbience.unlockAndStart(); dungeonAudio.unlock(); renderer.companions.audio.unlock(); }, { once: true });
   syncSfxUi();
   syncAmbUi();
   sfxOptMuteBtn?.addEventListener("click", () => {
     uiSfx.toggleMute();
     dungeonAudio.setMuted(uiSfx.isMuted());
+    renderer.companions.audio.setMuted(uiSfx.isMuted());
     syncSfxUi();
   });
   sfxOptVolEl?.addEventListener("input", () => {
     const v = Number(sfxOptVolEl.value) / 100;
     uiSfx.setVolume(v);
     dungeonAudio.setVolume(v);
+    renderer.companions.audio.setVolume(v);
     syncSfxUi();
   });
   ambOptMuteBtn?.addEventListener("click", () => {
@@ -3254,10 +3259,21 @@ async function bootstrap(): Promise<void> {
         });
       },
     },
-    stagingAssetBase
+    stagingAssetBase,
+    renderer.companions.audio
   );
   companionRef = companionCtrl;
+  let prevCompanionMounted = companionState.isMounted();
   companionState.onChange(() => {
+    const nowMounted = companionState.isMounted();
+    if (!prevCompanionMounted && nowMounted) {
+      if (hud.isWindowOpen("win-companions")) {
+        hud.closeWindows();
+      }
+      petEmotePopoverRef?.close();
+      posePickerRef?.close();
+    }
+    prevCompanionMounted = nowMounted;
     if (cashShop.isLoaded()) cashShop.render();
   });
 
