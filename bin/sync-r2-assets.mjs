@@ -275,6 +275,26 @@ async function main() {
     await uploadObject(item);
   }
 
+  function persistCache(isFinal = false) {
+    const payload = JSON.stringify(cache);
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      try {
+        fs.writeFileSync(CACHE_PATH, payload);
+        return;
+      } catch (err) {
+        if (attempt === 6) {
+          if (isFinal) throw err;
+          console.warn(`[sync-r2-assets] Transient cache lock (${err.message}); continuing upload.`);
+          return;
+        }
+        const end = Date.now() + 120 * attempt;
+        while (Date.now() < end) {
+          /* brief backoff for OneDrive sync lock */
+        }
+      }
+    }
+  }
+
   async function worker() {
     while (nextIdx < pending.length) {
       const idx = nextIdx;
@@ -293,7 +313,7 @@ async function main() {
       uploaded += 1;
       uploadedBytes += item.size;
       if (uploaded % 200 === 0 || uploaded === pending.length) {
-        fs.writeFileSync(CACHE_PATH, JSON.stringify(cache));
+        persistCache(false);
         console.log(
           `[sync-r2-assets] Uploaded ${uploaded}/${pending.length} (${(uploadedBytes / 1048576).toFixed(2)} MB)`
         );
@@ -304,7 +324,7 @@ async function main() {
   try {
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pending.length) }, () => worker()));
   } finally {
-    fs.writeFileSync(CACHE_PATH, JSON.stringify(cache));
+    persistCache(true);
     if (proxy) {
       await proxy.dispose();
     }
