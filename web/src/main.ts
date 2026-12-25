@@ -191,6 +191,10 @@ async function bootstrap(): Promise<void> {
   let topUpModalRef: TopUpModalController | null = null;
   let worldClientRef: WorldInstanceClient | null = null;
   let buildWorldHelloRef: (() => import("./net/worldInstanceClient").WorldHelloOptions) | null = null;
+  let activeOnlineWorldSlug = "ruben_village";
+  let onlineSyncRef: OnlineSyncBridge | null = null;
+  let onlineServiceRef: OnlineServiceClient | null = null;
+  let hydratingCloudProfile = false;
   let cmdPaletteRef: CommandPaletteController | null = null;
   let coreRef: WasmCoreBridge | null = null;
   let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
@@ -317,8 +321,6 @@ async function bootstrap(): Promise<void> {
     },
   });
   hudRef = hud;
-
-  let hydratingCloudProfile = false;
 
   // Modular Mobile-First + Desktop Item Bag & Live Equipment Controller (I)
   const inventory = new InventoryController($<HTMLDivElement>("inventory-mount"), {
@@ -1457,10 +1459,6 @@ async function bootstrap(): Promise<void> {
     }
     return { nonCompanionItems, unlockedCount: compItems.length };
   };
-
-  let activeOnlineWorldSlug = "ruben_village";
-  let onlineSyncRef: OnlineSyncBridge | null = null;
-  let onlineServiceRef: OnlineServiceClient | null = null;
 
   // Modular Modern Gacha & 3D Dress-Up Boutique Cash Shop (M) — Strictly Lazy-Loaded on Open!
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {

@@ -73,6 +73,7 @@ export class CashShopController {
   private pendingHeroId = "elsword";
   private pendingWalletBalance: number | null = null;
   private pendingCloudCashShop: Record<string, unknown> | null = null;
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private ui: CashShopUiState = {
     detailSheetOpen: false,
     heroPickerOpen: false,
@@ -232,6 +233,7 @@ export class CashShopController {
     this.ui.mobileToolsOpen = false;
     this.ui.studioMenuOpen = false;
     this.ui.paperdollOpen = false;
+    this.clearToast(false);
     this.cb.onAwakenPreview?.(false);
     this.cb.onPosePreview?.("idle");
     this.cb.onClosePosePicker?.();
@@ -261,16 +263,42 @@ export class CashShopController {
     this.ui.mobileToolsOpen = false;
     if (found) {
       this.flashToast(
-        `${found.spec.name} · ${found.spec.salePrice.toLocaleString()} KC — tap Buy & Unlock!`,
+        `${found.spec.name} · ${found.spec.salePrice.toLocaleString()} AST — tap Buy & Unlock!`,
         "info"
       );
     }
     this.render();
   }
 
+  private clearToast(rerender = false): void {
+    if (this.toastTimer !== null) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    const hadToast = Boolean(this.ui.toastMessage);
+    this.ui.toastMessage = "";
+    if (rerender && hadToast) {
+      this.render();
+    }
+  }
+
   private flashToast(msg: string, kind: "ok" | "err" | "info"): void {
+    if (this.toastTimer !== null) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
     this.ui.toastMessage = msg;
     this.ui.toastKind = kind;
+    if (msg) {
+      const durationMs = kind === "err" ? 5600 : 3600;
+      this.toastTimer = setTimeout(() => {
+        this.toastTimer = null;
+        if (this.ui.toastMessage === msg) {
+          this.ui.toastMessage = "";
+          this.render();
+        }
+      }, durationMs);
+    }
   }
 
   /**
@@ -523,7 +551,7 @@ export class CashShopController {
           this.flashToast(
             owned
               ? `${item.spec.name} is already in your Companions Gallery (U)!`
-              : `${item.spec.name} · ${item.spec.salePrice.toLocaleString()} KC — tap Buy & Unlock!`,
+              : `${item.spec.name} · ${item.spec.salePrice.toLocaleString()} AST — tap Buy & Unlock!`,
             owned ? "ok" : "info"
           );
           this.render();
@@ -724,7 +752,7 @@ export class CashShopController {
                 (eq.bagOnlyCount ?? 0) > 0
                   ? ` + ${eq.bagOnlyCount} to Bag`
                   : "";
-              const msg = `Purchased & Equipped full look (${eq.equippedCount} piece${eq.equippedCount === 1 ? "" : "s"}${bagHint} · ${res.totalCost?.toLocaleString()} KC)!`;
+              const msg = `Purchased & Equipped full look (${eq.equippedCount} piece${eq.equippedCount === 1 ? "" : "s"}${bagHint} · ${res.totalCost?.toLocaleString()} AST)!`;
               this.flashToast(msg, "ok");
               this.cb.onLog(`[CASHSHOP] ${msg}`);
             } else {
@@ -802,7 +830,7 @@ export class CashShopController {
           this.reconcileAuthoritativeSettlement(st, settled);
           if (res.ok && res.entries?.[0]) {
             const ord = res.entries[0];
-            const msg = `Purchased ${ord.name} ×${ord.quantity} (${res.totalCost?.toLocaleString()} KC) → Cash Locker!`;
+            const msg = `Purchased ${ord.name} ×${ord.quantity} (${res.totalCost?.toLocaleString()} AST) → Cash Locker!`;
             this.flashToast(msg, "ok");
             this.cb.onLog(`[CASHSHOP] ${msg}`);
             this.ui.buyQty = 1;
@@ -917,7 +945,7 @@ export class CashShopController {
           });
           this.reconcileAuthoritativeSettlement(st, settled);
           if (res.ok) {
-            const msg = `Checked out ${res.entries?.length ?? 0} order(s) for ${res.totalCost?.toLocaleString()} KC → Cash Locker!`;
+            const msg = `Checked out ${res.entries?.length ?? 0} order(s) for ${res.totalCost?.toLocaleString()} AST → Cash Locker!`;
             this.flashToast(msg, "ok");
             this.cb.onLog(`[CASHSHOP] ${msg}`);
             st.viewMode = "locker";
@@ -943,7 +971,7 @@ export class CashShopController {
           this.reconcileAuthoritativeSettlement(st, settled);
           if (res.ok) {
             const item = st.getItem(productNo);
-            const msg = `Gifted ${item?.spec.name ?? "item"} to ${recipient} (${res.totalCost?.toLocaleString()} KC)!`;
+            const msg = `Gifted ${item?.spec.name ?? "item"} to ${recipient} (${res.totalCost?.toLocaleString()} AST)!`;
             this.flashToast(msg, "ok");
             this.cb.onLog(`[CASHSHOP] ${msg}`);
             this.ui.giftRecipient = "";
@@ -1043,6 +1071,9 @@ export class CashShopController {
       onSetDetailSheetOpen: (open) => {
         this.ui.detailSheetOpen = open;
         this.render();
+      },
+      onDismissToast: () => {
+        this.clearToast(true);
       },
       onCloseModal: () => {
         this.clearPreview3d(false);

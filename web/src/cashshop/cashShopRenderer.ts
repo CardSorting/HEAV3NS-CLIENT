@@ -132,6 +132,7 @@ export interface CashShopDomActions {
   onTopUp: () => void;
   onOpenBag: () => void;
   onSetDetailSheetOpen: (open: boolean) => void;
+  onDismissToast?: () => void;
   onCloseModal: () => void;
 }
 
@@ -150,6 +151,17 @@ const PAPERDOLL_SLOTS: readonly {
 ];
 
 const SLOT_LABEL_BY_ID = new Map<string, string>(EQUIP_SLOT_DEFS.map((d) => [d.id, d.label]));
+
+const SVG_BOLT = `<svg class="cs-ico-svg" viewBox="0 0 20 20" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M11.3 1.7a.75.75 0 0 1 .48.86l-1.35 5.19h4.82a.75.75 0 0 1 .59 1.21l-6.6 8.6a.75.75 0 0 1-1.32-.64l1.34-5.17H4.75a.75.75 0 0 1-.59-1.21l6.6-8.6a.75.75 0 0 1 .54-.24Z"/></svg>`;
+const SVG_UNDO = `<svg class="cs-ico-svg" viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 7.5H12a4.5 4.5 0 1 1 0 9H9.5"/><path d="M7.5 4.5 4.5 7.5l3 3"/></svg>`;
+const SVG_INFO = `<svg class="cs-ico-svg" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 9.2v4.3"/><circle cx="10" cy="6.4" r=".75" fill="currentColor" stroke="none"/></svg>`;
+const SVG_CART_PLUS = `<svg class="cs-ico-svg" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h2.2l1.6 8.2a1.4 1.4 0 0 0 1.38 1.13h6.8a1.4 1.4 0 0 0 1.36-1.08L17 6.5H6.2"/><circle cx="8.2" cy="16.2" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.2" cy="16.2" r="1.2" fill="currentColor" stroke="none"/><path d="M11.6 8.3v3m-1.5-1.5h3"/></svg>`;
+const SVG_BAG = `<svg class="cs-ico-svg" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.8 6.8V5.6a3.2 3.2 0 1 1 6.4 0v1.2"/><rect x="3.5" y="6.8" width="13" height="10.2" rx="2.5"/></svg>`;
+const SVG_CHECK = `<svg class="cs-ico-svg" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 10.5 3.5 3.5 7.5-8"/></svg>`;
+const SVG_TOAST_OK = `<svg class="cs-toast-ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5" stroke-opacity="0.45"/><path d="m6.8 10.3 2.1 2.1 4.4-4.7"/></svg>`;
+const SVG_TOAST_ERR = `<svg class="cs-toast-ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5" stroke-opacity="0.5"/><path d="M10 6.5v4.3"/><circle cx="10" cy="13.7" r=".8" fill="currentColor" stroke="none"/></svg>`;
+const SVG_TOAST_INFO = `<svg class="cs-toast-ico" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2 11.7 8l4.8 1.7-4.8 1.7L10 16.2l-1.7-4.8L3.5 9.7 8.3 8 10 3.2Z"/></svg>`;
+const SVG_CLOSE_SM = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
 
 function escapeHtml(s: string): string {
   return s
@@ -340,21 +352,54 @@ export function renderCashShopDom(
   const canNextLook = state.canStepLookHistory(1);
   const historyBtnsHtml =
     canPrevLook || canNextLook
-      ? `<button type="button" class="cs-btn-ghost sm cs-hist-btn" data-look-step="-1" ${canPrevLook ? "" : "disabled"} title="Restore Previous Styled Look" aria-label="Previous Styled Look">◀</button>${
-          canNextLook
-            ? `<button type="button" class="cs-btn-ghost sm cs-hist-btn" data-look-step="1" title="Next Styled Look" aria-label="Next Styled Look">▶</button>`
-            : ""
-        }`
+      ? `<div class="cs-fitting-hist" role="group" aria-label="Look History">
+          <button type="button" class="cs-btn-ghost sm cs-hist-btn" data-look-step="-1" ${canPrevLook ? "" : "disabled"} title="Restore Previous Styled Look" aria-label="Previous Styled Look">◀</button>${
+            canNextLook
+              ? `<button type="button" class="cs-btn-ghost sm cs-hist-btn" data-look-step="1" title="Next Styled Look" aria-label="Next Styled Look">▶</button>`
+              : ""
+          }
+        </div>`
       : "";
+  const fittingVisibleThumbs = fitting.slots.slice(0, 4);
+  const fittingExtraCount = Math.max(0, fitting.slots.length - fittingVisibleThumbs.length);
+  const fittingThumbsHtml = `<div class="cs-fitting-thumbs" aria-hidden="true">
+    ${fittingVisibleThumbs
+      .map(
+        (sl) =>
+          `<span class="cs-fitting-thumb"><img src="${sl.iconUrl}" alt="" loading="lazy" decoding="async" /></span>`
+      )
+      .join("")}
+    ${fittingExtraCount > 0 ? `<span class="cs-fitting-thumb-more">+${fittingExtraCount}</span>` : ""}
+  </div>`;
+  const fittingPieceSummary =
+    fitting.uniqueProductNos.length < fitting.slots.length && fitting.uniqueProductNos.length === 1
+      ? `Set · ${fitting.slots.length} pcs`
+      : `${fitting.slots.length} ${fitting.slots.length === 1 ? "pc" : "pcs"}`;
+  const fittingShortfall = Math.max(0, fitting.totalCost - state.balance);
+  const buyLookTitle = isBusy
+    ? "Settling order..."
+    : fittingShortfall > 0
+      ? `Need ${fittingShortfall.toLocaleString()} more AST — tap + in the header to top up`
+      : `Purchase and equip all ${fitting.slots.length} previewed pieces (${fitting.totalCost.toLocaleString()} AST)`;
   const fittingTrayHtml =
     fitting.slots.length > 0
-      ? `<div class="cs-fitting-tray">
+      ? `<div class="cs-fitting-tray" role="region" aria-label="3D Fitting Room Outfit Checkout">
           ${styledBadgeHtml}
           <div class="cs-fitting-bar">
-            ${historyBtnsHtml}
-            <button type="button" class="cs-btn-ghost sm" data-action="clear-fitting">↺ ${fitting.slots.length}</button>
-            <button type="button" class="cs-btn-gacha-gold" data-action="buy-look" ${canAffordLook ? "" : "disabled"}>
-              ${isBusy ? "⏳ Settling…" : `⚡ Buy Look · ${fitting.totalCost.toLocaleString()} AST`}
+            <div class="cs-fitting-left">
+              ${historyBtnsHtml}
+              <button type="button" class="cs-btn-ghost sm cs-fitting-clear-btn" data-action="clear-fitting" title="Clear all ${fitting.slots.length} previewed pieces from 3D Studio" aria-label="Clear ${fitting.slots.length} previewed pieces">
+                ${SVG_UNDO}
+                <span class="cs-fitting-clear-lbl">Clear</span>
+              </button>
+              <div class="cs-fitting-summary" title="${fitting.slots.map((sl) => escapeHtml(sl.name)).join(" · ")}">
+                ${fittingThumbsHtml}
+                <span class="cs-fitting-count">${fittingPieceSummary}</span>
+              </div>
+            </div>
+            <span class="cs-fitting-divider" aria-hidden="true"></span>
+            <button type="button" class="cs-btn-gacha-gold cs-buy-look-btn" data-action="buy-look" title="${escapeHtml(buyLookTitle)}" ${canAffordLook ? "" : "disabled"}>
+              ${isBusy ? "⏳ Settling…" : `${SVG_BOLT}<span>Buy Look</span><span class="cs-cta-sep" aria-hidden="true">·</span><span class="cs-cta-price">${fitting.totalCost.toLocaleString()} AST</span>`}
             </button>
           </div>
         </div>`
@@ -665,24 +710,24 @@ export function renderCashShopDom(
     : "";
 
   let mainContentHtml = "";
+  const cartRows = state.getCart();
+  const cartTotal = state.getCartTotal();
+  const lockerEntries = state.getLockerEntries();
   if (state.viewMode === "cart") {
-    const rows = state.getCart();
-    const total = state.getCartTotal();
-    const canAfford = !isBusy && state.balance >= total && rows.length > 0;
     mainContentHtml =
-      rows.length === 0
+      cartRows.length === 0
         ? `<div class="cs-empty-state">
             <div class="cs-empty-ico">🛒</div>
             <div class="cs-empty-title">Shopping Cart is Empty</div>
-            <div class="cs-empty-sub">Tap "+🛒" on any item to queue multiple outfits or accessories.</div>
+            <div class="cs-empty-sub">Tap the Cart button in the footer to queue multiple outfits or accessories.</div>
             <button type="button" class="cs-btn-gacha-gold" data-cs-view="browse">Browse Boutique</button>
           </div>`
         : `<div class="cs-list-wrap">
             <div class="cs-list-head">
               <span>Shopping Cart (${cartCount})</span>
-              <span class="cs-list-total">Total: <b>${total.toLocaleString()} AST</b></span>
+              <span class="cs-list-total">Total: <b>${cartTotal.toLocaleString()} AST</b></span>
             </div>
-            ${rows
+            ${cartRows
               .map(
                 ({ entry, item }) => `<div class="cs-cart-row">
                   <img class="cs-row-ico" src="${item.iconUrl}" alt="${escapeHtml(item.spec.name)}" />
@@ -700,17 +745,10 @@ export function renderCashShopDom(
                 </div>`
               )
               .join("")}
-            <div class="cs-cart-footer">
-              <button type="button" class="cs-btn-ghost" data-cs-view="browse">← Boutique</button>
-              <button type="button" class="cs-btn-gacha-gold" data-action="checkout" ${canAfford ? "" : "disabled"}>
-                ${isBusy ? "⏳ Settling…" : `Checkout (${total.toLocaleString()} AST)`}
-              </button>
-            </div>
           </div>`;
   } else if (state.viewMode === "locker") {
-    const entries = state.getLockerEntries();
     mainContentHtml =
-      entries.length === 0
+      lockerEntries.length === 0
         ? `<div class="cs-empty-state">
             <div class="cs-empty-ico">📦</div>
             <div class="cs-empty-title">Cash Locker is Empty</div>
@@ -720,16 +758,9 @@ export function renderCashShopDom(
         : `<div class="cs-list-wrap">
             <div class="cs-list-head">
               <span>Cash Locker (${unclaimedCount} unclaimed)</span>
-              <div class="cs-locker-head-acts">
-                ${
-                  unclaimedCount > 0
-                    ? `<button type="button" class="cs-btn-gacha-gold sm" data-action="claim-all" ${isBusy ? "disabled" : ""}>${isBusy ? "⏳…" : "Claim All"}</button>`
-                    : ""
-                }
-                <button type="button" class="cs-btn-ghost sm" data-action="open-bag">Open Bag (I)</button>
-              </div>
+              <span class="cs-list-total">${lockerEntries.length} ${lockerEntries.length === 1 ? "order" : "orders"}</span>
             </div>
-            ${entries
+            ${lockerEntries
               .map(
                 (e) => `<div class="cs-locker-row${e.claimed ? " claimed" : ""}">
                   <img class="cs-row-ico" src="${e.iconUrl}" alt="${escapeHtml(e.name)}" />
@@ -838,50 +869,113 @@ export function renderCashShopDom(
           ${pagerHtml}`;
   }
 
-  // --- COMPACT STICKY ACTION DOCK ---
+  // --- COMPACT STICKY ACTION DOCK (Unified across Browse, Cart & Cash Locker) ---
   let actionDockHtml = "";
   if (state.viewMode === "browse" && selItem) {
     const s = selItem.spec;
     const h = selItem.handler;
+    const tier = state.getItemRarityTier(selItem);
     const compat = state.isItemCompatibleWithActiveHero(selItem);
     const isCompanion = h.archetype === "summon" && Boolean(s.companionKind && s.companionId);
     const isOwnedCompanion = Boolean(
       isCompanion && s.companionKind && s.companionId && actions.isCompanionOwned?.(s.companionKind, s.companionId)
     );
+    const isOwnedProduct = isOwnedCompanion || state.isProductOwned(s.productNo);
+    const isWornSelected = state.isProductInFittingRoom(s.productNo);
+    const inCartQty = cartRows.find((r) => r.entry.productNo === s.productNo)?.entry.quantity ?? 0;
     const canEquipInstant =
       compat && (h.archetype === "costume" || h.archetype === "accessory" || h.archetype === "package");
     const canAfford = !isBusy && state.balance >= s.salePrice;
+    const shortfall = Math.max(0, s.salePrice - state.balance);
     const itemHeroName = CASHSHOP_HERO_LABELS[state.getItemHeroId(selItem)] ?? state.getItemHeroId(selItem);
+    const buyBtnTitle = isBusy
+      ? "Settling order..."
+      : shortfall > 0
+        ? `Need ${shortfall.toLocaleString()} more AST — tap + in the header to top up`
+        : canEquipInstant
+          ? `Purchase and immediately equip ${s.name} (${s.salePrice.toLocaleString()} AST)`
+          : `Purchase ${s.name} (${s.salePrice.toLocaleString()} AST)`;
+    const statusTagHtml = isOwnedProduct
+      ? `<span class="cs-dock-status is-owned">Owned</span>`
+      : isWornSelected
+        ? `<span class="cs-dock-status is-wearing">Wearing</span>`
+        : "";
 
-    actionDockHtml = `<div class="cs-action-dock">
-      <div class="cs-dock-item" data-action="open-detail" role="button" tabindex="0" title="Full item details, bundle pieces & gift">
-        <img src="${selItem.iconUrl}" alt="${escapeHtml(s.name)}" />
+    actionDockHtml = `<div class="cs-action-dock" role="region" aria-label="Selected Item Actions">
+      <div class="cs-dock-item" data-action="open-detail" role="button" tabindex="0" title="Inspect details, bundle pieces & gift options">
+        <div class="cs-dock-thumb rarity-${tier}">
+          <img src="${selItem.iconUrl}" alt="${escapeHtml(s.name)}" />
+        </div>
         <div class="cs-dock-meta">
-          <div class="cs-dock-name">${escapeHtml(s.name)}</div>
+          <div class="cs-dock-title-row">
+            <div class="cs-dock-name">${escapeHtml(s.name)}</div>
+            ${statusTagHtml}
+          </div>
           <div class="cs-dock-sub">
-            ${escapeHtml(isCompanion ? (s.companionKind === "mount" ? "Riding Mount" : "Pet Companion") : itemHeroName)} · ${escapeHtml(s.companionCategory ?? s.categoryLabel)} · <b>${s.salePrice.toLocaleString()} AST</b>
+            <span class="cs-dock-sub-cat">${escapeHtml(isCompanion ? (s.companionKind === "mount" ? "Riding Mount" : "Pet Companion") : itemHeroName)} · ${escapeHtml(s.companionCategory ?? s.categoryLabel)}</span>
+            <span class="cs-dock-sub-dot" aria-hidden="true">·</span>
+            <b class="cs-dock-sub-price">◆ ${s.salePrice.toLocaleString()} AST</b>
           </div>
         </div>
       </div>
       <div class="cs-dock-btns">
-        <button type="button" class="cs-btn-ghost sm" data-action="open-detail" title="Details & Gift">ℹ</button>
-        ${!isOwnedCompanion ? `<button type="button" class="cs-btn-ghost sm" data-add-cart="${s.productNo}" title="Add to Cart" ${isBusy ? "disabled" : ""}>+🛒</button>` : ""}
+        <button type="button" class="cs-btn-ghost sm cs-dock-icon-btn" data-action="open-detail" title="Details, Bundle Pieces & Gift" aria-label="Item Details and Gift">${SVG_INFO}</button>
+        ${
+          !isOwnedCompanion
+            ? `<button type="button" class="cs-btn-ghost sm cs-dock-icon-btn cs-dock-cart-btn${inCartQty > 0 ? " has-qty" : ""}" data-add-cart="${s.productNo}" title="${inCartQty > 0 ? `In Cart (${inCartQty}) — tap to add another` : "Add to Cart"}" aria-label="Add to Cart" ${isBusy ? "disabled" : ""}>
+                ${SVG_CART_PLUS}
+                ${inCartQty > 0 ? `<span class="cs-dock-cart-badge">${inCartQty}</span>` : ""}
+              </button>`
+            : ""
+        }
         ${
           isOwnedCompanion
-            ? `<button type="button" class="cs-btn-green" data-open-comp-gallery="${s.companionKind === "mount" ? "mounts" : "pets"}">
-                ✓ Owned · Open Gallery
+            ? `<button type="button" class="cs-btn-green cs-dock-cta" data-open-comp-gallery="${s.companionKind === "mount" ? "mounts" : "pets"}">
+                ${SVG_CHECK}<span>Owned · Gallery</span>
               </button>`
             : isCompanion
-              ? `<button type="button" class="cs-btn-gacha-gold" data-buy-equip="${s.productNo}" ${canAfford ? "" : "disabled"}>
-                  ${isBusy ? "⏳ Settling…" : "⚡ Buy &amp; Unlock"}
+              ? `<button type="button" class="cs-btn-gacha-gold cs-dock-cta" data-buy-equip="${s.productNo}" title="${escapeHtml(buyBtnTitle)}" ${canAfford ? "" : "disabled"}>
+                  ${isBusy ? "⏳ Settling…" : `${SVG_BOLT}<span>Buy &amp; Unlock</span>`}
                 </button>`
               : canEquipInstant
-                ? `<button type="button" class="cs-btn-gacha-gold" data-buy-equip="${s.productNo}" ${canAfford ? "" : "disabled"}>
-                    ${isBusy ? "⏳ Settling…" : "⚡ Buy &amp; Equip"}
+                ? `<button type="button" class="cs-btn-gacha-gold cs-dock-cta" data-buy-equip="${s.productNo}" title="${escapeHtml(buyBtnTitle)}" ${canAfford ? "" : "disabled"}>
+                    ${isBusy ? "⏳ Settling…" : `${SVG_BOLT}<span>Buy &amp; Equip</span>`}
                   </button>`
-                : `<button type="button" class="cs-btn-gacha-gold" data-buy-bag="${s.productNo}" ${canAfford ? "" : "disabled"}>
-                    ${isBusy ? "⏳ Settling…" : `🎒 Buy for ${escapeHtml(itemHeroName)}`}
+                : `<button type="button" class="cs-btn-gacha-gold cs-dock-cta" data-buy-bag="${s.productNo}" title="${escapeHtml(buyBtnTitle)}" ${canAfford ? "" : "disabled"}>
+                    ${isBusy ? "⏳ Settling…" : `${SVG_BAG}<span>Buy for ${escapeHtml(itemHeroName)}</span>`}
                   </button>`
+        }
+      </div>
+    </div>`;
+  } else if (state.viewMode === "cart" && cartRows.length > 0) {
+    const canAffordCart = !isBusy && state.balance >= cartTotal;
+    const cartShortfall = Math.max(0, cartTotal - state.balance);
+    actionDockHtml = `<div class="cs-action-dock is-cart-dock" role="region" aria-label="Cart Checkout">
+      <div class="cs-dock-summary">
+        <div class="cs-dock-summary-kicker">CART TOTAL · ${cartCount} ${cartCount === 1 ? "ITEM" : "ITEMS"}</div>
+        <div class="cs-dock-summary-val">◆ ${cartTotal.toLocaleString()} AST</div>
+      </div>
+      <div class="cs-dock-btns">
+        <button type="button" class="cs-btn-ghost sm" data-cs-view="browse">← Boutique</button>
+        <button type="button" class="cs-btn-gacha-gold cs-dock-cta" data-action="checkout" title="${cartShortfall > 0 ? `Need ${cartShortfall.toLocaleString()} more AST` : `Checkout ${cartCount} item(s) for ${cartTotal.toLocaleString()} AST`}" ${canAffordCart ? "" : "disabled"}>
+          ${isBusy ? "⏳ Settling…" : `${SVG_BOLT}<span>Checkout · ${cartTotal.toLocaleString()} AST</span>`}
+        </button>
+      </div>
+    </div>`;
+  } else if (state.viewMode === "locker" && lockerEntries.length > 0) {
+    actionDockHtml = `<div class="cs-action-dock is-locker-dock" role="region" aria-label="Cash Locker Actions">
+      <div class="cs-dock-summary">
+        <div class="cs-dock-summary-kicker">CASH LOCKER</div>
+        <div class="cs-dock-summary-val">${unclaimedCount > 0 ? `${unclaimedCount} Ready to Claim` : "All Orders Claimed ✓"}</div>
+      </div>
+      <div class="cs-dock-btns">
+        <button type="button" class="cs-btn-ghost sm" data-action="open-bag">${SVG_BAG}<span>Open Bag (I)</span></button>
+        ${
+          unclaimedCount > 0
+            ? `<button type="button" class="cs-btn-gacha-gold cs-dock-cta" data-action="claim-all" ${isBusy ? "disabled" : ""}>
+                ${isBusy ? "⏳ Settling…" : `${SVG_CHECK}<span>Claim All (${unclaimedCount})</span>`}
+              </button>`
+            : `<button type="button" class="cs-btn-ghost sm" data-cs-view="browse">← Boutique</button>`
         }
       </div>
     </div>`;
@@ -998,8 +1092,20 @@ export function renderCashShopDom(
       </div>`;
   }
 
+  const toastIco =
+    ui.toastKind === "ok"
+      ? SVG_TOAST_OK
+      : ui.toastKind === "err"
+        ? SVG_TOAST_ERR
+        : SVG_TOAST_INFO;
   const toastHtml = ui.toastMessage
-    ? `<div class="cs-toast ${ui.toastKind}">${escapeHtml(ui.toastMessage)}</div>`
+    ? `<div class="cs-toast-layer" aria-live="${ui.toastKind === "err" ? "assertive" : "polite"}">
+        <div class="cs-toast ${ui.toastKind}" role="${ui.toastKind === "err" ? "alert" : "status"}">
+          ${toastIco}
+          <span class="cs-toast-text">${escapeHtml(ui.toastMessage)}</span>
+          <button type="button" class="cs-toast-dismiss" data-action="dismiss-toast" aria-label="Dismiss notification">${SVG_CLOSE_SM}</button>
+        </div>
+      </div>`
     : "";
 
   const heroFilterBtnHtml =
@@ -1112,10 +1218,12 @@ export function renderCashShopDom(
 
       ${subCatsHtml}
       ${quickFilterHtml}
-      ${toastHtml}
 
       <div class="cs-main-scroll">${dressupShelfHtml}${mainContentHtml}</div>
-      ${actionDockHtml}
+      <div class="cs-drawer-footer">
+        ${toastHtml}
+        ${actionDockHtml}
+      </div>
     </aside>
     ${studioPopHtml}
     ${heroPickerHtml}
@@ -1415,9 +1523,20 @@ export function renderCashShopDom(
   mountEl.querySelector<HTMLButtonElement>('[data-action="topup"]')?.addEventListener("click", actions.onTopUp);
   mountEl.querySelectorAll<HTMLElement>('[data-action="open-detail"]').forEach((el) => {
     el.onclick = () => actions.onSetDetailSheetOpen(true);
+    if (el.tagName !== "BUTTON") {
+      el.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          actions.onSetDetailSheetOpen(true);
+        }
+      };
+    }
   });
   mountEl.querySelectorAll<HTMLElement>('[data-action="close-detail"]').forEach((el) => {
     el.onclick = () => actions.onSetDetailSheetOpen(false);
+  });
+  mountEl.querySelector<HTMLButtonElement>('[data-action="dismiss-toast"]')?.addEventListener("click", () => {
+    actions.onDismissToast?.();
   });
   mountEl.querySelector<HTMLButtonElement>('[data-action="close"]')?.addEventListener("click", actions.onCloseModal);
 }
