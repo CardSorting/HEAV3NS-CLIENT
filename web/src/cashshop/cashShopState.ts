@@ -46,17 +46,21 @@ import type {
   CashShopBoutiqueShelf,
   CashShopCartEntry,
   CashShopCatalogItem,
+  CashShopCheckoutLineItem,
   CashShopClaimResult,
   CashShopDeliveredBagItem,
+  CashShopDeliveryMode,
   CashShopFittingSlotEntry,
   CashShopHeroFilter,
   CashShopLockerEntry,
   CashShopMainTab,
   CashShopManifest,
+  CashShopPurchasePlan,
   CashShopPurchaseResult,
   CashShopQuickFilter,
   CashShopRarityTier,
   CashShopRemasterManifest,
+  CashShopServerLockerEntry,
   CashShopSortMode,
   CashShopViewMode,
 } from "./types.ts";
@@ -205,6 +209,7 @@ export class CashShopState {
 
   private cart: CashShopCartEntry[] = [];
   private wishlist = new Set<number>();
+  private ownedProductNos = new Set<number>();
   private locker: CashShopLockerEntry[] = [];
   private fittingSlots = new Map<EquipSlotId, InternalFittingEntry>();
   private nextTransNo = 1001;
@@ -1197,8 +1202,178 @@ export class CashShopState {
     };
   }
 
+  private buildLineItem(item: CashShopCatalogItem, quantity: number): CashShopCheckoutLineItem {
+    const qty = Math.max(1, Math.min(50, Math.floor(quantity)));
+    return {
+      item_id: String(item.spec.productId || item.spec.productNo),
+      product_no: item.spec.productNo,
+      product_id: item.spec.productId,
+      name: item.spec.name,
+      category_label: item.spec.categoryLabel,
+      archetype: item.handler.archetype,
+      hero_id: this.getItemHeroId(item),
+      price_kc: item.spec.salePrice,
+      quantity: qty,
+    };
+  }
+
+  /** Pre-validates a single product purchase without mutating balance or locker. */
+  buildSinglePurchasePlan(
+    productNo: number,
+    quantity = 1,
+    deliveryMode: CashShopDeliveryMode = "equip",
+    giftRecipient?: string
+  ): CashShopPurchasePlan {
+    const item = this.getItem(productNo);
+    if (!item) {
+      return {
+        ok: false,
+        reason: "Product not found in Cash Shop catalog.",
+        totalCost: 0,
+        lines: [],
+        uniqueProductNos: [],
+        deliveryMode,
+      };
+    }
+    if (deliveryMode === "gift") {
+      const trimmed = (giftRecipient ?? "").trim();
+      if (!trimmed) {
+        return {
+          ok: false,
+          reason: "Enter a recipient character name to send a gift.",
+          totalCost: 0,
+          lines: [],
+          uniqueProductNos: [],
+          deliveryMode,
+        };
+      }
+      if (!item.spec.enableGift) {
+        return {
+          ok: false,
+          reason: `${item.spec.name} cannot be gifted.`,
+          totalCost: 0,
+          lines: [],
+          uniqueProductNos: [],
+          deliveryMode,
+        };
+      }
+    }
+    const qty = deliveryMode === "gift" ? 1 : Math.max(1, Math.min(20, Math.floor(quantity)));
+    const totalCost = item.spec.salePrice * qty;
+    if (this.balance < totalCost) {
+      return {
+        ok: false,
+        reason: `Insufficient K-Ching (need ${totalCost.toLocaleString()} KC, have ${this.balance.toLocaleString()} KC).`,
+        totalCost,
+        lines: [],
+        uniqueProductNos: [],
+        deliveryMode,
+      };
+    }
+    return {
+      ok: true,
+      totalCost,
+      lines: [this.buildLineItem(item, qty)],
+      uniqueProductNos: [productNo],
+      deliveryMode,
+      giftRecipient: deliveryMode === "gift" ? (giftRecipient ?? "").trim() : undefined,
+    };
+  }
+
+  /** Pre-validates an atomic Fitting Room Look purchase without mutating state. */
+  buildFittingRoomPurchasePlan(): CashShopPurchasePlan {
+    const summary = this.getFittingRoomSummary();
+    if (summary.uniqueProductNos.length === 0) {
+      return {
+        ok: false,
+        reason: "Try on at least one item in the Fitting Room first.",
+        totalCost: 0,
+        lines: [],
+        uniqueProductNos: [],
+        deliveryMode: "equip",
+      };
+    }
+    const lines: CashShopCheckoutLineItem[] = [];
+    let totalCost = 0;
+    for (const pno of summary.uniqueProductNos) {
+      const item = this.getItem(pno);
+      if (!item) {
+        return {
+          ok: false,
+          reason: `Product #${pno} is no longer available in the catalog.`,
+          totalCost: 0,
+          lines: [],
+          uniqueProductNos: [],
+          deliveryMode: "equip",
+        };
+      }
+      lines.push(this.buildLineItem(item, 1));
+      totalCost += item.spec.salePrice;
+    }
+    if (this.balance < totalCost) {
+      return {
+        ok: false,
+        reason: `Insufficient K-Ching for full look (need ${totalCost.toLocaleString()} KC, have ${this.balance.toLocaleString()} KC).`,
+        totalCost,
+        lines: [],
+        uniqueProductNos: [],
+        deliveryMode: "equip",
+      };
+    }
+    return {
+      ok: true,
+      totalCost,
+      lines,
+      uniqueProductNos: summary.uniqueProductNos,
+      deliveryMode: "equip",
+    };
+  }
+
+  /** Pre-validates an atomic Shopping Cart checkout without mutating state. */
+  buildCartPurchasePlan(): CashShopPurchasePlan {
+    const rows = this.getCart();
+    if (rows.length === 0) {
+      return {
+        ok: false,
+        reason: "Your Cash Shop cart is empty.",
+        totalCost: 0,
+        lines: [],
+        uniqueProductNos: [],
+        deliveryMode: "locker",
+      };
+    }
+    const lines: CashShopCheckoutLineItem[] = [];
+    const uniqueProductNos: number[] = [];
+    let totalCost = 0;
+    for (const row of rows) {
+      lines.push(this.buildLineItem(row.item, row.entry.quantity));
+      uniqueProductNos.push(row.item.spec.productNo);
+      totalCost += row.item.spec.salePrice * row.entry.quantity;
+    }
+    if (this.balance < totalCost) {
+      return {
+        ok: false,
+        reason: `Insufficient K-Ching for cart (need ${totalCost.toLocaleString()} KC, have ${this.balance.toLocaleString()} KC).`,
+        totalCost,
+        lines: [],
+        uniqueProductNos: [],
+        deliveryMode: "locker",
+      };
+    }
+    return {
+      ok: true,
+      totalCost,
+      lines,
+      uniqueProductNos,
+      deliveryMode: "locker",
+    };
+  }
+
   /** Atomically buys & claims every unique item/package currently styled in the live Fitting Room. */
-  buyAndClaimFittingRoom(): {
+  buyAndClaimFittingRoom(
+    serverEntries?: CashShopServerLockerEntry[],
+    opts?: { serverSettled?: boolean; authoritativeBalance?: number }
+  ): {
     ok: boolean;
     reason?: string;
     totalCost?: number;
@@ -1209,21 +1384,29 @@ export class CashShopState {
     if (summary.uniqueProductNos.length === 0) {
       return { ok: false, reason: "Try on at least one item in the Fitting Room first." };
     }
-    if (this.balance < summary.totalCost) {
-      return {
-        ok: false,
-        reason: `Insufficient K-Ching for full look (need ${summary.totalCost.toLocaleString()} KC, have ${this.balance.toLocaleString()} KC).`,
-      };
+    if (!opts?.serverSettled) {
+      const plan = this.buildFittingRoomPurchasePlan();
+      if (!plan.ok) {
+        return { ok: false, reason: plan.reason };
+      }
     }
 
     const delivered: CashShopDeliveredBagItem[] = [];
     let spent = 0;
-    for (const pno of summary.uniqueProductNos) {
-      const res = this.buyAndClaimNow(pno, 1);
-      if (res.ok && res.deliveredItems) {
-        delivered.push(...res.deliveredItems);
-        spent += res.totalCost ?? 0;
+    for (let i = 0; i < summary.uniqueProductNos.length; i += 1) {
+      const pno = summary.uniqueProductNos[i];
+      const serverMeta = serverEntries?.[i];
+      const res = this.buyAndClaimNow(pno, 1, serverMeta, {
+        serverSettled: opts?.serverSettled,
+      });
+      if (!res.ok || !res.deliveredItems) {
+        return { ok: false, reason: res.reason ?? "Failed to claim fitting room item." };
       }
+      delivered.push(...res.deliveredItems);
+      spent += res.totalCost ?? 0;
+    }
+    if (opts?.serverSettled && typeof opts.authoritativeBalance === "number") {
+      this.setBalance(opts.authoritativeBalance);
     }
     this.fittingSlots.clear();
     this.pinnedSlots.clear();
@@ -1295,6 +1478,20 @@ export class CashShopState {
     return this.wishlist.has(productNo);
   }
 
+  isProductOwned(productNo: number): boolean {
+    return this.ownedProductNos.has(productNo);
+  }
+
+  getOwnedProductCount(): number {
+    return this.ownedProductNos.size;
+  }
+
+  markOwnedProductNos(nos: Iterable<number>): void {
+    for (const n of nos) {
+      if (Number.isInteger(n) && n > 0) this.ownedProductNos.add(n);
+    }
+  }
+
   getCart(): { entry: CashShopCartEntry; item: CashShopCatalogItem }[] {
     const out: { entry: CashShopCartEntry; item: CashShopCatalogItem }[] = [];
     for (const entry of this.cart) {
@@ -1346,10 +1543,18 @@ export class CashShopState {
     return this.locker.filter((e) => !e.claimed).length;
   }
 
-  private pushLockerEntry(item: CashShopCatalogItem, quantity: number, paidPrice: number): CashShopLockerEntry {
+  private pushLockerEntry(
+    item: CashShopCatalogItem,
+    quantity: number,
+    paidPrice: number,
+    serverMeta?: CashShopServerLockerEntry
+  ): CashShopLockerEntry {
     const transNo = this.nextTransNo++;
+    const serverEntryId = serverMeta?.entry_id?.trim() || undefined;
     const entry: CashShopLockerEntry = {
-      entryId: `cs_ord_${transNo}`,
+      entryId: serverEntryId ?? `cs_ord_${transNo}`,
+      serverEntryId,
+      txId: serverMeta?.tx_id,
       transNo,
       productNo: item.spec.productNo,
       productId: item.spec.productId,
@@ -1357,29 +1562,42 @@ export class CashShopState {
       iconUrl: item.iconUrl,
       categoryLabel: item.spec.categoryLabel,
       archetype: item.handler.archetype,
+      heroId: this.getItemHeroId(item),
       quantity,
       paidPrice,
       claimed: false,
-      purchasedAt: Date.now(),
+      purchasedAt: serverMeta?.purchased_at ? Date.parse(serverMeta.purchased_at) || Date.now() : Date.now(),
     };
     this.locker.unshift(entry);
+    this.ownedProductNos.add(item.spec.productNo);
     return entry;
   }
 
   /** Atomic direct purchase -> deducts K-Ching and places order into Cash Locker. */
-  buyNow(productNo: number, quantity = 1): CashShopPurchaseResult {
+  buyNow(
+    productNo: number,
+    quantity = 1,
+    serverMeta?: CashShopServerLockerEntry,
+    opts?: { serverSettled?: boolean; authoritativeBalance?: number }
+  ): CashShopPurchaseResult {
     const item = this.getItem(productNo);
     if (!item) return { ok: false, reason: "Product not found in Cash Shop catalog." };
     const qty = Math.max(1, Math.min(20, Math.floor(quantity)));
     const totalCost = item.spec.salePrice * qty;
-    if (this.balance < totalCost) {
-      return {
-        ok: false,
-        reason: `Insufficient K-Ching (need ${totalCost.toLocaleString()} KC, have ${this.balance.toLocaleString()} KC).`,
-      };
+    if (!opts?.serverSettled) {
+      if (this.balance < totalCost) {
+        return {
+          ok: false,
+          reason: `Insufficient K-Ching (need ${totalCost.toLocaleString()} KC, have ${this.balance.toLocaleString()} KC).`,
+        };
+      }
+      this.balance -= totalCost;
+    } else if (typeof opts.authoritativeBalance === "number") {
+      this.setBalance(opts.authoritativeBalance);
+    } else {
+      this.balance = Math.max(0, this.balance - totalCost);
     }
-    this.balance -= totalCost;
-    const entry = this.pushLockerEntry(item, qty, totalCost);
+    const entry = this.pushLockerEntry(item, qty, totalCost, serverMeta);
     return {
       ok: true,
       totalCost,
@@ -1389,8 +1607,13 @@ export class CashShopState {
   }
 
   /** Atomic 1-click Buy & Claim (records order in Cash Locker as claimed & returns delivered Bag items). */
-  buyAndClaimNow(productNo: number, quantity = 1): CashShopClaimResult & { totalCost?: number } {
-    const purchase = this.buyNow(productNo, quantity);
+  buyAndClaimNow(
+    productNo: number,
+    quantity = 1,
+    serverMeta?: CashShopServerLockerEntry,
+    opts?: { serverSettled?: boolean; authoritativeBalance?: number }
+  ): CashShopClaimResult & { totalCost?: number } {
+    const purchase = this.buyNow(productNo, quantity, serverMeta, opts);
     if (!purchase.ok || !purchase.entries?.[0]) {
       return { ok: false, reason: purchase.reason };
     }
@@ -1399,21 +1622,36 @@ export class CashShopState {
   }
 
   /** Atomic cart checkout -> deducts total K-Ching and moves all items to Cash Locker. */
-  checkoutCart(): CashShopPurchaseResult {
+  checkoutCart(
+    serverEntries?: CashShopServerLockerEntry[],
+    opts?: { serverSettled?: boolean; authoritativeBalance?: number }
+  ): CashShopPurchaseResult {
     const rows = this.getCart();
     if (rows.length === 0) return { ok: false, reason: "Your Cash Shop cart is empty." };
     const totalCost = this.getCartTotal();
-    if (this.balance < totalCost) {
-      return {
-        ok: false,
-        reason: `Insufficient K-Ching for cart (need ${totalCost.toLocaleString()} KC, have ${this.balance.toLocaleString()} KC).`,
-      };
+    if (!opts?.serverSettled) {
+      if (this.balance < totalCost) {
+        return {
+          ok: false,
+          reason: `Insufficient K-Ching for cart (need ${totalCost.toLocaleString()} KC, have ${this.balance.toLocaleString()} KC).`,
+        };
+      }
+      this.balance -= totalCost;
+    } else if (typeof opts.authoritativeBalance === "number") {
+      this.setBalance(opts.authoritativeBalance);
+    } else {
+      this.balance = Math.max(0, this.balance - totalCost);
     }
-    this.balance -= totalCost;
     const created: CashShopLockerEntry[] = [];
-    for (const row of rows) {
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
       created.push(
-        this.pushLockerEntry(row.item, row.entry.quantity, row.item.spec.salePrice * row.entry.quantity)
+        this.pushLockerEntry(
+          row.item,
+          row.entry.quantity,
+          row.item.spec.salePrice * row.entry.quantity,
+          serverEntries?.[i]
+        )
       );
     }
     this.cart = [];
@@ -1426,20 +1664,30 @@ export class CashShopState {
   }
 
   /** Sends a gift to another adventurer (deducts K-Ching without adding to buyer's locker). */
-  giftProduct(productNo: number, recipientName: string): CashShopPurchaseResult {
+  giftProduct(
+    productNo: number,
+    recipientName: string,
+    opts?: { serverSettled?: boolean; authoritativeBalance?: number }
+  ): CashShopPurchaseResult {
     const trimmed = recipientName.trim();
     if (!trimmed) return { ok: false, reason: "Enter a recipient character name to send a gift." };
     const item = this.getItem(productNo);
     if (!item) return { ok: false, reason: "Product not found." };
     if (!item.spec.enableGift) return { ok: false, reason: `${item.spec.name} cannot be gifted.` };
     const cost = item.spec.salePrice;
-    if (this.balance < cost) {
-      return {
-        ok: false,
-        reason: `Insufficient K-Ching to gift ${item.spec.name} (need ${cost.toLocaleString()} KC).`,
-      };
+    if (!opts?.serverSettled) {
+      if (this.balance < cost) {
+        return {
+          ok: false,
+          reason: `Insufficient K-Ching to gift ${item.spec.name} (need ${cost.toLocaleString()} KC).`,
+        };
+      }
+      this.balance -= cost;
+    } else if (typeof opts.authoritativeBalance === "number") {
+      this.setBalance(opts.authoritativeBalance);
+    } else {
+      this.balance = Math.max(0, this.balance - cost);
     }
-    this.balance -= cost;
     return {
       ok: true,
       totalCost: cost,
@@ -1487,5 +1735,90 @@ export class CashShopState {
   setBalance(nextBalance: number): number {
     this.balance = Math.max(0, Math.floor(nextBalance));
     return this.balance;
+  }
+
+  /** Exports safe client-owned preferences for `PUT /v1/profile/state` (never financial fields). */
+  exportCloudPreferences(): Record<string, unknown> {
+    return {
+      wishlist: Array.from(this.wishlist).slice(0, 200),
+      lastHeroFilter: this.heroFilter,
+      preferredStyleMode: this.activeStyleMode,
+    };
+  }
+
+  /**
+   * Hydrates authoritative wallet balance, wishlist, owned product IDs, and persisted Cash Locker
+   * entries from `HEAV3NS-SERVER` (`profile.kching_balance` + `profile.cashshop_json`).
+   */
+  hydrateFromCloudProfile(
+    kchingBalance: number | undefined,
+    cashshopJson: Record<string, unknown> | null | undefined
+  ): void {
+    if (typeof kchingBalance === "number" && Number.isFinite(kchingBalance)) {
+      this.setBalance(kchingBalance);
+    }
+    if (!cashshopJson || typeof cashshopJson !== "object") return;
+
+    if (typeof kchingBalance !== "number" && typeof cashshopJson.walletKc === "number") {
+      this.setBalance(cashshopJson.walletKc);
+    }
+
+    if (Array.isArray(cashshopJson.wishlist)) {
+      this.wishlist.clear();
+      for (const raw of cashshopJson.wishlist) {
+        const n = Number(raw);
+        if (Number.isInteger(n) && n > 0 && this.byProductNo.has(n)) {
+          this.wishlist.add(n);
+        }
+      }
+    }
+
+    if (Array.isArray(cashshopJson.owned_product_nos)) {
+      this.markOwnedProductNos(
+        cashshopJson.owned_product_nos.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0)
+      );
+    }
+
+    if (Array.isArray(cashshopJson.locker)) {
+      const hydrated: CashShopLockerEntry[] = [];
+      const seenIds = new Set<string>();
+      for (const rawEntry of cashshopJson.locker) {
+        if (!rawEntry || typeof rawEntry !== "object") continue;
+        const r = rawEntry as CashShopServerLockerEntry;
+        const entryId = String(r.entry_id || r.tx_id || "").trim();
+        if (!entryId || seenIds.has(entryId)) continue;
+        seenIds.add(entryId);
+
+        const rawPno = Number(r.product_no || r.product_id || r.item_id || 0);
+        const catalogItem =
+          (Number.isInteger(rawPno) && rawPno > 0 ? this.getItem(rawPno) : null) ??
+          this.items.find((it) => String(it.spec.productId) === String(r.item_id ?? "")) ??
+          null;
+        if (!catalogItem) continue;
+
+        this.ownedProductNos.add(catalogItem.spec.productNo);
+        const purchasedMs = r.purchased_at ? Date.parse(r.purchased_at) : Date.now();
+        hydrated.push({
+          entryId,
+          serverEntryId: entryId,
+          txId: r.tx_id,
+          transNo: this.nextTransNo++,
+          productNo: catalogItem.spec.productNo,
+          productId: catalogItem.spec.productId,
+          name: r.name || catalogItem.spec.name,
+          iconUrl: catalogItem.iconUrl,
+          categoryLabel: r.category_label || catalogItem.spec.categoryLabel,
+          archetype: catalogItem.handler.archetype,
+          heroId: r.hero_id || this.getItemHeroId(catalogItem),
+          quantity: Math.max(1, Math.min(50, Math.floor(Number(r.quantity) || 1))),
+          paidPrice: Math.max(0, Math.floor(Number(r.spent_kc ?? catalogItem.spec.salePrice))),
+          claimed: Boolean(r.claimed),
+          purchasedAt: Number.isFinite(purchasedMs) ? purchasedMs : Date.now(),
+        });
+      }
+      // Show newest orders first, preserving any local-only unclaimed entries not yet on server
+      hydrated.sort((a, b) => b.purchasedAt - a.purchasedAt);
+      this.locker = hydrated;
+    }
   }
 }

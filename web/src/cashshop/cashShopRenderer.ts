@@ -68,6 +68,7 @@ export interface CashShopUiState {
   awakenedPreview: boolean;
   posePreview: "idle" | "action";
   compareBaseLook: boolean;
+  purchaseInFlight?: boolean;
 }
 
 export interface CashShopDomActions {
@@ -118,6 +119,7 @@ export interface CashShopDomActions {
   onAdjustBuyQty: (delta: number) => void;
   onBuyNow: (productNo: number) => void;
   onBuyAndEquip: (productNo: number) => void;
+  onBuyToBag?: (productNo: number) => void;
   onAddToCart: (productNo: number) => void;
   onUpdateCartQty: (productNo: number, delta: number) => void;
   onRemoveFromCart: (productNo: number) => void;
@@ -125,6 +127,7 @@ export interface CashShopDomActions {
   onGiftInput: (recipient: string) => void;
   onSendGift: (productNo: number) => void;
   onClaimLocker: (entryId: string) => void;
+  onClaimAndEquipLocker?: (entryId: string) => void;
   onClaimAllLocker: () => void;
   onTopUp: () => void;
   onOpenBag: () => void;
@@ -314,7 +317,8 @@ export function renderCashShopDom(
     </div>
   </div>`;
 
-  const canAffordLook = fitting.slots.length > 0 && state.balance >= fitting.totalCost;
+  const isBusy = Boolean(ui.purchaseInFlight);
+  const canAffordLook = !isBusy && fitting.slots.length > 0 && state.balance >= fitting.totalCost;
   const pinnedSlotsCount = state.getPinnedSlots().length;
   const styledLook = state.lastStyledLook;
   const styledBreakdownTip = styledLook
@@ -350,7 +354,7 @@ export function renderCashShopDom(
             ${historyBtnsHtml}
             <button type="button" class="cs-btn-ghost sm" data-action="clear-fitting">↺ ${fitting.slots.length}</button>
             <button type="button" class="cs-btn-gacha-gold" data-action="buy-look" ${canAffordLook ? "" : "disabled"}>
-              ⚡ Buy Look · ${fitting.totalCost.toLocaleString()} AST
+              ${isBusy ? "⏳ Settling…" : `⚡ Buy Look · ${fitting.totalCost.toLocaleString()} AST`}
             </button>
           </div>
         </div>`
@@ -646,10 +650,12 @@ export function renderCashShopDom(
                   ? `<button type="button" class="cs-btn-try-sm${bWorn ? " worn" : ""}" data-banner-try="${bs.productNo}">
                       ${bWorn ? "✓ Wearing Set" : "👁 Try Full Set"}
                     </button>
-                    <button type="button" class="cs-btn-gacha-gold sm" data-buy-equip="${bs.productNo}" ${state.balance >= bs.salePrice ? "" : "disabled"}>
-                      ⚡ ${bs.salePrice.toLocaleString()} AST
+                    <button type="button" class="cs-btn-gacha-gold sm" data-buy-equip="${bs.productNo}" ${!isBusy && state.balance >= bs.salePrice ? "" : "disabled"}>
+                      ${isBusy ? "⏳…" : `⚡ ${bs.salePrice.toLocaleString()} AST`}
                     </button>`
-                  : `<span class="cs-banner-switch-hint">Switch to ${escapeHtml(effHeroName)} in Lobby to try on</span>`
+                  : `<button type="button" class="cs-btn-gacha-gold sm" data-buy-bag="${bs.productNo}" ${!isBusy && state.balance >= bs.salePrice ? "" : "disabled"}>
+                      ${isBusy ? "⏳…" : `🎒 Buy for ${escapeHtml(effHeroName)} · ${bs.salePrice.toLocaleString()} AST`}
+                    </button>`
               }
             </div>
             ${dotsHtml}
@@ -662,7 +668,7 @@ export function renderCashShopDom(
   if (state.viewMode === "cart") {
     const rows = state.getCart();
     const total = state.getCartTotal();
-    const canAfford = state.balance >= total && rows.length > 0;
+    const canAfford = !isBusy && state.balance >= total && rows.length > 0;
     mainContentHtml =
       rows.length === 0
         ? `<div class="cs-empty-state">
@@ -697,7 +703,7 @@ export function renderCashShopDom(
             <div class="cs-cart-footer">
               <button type="button" class="cs-btn-ghost" data-cs-view="browse">← Boutique</button>
               <button type="button" class="cs-btn-gacha-gold" data-action="checkout" ${canAfford ? "" : "disabled"}>
-                Checkout (${total.toLocaleString()} AST)
+                ${isBusy ? "⏳ Settling…" : `Checkout (${total.toLocaleString()} AST)`}
               </button>
             </div>
           </div>`;
@@ -717,7 +723,7 @@ export function renderCashShopDom(
               <div class="cs-locker-head-acts">
                 ${
                   unclaimedCount > 0
-                    ? `<button type="button" class="cs-btn-gacha-gold sm" data-action="claim-all">Claim All</button>`
+                    ? `<button type="button" class="cs-btn-gacha-gold sm" data-action="claim-all" ${isBusy ? "disabled" : ""}>${isBusy ? "⏳…" : "Claim All"}</button>`
                     : ""
                 }
                 <button type="button" class="cs-btn-ghost sm" data-action="open-bag">Open Bag (I)</button>
@@ -734,7 +740,10 @@ export function renderCashShopDom(
                   ${
                     e.claimed
                       ? `<span class="cs-claimed-pill">In Bag ✓</span>`
-                      : `<button type="button" class="cs-btn-green sm" data-claim-id="${e.entryId}">Claim</button>`
+                      : `<div class="cs-locker-row-acts">
+                          <button type="button" class="cs-btn-green sm" data-claim-id="${escapeHtml(e.entryId)}" ${isBusy ? "disabled" : ""}>Claim</button>
+                          <button type="button" class="cs-btn-gacha-gold sm" data-claim-equip-id="${escapeHtml(e.entryId)}" ${isBusy ? "disabled" : ""}>⚡ Equip</button>
+                        </div>`
                   }
                 </div>`
               )
@@ -770,6 +779,7 @@ export function renderCashShopDom(
                     s.companionId &&
                     actions.isCompanionOwned?.(s.companionKind, s.companionId)
                 );
+                const isOwnedItem = isOwnedCompanion || state.isProductOwned(s.productNo);
                 const wished = state.isWishlisted(s.productNo);
                 const itemHero = state.getItemHeroId(item);
                 const resolvedSlot = state.resolveCatalogItemSlot(item);
@@ -799,11 +809,13 @@ export function renderCashShopDom(
                         ? `<span class="cs-gcard-pill worn">✓ OWNED</span>`
                         : isWorn
                           ? `<span class="cs-gcard-pill worn">✓ WEARING</span>`
-                          : s.hasSpecialFx
-                            ? `<span class="cs-gcard-pill fx">✦ FX</span>`
-                            : s.packageItems.length > 0
-                              ? `<span class="cs-gcard-pill set">SET · ${s.packageItems.length}</span>`
-                              : ""
+                          : isOwnedItem
+                            ? `<span class="cs-gcard-pill worn">✓ OWNED</span>`
+                            : s.hasSpecialFx
+                              ? `<span class="cs-gcard-pill fx">✦ FX</span>`
+                              : s.packageItems.length > 0
+                                ? `<span class="cs-gcard-pill set">SET · ${s.packageItems.length}</span>`
+                                : ""
                     }
                     <button
                       type="button"
@@ -838,7 +850,7 @@ export function renderCashShopDom(
     );
     const canEquipInstant =
       compat && (h.archetype === "costume" || h.archetype === "accessory" || h.archetype === "package");
-    const canAfford = state.balance >= s.salePrice;
+    const canAfford = !isBusy && state.balance >= s.salePrice;
     const itemHeroName = CASHSHOP_HERO_LABELS[state.getItemHeroId(selItem)] ?? state.getItemHeroId(selItem);
 
     actionDockHtml = `<div class="cs-action-dock">
@@ -853,7 +865,7 @@ export function renderCashShopDom(
       </div>
       <div class="cs-dock-btns">
         <button type="button" class="cs-btn-ghost sm" data-action="open-detail" title="Details & Gift">ℹ</button>
-        ${!isOwnedCompanion ? `<button type="button" class="cs-btn-ghost sm" data-add-cart="${s.productNo}" title="Add to Cart">+🛒</button>` : ""}
+        ${!isOwnedCompanion ? `<button type="button" class="cs-btn-ghost sm" data-add-cart="${s.productNo}" title="Add to Cart" ${isBusy ? "disabled" : ""}>+🛒</button>` : ""}
         ${
           isOwnedCompanion
             ? `<button type="button" class="cs-btn-green" data-open-comp-gallery="${s.companionKind === "mount" ? "mounts" : "pets"}">
@@ -861,14 +873,14 @@ export function renderCashShopDom(
               </button>`
             : isCompanion
               ? `<button type="button" class="cs-btn-gacha-gold" data-buy-equip="${s.productNo}" ${canAfford ? "" : "disabled"}>
-                  ⚡ Buy &amp; Unlock
+                  ${isBusy ? "⏳ Settling…" : "⚡ Buy &amp; Unlock"}
                 </button>`
               : canEquipInstant
                 ? `<button type="button" class="cs-btn-gacha-gold" data-buy-equip="${s.productNo}" ${canAfford ? "" : "disabled"}>
-                    ⚡ Buy &amp; Equip
+                    ${isBusy ? "⏳ Settling…" : "⚡ Buy &amp; Equip"}
                   </button>`
-                : `<button type="button" class="cs-btn-gacha-gold" data-buy-now="${s.productNo}" ${canAfford ? "" : "disabled"}>
-                    Buy (${s.salePrice.toLocaleString()} AST)
+                : `<button type="button" class="cs-btn-gacha-gold" data-buy-bag="${s.productNo}" ${canAfford ? "" : "disabled"}>
+                    ${isBusy ? "⏳ Settling…" : `🎒 Buy for ${escapeHtml(itemHeroName)}`}
                   </button>`
         }
       </div>
@@ -912,7 +924,7 @@ export function renderCashShopDom(
     const h = selItem.handler;
     const qty = Math.max(1, ui.buyQty);
     const totalPrice = s.salePrice * qty;
-    const canBuy = state.balance >= totalPrice;
+    const canBuy = !isBusy && state.balance >= totalPrice;
     const itemHeroName = CASHSHOP_HERO_LABELS[state.getItemHeroId(selItem)] ?? state.getItemHeroId(selItem);
     const compat = state.isItemCompatibleWithActiveHero(selItem);
 
@@ -968,7 +980,7 @@ export function renderCashShopDom(
           </div>
           <div class="cs-buy-actions">
             <button type="button" class="cs-btn-gacha-gold" data-buy-now="${s.productNo}" ${canBuy ? "" : "disabled"}>
-              Buy to Vault (${totalPrice.toLocaleString()} AST)
+              ${isBusy ? "⏳ Settling…" : `Buy to Vault (${totalPrice.toLocaleString()} AST)`}
             </button>
           </div>
           ${
@@ -1361,6 +1373,13 @@ export function renderCashShopDom(
   mountEl.querySelectorAll<HTMLButtonElement>("[data-buy-equip]").forEach((btn) => {
     btn.onclick = () => actions.onBuyAndEquip(Number(btn.dataset.buyEquip));
   });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-buy-bag]").forEach((btn) => {
+    btn.onclick = () => {
+      const pno = Number(btn.dataset.buyBag);
+      if (actions.onBuyToBag) actions.onBuyToBag(pno);
+      else actions.onBuyNow(pno);
+    };
+  });
   mountEl.querySelectorAll<HTMLButtonElement>("[data-add-cart]").forEach((btn) => {
     btn.onclick = () => actions.onAddToCart(Number(btn.dataset.addCart));
   });
@@ -1383,6 +1402,13 @@ export function renderCashShopDom(
 
   mountEl.querySelectorAll<HTMLButtonElement>("[data-claim-id]").forEach((btn) => {
     btn.onclick = () => actions.onClaimLocker(btn.dataset.claimId ?? "");
+  });
+  mountEl.querySelectorAll<HTMLButtonElement>("[data-claim-equip-id]").forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.dataset.claimEquipId ?? "";
+      if (actions.onClaimAndEquipLocker) actions.onClaimAndEquipLocker(id);
+      else actions.onClaimLocker(id);
+    };
   });
   mountEl.querySelector<HTMLButtonElement>('[data-action="claim-all"]')?.addEventListener("click", actions.onClaimAllLocker);
   mountEl.querySelector<HTMLButtonElement>('[data-action="open-bag"]')?.addEventListener("click", actions.onOpenBag);

@@ -184,6 +184,8 @@ export interface CashShopCartEntry {
 
 export interface CashShopLockerEntry {
   entryId: string;
+  serverEntryId?: string;
+  txId?: string;
   transNo: number;
   productNo: number;
   productId: number;
@@ -191,10 +193,85 @@ export interface CashShopLockerEntry {
   iconUrl: string;
   categoryLabel: string;
   archetype: CashShopArchetype;
+  heroId?: string;
   quantity: number;
   paidPrice: number;
   claimed: boolean;
   purchasedAt: number;
+}
+
+export type CashShopDeliveryMode = "equip" | "bag" | "locker" | "gift";
+
+export interface CashShopCheckoutLineItem {
+  item_id: string;
+  product_no: number;
+  product_id: number;
+  name: string;
+  category_label: string;
+  archetype: CashShopArchetype;
+  hero_id: string;
+  price_kc: number;
+  quantity: number;
+}
+
+export interface CashShopCheckoutRequest {
+  items: CashShopCheckoutLineItem[];
+  delivery_mode: CashShopDeliveryMode;
+  gift_recipient?: string;
+  idempotency_key: string;
+}
+
+export interface CashShopServerLockerEntry {
+  entry_id?: string;
+  tx_id?: string;
+  item_id?: string;
+  product_no?: number;
+  product_id?: number;
+  name?: string;
+  category_label?: string;
+  archetype?: string;
+  hero_id?: string;
+  quantity?: number;
+  unit_price_kc?: number;
+  spent_kc?: number;
+  delivery_mode?: string;
+  claimed?: boolean;
+  purchased_at?: string;
+}
+
+export interface CashShopCheckoutSettlementResult {
+  ok: boolean;
+  settledOnline: boolean;
+  queuedOffline?: boolean;
+  tx_id?: string;
+  receipt_hash?: string;
+  deduplicated?: boolean;
+  kching_balance?: number;
+  revision?: number;
+  locker_entries?: CashShopServerLockerEntry[];
+  owned_product_nos?: number[];
+  classification?: string;
+  retryable?: boolean;
+  error?: string;
+}
+
+export interface CashShopLockerClaimSettlementResult {
+  ok: boolean;
+  settledOnline: boolean;
+  queuedOffline?: boolean;
+  claimed_count?: number;
+  revision?: number;
+  error?: string;
+}
+
+export interface CashShopPurchasePlan {
+  ok: boolean;
+  reason?: string;
+  totalCost: number;
+  lines: CashShopCheckoutLineItem[];
+  uniqueProductNos: number[];
+  deliveryMode: CashShopDeliveryMode;
+  giftRecipient?: string;
 }
 
 export interface CashShopPurchaseResult {

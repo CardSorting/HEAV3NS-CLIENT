@@ -91,6 +91,24 @@ export interface OnlineProfilePatch {
   worlds_favorites?: string[];
 }
 
+export interface OnlineCashShopOrderLine {
+  item_id: string;
+  product_no?: number;
+  product_id?: number;
+  name?: string;
+  category_label?: string;
+  archetype?: string;
+  hero_id?: string;
+  price_kc: number;
+  quantity: number;
+}
+
+export interface OnlineCashShopOrderRequest {
+  items: OnlineCashShopOrderLine[];
+  delivery_mode: "equip" | "bag" | "locker" | "gift";
+  gift_recipient?: string;
+}
+
 export interface OnlineSettlementResult {
   ok: boolean;
   tx_id?: string;
@@ -98,6 +116,13 @@ export interface OnlineSettlementResult {
   work_status?: string;
   deduplicated?: boolean;
   kching_balance?: number;
+  paid_kching?: number;
+  bonus_kching?: number;
+  total_spent_kc?: number;
+  delivery_mode?: string;
+  claimed_count?: number;
+  locker_entries?: Array<Record<string, unknown>>;
+  owned_product_nos?: number[];
   revision?: number;
   drops?: Array<{ pull_index: number; rarity: number; reward_id: string }>;
   classification?: string;
@@ -1010,6 +1035,22 @@ export class OnlineServiceClient {
           deduplicated: Boolean(raw.deduplicated),
           kching_balance:
             typeof raw.kching_balance === "number" ? raw.kching_balance : undefined,
+          paid_kching: typeof raw.paid_kching === "number" ? raw.paid_kching : undefined,
+          bonus_kching: typeof raw.bonus_kching === "number" ? raw.bonus_kching : undefined,
+          total_spent_kc:
+            typeof raw.total_spent_kc === "number"
+              ? raw.total_spent_kc
+              : typeof raw.spent_kc === "number"
+                ? raw.spent_kc
+                : undefined,
+          delivery_mode: typeof raw.delivery_mode === "string" ? raw.delivery_mode : undefined,
+          claimed_count: typeof raw.claimed_count === "number" ? raw.claimed_count : undefined,
+          locker_entries: Array.isArray(raw.locker_entries)
+            ? (raw.locker_entries as Array<Record<string, unknown>>)
+            : undefined,
+          owned_product_nos: Array.isArray(raw.owned_product_nos)
+            ? (raw.owned_product_nos as number[])
+            : undefined,
           revision: typeof raw.revision === "number" ? raw.revision : undefined,
           drops: Array.isArray(raw.drops)
             ? (raw.drops as OnlineSettlementResult["drops"])
@@ -1035,7 +1076,7 @@ export class OnlineServiceClient {
   }
 
   /**
-   * Server-authoritative idempotent Cash Shop settlement (`Idempotency-Key` protected).
+   * Server-authoritative idempotent Cash Shop single-item settlement (`Idempotency-Key` protected).
    */
   public async purchaseCashShopItem(
     itemId: string,
@@ -1047,6 +1088,45 @@ export class OnlineServiceClient {
     return this.executeIdempotentSettlement(
       "/v1/cashshop/purchase",
       { item_id: itemId, price_kc: priceKc, quantity },
+      idem
+    );
+  }
+
+  /**
+   * Server-authoritative atomic single- or multi-item Cash Shop checkout (`POST /v1/cashshop/purchase`).
+   * Settles complete Fitting Room Looks, Costume Packages, Accessories, Companions, Carts, and Gifts
+   * in ONE durable WAL transaction.
+   */
+  public async purchaseCashShopOrder(
+    order: OnlineCashShopOrderRequest,
+    idempotencyKey?: string
+  ): Promise<OnlineSettlementResult> {
+    const idem = idempotencyKey?.trim() || generateIdempotencyKey("cso");
+    return this.executeIdempotentSettlement(
+      "/v1/cashshop/purchase",
+      {
+        items: order.items,
+        delivery_mode: order.delivery_mode,
+        ...(order.gift_recipient ? { gift_recipient: order.gift_recipient } : {}),
+      },
+      idem
+    );
+  }
+
+  /**
+   * Server-authoritative idempotent Cash Locker claim (`POST /v1/cashshop/locker/claim`).
+   */
+  public async claimCashShopLocker(
+    input: { entry_id?: string; claim_all?: boolean },
+    idempotencyKey?: string
+  ): Promise<OnlineSettlementResult> {
+    const idem = idempotencyKey?.trim() || generateIdempotencyKey("csl");
+    return this.executeIdempotentSettlement(
+      "/v1/cashshop/locker/claim",
+      {
+        ...(input.entry_id ? { entry_id: input.entry_id } : {}),
+        ...(input.claim_all ? { claim_all: true } : {}),
+      },
       idem
     );
   }

@@ -491,3 +491,67 @@ test("Google Flow Gacha Boutique studio assets & phased micro-batch Cash Shop ic
     assert.equal(buf.subarray(8, 12).toString("ascii"), "WEBP");
   }
 });
+
+test("CashShopState atomic purchase plans, server-settled delivery guarantee, and cloud profile hydration", () => {
+  const manifest = loadManifest();
+  const st = new CashShopState(manifest, createDefaultCashShopFactory(), "/staging/assets");
+  st.setActiveHero("chung");
+  st.setBalance(100_000);
+
+  const chungPkg = st.items.find(
+    (it) => it.handler.archetype === "package" && st.getItemHeroId(it) === "chung"
+  );
+  const univAcc = st.items.find(
+    (it) => it.handler.archetype === "accessory" && st.getItemHeroId(it) === "all"
+  );
+  assert.ok(chungPkg && univAcc);
+
+  // 1. Pre-validated fitting room purchase plan does NOT mutate balance before server commit
+  st.toggleFittingRoomProduct(chungPkg.spec.productNo);
+  st.toggleFittingRoomProduct(univAcc.spec.productNo);
+  const plan = st.buildFittingRoomPurchasePlan();
+  assert.equal(plan.ok, true);
+  assert.equal(plan.lines.length, 2);
+  assert.equal(plan.totalCost, chungPkg.spec.salePrice + univAcc.spec.salePrice);
+  assert.equal(st.balance, 100_000, "Plan builder must not mutate balance prematurely");
+
+  // 2. Server-settled paid-delivery guarantee: even if local balance was already updated to post-charge
+  //    balance by a concurrent sync, serverSettled=true NEVER drops paid items!
+  const postServerBal = 100_000 - plan.totalCost;
+  st.setBalance(postServerBal);
+  const settledLook = st.buyAndClaimFittingRoom(
+    [
+      { entry_id: "csl_srv_1", product_no: chungPkg.spec.productNo, claimed: true },
+      { entry_id: "csl_srv_2", product_no: univAcc.spec.productNo, claimed: true },
+    ],
+    { serverSettled: true, authoritativeBalance: postServerBal }
+  );
+  assert.equal(settledLook.ok, true);
+  assert.ok((settledLook.deliveredItems?.length ?? 0) >= 6);
+  assert.equal(st.balance, postServerBal);
+  assert.equal(st.isProductOwned(chungPkg.spec.productNo), true);
+  assert.equal(st.isProductOwned(univAcc.spec.productNo), true);
+
+  // 3. Cloud profile hydration restores authoritative balance, wishlist, owned items, and unclaimed locker entries
+  const fresh = new CashShopState(manifest, createDefaultCashShopFactory(), "/staging/assets");
+  fresh.hydrateFromCloudProfile(84_200, {
+    walletKc: 84_200,
+    wishlist: [chungPkg.spec.productNo],
+    owned_product_nos: [chungPkg.spec.productNo, univAcc.spec.productNo],
+    locker: [
+      {
+        entry_id: "csl_unclaimed_1",
+        product_no: chungPkg.spec.productNo,
+        quantity: 1,
+        spent_kc: chungPkg.spec.salePrice,
+        claimed: false,
+        purchased_at: "2026-12-25T10:00:00Z",
+      },
+    ],
+  });
+  assert.equal(fresh.balance, 84_200);
+  assert.equal(fresh.isWishlisted(chungPkg.spec.productNo), true);
+  assert.equal(fresh.isProductOwned(univAcc.spec.productNo), true);
+  assert.equal(fresh.getUnclaimedLockerCount(), 1);
+  assert.equal(fresh.getLockerEntries()[0].serverEntryId, "csl_unclaimed_1");
+});

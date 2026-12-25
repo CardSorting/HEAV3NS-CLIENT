@@ -649,3 +649,157 @@ test("RemotePlayerManager resolves canonical R2 hero field GLBs at 1.0x meter sc
   assert.ok(src.includes("hashSenderHue(avatar.nickname)"));
   assert.ok(src.includes("ent.avatar.pose_id"));
 });
+
+test("OnlineSyncBridge settles atomic multi-item Cash Shop orders, blocks phantom grants on reject, and never drops concurrent profile flushes", async () => {
+  const postedOrders = [];
+  const postedClaims = [];
+  const profilePuts = [];
+  let rev = 1;
+  let kc = 100_000;
+  let releaseFirstPut = null;
+
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const body = init.body ? JSON.parse(String(init.body)) : {};
+    if (u.endsWith("/v1/auth/login")) {
+      return Response.json({
+        ok: true,
+        token: "tok_order_test",
+        account: { account_id: "acc_ord", user_uid: 10200, username: "wcruz3", status: "active", platform_role: "player" },
+        profile: {
+          account_id: "acc_ord",
+          user_uid: 10200,
+          username: "wcruz3",
+          selected_unit_uid: null,
+          selected_client_uid: null,
+          kching_balance: kc,
+          characters: [],
+          inventory_json: {},
+          cashshop_json: {},
+          economy_json: {},
+          companions_json: {},
+          skills_json: {},
+          poses_json: {},
+          worlds_favorites: ["ruben_village"],
+          revision: rev,
+          updated_at: "2026-12-25T10:00:00Z",
+        },
+      });
+    }
+    if (u.endsWith("/v1/cashshop/purchase")) {
+      postedOrders.push(body);
+      if (body.items?.[0]?.item_id === "reject_broke") {
+        return Response.json(
+          { ok: false, retryable: false, error: { code: "insufficient_balance", message: "Insufficient K-Ching." } },
+          { status: 400 }
+        );
+      }
+      const total = (body.items ?? []).reduce((s, it) => s + it.price_kc * it.quantity, 0);
+      kc -= total;
+      rev += 1;
+      return Response.json({
+        ok: true,
+        tx_id: `tx_ord_${rev}`,
+        receipt_hash: "d".repeat(64),
+        total_spent_kc: total,
+        kching_balance: kc,
+        revision: rev,
+        locker_entries: (body.items ?? []).map((it, idx) => ({
+          entry_id: `csl_${rev}_${idx + 1}`,
+          product_no: it.product_no,
+          claimed: body.delivery_mode !== "locker",
+        })),
+        owned_product_nos: (body.items ?? []).map((it) => it.product_no),
+      });
+    }
+    if (u.endsWith("/v1/cashshop/locker/claim")) {
+      postedClaims.push(body);
+      rev += 1;
+      return Response.json({ ok: true, claimed_count: 1, revision: rev });
+    }
+    if (u.endsWith("/v1/profile/state")) {
+      profilePuts.push(body);
+      if (profilePuts.length === 1) {
+        await new Promise((r) => {
+          releaseFirstPut = r;
+        });
+      }
+      rev += 1;
+      return Response.json({
+        ok: true,
+        profile: {
+          account_id: "acc_ord",
+          user_uid: 10200,
+          username: "wcruz3",
+          selected_unit_uid: null,
+          selected_client_uid: null,
+          kching_balance: kc,
+          characters: [],
+          inventory_json: body.inventory_json ?? {},
+          cashshop_json: {},
+          economy_json: {},
+          companions_json: {},
+          skills_json: {},
+          poses_json: {},
+          worlds_favorites: ["ruben_village"],
+          revision: rev,
+          updated_at: "2026-12-25T10:01:00Z",
+        },
+      });
+    }
+    return Response.json({ ok: true });
+  };
+
+  let invSeq = 1;
+  const client = new OnlineServiceClient("http://127.0.0.1:8080", mockFetch, "");
+  const bridge = new OnlineSyncBridge(client, {
+    collectPatch: () => ({ inventory_json: { version: 2, seq: invSeq } }),
+  });
+  await bridge.loginAccount("wcruz3", "StrongPass!2026");
+
+  // 1. Atomic multi-item checkout settles in 1 HTTP call & reconciles balance/revision
+  const res = await bridge.settleOrQueueCashShopOrder({
+    delivery_mode: "equip",
+    idempotency_key: "cso_test_1",
+    items: [
+      { item_id: "246700", product_no: 246700, product_id: 246700, name: "Chung Package", category_label: "Costume Bundles", archetype: "package", hero_id: "chung", price_kc: 9100, quantity: 1 },
+      { item_id: "117187", product_no: 117187, product_id: 117187, name: "Wyvern Claw", category_label: "Support", archetype: "accessory", hero_id: "all", price_kc: 2000, quantity: 1 },
+    ],
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.settledOnline, true);
+  assert.equal(res.kching_balance, 88_900);
+  assert.equal(postedOrders.length, 1);
+  assert.equal(postedOrders[0].items.length, 2);
+
+  // 2. Hard server rejection MUST return ok=false and NOT enqueue in offline outbox!
+  const rej = await bridge.settleOrQueueCashShopOrder({
+    delivery_mode: "equip",
+    idempotency_key: "cso_test_rej",
+    items: [
+      { item_id: "reject_broke", product_no: 999, product_id: 999, name: "Expensive", category_label: "Weapon", archetype: "costume", hero_id: "chung", price_kc: 999999, quantity: 1 },
+    ],
+  });
+  assert.equal(rej.ok, false);
+  assert.equal(rej.settledOnline, false);
+  assert.equal(bridge.getOutboxLength(), 0);
+
+  // 3. Server-authoritative locker claim settles cleanly
+  const clm = await bridge.settleOrQueueCashShopLockerClaim({
+    entryId: "csl_2_1",
+    idempotencyKey: "csl_test_1",
+  });
+  assert.equal(clm.ok, true);
+  assert.equal(clm.settledOnline, true);
+  assert.equal(postedClaims.length, 1);
+
+  // 4. Follow-up profile flush coalescing: never drop a post-purchase inventory save while an older PUT is in flight!
+  const firstFlush = bridge.flushProfileSync();
+  await new Promise((r) => setTimeout(r, 10));
+  invSeq = 2;
+  await bridge.flushProfileSync(); // called while firstFlush is still in flight -> schedules follow-up!
+  releaseFirstPut();
+  await firstFlush;
+  assert.equal(profilePuts.length, 2, "Must execute follow-up PUT with latest post-purchase inventory");
+  assert.equal(profilePuts[1].inventory_json.seq, 2);
+});

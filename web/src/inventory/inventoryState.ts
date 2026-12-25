@@ -93,6 +93,101 @@ function createStarterBagItems(): InventoryItem[] {
   ];
 }
 
+const COSTUME_BODY_PART_SLOTS: readonly EquipSlotId[] = [
+  "costume_top",
+  "costume_bottom",
+  "costume_gloves",
+  "costume_shoes",
+];
+
+const MAX_CLOUD_BAG_ITEMS = 160;
+const MAX_CLOUD_DESC_LEN = 120;
+
+export interface InventoryCloudSnapshot {
+  version: 2;
+  ed: number;
+  activeHeroId: string;
+  bagItems: InventoryItem[];
+  equippedByHero: Record<string, Partial<Record<EquipSlotId, InventoryItem>>>;
+}
+
+const VALID_INVENTORY_TABS = new Set<Exclude<InventoryTab, "all" | "accessory">>([
+  "equip",
+  "costume",
+  "consume",
+  "special",
+  "material",
+  "quest",
+]);
+
+function compactItemForCloud(item: InventoryItem): InventoryItem {
+  const out: InventoryItem = {
+    id: String(item.id).slice(0, 96),
+    tab: VALID_INVENTORY_TABS.has(item.tab) ? item.tab : "equip",
+    name: String(item.name).slice(0, 96),
+    icon: String(item.icon || "").slice(0, 200),
+    qty: Math.max(1, Math.min(999, Math.floor(item.qty || 1))),
+    desc: String(item.desc || "").slice(0, MAX_CLOUD_DESC_LEN),
+  };
+  if (typeof item.productId === "number" && Number.isFinite(item.productId)) {
+    out.productId = item.productId;
+  }
+  if (item.equipSlot) out.equipSlot = item.equipSlot;
+  if (item.isCashAvatar) out.isCashAvatar = true;
+  if (item.heroId) out.heroId = item.heroId;
+  if (item.unitType) out.unitType = item.unitType;
+  if (typeof item.quickSlot === "number") out.quickSlot = item.quickSlot;
+  if (typeof item.hpRestore === "number") out.hpRestore = item.hpRestore;
+  if (typeof item.mpRestore === "number") out.mpRestore = item.mpRestore;
+  if (item.fullRecovery) out.fullRecovery = true;
+  if (typeof item.cdSecs === "number") out.cdSecs = item.cdSecs;
+  return out;
+}
+
+function hydrateItemFromCloud(raw: unknown): InventoryItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.id === "string" ? r.id.trim() : "";
+  const name = typeof r.name === "string" ? r.name.trim() : "";
+  if (!id || !name) return null;
+  const rawTab = typeof r.tab === "string" ? r.tab : "equip";
+  const baseTab: Exclude<InventoryTab, "all" | "accessory"> = VALID_INVENTORY_TABS.has(
+    rawTab as Exclude<InventoryTab, "all" | "accessory">
+  )
+    ? (rawTab as Exclude<InventoryTab, "all" | "accessory">)
+    : "equip";
+  const isCashAvatar = Boolean(r.isCashAvatar) || baseTab === "costume";
+  const rawSlot = typeof r.equipSlot === "string" ? r.equipSlot : undefined;
+  const slot = resolveEquipSlot(rawSlot, name, "", isCashAvatar);
+  const isCostumeSlot = Boolean(slot && getSlotLayer(slot) === "costume");
+  const tab: Exclude<InventoryTab, "all" | "accessory"> = isCostumeSlot ? "costume" : baseTab;
+  const stats =
+    r.stats && typeof r.stats === "object"
+      ? (r.stats as InventoryItem["stats"])
+      : slot
+        ? defaultStatsForSlot(slot)
+        : undefined;
+  return {
+    id,
+    productId: typeof r.productId === "number" && Number.isFinite(r.productId) ? r.productId : undefined,
+    tab,
+    name,
+    icon: resolveCdnAssetUrl(typeof r.icon === "string" ? r.icon : ""),
+    qty: Math.max(1, Math.min(999, Math.floor(Number(r.qty) || 1))),
+    desc: typeof r.desc === "string" ? r.desc : "",
+    equipSlot: slot,
+    isCashAvatar: isCostumeSlot || Boolean(r.isCashAvatar),
+    heroId: typeof r.heroId === "string" && r.heroId ? r.heroId : undefined,
+    unitType: typeof r.unitType === "string" && r.unitType ? r.unitType : undefined,
+    stats,
+    quickSlot: typeof r.quickSlot === "number" ? r.quickSlot : undefined,
+    hpRestore: typeof r.hpRestore === "number" ? r.hpRestore : undefined,
+    mpRestore: typeof r.mpRestore === "number" ? r.mpRestore : undefined,
+    fullRecovery: r.fullRecovery === true ? true : undefined,
+    cdSecs: typeof r.cdSecs === "number" ? r.cdSecs : undefined,
+  };
+}
+
 export class InventoryState {
   public readonly maxBagSlots = 72;
   public activeHeroId = "elsword";
@@ -298,10 +393,31 @@ export class InventoryState {
 
     this.equipped[slot] = toEquip;
 
+    const uncoveredCostumeNames: string[] = [];
+
+    // Mutual exclusion between One-Piece Costume Suit (`costume_suit`) and individual body costume parts
+    // (`costume_top`, `costume_bottom`, `costume_gloves`, `costume_shoes`), matching Fitting Room rules
+    // so newly purchased & equipped costumes NEVER hide invisibly behind a One-Piece Suit!
+    if (slot === "costume_suit") {
+      for (const bodySlot of COSTUME_BODY_PART_SLOTS) {
+        const prevPart = this.equipped[bodySlot];
+        if (!prevPart) continue;
+        delete this.equipped[bodySlot];
+        this.insertIntoBag({ ...prevPart, qty: 1 });
+        uncoveredCostumeNames.push(prevPart.name);
+      }
+    } else if (COSTUME_BODY_PART_SLOTS.includes(slot)) {
+      const prevSuit = this.equipped.costume_suit;
+      if (prevSuit) {
+        delete this.equipped.costume_suit;
+        this.insertIntoBag({ ...prevSuit, qty: 1 });
+        uncoveredCostumeNames.push(prevSuit.name);
+      }
+    }
+
     // When explicitly equipping a visible 3D combat armor/weapon piece from Bag or Wish,
     // move any obscuring costume piece covering that exact body slot back into Bag so the
     // newly equipped 3D gear is immediately visible on the hero!
-    const uncoveredCostumeNames: string[] = [];
     if (options?.uncoverObscuringCostume) {
       const coveringMap: Partial<Record<EquipSlotId, EquipSlotId[]>> = {
         weapon: ["costume_weapon"],
@@ -442,5 +558,88 @@ export class InventoryState {
     }
     this.bagItems.unshift({ ...item });
     return this.bagItems[0];
+  }
+
+  /**
+   * Exports a compact, bounded cloud persistence snapshot (well within the 64 KiB Edge mutation cap)
+   * capturing `ed`, `activeHeroId`, all Bag items, and every touched hero's live equipped wardrobe.
+   */
+  public exportCloudSnapshot(): InventoryCloudSnapshot {
+    const equippedByHero: Record<string, Partial<Record<EquipSlotId, InventoryItem>>> = {};
+    for (const [heroId, wardrobe] of this.equippedByHero.entries()) {
+      const compactWardrobe: Partial<Record<EquipSlotId, InventoryItem>> = {};
+      for (const [slotKey, item] of Object.entries(wardrobe) as [EquipSlotId, InventoryItem | undefined][]) {
+        if (!item) continue;
+        compactWardrobe[slotKey] = compactItemForCloud(item);
+      }
+      equippedByHero[heroId] = compactWardrobe;
+    }
+    return {
+      version: 2,
+      ed: Math.max(0, Math.floor(this.ed)),
+      activeHeroId: this.activeHeroId,
+      bagItems: this.bagItems.slice(0, MAX_CLOUD_BAG_ITEMS).map(compactItemForCloud),
+      equippedByHero,
+    };
+  }
+
+  /**
+   * Hydrates persisted Bag items and per-hero equipped wardrobes from server `profile.inventory_json`.
+   * Safely preserves starter defaults for legacy partial profiles (e.g. `{ ed, activeHeroId }` only).
+   */
+  public hydrateFromCloudSnapshot(raw: Record<string, unknown> | null | undefined): boolean {
+    if (!raw || typeof raw !== "object") return false;
+    let changed = false;
+
+    if (typeof raw.ed === "number" && Number.isFinite(raw.ed) && raw.ed >= 0) {
+      this.ed = Math.floor(raw.ed);
+      changed = true;
+    }
+
+    if (Array.isArray(raw.bagItems)) {
+      const restoredBag: InventoryItem[] = [];
+      const seenIds = new Set<string>();
+      for (const entry of raw.bagItems) {
+        const item = hydrateItemFromCloud(entry);
+        if (!item || seenIds.has(item.id)) continue;
+        seenIds.add(item.id);
+        restoredBag.push(item);
+      }
+      // Only replace starter bag if cloud explicitly persisted a v2 snapshot or non-empty bag
+      if (raw.version === 2 || restoredBag.length > 0) {
+        this.bagItems = restoredBag;
+        changed = true;
+      }
+    }
+
+    if (raw.equippedByHero && typeof raw.equippedByHero === "object") {
+      const mapObj = raw.equippedByHero as Record<string, unknown>;
+      for (const [heroIdRaw, rawWardrobe] of Object.entries(mapObj)) {
+        const heroId = heroIdRaw.trim().toLowerCase();
+        if (!heroId || !rawWardrobe || typeof rawWardrobe !== "object") continue;
+        const slotEntries = Object.entries(rawWardrobe as Record<string, unknown>);
+        if (slotEntries.length === 0) continue;
+        const base = createStarterEquipped(heroId);
+        const restored: Partial<Record<EquipSlotId, InventoryItem>> =
+          raw.version === 2 ? {} : { ...base };
+        for (const [slotKey, rawItem] of slotEntries) {
+          const item = hydrateItemFromCloud(rawItem);
+          if (!item) continue;
+          const slot = (item.equipSlot ?? slotKey) as EquipSlotId;
+          restored[slot] = { ...item, equipSlot: slot };
+        }
+        if (Object.keys(restored).length > 0) {
+          this.equippedByHero.set(heroId, restored);
+          changed = true;
+        }
+      }
+    }
+
+    // Re-bind live equipped pointer for active hero
+    const activeWardrobe = this.equippedByHero.get(this.activeHeroId);
+    if (activeWardrobe) {
+      this.equipped = activeWardrobe;
+    }
+    return changed;
   }
 }

@@ -318,15 +318,24 @@ async function bootstrap(): Promise<void> {
   });
   hudRef = hud;
 
+  let hydratingCloudProfile = false;
+
   // Modular Mobile-First + Desktop Item Bag & Live Equipment Controller (I)
   const inventory = new InventoryController($<HTMLDivElement>("inventory-mount"), {
     onStatsChanged(stats) {
       hud.applyCharacterStats(stats);
     },
     onEquipmentChanged(equipped) {
-      void renderer.syncEquippedVisuals(equipped);
+      if (lazyAssets.has("gear_manifest")) {
+        void lazyAssets.ensure("gear_manifest").then(() => renderer.syncEquippedVisuals(equipped));
+      } else {
+        void renderer.syncEquippedVisuals(equipped);
+      }
       sparringRef?.syncPlayerEquipped(equipped);
       uiSfxRef?.play("equip");
+      if (!hydratingCloudProfile) {
+        onlineSyncRef?.scheduleProfileSync();
+      }
     },
     onCostumePreviewModeChange(active) {
       bagCostumePreviewActive = active;
@@ -1455,32 +1464,46 @@ async function bootstrap(): Promise<void> {
 
   // Modular Modern Gacha & 3D Dress-Up Boutique Cash Shop (M) — Strictly Lazy-Loaded on Open!
   const cashShop = new CashShopController($<HTMLDivElement>("cashshop-mount"), {
+    async onSettlePurchaseOrder(req) {
+      if (!onlineSyncRef) {
+        return { ok: true, settledOnline: false };
+      }
+      return onlineSyncRef.settleOrQueueCashShopOrder(req);
+    },
+    async onSettleLockerClaim(req) {
+      if (!onlineSyncRef) {
+        return { ok: true, settledOnline: false };
+      }
+      return onlineSyncRef.settleOrQueueCashShopLockerClaim(req);
+    },
+    onProfileDirty(flushNow) {
+      if (!onlineSyncRef) return;
+      if (flushNow) {
+        void onlineSyncRef.flushProfileSync();
+      } else {
+        onlineSyncRef.scheduleProfileSync();
+      }
+    },
     onDeliverToBag(items) {
       const { nonCompanionItems } = unlockDeliveredCompanions(items);
       if (nonCompanionItems.length > 0) {
         hud.addPurchasedBagItems(nonCompanionItems);
         uiSfx.play("purchase");
       }
-      if (onlineSyncRef && items.length > 0) {
-        for (const it of items) {
-          void onlineSyncRef.settleOrQueueCashShopPurchase(
-            String(it.productId ?? it.name ?? "atelier_item"),
-            0,
-            Math.max(1, it.qty ?? 1)
-          );
-        }
-        onlineSyncRef.scheduleProfileSync();
-      }
     },
     onBuyAndEquip(items) {
       const { nonCompanionItems, unlockedCount } = unlockDeliveredCompanions(items);
-      if (onlineSyncRef) {
-        onlineSyncRef.scheduleProfileSync();
-      }
       if (nonCompanionItems.length === 0) {
-        return { addedCount: unlockedCount, equippedCount: unlockedCount, skippedReasons: [] };
+        return {
+          addedCount: unlockedCount,
+          equippedCount: unlockedCount,
+          bagOnlyCount: 0,
+          skippedReasons: [],
+        };
       }
-      return inventory.addAndEquipDeliveredItems(nonCompanionItems);
+      const res = inventory.addAndEquipDeliveredItems(nonCompanionItems);
+      uiSfx.play("purchase");
+      return res;
     },
     isCompanionOwned(kind, id) {
       return companionState.isCompanionOwned(kind, id);
@@ -2082,24 +2105,32 @@ async function bootstrap(): Promise<void> {
   syncOnlineStatusUi("connecting");
 
   const onlineSync = new OnlineSyncBridge(onlineService, {
-    collectPatch: () => ({
-      selected_unit_uid: onlineService.account?.user_uid,
-      selected_client_uid: lobby.state?.selectedUid || undefined,
-      inventory_json: {
-        ed: inventory.state.ed,
-        activeHeroId: inventory.state.activeHeroId,
-      },
-      economy_json: {
-        wallet: economyLedger.getWallet(),
-      },
-      companions_json: companionState.getSnapshot() as unknown as Record<string, unknown>,
-      worlds_favorites: [activeOnlineWorldSlug],
-    }),
+    collectPatch: () => {
+      const csPrefs = cashShop.exportCloudPreferences();
+      return {
+        selected_unit_uid: onlineService.account?.user_uid,
+        selected_client_uid: lobby.state?.selectedUid || undefined,
+        inventory_json: inventory.state.exportCloudSnapshot() as unknown as Record<string, unknown>,
+        ...(csPrefs ? { cashshop_json: csPrefs } : {}),
+        economy_json: {
+          wallet: economyLedger.getWallet(),
+        },
+        companions_json: companionState.exportCloudSnapshot(),
+        worlds_favorites: [activeOnlineWorldSlug],
+      };
+    },
     onHydrateProfile: (profile) => {
-      cashShop.setWalletBalance(profile.kching_balance);
-      const cloudWallet = (profile.economy_json as { wallet?: { astrals?: number } } | undefined)?.wallet;
-      if (typeof cloudWallet?.astrals === "number") {
-        economyLedger.setAstrals(cloudWallet.astrals);
+      hydratingCloudProfile = true;
+      try {
+        cashShop.hydrateCloudProfile(profile.kching_balance, profile.cashshop_json);
+        inventory.hydrateFromCloud(profile.inventory_json);
+        companionState.hydrateFromCloudSnapshot(profile.companions_json);
+        const cloudWallet = (profile.economy_json as { wallet?: { astrals?: number } } | undefined)?.wallet;
+        if (typeof cloudWallet?.astrals === "number") {
+          economyLedger.setAstrals(cloudWallet.astrals);
+        }
+      } finally {
+        hydratingCloudProfile = false;
       }
       hud.appendChat(
         `[CLOUD] Synced profile rev ${profile.revision} (K-Ching=${profile.kching_balance.toLocaleString()}, Roster=${profile.characters.length}/16).`,
@@ -2279,7 +2310,9 @@ async function bootstrap(): Promise<void> {
     },
   });
   companionState.onChange(() => {
-    onlineSync.scheduleProfileSync();
+    if (!hydratingCloudProfile) {
+      onlineSync.scheduleProfileSync();
+    }
     if (worldClient.connected) {
       worldClient.sendAppearance({
         mount_id: companionState.getSelectedMount()?.id ?? null,

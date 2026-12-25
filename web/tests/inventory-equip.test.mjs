@@ -418,3 +418,74 @@ test("all 8 heroes start equipped with the unified 6-piece Winter Atelier Item M
   assert.equal(reTop.ok, true);
   assert.equal(inv.getEquipped("costume_top")?.productId, 990111);
 });
+
+test("InventoryState enforces costume_suit <-> body costume mutual exclusion and compact v2 cloud round-trip", () => {
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  const shop = new CashShopState(manifest, createDefaultCashShopFactory(), "/staging/assets");
+  const inv = new InventoryState();
+
+  inv.setActiveHero("chung");
+  shop.setActiveHero("chung");
+  shop.setBalance(100_000);
+
+  // 1. Equip a Chung One-Piece Suit -> must automatically move starter costume_top/bottom/gloves/shoes to Bag!
+  const chungSuit = shop.items.find(
+    (it) => it.spec.categoryNo === 17 && shop.getItemHeroId(it) === "chung"
+  );
+  assert.ok(chungSuit, "Expected a Chung One-Piece Suit in catalog");
+  const buySuit = shop.buyAndClaimNow(chungSuit.spec.productNo, 1);
+  assert.equal(buySuit.ok, true);
+  const addedSuit = inv.addDeliveredItems(buySuit.deliveredItems);
+  const eqSuit = inv.equipItem(addedSuit[0].id);
+  assert.equal(eqSuit.ok, true);
+  assert.equal(inv.getEquipped("costume_suit")?.id, addedSuit[0].id);
+  assert.equal(inv.getEquipped("costume_top"), null, "Equipping costume_suit must unequip costume_top");
+  assert.equal(inv.getEquipped("costume_bottom"), null, "Equipping costume_suit must unequip costume_bottom");
+  assert.equal(inv.getEquipped("costume_gloves"), null, "Equipping costume_suit must unequip costume_gloves");
+  assert.equal(inv.getEquipped("costume_shoes"), null, "Equipping costume_suit must unequip costume_shoes");
+
+  // 2. Equip a newly purchased Chung Costume Top -> must automatically swap costume_suit back to Bag!
+  const chungTop = shop.items.find(
+    (it) => it.spec.categoryNo === 12 && shop.getItemHeroId(it) === "chung"
+  );
+  assert.ok(chungTop);
+  const buyTop = shop.buyAndClaimNow(chungTop.spec.productNo, 1);
+  const addedTop = inv.addDeliveredItems(buyTop.deliveredItems);
+  const eqTop = inv.equipItem(addedTop[0].id);
+  assert.equal(eqTop.ok, true);
+  assert.equal(inv.getEquipped("costume_top")?.id, addedTop[0].id);
+  assert.equal(inv.getEquipped("costume_suit"), null, "Equipping costume_top must unequip obscuring costume_suit");
+  assert.ok(inv.getBagItem(addedSuit[0].id), "Unequipped costume_suit must return safely to Bag");
+
+  // 3. Also add a cross-hero Ara costume to Bag (bought via "Buy for Hana") & a Universal Accessory
+  const araTop = shop.items.find((it) => it.spec.categoryNo === 12 && shop.getItemHeroId(it) === "ara");
+  assert.ok(araTop);
+  const buyAra = shop.buyAndClaimNow(araTop.spec.productNo, 1);
+  inv.addDeliveredItems(buyAra.deliveredItems);
+
+  // 4. Compact cloud export stays tiny (< 16 KiB) & round-trips across fresh InventoryState reload!
+  const snap = inv.exportCloudSnapshot();
+  const snapBytes = JSON.stringify(snap).length;
+  assert.equal(snap.version, 2);
+  assert.ok(snapBytes < 16_384, `Expected compact inventory cloud snapshot (<16 KiB), got ${snapBytes}B`);
+
+  const restored = new InventoryState();
+  restored.setActiveHero("chung");
+  assert.equal(restored.hydrateFromCloudSnapshot(snap), true);
+  assert.equal(restored.getEquipped("costume_top")?.id, addedTop[0].id);
+  assert.ok(restored.getBagItem(addedSuit[0].id));
+  assert.ok(restored.getBagItem(`cs_costume_${araTop.spec.productId}`));
+
+  // Switching to Ara allows equipping the cross-hero Ara costume persisted in cloud Bag!
+  restored.setActiveHero("ara");
+  const eqAra = restored.equipItem(`cs_costume_${araTop.spec.productId}`);
+  assert.equal(eqAra.ok, true);
+  assert.equal(restored.getEquipped("costume_top")?.productId, araTop.spec.productId);
+
+  // 5. Legacy partial profile (`{ ed, activeHeroId }` only, like wcruz3's pre-fix row) preserves starter gear!
+  const legacy = new InventoryState();
+  legacy.setActiveHero("chung");
+  legacy.hydrateFromCloudSnapshot({ ed: 12345, activeHeroId: "chung" });
+  assert.equal(legacy.ed, 12345);
+  assert.ok(legacy.getEquipped("costume_top"), "Legacy partial profile must retain starter costume");
+});

@@ -4485,6 +4485,12 @@ body.mobile-ui #win-shop {
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 .cs-locker-row.claimed { opacity: 0.68; }
+.cs-locker-row-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .cs-row-ico {
   width: 40px;
   height: 40px;

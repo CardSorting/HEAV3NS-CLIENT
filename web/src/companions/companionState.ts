@@ -574,6 +574,97 @@ export class CompanionState {
     };
   }
 
+  /**
+   * Compact, static-spec-free cloud persistence payload (avoids bloating `PUT /v1/profile/state`
+   * with full 2 KiB+ `MountSpec` / `PetSpec` animation & SFX metadata blobs).
+   */
+  public exportCloudSnapshot(): Record<string, unknown> {
+    return {
+      version: 2,
+      activePetId: this.activePetId,
+      selectedMountId: this.selectedMountId,
+      ownedPetIds: Array.from(this.ownedPetIds),
+      ownedMountIds: Array.from(this.ownedMountIds),
+      petProgress: Object.fromEntries(this.petProgress.entries()),
+    };
+  }
+
+  /**
+   * Hydrates cloud-persisted companion unlocks & active selections (supporting both compact v2
+   * `{ activePetId, selectedMountId, ownedPetIds, ownedMountIds }` and legacy `getSnapshot()` shapes).
+   */
+  public hydrateFromCloudSnapshot(raw: Record<string, unknown> | null | undefined): boolean {
+    if (!raw || typeof raw !== "object") return false;
+    let changed = false;
+
+    if (Array.isArray(raw.ownedPetIds)) {
+      for (const id of raw.ownedPetIds) {
+        if (typeof id === "string" && id && (!this.manifest || this.petsById.has(id))) {
+          if (!this.ownedPetIds.has(id)) {
+            this.ownedPetIds.add(id);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (Array.isArray(raw.ownedMountIds)) {
+      for (const id of raw.ownedMountIds) {
+        if (typeof id === "string" && id && (!this.manifest || this.mountsById.has(id))) {
+          if (!this.ownedMountIds.has(id)) {
+            this.ownedMountIds.add(id);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    const cloudPetId =
+      typeof raw.activePetId === "string"
+        ? raw.activePetId
+        : raw.activePet && typeof raw.activePet === "object" && typeof (raw.activePet as { id?: unknown }).id === "string"
+          ? String((raw.activePet as { id: string }).id)
+          : null;
+    if (cloudPetId && this.ownedPetIds.has(cloudPetId) && this.activePetId !== cloudPetId) {
+      this.activePetId = cloudPetId;
+      changed = true;
+    }
+
+    const cloudMountId =
+      typeof raw.selectedMountId === "string"
+        ? raw.selectedMountId
+        : raw.selectedMount &&
+            typeof raw.selectedMount === "object" &&
+            typeof (raw.selectedMount as { id?: unknown }).id === "string"
+          ? String((raw.selectedMount as { id: string }).id)
+          : null;
+    if (cloudMountId && this.ownedMountIds.has(cloudMountId) && this.selectedMountId !== cloudMountId) {
+      this.selectedMountId = cloudMountId;
+      changed = true;
+    }
+
+    if (raw.petProgress && typeof raw.petProgress === "object") {
+      for (const [k, v] of Object.entries(raw.petProgress as Record<string, unknown>)) {
+        if (v && typeof v === "object" && typeof (v as { satiety?: unknown }).satiety === "number") {
+          const pv = v as Partial<PetProgressState>;
+          this.petProgress.set(k, {
+            petId: k,
+            nickname: typeof pv.nickname === "string" ? pv.nickname : k,
+            satiety: Math.max(0, Math.min(PET_MAX_SATIETY, Number(pv.satiety))),
+            intimacy: Math.max(0, Number(pv.intimacy) || 0),
+            evolutionStep: Math.max(0, Number(pv.evolutionStep) || 0),
+            totalFeeds: Math.max(0, Number(pv.totalFeeds) || 0),
+          });
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      this.emit();
+    }
+    return changed;
+  }
+
   private saveToStorage(): void {
     if (!this.enablePersistence) return;
     try {

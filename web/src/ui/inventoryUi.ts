@@ -122,6 +122,16 @@ export class InventoryController {
     return equipped;
   }
 
+  public hydrateFromCloud(raw: Record<string, unknown> | null | undefined): boolean {
+    const changed = this.state.hydrateFromCloudSnapshot(raw);
+    if (changed) {
+      this.cb.onStatsChanged(this.state.computeStats());
+      this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
+      this.render();
+    }
+    return changed;
+  }
+
   public addDeliveredItems(delivered: CashShopDeliveredBagItem[]): void {
     const added = this.state.addDeliveredItems(delivered);
     if (added.length > 0) {
@@ -149,6 +159,7 @@ export class InventoryController {
   ): {
     addedCount: number;
     equippedCount: number;
+    bagOnlyCount: number;
     skippedReasons: string[];
     uncoveredCostumeNames: string[];
   } {
@@ -168,6 +179,7 @@ export class InventoryController {
         skippedReasons.push(res.reason);
       }
     }
+    const bagOnlyCount = Math.max(0, added.length - equippedCount);
     if (equippedCount > 0) {
       this.cb.onStatsChanged(this.state.computeStats());
       this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
@@ -179,9 +191,22 @@ export class InventoryController {
           : `Equipped ${equippedCount} piece(s)!${uncovHint}`,
         "ok"
       );
+    } else if (added.length > 0) {
+      this.setToast(
+        added.length === 1
+          ? `Added ${added[0].name} to Item Bag!`
+          : `Added ${added.length} item(s) to Item Bag!`,
+        "ok"
+      );
     }
     this.render();
-    return { addedCount: added.length, equippedCount, skippedReasons, uncoveredCostumeNames };
+    return {
+      addedCount: added.length,
+      equippedCount,
+      bagOnlyCount,
+      skippedReasons,
+      uncoveredCostumeNames,
+    };
   }
 
   public setEd(ed: number): void {

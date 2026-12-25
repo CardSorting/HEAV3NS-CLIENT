@@ -10,9 +10,16 @@
  *   and authoritative profile revisions across sibling browser tabs.
  * - Automatic `409 Conflict` server-profile self-healing & `stream.gap` SSE re-hydration.
  */
+import type {
+  CashShopCheckoutRequest,
+  CashShopCheckoutSettlementResult,
+  CashShopLockerClaimSettlementResult,
+  CashShopServerLockerEntry,
+} from "../cashshop/types.ts";
 import {
   generateIdempotencyKey,
   type OnlineAuthResult,
+  type OnlineCashShopOrderRequest,
   type OnlineEventMessage,
   type OnlinePresencePeer,
   type OnlineProfileBundle,
@@ -37,6 +44,21 @@ export type OutboxEntry =
       itemId: string;
       priceKc: number;
       quantity: number;
+      createdAtMs: number;
+    }
+  | {
+      id: string;
+      kind: "cashshop_order";
+      idempotencyKey: string;
+      order: OnlineCashShopOrderRequest;
+      createdAtMs: number;
+    }
+  | {
+      id: string;
+      kind: "cashshop_locker_claim";
+      idempotencyKey: string;
+      entryId?: string;
+      claimAll?: boolean;
       createdAtMs: number;
     }
   | {
@@ -108,6 +130,8 @@ export class OnlineSyncBridge {
   private pendingPatch: OnlineProfilePatch | null = null;
   private outbox: OutboxEntry[] = [];
   private drainingOutbox = false;
+  private profileFlushInFlight = false;
+  private needsFollowupProfileFlush = false;
   private channel: BroadcastChannel | null = null;
   private onlineListenerBound = false;
   private readonly debounceMs: number;
@@ -253,6 +277,117 @@ export class OnlineSyncBridge {
     return false;
   }
 
+  /**
+   * Executes an atomic multi-item or single-item Cash Shop order against `POST /v1/cashshop/purchase`.
+   * - Authenticated + server accepts -> returns authoritative `kching_balance`, `locker_entries`, `revision`.
+   * - Authenticated + hard server reject (insufficient balance / containment / validation) -> returns `ok: false`
+   *   so the UI rejects cleanly without granting phantom items!
+   * - Authenticated + retryable transient transport drop -> queues in durable FIFO outbox with original `Idempotency-Key`.
+   * - Unauthenticated local guest mode -> returns `ok: true, settledOnline: false` without polluting another account's outbox.
+   */
+  public async settleOrQueueCashShopOrder(
+    req: CashShopCheckoutRequest
+  ): Promise<CashShopCheckoutSettlementResult> {
+    const idem = req.idempotency_key?.trim() || generateIdempotencyKey("cso");
+    const order: OnlineCashShopOrderRequest = {
+      items: req.items,
+      delivery_mode: req.delivery_mode,
+      gift_recipient: req.gift_recipient,
+    };
+    if (!this.client.isAuthenticated()) {
+      return {
+        ok: true,
+        settledOnline: false,
+        queuedOffline: false,
+      };
+    }
+    const res = await this.client.purchaseCashShopOrder(order, idem);
+    if (res.ok) {
+      if (res.revision) {
+        this.broadcastCrossTab({ type: "profile_rev", revision: res.revision });
+      }
+      return {
+        ok: true,
+        settledOnline: true,
+        tx_id: res.tx_id,
+        receipt_hash: res.receipt_hash,
+        deduplicated: res.deduplicated,
+        kching_balance: res.kching_balance,
+        revision: res.revision,
+        locker_entries: res.locker_entries as CashShopServerLockerEntry[] | undefined,
+        owned_product_nos: res.owned_product_nos,
+      };
+    }
+    if (res.retryable) {
+      this.pushOutbox({
+        id: idem,
+        kind: "cashshop_order",
+        idempotencyKey: idem,
+        order,
+        createdAtMs: Date.now(),
+      });
+      return {
+        ok: true,
+        settledOnline: false,
+        queuedOffline: true,
+        retryable: true,
+        error: res.error,
+      };
+    }
+    return {
+      ok: false,
+      settledOnline: false,
+      classification: res.classification,
+      retryable: false,
+      error: res.error ?? "Cash Shop purchase rejected by server.",
+    };
+  }
+
+  /**
+   * Executes a server-authoritative Cash Locker claim (`POST /v1/cashshop/locker/claim`).
+   */
+  public async settleOrQueueCashShopLockerClaim(input: {
+    entryId?: string;
+    claimAll?: boolean;
+    idempotencyKey?: string;
+  }): Promise<CashShopLockerClaimSettlementResult> {
+    const idem = input.idempotencyKey?.trim() || generateIdempotencyKey("csl");
+    if (!this.client.isAuthenticated()) {
+      return { ok: true, settledOnline: false, queuedOffline: false };
+    }
+    const res = await this.client.claimCashShopLocker(
+      { entry_id: input.entryId, claim_all: input.claimAll },
+      idem
+    );
+    if (res.ok) {
+      if (res.revision) {
+        this.broadcastCrossTab({ type: "profile_rev", revision: res.revision });
+      }
+      return {
+        ok: true,
+        settledOnline: true,
+        claimed_count: res.claimed_count,
+        revision: res.revision,
+      };
+    }
+    if (res.retryable) {
+      this.pushOutbox({
+        id: idem,
+        kind: "cashshop_locker_claim",
+        idempotencyKey: idem,
+        entryId: input.entryId,
+        claimAll: input.claimAll,
+        createdAtMs: Date.now(),
+      });
+      return { ok: true, settledOnline: false, queuedOffline: true, error: res.error };
+    }
+    return {
+      ok: false,
+      settledOnline: false,
+      error: res.error ?? "Cash Locker claim rejected by server.",
+    };
+  }
+
   public async settleOrQueueGachaWish(
     bannerId: string,
     count: 1 | 10 = 1,
@@ -317,6 +452,33 @@ export class OnlineSyncBridge {
             stopDraining = true;
           } else {
             // Non-retryable validation/conflict error: drop poisonous head so queue never wedges
+            succeeded = true;
+          }
+        } else if (head.kind === "cashshop_order") {
+          const res = await this.client.purchaseCashShopOrder(head.order, head.idempotencyKey);
+          if (res.ok) {
+            if (res.revision) {
+              this.broadcastCrossTab({ type: "profile_rev", revision: res.revision });
+            }
+            succeeded = true;
+          } else if (res.retryable) {
+            stopDraining = true;
+          } else {
+            succeeded = true;
+          }
+        } else if (head.kind === "cashshop_locker_claim") {
+          const res = await this.client.claimCashShopLocker(
+            { entry_id: head.entryId, claim_all: head.claimAll },
+            head.idempotencyKey
+          );
+          if (res.ok) {
+            if (res.revision) {
+              this.broadcastCrossTab({ type: "profile_rev", revision: res.revision });
+            }
+            succeeded = true;
+          } else if (res.retryable) {
+            stopDraining = true;
+          } else {
             succeeded = true;
           }
         } else if (head.kind === "gacha_wish") {
@@ -505,28 +667,47 @@ export class OnlineSyncBridge {
 
   public async flushProfileSync(): Promise<OnlineProfileBundle | null> {
     if (!this.client.isAuthenticated()) return null;
-    const collected = this.cb.collectPatch();
-    const merged: OnlineProfilePatch = {
-      ...collected,
-      ...(this.pendingPatch ?? {}),
-      expected_revision: this.client.profile?.revision,
-    };
-    this.pendingPatch = null;
-    const synced = await this.client.syncProfileState(merged);
-    if (synced) {
-      this.broadcastCrossTab({ type: "profile_rev", revision: synced.revision });
-      return synced;
+    if (this.profileFlushInFlight) {
+      // Never drop a post-purchase inventory/wardrobe flush because an older debounced sync was in flight
+      this.needsFollowupProfileFlush = true;
+      return null;
     }
-    // Queue patch for durable retry if network dropped transiently
-    if (this.client.isAuthenticated()) {
-      this.pushOutbox({
-        id: generateIdempotencyKey("prof"),
-        kind: "profile_patch",
-        patch: merged,
-        createdAtMs: Date.now(),
-      });
+    this.profileFlushInFlight = true;
+    let lastSynced: OnlineProfileBundle | null = null;
+    try {
+      do {
+        this.needsFollowupProfileFlush = false;
+        if (this.syncTimer !== null) {
+          clearTimeout(this.syncTimer);
+          this.syncTimer = null;
+        }
+        const collected = this.cb.collectPatch();
+        const merged: OnlineProfilePatch = {
+          ...collected,
+          ...(this.pendingPatch ?? {}),
+          expected_revision: this.client.profile?.revision,
+        };
+        this.pendingPatch = null;
+        const synced = await this.client.syncProfileState(merged);
+        if (synced) {
+          lastSynced = synced;
+          this.broadcastCrossTab({ type: "profile_rev", revision: synced.revision });
+        } else if (this.client.isAuthenticated()) {
+          this.pushOutbox({
+            id: generateIdempotencyKey("prof"),
+            kind: "profile_patch",
+            patch: merged,
+            createdAtMs: Date.now(),
+          });
+          break;
+        } else {
+          break;
+        }
+      } while (this.needsFollowupProfileFlush && this.client.isAuthenticated());
+    } finally {
+      this.profileFlushInFlight = false;
     }
-    return null;
+    return lastSynced;
   }
 
   public stopLiveStreams(): void {

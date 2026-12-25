@@ -9,7 +9,8 @@
 import { createDefaultCashShopFactory } from "../cashshop/cashShopFactory";
 import { encodeLookbookCode, type LookbookRecipe } from "../cashshop/lookbookCodes";
 import { renderCashShopDom, type CashShopUiState } from "../cashshop/cashShopRenderer";
-import { CashShopState } from "../cashshop/cashShopState";
+import { CASHSHOP_HERO_LABELS, CashShopState } from "../cashshop/cashShopState";
+import { generateIdempotencyKey } from "../net/onlineServiceClient";
 import type {
   FashionColorMood,
   FashionStyleIndex,
@@ -19,8 +20,12 @@ import type {
   SpicyHeatLevel,
 } from "../cashshop/styling/types";
 import type {
+  CashShopCheckoutRequest,
+  CashShopCheckoutSettlementResult,
   CashShopDeliveredBagItem,
+  CashShopLockerClaimSettlementResult,
   CashShopManifest,
+  CashShopPurchasePlan,
   CashShopRemasterManifest,
 } from "../cashshop/types";
 import type { AccessorySlotId, EquipSlotId, InventoryItem } from "../inventory/types";
@@ -30,8 +35,18 @@ export interface CashShopCallbacks {
   onBuyAndEquip?: (items: CashShopDeliveredBagItem[]) => {
     addedCount: number;
     equippedCount: number;
+    bagOnlyCount?: number;
     skippedReasons: string[];
   };
+  onSettlePurchaseOrder?: (
+    req: CashShopCheckoutRequest
+  ) => Promise<CashShopCheckoutSettlementResult>;
+  onSettleLockerClaim?: (req: {
+    entryId?: string;
+    claimAll?: boolean;
+    idempotencyKey: string;
+  }) => Promise<CashShopLockerClaimSettlementResult>;
+  onProfileDirty?: (flushNow?: boolean) => void;
   onPreview3d?: (preview: Partial<Record<EquipSlotId, InventoryItem>> | null) => void;
   onSpinRunway?: (deltaRad: number) => void;
   onCameraZoom?: (zoom: "full" | "closeup") => void;
@@ -56,6 +71,8 @@ export class CashShopController {
   private loadedManifest: CashShopManifest | null = null;
   private loadedRemasterManifest: CashShopRemasterManifest | null = null;
   private pendingHeroId = "elsword";
+  private pendingWalletBalance: number | null = null;
+  private pendingCloudCashShop: Record<string, unknown> | null = null;
   private ui: CashShopUiState = {
     detailSheetOpen: false,
     heroPickerOpen: false,
@@ -72,6 +89,7 @@ export class CashShopController {
     awakenedPreview: false,
     posePreview: "idle",
     compareBaseLook: false,
+    purchaseInFlight: false,
   };
 
   constructor(mountEl: HTMLElement, cb: CashShopCallbacks) {
@@ -84,13 +102,40 @@ export class CashShopController {
   }
 
   public getWalletBalance(): number {
-    return this.state?.balance ?? 0;
+    return this.state?.balance ?? this.pendingWalletBalance ?? 0;
   }
 
   public setWalletBalance(nextKc: number): void {
+    const clean = Math.max(0, Math.floor(nextKc));
+    this.pendingWalletBalance = clean;
     if (!this.state) return;
-    this.state.setBalance(nextKc);
+    this.state.setBalance(clean);
     this.render();
+  }
+
+  /**
+   * Buffers & applies authoritative cloud balance, wishlist, owned products, and Cash Locker
+   * entries even when called before lazy-loading `cashshop_manifest.json`.
+   */
+  public hydrateCloudProfile(
+    kchingBalance: number | undefined,
+    cashshopJson: Record<string, unknown> | null | undefined
+  ): void {
+    if (typeof kchingBalance === "number" && Number.isFinite(kchingBalance)) {
+      this.pendingWalletBalance = Math.max(0, Math.floor(kchingBalance));
+    }
+    if (cashshopJson && typeof cashshopJson === "object") {
+      this.pendingCloudCashShop = cashshopJson;
+    }
+    if (this.state) {
+      this.state.hydrateFromCloudProfile(this.pendingWalletBalance ?? undefined, this.pendingCloudCashShop);
+      this.render();
+    }
+  }
+
+  public exportCloudPreferences(): Record<string, unknown> | undefined {
+    if (!this.state) return undefined;
+    return this.state.exportCloudPreferences();
   }
 
   public getManifest(): CashShopManifest | null {
@@ -147,6 +192,12 @@ export class CashShopController {
         this.state = new CashShopState(manifest, factory, baseUrl, styleIndex);
         if (remasterManifest) {
           this.state.applyRemasterManifest(remasterManifest);
+        }
+        if (this.pendingWalletBalance !== null || this.pendingCloudCashShop !== null) {
+          this.state.hydrateFromCloudProfile(
+            this.pendingWalletBalance ?? undefined,
+            this.pendingCloudCashShop
+          );
         }
         this.state.setActiveHero(this.pendingHeroId);
         this.loadedManifest = manifest;
@@ -220,6 +271,97 @@ export class CashShopController {
   private flashToast(msg: string, kind: "ok" | "err" | "info"): void {
     this.ui.toastMessage = msg;
     this.ui.toastKind = kind;
+  }
+
+  /**
+   * Authoritative server-first order settlement gate shared by EVERY purchase path
+   * (`Buy & Equip`, `Buy for Hero`, `Buy Look`, `Buy to Vault`, `Cart Checkout`, `Gift`).
+   * Guarantees zero double-taps, atomic balance reconciliation, and zero phantom items on reject.
+   */
+  private async settleOrderPlan(
+    plan: CashShopPurchasePlan
+  ): Promise<CashShopCheckoutSettlementResult | null> {
+    if (!plan.ok) {
+      if (plan.reason) this.flashToast(plan.reason, "err");
+      this.render();
+      return null;
+    }
+    if (this.ui.purchaseInFlight) {
+      return null;
+    }
+    if (!this.cb.onSettlePurchaseOrder) {
+      return { ok: true, settledOnline: false };
+    }
+    this.ui.purchaseInFlight = true;
+    this.render();
+    try {
+      const res = await this.cb.onSettlePurchaseOrder({
+        items: plan.lines,
+        delivery_mode: plan.deliveryMode,
+        gift_recipient: plan.giftRecipient,
+        idempotency_key: generateIdempotencyKey("cso"),
+      });
+      if (!res.ok) {
+        if (typeof res.kching_balance === "number" && this.state) {
+          this.state.setBalance(res.kching_balance);
+          this.pendingWalletBalance = res.kching_balance;
+        }
+        this.flashToast(res.error ?? "Purchase could not be completed.", "err");
+        return null;
+      }
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Purchase failed due to a network error.";
+      this.flashToast(msg, "err");
+      return null;
+    } finally {
+      this.ui.purchaseInFlight = false;
+      this.render();
+    }
+  }
+
+  private reconcileAuthoritativeSettlement(
+    st: CashShopState,
+    settled: CashShopCheckoutSettlementResult
+  ): void {
+    if (settled.settledOnline && typeof settled.kching_balance === "number") {
+      st.setBalance(settled.kching_balance);
+      this.pendingWalletBalance = settled.kching_balance;
+    } else {
+      this.pendingWalletBalance = st.balance;
+    }
+    if (Array.isArray(settled.owned_product_nos) && settled.owned_product_nos.length > 0) {
+      st.markOwnedProductNos(settled.owned_product_nos);
+    }
+  }
+
+  private async settleLockerClaimRemote(input: {
+    entryId?: string;
+    claimAll?: boolean;
+  }): Promise<boolean> {
+    if (this.ui.purchaseInFlight) return false;
+    if (!this.cb.onSettleLockerClaim) return true;
+    this.ui.purchaseInFlight = true;
+    this.render();
+    try {
+      const res = await this.cb.onSettleLockerClaim({
+        entryId: input.entryId,
+        claimAll: input.claimAll,
+        idempotencyKey: generateIdempotencyKey("csl"),
+      });
+      if (!res.ok) {
+        this.flashToast(res.error ?? "Could not claim Cash Locker item.", "err");
+        return false;
+      }
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to claim Cash Locker item.";
+      this.flashToast(msg, "err");
+      return false;
+    } finally {
+      this.ui.purchaseInFlight = false;
+      this.render();
+    }
   }
 
   public render(): void {
@@ -566,21 +708,34 @@ export class CashShopController {
         this.render();
       },
       onBuyAndEquipLook: () => {
-        const res = st.buyAndClaimFittingRoom();
-        if (res.ok && res.deliveredItems) {
-          this.cb.onPreview3d?.(null);
-          if (this.cb.onBuyAndEquip) {
-            const eq = this.cb.onBuyAndEquip(res.deliveredItems);
-            const msg = `Purchased & Equipped full look (${eq.equippedCount} piece${eq.equippedCount === 1 ? "" : "s"} · ${res.totalCost?.toLocaleString()} KC)!`;
-            this.flashToast(msg, "ok");
-            this.cb.onLog(`[CASHSHOP] ${msg}`);
-          } else {
-            this.cb.onDeliverToBag(res.deliveredItems);
+        const plan = st.buildFittingRoomPurchasePlan();
+        void this.settleOrderPlan(plan).then((settled) => {
+          if (!settled) return;
+          const res = st.buyAndClaimFittingRoom(settled.locker_entries, {
+            serverSettled: settled.settledOnline,
+            authoritativeBalance: settled.kching_balance,
+          });
+          this.reconcileAuthoritativeSettlement(st, settled);
+          if (res.ok && res.deliveredItems) {
+            this.cb.onPreview3d?.(null);
+            if (this.cb.onBuyAndEquip) {
+              const eq = this.cb.onBuyAndEquip(res.deliveredItems);
+              const bagHint =
+                (eq.bagOnlyCount ?? 0) > 0
+                  ? ` + ${eq.bagOnlyCount} to Bag`
+                  : "";
+              const msg = `Purchased & Equipped full look (${eq.equippedCount} piece${eq.equippedCount === 1 ? "" : "s"}${bagHint} · ${res.totalCost?.toLocaleString()} KC)!`;
+              this.flashToast(msg, "ok");
+              this.cb.onLog(`[CASHSHOP] ${msg}`);
+            } else {
+              this.cb.onDeliverToBag(res.deliveredItems);
+            }
+            this.cb.onProfileDirty?.(true);
+          } else if (res.reason) {
+            this.flashToast(res.reason, "err");
           }
-        } else if (res.reason) {
-          this.flashToast(res.reason, "err");
-        }
-        this.render();
+          this.render();
+        });
       },
       onSpinRunway: (deltaRad) => {
         this.cb.onSpinRunway?.(deltaRad);
@@ -628,6 +783,7 @@ export class CashShopController {
             "info"
           );
         }
+        this.cb.onProfileDirty?.(false);
         this.render();
       },
       onAdjustBuyQty: (delta) => {
@@ -635,18 +791,59 @@ export class CashShopController {
         this.render();
       },
       onBuyNow: (productNo) => {
-        const res = st.buyNow(productNo, this.ui.buyQty);
-        if (res.ok && res.entries?.[0]) {
-          const ord = res.entries[0];
-          const msg = `Purchased ${ord.name} ×${ord.quantity} (${res.totalCost?.toLocaleString()} KC) → Cash Locker!`;
-          this.flashToast(msg, "ok");
-          this.cb.onLog(`[CASHSHOP] ${msg}`);
-          this.ui.buyQty = 1;
-          this.ui.detailSheetOpen = false;
-        } else if (res.reason) {
-          this.flashToast(res.reason, "err");
-        }
-        this.render();
+        const qty = this.ui.buyQty;
+        const plan = st.buildSinglePurchasePlan(productNo, qty, "locker");
+        void this.settleOrderPlan(plan).then((settled) => {
+          if (!settled) return;
+          const res = st.buyNow(productNo, qty, settled.locker_entries?.[0], {
+            serverSettled: settled.settledOnline,
+            authoritativeBalance: settled.kching_balance,
+          });
+          this.reconcileAuthoritativeSettlement(st, settled);
+          if (res.ok && res.entries?.[0]) {
+            const ord = res.entries[0];
+            const msg = `Purchased ${ord.name} ×${ord.quantity} (${res.totalCost?.toLocaleString()} KC) → Cash Locker!`;
+            this.flashToast(msg, "ok");
+            this.cb.onLog(`[CASHSHOP] ${msg}`);
+            this.ui.buyQty = 1;
+            this.ui.detailSheetOpen = false;
+            this.cb.onProfileDirty?.(false);
+          } else if (res.reason) {
+            this.flashToast(res.reason, "err");
+          }
+          this.render();
+        });
+      },
+      onBuyToBag: (productNo) => {
+        const targetItem = st.getItem(productNo);
+        const plan = st.buildSinglePurchasePlan(productNo, 1, "bag");
+        void this.settleOrderPlan(plan).then((settled) => {
+          if (!settled) return;
+          const res = st.buyAndClaimNow(productNo, 1, settled.locker_entries?.[0], {
+            serverSettled: settled.settledOnline,
+            authoritativeBalance: settled.kching_balance,
+          });
+          this.reconcileAuthoritativeSettlement(st, settled);
+          if (res.ok && res.deliveredItems && res.entry) {
+            this.cb.onDeliverToBag(res.deliveredItems);
+            const heroKey = targetItem ? st.getItemHeroId(targetItem) : "all";
+            const heroName = CASHSHOP_HERO_LABELS[heroKey] ?? heroKey;
+            const pieceHint =
+              res.deliveredItems.length > 1 ? ` (${res.deliveredItems.length} pieces)` : "";
+            const msg =
+              heroKey !== "all" && heroKey !== st.activeHeroId
+                ? `Purchased ${res.entry.name}${pieceHint} for ${heroName} → Delivered to Item Bag! Switch to ${heroName} in Lobby to equip.`
+                : `Purchased ${res.entry.name}${pieceHint} → Added to Item Bag!`;
+            this.flashToast(msg, "ok");
+            this.cb.onLog(`[CASHSHOP] ${msg}`);
+            this.ui.buyQty = 1;
+            this.ui.detailSheetOpen = false;
+            this.cb.onProfileDirty?.(true);
+          } else if (res.reason) {
+            this.flashToast(res.reason, "err");
+          }
+          this.render();
+        });
       },
       onBuyAndEquip: (productNo) => {
         const targetItem = st.getItem(productNo);
@@ -659,31 +856,40 @@ export class CashShopController {
           this.render();
           return;
         }
-        const res = st.buyAndClaimNow(productNo, 1);
-        if (res.ok && res.deliveredItems && res.entry) {
-          const isCompanionPurchase = res.deliveredItems.some((d) => Boolean(d.companionKind && d.companionId));
-          if (!isCompanionPurchase) {
-            st.clearFittingRoom();
-            this.cb.onPreview3d?.(null);
+        const plan = st.buildSinglePurchasePlan(productNo, 1, "equip");
+        void this.settleOrderPlan(plan).then((settled) => {
+          if (!settled) return;
+          const res = st.buyAndClaimNow(productNo, 1, settled.locker_entries?.[0], {
+            serverSettled: settled.settledOnline,
+            authoritativeBalance: settled.kching_balance,
+          });
+          this.reconcileAuthoritativeSettlement(st, settled);
+          if (res.ok && res.deliveredItems && res.entry) {
+            const isCompanionPurchase = res.deliveredItems.some((d) => Boolean(d.companionKind && d.companionId));
+            if (!isCompanionPurchase) {
+              st.clearFittingRoom();
+              this.cb.onPreview3d?.(null);
+            }
+            if (this.cb.onBuyAndEquip) {
+              const eq = this.cb.onBuyAndEquip(res.deliveredItems);
+              const msg = isCompanionPurchase
+                ? `Unlocked & Activated ${res.entry.name}! (Press U to manage)`
+                : eq.equippedCount > 0
+                  ? `Purchased & Equipped ${res.entry.name} (${eq.equippedCount} piece${eq.equippedCount > 1 ? "" : "s"})!`
+                  : `Purchased ${res.entry.name} → Added to Item Bag!`;
+              this.flashToast(msg, "ok");
+              this.cb.onLog(`[CASHSHOP] ${msg}`);
+            } else {
+              this.cb.onDeliverToBag(res.deliveredItems);
+            }
+            this.cb.onProfileDirty?.(true);
+            this.ui.buyQty = 1;
+            this.ui.detailSheetOpen = false;
+          } else if (res.reason) {
+            this.flashToast(res.reason, "err");
           }
-          if (this.cb.onBuyAndEquip) {
-            const eq = this.cb.onBuyAndEquip(res.deliveredItems);
-            const msg = isCompanionPurchase
-              ? `Unlocked & Activated ${res.entry.name}! (Press U to manage)`
-              : eq.equippedCount > 0
-                ? `Purchased & Equipped ${res.entry.name} (${eq.equippedCount} piece${eq.equippedCount > 1 ? "" : "s"})!`
-                : `Purchased ${res.entry.name} → Added to Item Bag!`;
-            this.flashToast(msg, "ok");
-            this.cb.onLog(`[CASHSHOP] ${msg}`);
-          } else {
-            this.cb.onDeliverToBag(res.deliveredItems);
-          }
-          this.ui.buyQty = 1;
-          this.ui.detailSheetOpen = false;
-        } else if (res.reason) {
-          this.flashToast(res.reason, "err");
-        }
-        this.render();
+          this.render();
+        });
       },
       onAddToCart: (productNo) => {
         if (st.addToCart(productNo, this.ui.buyQty)) {
@@ -702,55 +908,124 @@ export class CashShopController {
         this.render();
       },
       onCheckoutCart: () => {
-        const res = st.checkoutCart();
-        if (res.ok) {
-          const msg = `Checked out ${res.entries?.length ?? 0} order(s) for ${res.totalCost?.toLocaleString()} KC → Cash Locker!`;
-          this.flashToast(msg, "ok");
-          this.cb.onLog(`[CASHSHOP] ${msg}`);
-          st.viewMode = "locker";
-        } else if (res.reason) {
-          this.flashToast(res.reason, "err");
-        }
-        this.render();
+        const plan = st.buildCartPurchasePlan();
+        void this.settleOrderPlan(plan).then((settled) => {
+          if (!settled) return;
+          const res = st.checkoutCart(settled.locker_entries, {
+            serverSettled: settled.settledOnline,
+            authoritativeBalance: settled.kching_balance,
+          });
+          this.reconcileAuthoritativeSettlement(st, settled);
+          if (res.ok) {
+            const msg = `Checked out ${res.entries?.length ?? 0} order(s) for ${res.totalCost?.toLocaleString()} KC → Cash Locker!`;
+            this.flashToast(msg, "ok");
+            this.cb.onLog(`[CASHSHOP] ${msg}`);
+            st.viewMode = "locker";
+            this.cb.onProfileDirty?.(false);
+          } else if (res.reason) {
+            this.flashToast(res.reason, "err");
+          }
+          this.render();
+        });
       },
       onGiftInput: (recipient) => {
         this.ui.giftRecipient = recipient;
       },
       onSendGift: (productNo) => {
-        const res = st.giftProduct(productNo, this.ui.giftRecipient);
-        if (res.ok) {
-          const item = st.getItem(productNo);
-          const msg = `Gifted ${item?.spec.name ?? "item"} to ${this.ui.giftRecipient.trim()} (${res.totalCost?.toLocaleString()} KC)!`;
-          this.flashToast(msg, "ok");
-          this.cb.onLog(`[CASHSHOP] ${msg}`);
-          this.ui.giftRecipient = "";
-        } else if (res.reason) {
-          this.flashToast(res.reason, "err");
-        }
-        this.render();
+        const recipient = this.ui.giftRecipient.trim();
+        const plan = st.buildSinglePurchasePlan(productNo, 1, "gift", recipient);
+        void this.settleOrderPlan(plan).then((settled) => {
+          if (!settled) return;
+          const res = st.giftProduct(productNo, recipient, {
+            serverSettled: settled.settledOnline,
+            authoritativeBalance: settled.kching_balance,
+          });
+          this.reconcileAuthoritativeSettlement(st, settled);
+          if (res.ok) {
+            const item = st.getItem(productNo);
+            const msg = `Gifted ${item?.spec.name ?? "item"} to ${recipient} (${res.totalCost?.toLocaleString()} KC)!`;
+            this.flashToast(msg, "ok");
+            this.cb.onLog(`[CASHSHOP] ${msg}`);
+            this.ui.giftRecipient = "";
+          } else if (res.reason) {
+            this.flashToast(res.reason, "err");
+          }
+          this.render();
+        });
       },
       onClaimLocker: (entryId) => {
-        const res = st.claimLockerEntry(entryId);
-        if (res.ok && res.deliveredItems) {
-          this.cb.onDeliverToBag(res.deliveredItems);
-          const msg = res.summaryMessage ?? "Claimed item into Item Bag!";
-          this.flashToast(msg, "ok");
-          this.cb.onLog(`[CASHSHOP] ${msg}`);
-        } else if (res.reason) {
-          this.flashToast(res.reason, "err");
+        const entry = st.getLockerEntries().find((e) => e.entryId === entryId);
+        if (!entry || entry.claimed) {
+          this.flashToast(entry ? "Item has already been claimed to Bag." : "Cash Locker entry not found.", "err");
+          this.render();
+          return;
         }
-        this.render();
+        const remoteId = entry.serverEntryId;
+        const doClaim = remoteId ? this.settleLockerClaimRemote({ entryId: remoteId }) : Promise.resolve(true);
+        void doClaim.then((ok) => {
+          if (!ok) return;
+          const res = st.claimLockerEntry(entryId);
+          if (res.ok && res.deliveredItems) {
+            this.cb.onDeliverToBag(res.deliveredItems);
+            const msg = res.summaryMessage ?? "Claimed item into Item Bag!";
+            this.flashToast(msg, "ok");
+            this.cb.onLog(`[CASHSHOP] ${msg}`);
+            this.cb.onProfileDirty?.(true);
+          } else if (res.reason) {
+            this.flashToast(res.reason, "err");
+          }
+          this.render();
+        });
+      },
+      onClaimAndEquipLocker: (entryId) => {
+        const entry = st.getLockerEntries().find((e) => e.entryId === entryId);
+        if (!entry || entry.claimed) {
+          this.flashToast(entry ? "Item has already been claimed to Bag." : "Cash Locker entry not found.", "err");
+          this.render();
+          return;
+        }
+        const remoteId = entry.serverEntryId;
+        const doClaim = remoteId ? this.settleLockerClaimRemote({ entryId: remoteId }) : Promise.resolve(true);
+        void doClaim.then((ok) => {
+          if (!ok) return;
+          const res = st.claimLockerEntry(entryId);
+          if (res.ok && res.deliveredItems) {
+            if (this.cb.onBuyAndEquip) {
+              const eq = this.cb.onBuyAndEquip(res.deliveredItems);
+              const msg =
+                eq.equippedCount > 0
+                  ? `Claimed & Equipped ${entry.name} (${eq.equippedCount} piece${eq.equippedCount > 1 ? "" : "s"})!`
+                  : `Claimed ${entry.name} → Added to Item Bag!`;
+              this.flashToast(msg, "ok");
+              this.cb.onLog(`[CASHSHOP] ${msg}`);
+            } else {
+              this.cb.onDeliverToBag(res.deliveredItems);
+            }
+            this.cb.onProfileDirty?.(true);
+          } else if (res.reason) {
+            this.flashToast(res.reason, "err");
+          }
+          this.render();
+        });
       },
       onClaimAllLocker: () => {
-        const results = st.claimAllLocker();
-        const delivered = results.flatMap((r) => (r.ok && r.deliveredItems ? r.deliveredItems : []));
-        if (delivered.length > 0) {
-          this.cb.onDeliverToBag(delivered);
-          const msg = `Claimed ${delivered.length} item(s) from Cash Locker into Item Bag!`;
-          this.flashToast(msg, "ok");
-          this.cb.onLog(`[CASHSHOP] ${msg}`);
-        }
-        this.render();
+        const unclaimed = st.getLockerEntries().filter((e) => !e.claimed);
+        if (unclaimed.length === 0) return;
+        const hasRemote = unclaimed.some((e) => Boolean(e.serverEntryId));
+        const doClaim = hasRemote ? this.settleLockerClaimRemote({ claimAll: true }) : Promise.resolve(true);
+        void doClaim.then((ok) => {
+          if (!ok) return;
+          const results = st.claimAllLocker();
+          const delivered = results.flatMap((r) => (r.ok && r.deliveredItems ? r.deliveredItems : []));
+          if (delivered.length > 0) {
+            this.cb.onDeliverToBag(delivered);
+            const msg = `Claimed ${delivered.length} item(s) from Cash Locker into Item Bag!`;
+            this.flashToast(msg, "ok");
+            this.cb.onLog(`[CASHSHOP] ${msg}`);
+            this.cb.onProfileDirty?.(true);
+          }
+          this.render();
+        });
       },
       onTopUp: () => {
         if (this.cb.onRequestTopUp?.()) {
