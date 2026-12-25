@@ -15,6 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 const ROOT = process.cwd();
 const PUBLIC_DIR = path.join(ROOT, "web/public");
@@ -42,11 +43,83 @@ function argVal(flag, fallback) {
 }
 
 const BUCKET = argVal("--bucket", "heav3ns-r2-public");
-const CONCURRENCY = Math.max(1, Math.min(24, Number.parseInt(argVal("--concurrency", "10"), 10) || 10));
+const CONCURRENCY = Math.max(1, Math.min(48, Number.parseInt(argVal("--concurrency", "24"), 10) || 24));
 const PREFIX_FILTER = argVal("--prefix", "");
 const FORCE = process.argv.includes("--force");
 const DRY_RUN = process.argv.includes("--dry-run");
 const LOCAL_WRANGLER_BIN = path.join(SERVER_CF_DIR, "node_modules/.bin/wrangler");
+const EXCLUDED_STAGING_TOP_DIRS = new Set(["cashshop_batches"]);
+
+function resolveWranglerCliModule() {
+  const candidates = [
+    path.join(SERVER_CF_DIR, "node_modules/wrangler/wrangler-dist/cli.js"),
+    path.join(ROOT, "node_modules/wrangler/wrangler-dist/cli.js"),
+    path.join(ROOT, "web/node_modules/wrangler/wrangler-dist/cli.js"),
+  ];
+  for (const cand of candidates) {
+    if (fs.existsSync(cand)) return cand;
+  }
+  const localAppData = process.env.LOCALAPPDATA;
+  if (localAppData) {
+    const npxRoot = path.join(localAppData, "npm-cache", "_npx");
+    if (fs.existsSync(npxRoot)) {
+      for (const ent of fs.readdirSync(npxRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory()) continue;
+        const cli = path.join(npxRoot, ent.name, "node_modules", "wrangler", "wrangler-dist", "cli.js");
+        if (fs.existsSync(cli)) return cli;
+      }
+    }
+  }
+  return null;
+}
+
+async function openRemoteR2Proxy() {
+  const cliPath = resolveWranglerCliModule();
+  if (!cliPath) return null;
+  process.env.CLOUDFLARE_ACCOUNT_ID = ACCOUNT_ID;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  process.env.WRANGLER_SEND_METRICS = "false";
+  process.env.WRANGLER_HIDE_BANNER = "true";
+  const { getPlatformProxy } = await import(pathToFileURL(cliPath).href);
+  fs.mkdirSync(CACHE_DIR, { recursive: true });
+  const cfgPath = path.join(CACHE_DIR, `r2-sync-${BUCKET}.wrangler.json`);
+  fs.writeFileSync(
+    cfgPath,
+    JSON.stringify({
+      name: "heav3ns-r2-sync",
+      compatibility_date: "2026-11-01",
+      r2_buckets: [{ binding: "BUCKET", bucket_name: BUCKET, remote: true }],
+    })
+  );
+  return getPlatformProxy({ configPath: cfgPath, remoteBindings: true });
+}
+
+function resolveWranglerInvoker() {
+  const candidates = [
+    path.join(SERVER_CF_DIR, "node_modules/wrangler/bin/wrangler.js"),
+    path.join(ROOT, "node_modules/wrangler/bin/wrangler.js"),
+    path.join(ROOT, "web/node_modules/wrangler/bin/wrangler.js"),
+  ];
+  for (const cand of candidates) {
+    if (fs.existsSync(cand)) return { cmd: process.execPath, prefixArgs: [cand], shell: false };
+  }
+  const localAppData = process.env.LOCALAPPDATA;
+  if (localAppData) {
+    const npxRoot = path.join(localAppData, "npm-cache", "_npx");
+    if (fs.existsSync(npxRoot)) {
+      for (const ent of fs.readdirSync(npxRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory()) continue;
+        const wjs = path.join(npxRoot, ent.name, "node_modules", "wrangler", "bin", "wrangler.js");
+        if (fs.existsSync(wjs)) return { cmd: process.execPath, prefixArgs: [wjs], shell: false };
+      }
+    }
+  }
+  return process.platform === "win32"
+    ? { cmd: "npx.cmd", prefixArgs: ["--yes", "wrangler"], shell: true }
+    : { cmd: "npx", prefixArgs: ["--yes", "wrangler"], shell: false };
+}
+
+const WRANGLER_INVOKER = resolveWranglerInvoker();
 
 function guessContentType(filePath) {
   const ext = path.extname(filePath).toLowerCase();
@@ -77,6 +150,7 @@ function walkFiles(dir, prefixKey, out) {
   if (!fs.existsSync(dir)) return;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name.startsWith(".")) continue;
+    if (!prefixKey && entry.isDirectory() && EXCLUDED_STAGING_TOP_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
     const key = `${prefixKey}/${entry.name}`;
     if (entry.isDirectory()) {
@@ -104,12 +178,10 @@ function uploadObject(item) {
     delete env.CLOUDFLARE_API_TOKEN;
 
     const cwd = fs.existsSync(SERVER_CF_DIR) ? SERVER_CF_DIR : ROOT;
-    const cmd = "wrangler";
-    const baseArgs = [];
     const child = spawn(
-      cmd,
+      WRANGLER_INVOKER.cmd,
       [
-        ...baseArgs,
+        ...WRANGLER_INVOKER.prefixArgs,
         "r2",
         "object",
         "put",
@@ -119,7 +191,7 @@ function uploadObject(item) {
         `--cache-control=${cacheControl}`,
         "--remote",
       ],
-      { cwd, env, stdio: ["ignore", "pipe", "pipe"] }
+      { cwd, env, shell: WRANGLER_INVOKER.shell, stdio: ["ignore", "pipe", "pipe"] }
     );
     let stderr = "";
     child.stderr.on("data", (d) => { stderr += d.toString(); });
@@ -172,29 +244,56 @@ async function main() {
   }
 
   fs.mkdirSync(CACHE_DIR, { recursive: true });
+  let proxy = null;
+  let r2Bucket = null;
+  try {
+    proxy = await openRemoteR2Proxy();
+    r2Bucket = proxy?.env?.BUCKET ?? null;
+    if (r2Bucket) {
+      console.log(`[sync-r2-assets] Using persistent Wrangler getPlatformProxy remote R2 binding (concurrency=${CONCURRENCY}).`);
+    }
+  } catch (err) {
+    console.warn(`[sync-r2-assets] Remote proxy unavailable (${err.message}); falling back to wrangler CLI subprocesses.`);
+  }
+
   let nextIdx = 0;
   let uploaded = 0;
   let uploadedBytes = 0;
+
+  async function uploadViaProxyOrCli(item) {
+    if (r2Bucket) {
+      const contentType = guessContentType(item.full);
+      const cacheControl = item.key.endsWith(".json")
+        ? "public, max-age=60, stale-while-revalidate=300"
+        : "public, max-age=31536000, immutable";
+      const body = fs.readFileSync(item.full);
+      await r2Bucket.put(item.key, body, {
+        httpMetadata: { contentType, cacheControl },
+      });
+      return;
+    }
+    await uploadObject(item);
+  }
 
   async function worker() {
     while (nextIdx < pending.length) {
       const idx = nextIdx;
       nextIdx += 1;
       const item = pending[idx];
-      for (let attempt = 1; attempt <= 3; attempt++) {
+      for (let attempt = 1; attempt <= 4; attempt++) {
         try {
-          await uploadObject(item);
+          await uploadViaProxyOrCli(item);
           break;
         } catch (err) {
-          if (attempt === 3) throw err;
-          await new Promise((r) => setTimeout(r, 500 * attempt));
+          if (attempt === 4) throw err;
+          await new Promise((r) => setTimeout(r, 400 * attempt));
         }
       }
       cache[`${BUCKET}:${item.key}`] = item.digest;
       uploaded += 1;
       uploadedBytes += item.size;
-      if (uploaded % 10 === 0 || uploaded === pending.length) {
-        fs.writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2));
+      if (uploaded % 200 === 0 || uploaded === pending.length) {
+        fs.writeFileSync(CACHE_PATH, JSON.stringify(cache));
         console.log(
           `[sync-r2-assets] Uploaded ${uploaded}/${pending.length} (${(uploadedBytes / 1048576).toFixed(2)} MB)`
         );
@@ -202,8 +301,14 @@ async function main() {
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pending.length) }, () => worker()));
-  fs.writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2));
+  try {
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pending.length) }, () => worker()));
+  } finally {
+    fs.writeFileSync(CACHE_PATH, JSON.stringify(cache));
+    if (proxy) {
+      await proxy.dispose();
+    }
+  }
   console.log(
     `[sync-r2-assets] PASS: Synced ${uploaded} asset(s) (${(uploadedBytes / 1048576).toFixed(2)} MB) to R2 bucket '${BUCKET}'.`
   );

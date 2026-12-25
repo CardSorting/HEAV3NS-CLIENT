@@ -19,9 +19,12 @@ function runStep(cmd, args, cwd, extraEnv = {}) {
     ...extraEnv,
   };
   delete env.CLOUDFLARE_API_TOKEN;
-  const res = spawnSync(cmd, args, {
+  const resolvedCmd =
+    process.platform === "win32" && (cmd === "npm" || cmd === "npx") ? `${cmd}.cmd` : cmd;
+  const res = spawnSync(resolvedCmd, args, {
     cwd,
     env,
+    shell: process.platform === "win32" && resolvedCmd.endsWith(".cmd"),
     stdio: ["ignore", "inherit", "inherit"],
   });
   if (res.status !== 0) {
