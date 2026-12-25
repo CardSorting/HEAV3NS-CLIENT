@@ -694,6 +694,7 @@ def extract_gear_meshes(
     kom: KomIndex,
     elsword_root: pathlib.Path,
     out_dir: pathlib.Path,
+    elsword_root_2015: pathlib.Path | None = None,
 ) -> dict[str, Any]:
     cashshop_manifest_path = out_dir / "cashshop_manifest.json"
     cs_manifest = json.loads(cashshop_manifest_path.read_text(encoding="utf-8"))
@@ -714,6 +715,26 @@ def extract_gear_meshes(
     item_lua = elsword_root / "ClientScript" / "Major" / "Item.lua"
     model_meta = _parse_item_models(item_lua, needed_ids)
     particle_specs = _parse_particle_sequences(elsword_root)
+
+    if elsword_root_2015 is not None:
+        item_lua_2015 = elsword_root_2015 / "ClientScript" / "Major" / "Item.lua"
+        missing_ids = needed_ids - set(model_meta.keys())
+        if missing_ids and item_lua_2015.exists():
+            model_meta_2015 = _parse_item_models(item_lua_2015, missing_ids)
+            model_meta.update(model_meta_2015)
+            print(f"Resolved {len(model_meta_2015)} additional 2015 gear model definitions from 2015 Item.lua")
+        for pk, pv in _parse_particle_sequences(elsword_root_2015).items():
+            if pk not in particle_specs:
+                particle_specs[pk] = pv
+
+    # Load existing gear_manifest.json to reuse already-verified unchanged GLBs on disk
+    prev_entries: dict[str, dict[str, Any]] = {}
+    prev_manifest_path = out_dir / "gear_manifest.json"
+    if prev_manifest_path.exists():
+        try:
+            prev_entries = json.loads(prev_manifest_path.read_text(encoding="utf-8")).get("items", {})
+        except Exception:
+            prev_entries = {}
 
     # Merge KOM-recovered synthetic gear sources (e.g. Elesis Cash Shop Costume Sets & Accessories)
     work_items: list[tuple[str, dict[str, Any]]] = [(str(iid), info) for iid, info in sorted(model_meta.items())]
@@ -927,8 +948,59 @@ def extract_gear_meshes(
                     ev_done.set()
         return result
 
+    def _infer_hero_from_mesh(model_name: str) -> str | None:
+        lm = (model_name or "").lower()
+        prefix_map = {
+            "elsword": ("mesh_elsword_",),
+            "aisha": ("mesh_arme_", "mesh_aisha_"),
+            "rena": ("mesh_lire_", "mesh_rena_"),
+            "raven": ("mesh_raven_",),
+            "eve": ("mesh_eve_",),
+            "chung": ("mesh_chung_",),
+            "ara": ("mesh_ara_",),
+            "elesis": ("mesh_el_", "mesh_elesis_"),
+        }
+        for h, toks in prefix_map.items():
+            if any(lm.startswith(t) for t in toks):
+                return h
+        return None
+
+    def _can_reuse_prev(key: str, info: dict[str, Any]) -> dict[str, Any] | None:
+        prev = prev_entries.get(key)
+        if not prev:
+            return None
+        hero_id = info.get("hero_id", UNIT_TYPE_TO_HERO.get(info.get("unit_type", "UT_NONE"), "all"))
+        expected_mesh = info.get("model_name", "")
+        if hero_id == "all" and info.get("use_type") == "UT_SKIN":
+            inferred = _infer_hero_from_mesh(expected_mesh)
+            if inferred:
+                hero_id = inferred
+        if prev.get("heroId") != hero_id or prev.get("equipPos") != info.get("equip_pos", ""):
+            return None
+        if hero_id == "eve" and info.get("equip_pos") == "EP_WEAPON_HAND" and not prev.get("secondaryPath"):
+            return None
+        if expected_mesh and prev.get("sourceMesh", "").lower() != expected_mesh.lower():
+            return None
+        # Verify all referenced files exist on disk
+        rel_files = (
+            [prev.get("path", ""), prev.get("secondaryPath", ""), prev.get("hyperPath", ""), prev.get("secondaryHyperPath", "")]
+            + list((prev.get("heroPaths") or {}).values())
+            + [am.get("path", "") for am in prev.get("attachedMeshes", [])]
+            + [ap.get("texturePath", "") for ap in prev.get("attachedParticles", [])]
+            + [ap.get("meshPath", "") for ap in prev.get("attachedParticles", [])]
+        )
+        for rf in rel_files:
+            if rf:
+                fp = out_dir / rf
+                if not fp.is_file() or fp.stat().st_size <= 64:
+                    return None
+        return prev
+
     def process_item(pair: tuple[str, dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
         key, info = pair
+        reused = _can_reuse_prev(key, info)
+        if reused is not None:
+            return (key, reused)
         model_name: str = info.get("model_name", "")
         model_name1: str = info.get("model_name1", "")
         use_type: str = info.get("use_type", "UT_ATTACH_NORMAL")
@@ -937,6 +1009,17 @@ def extract_gear_meshes(
         unit_type: str = info.get("unit_type", "UT_NONE")
         hero_id: str = info.get("hero_id", UNIT_TYPE_TO_HERO.get(unit_type, "all"))
         equip_pos: str = info.get("equip_pos", "")
+        if hero_id == "all" and use_type == "UT_SKIN":
+            inferred = _infer_hero_from_mesh(model_name)
+            if inferred:
+                hero_id = inferred
+                unit_type = next((ut_k for ut_k, hv in UNIT_TYPE_TO_HERO.items() if hv == hero_id), unit_type)
+        if hero_id == "eve" and equip_pos == "EP_WEAPON_HAND" and not model_name1 and model_name:
+            alt_b = re.sub(r"_a(\.[xy])$", r"_b\1", model_name, flags=re.I)
+            if alt_b.lower() != model_name.lower() and kom.get_entry(alt_b) is not None:
+                model_name1 = alt_b
+                if not attach_bone1:
+                    attach_bone1 = "Dummy2_Lhand"
         xet_name: str = info.get("xet_name", "")
         xet_map = get_xet_map(xet_name)
 
@@ -1111,7 +1194,7 @@ def extract_gear_meshes(
 
         return (key, entry)
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         for res in pool.map(process_item, work_items):
             if res is not None:
                 k, ent = res
@@ -1169,6 +1252,57 @@ def extract_gear_meshes(
     manifest_bytes = (json.dumps(manifest, separators=(",", ":")) + "\n").encode("utf-8")
     manifest_path = out_dir / "gear_manifest.json"
     manifest_path.write_bytes(manifest_bytes)
+
+    # Synchronize cashshop_manifest.json: drop any non-companion product or package component
+    # whose KOM mesh failed binary GLB compilation (e.g. empty dummy .X files) so 100% of
+    # `has3dMesh: true` wearables are backed by a verified GLB in gear_manifest.json.
+    pruned_cs_prods = 0
+    pruned_pkg_comps = 0
+    kept_products: list[dict[str, Any]] = []
+    for prod in cs_manifest.get("products", []):
+        cat_no = prod.get("categoryNo")
+        pid_str = str(prod.get("productId"))
+        if prod.get("companionKind"):
+            kept_products.append(prod)
+            continue
+        if cat_no == 51:
+            comps = prod.get("packageItems") or []
+            filtered_comps = []
+            for comp in comps:
+                cid_str = str(comp.get("item_id"))
+                if comp.get("has3dMesh") and cid_str not in entries:
+                    pruned_pkg_comps += 1
+                    continue
+                filtered_comps.append(comp)
+            if filtered_comps:
+                prod["packageItems"] = filtered_comps
+                kept_products.append(prod)
+            else:
+                pruned_cs_prods += 1
+            continue
+        if prod.get("has3dMesh") and pid_str not in entries:
+            pruned_cs_prods += 1
+            continue
+        kept_products.append(prod)
+
+    if pruned_cs_prods or pruned_pkg_comps:
+        by_h: dict[str, int] = {}
+        by_h3: dict[str, int] = {}
+        for prod in kept_products:
+            h = prod.get("heroId", "all")
+            by_h[h] = by_h.get(h, 0) + 1
+            if prod.get("has3dMesh"):
+                by_h3[h] = by_h3.get(h, 0) + 1
+        cs_manifest["products"] = kept_products
+        cs_manifest["product_count"] = len(kept_products)
+        cs_manifest["by_hero_counts"] = dict(sorted(by_h.items()))
+        cs_manifest["by_hero_3d_counts"] = dict(sorted(by_h3.items()))
+        cashshop_manifest_path.write_bytes((json.dumps(cs_manifest, separators=(",", ":")) + "\n").encode("utf-8"))
+        print(
+            f"Synchronized {cashshop_manifest_path}: pruned {pruned_cs_prods} unbuildable mesh products "
+            f"and {pruned_pkg_comps} unbuildable package components -> {len(kept_products)} verified products."
+        )
+
     print(
         f"Wrote {manifest_path} ({len(entries)} gear items -> {manifest['unique_glb_files']} unique GLBs, "
         f"{skinned_count} skinned + {attached_count} attached | "
@@ -1182,7 +1316,17 @@ def extract_gear_meshes(
 
 if __name__ == "__main__":
     kom_dir = pathlib.Path(r"c:\Users\media\Downloads\JoySwordCloud\client\data")
+    kom_dir_2015 = pathlib.Path(r"C:\Users\media\OneDrive\Desktop\2015\Elsword-V5.0318.6_3\client\data")
     elsword_root = pathlib.Path(r"c:\Users\media\Downloads\JoySwordCloud\Elsword")
+    elsword_root_2015 = pathlib.Path(
+        r"C:\Users\media\OneDrive\Desktop\2015\Elsword-V5.0318.6_3\JP_TW_EU_CN_US\Trunk\KncWX2Server"
+    )
     out_dir = pathlib.Path(__file__).resolve().parents[2] / "staging" / "assets"
-    idx = KomIndex(kom_dir)
-    extract_gear_meshes(idx, elsword_root, out_dir)
+    kom_dirs = [kom_dir] + ([kom_dir_2015] if kom_dir_2015.exists() else [])
+    idx = KomIndex(kom_dirs)
+    extract_gear_meshes(
+        idx,
+        elsword_root,
+        out_dir,
+        elsword_root_2015=elsword_root_2015 if elsword_root_2015.exists() else None,
+    )

@@ -26,7 +26,7 @@ import type {
 } from "../types.ts";
 
 export const ICE_BURNER_SERIES_RE =
-  /Salvatore|Archangel|Archdevil|Royal Blood|Royal Maid|Royal Servant|Royal Battle|El Search Party Officer|Velder Imperial|Evil Tracer|Nasod Battle|Nasod Lightsaber|Nasod Shining|Nasod Rail|Dragon Knight|Yaksha|Glacial|Henir|Hameling|Shadow Incubus|Holy Unicorn|Imperial Guard|Gold Falcon|Velder Academy|Thanatos|Grace Fairy|Dark Shadows?|Hamel Navy|Hamel Arctic|Monster Hunter|El Officer|Seraphim|Celestial Master|Miracle Alchemist|Millennium Fox|Archpriest|Elpheus|Solace|Denif|Ventus|Gaia|Ebalon|Rosso|Ice Burner/i;
+  /Salvatore|Archangel|Archdevil|Royal Blood|Royal Maid|Royal Servant|Royal Battle|El Search Party Officer|Velder Imperial|Evil Tracer|Nasod Battle|Nasod Lightsaber|Nasod Shining|Nasod Rail|Dragon Knight|Yaksha|Glacial|Henir|Hameling|Shadow Incubus|Holy Unicorn|Imperial Guard|Gold Falcon|Velder Academy|Thanatos|Grace Fairy|Dark Shadows?|Hamel Navy|Hamel Arctic|Monster Hunter|El Officer|Seraphim|Celestial Master|Miracle Alchemist|Millennium Fox|Archpriest|Elpheus|Solace|Denif|Ventus|Gaia|Ebalon|Rosso|Ignition|Caligo|Perkisas|Time Master|Ice Burner/i;
 
 const IB_BODY_POSITIONS = new Set([
   "EP_DEFENCE_BODY",
@@ -115,6 +115,18 @@ function resolveRemasteredIcon(
   const clean = rawIcon.replace(/^\/+/, "").replace(/^staging\/assets\//, "");
   const mapped = remaster.icons[clean];
   return mapped ? `${baseUrl}/${mapped.replace(/^\/+/, "")}` : null;
+}
+
+function resolveProductIcon(
+  rawIcon: string | undefined,
+  remaster: CashShopRemasterManifest | null,
+  baseUrl: string
+): string | null {
+  if (!rawIcon) return null;
+  const remastered = resolveRemasteredIcon(rawIcon, remaster, baseUrl);
+  if (remastered) return remastered;
+  const clean = rawIcon.replace(/^\/+/, "").replace(/^staging\/assets\//, "");
+  return `${baseUrl}/${clean}`;
 }
 
 function isPermanentSingleProduct(product: CashShopProductSpec, gear: GearManifestEntry | null): boolean {
@@ -217,7 +229,7 @@ export class IceBurnerWeaponSuperRareHandler implements IGachaTierHandler {
   buildPrize(c: GachaClassifiableCandidate, ctx: GachaClassifierContext): GachaPrizeSpec | null {
     if (c.kind !== "cashshop_product" || !c.gear) return null;
     const p = c.product;
-    const icon = resolveRemasteredIcon(p.icon, ctx.remaster, ctx.baseUrl);
+    const icon = resolveProductIcon(p.icon, ctx.remaster, ctx.baseUrl);
     if (!icon) return null;
     return {
       id: `prod_${p.productNo}`,
@@ -269,7 +281,7 @@ export class IceBurnerAccessorySuperRareHandler implements IGachaTierHandler {
   buildPrize(c: GachaClassifiableCandidate, ctx: GachaClassifierContext): GachaPrizeSpec | null {
     if (c.kind !== "cashshop_product" || !c.gear) return null;
     const p = c.product;
-    const icon = resolveRemasteredIcon(p.icon, ctx.remaster, ctx.baseUrl);
+    const icon = resolveProductIcon(p.icon, ctx.remaster, ctx.baseUrl);
     if (!icon) return null;
     const pos = p.equipPos || c.gear.equipPos || "";
     const slotTag =
@@ -329,7 +341,7 @@ export class IceBurnerBodyRareHandler implements IGachaTierHandler {
   buildPrize(c: GachaClassifiableCandidate, ctx: GachaClassifierContext): GachaPrizeSpec | null {
     if (c.kind !== "cashshop_product" || !c.gear) return null;
     const p = c.product;
-    const icon = resolveRemasteredIcon(p.icon, ctx.remaster, ctx.baseUrl);
+    const icon = resolveProductIcon(p.icon, ctx.remaster, ctx.baseUrl);
     if (!icon) return null;
     const pos = p.equipPos || c.gear.equipPos || "";
     const pieceLabel =
@@ -377,7 +389,7 @@ export class RegularCostumeRareHandler implements IGachaTierHandler {
   buildPrize(c: GachaClassifiableCandidate, ctx: GachaClassifierContext): GachaPrizeSpec | null {
     if (c.kind !== "cashshop_product" || !c.gear) return null;
     const p = c.product;
-    const icon = resolveRemasteredIcon(p.icon, ctx.remaster, ctx.baseUrl);
+    const icon = resolveProductIcon(p.icon, ctx.remaster, ctx.baseUrl);
     if (!icon) return null;
     const pos = p.equipPos || c.gear.equipPos || "";
     return {

@@ -259,19 +259,19 @@ test("Gacha Dress-Up Boutique shelves, rarity tiers, spotlight banner, and multi
     "Cash Shop .cs-gacha-grid must use 2 columns (2 pillars)"
   );
 
-  // 8. Premium Item Mall Pets (54) & Riding Mounts (5) under the Pets & Mounts pillar
+  // 8. Premium Item Mall Pets (82) & Riding Mounts (26) under the Pets & Mounts pillar
   st.setBoutiquePillar("companions");
   assert.equal(st.activeShelf, "pets");
   const mallPets = st.queryVisibleItems();
-  assert.equal(mallPets.length, 54, "Item Mall Pets shelf must expose all 54 premium 3D pets");
+  assert.equal(mallPets.length, 82, "Item Mall Pets shelf must expose all 82 premium 3D pets");
   assert.ok(mallPets.every((it) => it.spec.companionKind === "pet" && Boolean(it.spec.companionId)));
 
   st.setCompanionCategoryFilter("Mythic");
-  assert.equal(st.queryVisibleItems().length, 13, "Mythic pet filter in Item Mall must match 13 pets");
+  assert.equal(st.queryVisibleItems().length, 19, "Mythic pet filter in Item Mall must match 19 pets");
 
   st.setBoutiqueShelf("mounts");
   const mallMounts = st.queryVisibleItems();
-  assert.equal(mallMounts.length, 5, "Item Mall Mounts shelf must expose all 5 premium 3D mounts");
+  assert.equal(mallMounts.length, 26, "Item Mall Mounts shelf must expose all 26 premium 3D mounts");
   assert.ok(mallMounts.every((it) => it.spec.companionKind === "mount" && it.spec.salePrice === 4800));
 
   // Deep-link focusCompanionProduct jumps straight to exact pet/mount & buyAndClaimNow delivers companion unlock metadata
@@ -444,29 +444,30 @@ test("Google Flow Gacha Boutique studio assets & phased micro-batch Cash Shop ic
     assert.equal(buf.subarray(8, 12).toString("ascii"), "WEBP");
   }
 
-  // Apply full 100% recreated manifest to CashShopState: every single visible product & companion
-  // icon upgrades to cashshop_recreated/*.webp with ZERO disabled-item leakage.
+  // Apply verified Flow-recreated manifest to CashShopState: all 5,313 verified Phase 1A/1B/2 icons
+  // upgrade to cashshop_recreated/*.webp while newly recovered Phase 3 2015 items resolve to valid on-disk KOM PNGs.
   st.applyRemasterManifest(remaster);
   assert.equal(st.getRemasteredIconCount(), 5313);
 
   const companionItems = st.items.filter((it) => Boolean(it.spec.companionKind));
-  assert.equal(companionItems.length, 59, "Expected all 59 Item Mall Pets & Mounts");
+  assert.equal(companionItems.length, 108, "Expected all 108 Item Mall Pets (82) & Mounts (26)");
   for (const comp of companionItems) {
+    const isRecreated = comp.iconUrl.includes("/cashshop_recreated/") && comp.iconUrl.endsWith(".webp");
+    const isKomPng = comp.iconUrl.includes("/companions/icons/") && comp.iconUrl.endsWith(".png");
     assert.ok(
-      comp.iconUrl.includes("/cashshop_recreated/") && comp.iconUrl.endsWith(".webp"),
-      `Expected Phase 1A recreated WebP iconUrl for ${comp.spec.name}, got ${comp.iconUrl}`
+      isRecreated || isKomPng,
+      `Expected recreated WebP or authentic KOM PNG iconUrl for ${comp.spec.name}, got ${comp.iconUrl}`
     );
   }
-  const unupgraded = st.items.filter(
-    (it) =>
-      (!it.iconUrl.includes("/cashshop_recreated/") && !it.iconUrl.startsWith("/cashshop/pkg_")) ||
-      !it.iconUrl.endsWith(".webp") ||
-      !remaster.icons[it.spec.icon]
-  );
+  const missingDiskIcon = st.items.filter((it) => {
+    if (it.iconUrl.startsWith("/cashshop/pkg_")) return false;
+    const rel = it.iconUrl.replace(/^\/staging\/assets\//, "");
+    return !fs.existsSync(path.join(stagingRoot, rel));
+  });
   assert.equal(
-    unupgraded.length,
+    missingDiskIcon.length,
     0,
-    `Expected 100% of visible Cash Shop products to have recreated WebP icons (or bespoke Flow studio package boxes), found ${unupgraded.length} fallback(s)`
+    `Expected 100% of visible Cash Shop products to resolve to verified on-disk WebP or KOM PNG icons, found ${missingDiskIcon.length} missing`
   );
 
   // Verify all 10 Google Flow studio assets exist on disk as valid RIFF/WEBP files

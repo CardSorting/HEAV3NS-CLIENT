@@ -86,17 +86,37 @@ def build_batch_plan() -> dict[str, Any]:
     visible = [p for p in products if is_product_visible(p)]
     disabled_count = len(products) - len(visible)
 
-    # Preserve completed status from any existing plan
+    # Preserve already-verified batches verbatim (exact batch_ids & items) so incremental catalog
+    # expansions never shift existing Google Flow batch IDs or lose any verified recreated icons.
     prev_batches: dict[str, dict[str, Any]] = {}
+    preserved_verified_batches: list[dict[str, Any]] = []
+    visible_icon_set: set[str] = set()
+    for p in visible:
+        if p.get("icon"):
+            visible_icon_set.add(p["icon"].strip().replace("\\", "/"))
+        for c in p.get("packageItems") or []:
+            if c.get("has3dMesh") and c.get("icon"):
+                visible_icon_set.add(c["icon"].strip().replace("\\", "/"))
+
     if BATCH_PLAN_PATH.exists():
         try:
             old = json.loads(BATCH_PLAN_PATH.read_text(encoding="utf-8"))
             for b in old.get("batches", []):
                 prev_batches[b["batch_id"]] = b
+                if b.get("status") == "verified":
+                    valid_items = [
+                        it for it in b.get("items", [])
+                        if it.get("icon", "").strip().replace("\\", "/") in visible_icon_set
+                    ]
+                    if valid_items and len(valid_items) == len(b.get("items", [])):
+                        preserved_verified_batches.append(b)
         except Exception:
             pass
 
     seen_icons: set[str] = set()
+    for b in preserved_verified_batches:
+        for it in b.get("items", []):
+            seen_icons.add(it["icon"].strip().replace("\\", "/"))
 
     def collect_unique(candidates: list[tuple[str, str, str]]) -> list[dict[str, str]]:
         out: list[dict[str, str]] = []
@@ -110,7 +130,74 @@ def build_batch_plan() -> dict[str, Any]:
             out.append({"icon": clean, "name": name, "category": category})
         return out
 
-    # Phase 1A: All 59 Premium Pets & Mounts (100% of Companions Pillar)
+    if preserved_verified_batches:
+        # All original P1A/P1B/P2 verified Flow batches remain locked; queue newly recovered icons into Phase 3
+        p3_cands: list[tuple[str, str, str]] = []
+        for p in visible:
+            if p.get("companionKind") in ("pet", "mount") and p.get("icon"):
+                p3_cands.append((p["icon"], p.get("name", ""), p.get("companionKind") or "companion"))
+        for p in visible:
+            if not p.get("companionKind") and p.get("icon") and p.get("categoryNo") != 51:
+                p3_cands.append((p["icon"], p.get("name", ""), p.get("categoryLabel", "item")))
+            for c in p.get("packageItems") or []:
+                if c.get("has3dMesh") and c.get("icon"):
+                    p3_cands.append((c["icon"], c.get("name", ""), c.get("equipPos", "piece")))
+            if p.get("categoryNo") == 51 and p.get("icon"):
+                p3_cands.append((p["icon"], p.get("name", ""), "package"))
+        p3_items = collect_unique(p3_cands)
+
+        batches: list[dict[str, Any]] = list(preserved_verified_batches)
+        for idx in range(0, len(p3_items), BATCH_SIZE):
+            chunk = p3_items[idx : idx + BATCH_SIZE]
+            b_num = (idx // BATCH_SIZE) + 1
+            bid = f"P3-B{b_num:03d}"
+            prev = prev_batches.get(bid, {})
+            batches.append(
+                {
+                    "batch_id": bid,
+                    "phase": "phase_3_2015_expansion",
+                    "status": prev.get("status", "pending"),
+                    "source_flow_image": prev.get("source_flow_image"),
+                    "items": chunk,
+                }
+            )
+
+        p1a_cnt = sum(len(b["items"]) for b in preserved_verified_batches if b.get("phase") == "phase_1a_companions")
+        p1b_cnt = sum(len(b["items"]) for b in preserved_verified_batches if b.get("phase") == "phase_1b_featured")
+        p2_cnt = sum(len(b["items"]) for b in preserved_verified_batches if b.get("phase") == "phase_2_catalog")
+        plan = {
+            "schema_version": 1,
+            "grid": f"{GRID_COLS}x{GRID_ROWS}",
+            "batch_size": BATCH_SIZE,
+            "total_manifest_products": len(products),
+            "visible_product_count": len(visible),
+            "omitted_disabled_count": disabled_count,
+            "total_unique_visible_icons": len(seen_icons),
+            "total_batches": len(batches),
+            "phase_summary": {
+                "phase_1a_companions": {
+                    "icons": p1a_cnt,
+                    "batches": sum(1 for b in preserved_verified_batches if b.get("phase") == "phase_1a_companions"),
+                },
+                "phase_1b_featured": {
+                    "icons": p1b_cnt,
+                    "batches": sum(1 for b in preserved_verified_batches if b.get("phase") == "phase_1b_featured"),
+                },
+                "phase_2_catalog": {
+                    "icons": p2_cnt,
+                    "batches": sum(1 for b in preserved_verified_batches if b.get("phase") == "phase_2_catalog"),
+                },
+                "phase_3_2015_expansion": {
+                    "icons": len(p3_items),
+                    "batches": (len(p3_items) + BATCH_SIZE - 1) // BATCH_SIZE,
+                },
+            },
+            "batches": batches,
+        }
+        BATCH_PLAN_PATH.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+        return plan
+
+    # Phase 1A: All Premium Pets & Mounts (100% of Companions Pillar)
     p1a_cands = [
         (p.get("icon", ""), p.get("name", ""), p.get("companionKind") or "companion")
         for p in visible
@@ -551,6 +638,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "plan":
         plan = build_batch_plan()
+        man = write_verified_manifest(plan)
+        print(
+            f"Synced remaster manifest: {man['remastered_icon_count']} verified Flow icons "
+            f"across {len(man['completed_batches'])} batches (visible={man['visible_product_count']}, "
+            f"total_unique_visible_icons={man['total_unique_visible_icons']})"
+        )
         print("Phase breakdown:", json.dumps(plan["phase_summary"], indent=2))
         return 0
 

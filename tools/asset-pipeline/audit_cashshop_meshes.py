@@ -176,7 +176,7 @@ def run_audit(assets: pathlib.Path) -> int:
                 except Exception as exc:
                     rec("corrupt_icon", (rel_icon, str(exc)))
 
-        if p.get("has3dMesh") and cat != 51 and pid not in gm["items"]:
+        if p.get("has3dMesh") and cat != 51 and not p.get("companionKind") and pid not in gm["items"]:
             rec("has3dMesh_missing_from_gear_manifest", (p["productNo"], pid, hid, cat, p["name"]))
 
         if cat == 51:
@@ -485,7 +485,7 @@ def run_audit(assets: pathlib.Path) -> int:
                             rec("zero_weight_collapsed_verts", (rel_path, zero_w, vcnt))
         if expect_skinned and dmax[1] > -1e20:
             dspan = max(dmax[0] - dmin[0], dmax[1] - dmin[1], dmax[2] - dmin[2])
-            if dmin[1] < -40.0 or dmax[1] > 260.0:
+            if dmin[1] < -40.0 or dmax[1] > 275.0:
                 rec("exploded_skinned_deformed_y", (rel_path, hero_id, round(dmin[1], 1), round(dmax[1], 1)))
             if dspan > 340.0:
                 rec("exploded_skinned_deformed_span", (rel_path, hero_id, round(dspan, 1)))

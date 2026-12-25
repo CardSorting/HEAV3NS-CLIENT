@@ -22,6 +22,7 @@ from typing import Any
 from PIL import Image
 
 from kom import KomIndex
+from ksm import parse_ksm
 
 CATEGORY_META: dict[int, tuple[str, str]] = {
     11: ("fashion", "Weapon"),
@@ -253,6 +254,7 @@ def _parse_item_lua_full(lua_path: pathlib.Path) -> dict[int, dict[str, Any]]:
     use_re = re.compile(r'm_UseType\s*=\s*USE_TYPE\["([^"]+)"\]')
     att_re = re.compile(r'm_AttachFrameName\s*=\s*"([^"]+)"')
     xet_re = re.compile(r'm_TextureChangeXETName\s*=\s*"([^"]+)"')
+    fash_re = re.compile(r"m_bFashion\s*=\s*[Tt]rue")
 
     for blk in txt.split("g_pItemManager:AddItemTemplet")[1:]:
         m_id = id_re.search(blk)
@@ -303,6 +305,7 @@ def _parse_item_lua_full(lua_path: pathlib.Path) -> dict[int, dict[str, Any]]:
             "use_type": usm.group(1).strip() if usm else "",
             "attach_bone": am.group(1).strip() if am else "",
             "xet_name": xet,
+            "is_fashion": bool(fash_re.search(blk)),
             "has_attached_fx": ("ATTACHED_MESH" in blk) or ("ATTACHED_PARTICLE" in blk),
             "can_hyper": ("m_bCanHyperMode" in blk and "true" in blk.lower()),
         }
@@ -364,11 +367,117 @@ def _item_has_kom_visual(kom: KomIndex, meta: dict[str, Any] | None) -> bool:
     return bool(meta.get("has_attached_fx"))
 
 
+EQ_TO_2015_CAT: dict[str, int] = {
+    "EP_WEAPON_HAND": 11,
+    "EP_DEFENCE_BODY": 12,
+    "EP_DEFENCE_LEG": 13,
+    "EP_DEFENCE_HAIR": 14,
+    "EP_DEFENCE_HAND": 15,
+    "EP_DEFENCE_FOOT": 16,
+    "EP_ONEPIECE_FASHION": 17,
+    "EP_AC_WEAPON": 21,
+    "EP_AC_FACE1": 22,
+    "EP_AC_FACE2": 22,
+    "EP_AC_FACE3": 22,
+    "EP_AC_BODY": 23,
+    "EP_AC_LEG": 24,
+    "EP_AC_ARM": 25,
+}
+
+HERO_KSM_FILES: dict[str, str] = {
+    "elsword": "Motion_Elsword_Field.x",
+    "aisha": "Motion_Arme_Field.x",
+    "rena": "Motion_Lire_Field.x",
+    "raven": "Motion_Raven_Field.x",
+    "eve": "Motion_EVE_Field.x",
+    "chung": "Motion_CHUNG_Field.x",
+    "ara": "Motion_ARA_Field.x",
+    "elesis": "Motion_EL_Field.x",
+}
+
+HERO_DEFAULT_WEAPON_BONE: dict[str, str] = {
+    "elsword": "Dummy1_Rhand",
+    "aisha": "Dummy1_Rhand",
+    "rena": "Dummy2_Lhand",
+    "raven": "Dummy1_Rhand",
+    "eve": "Dummy1_Rhand",
+    "chung": "Dummy1_Rhand",
+    "ara": "Dummy3_Weapon",
+    "elesis": "Dummy1_Rhand",
+    "all": "Dummy1_Rhand",
+}
+
+HERO_PREFIX_TOKENS: dict[str, tuple[str, ...]] = {
+    "elsword": ("mesh_elsword_",),
+    "aisha": ("mesh_arme_", "mesh_aisha_"),
+    "rena": ("mesh_lire_", "mesh_rena_"),
+    "raven": ("mesh_raven_",),
+    "eve": ("mesh_eve_",),
+    "chung": ("mesh_chung_",),
+    "ara": ("mesh_ara_",),
+    "elesis": ("mesh_el_", "mesh_elesis_"),
+}
+
+SLOT_MESH_CONFLICT_TOKENS: dict[str, tuple[str, ...]] = {
+    "EP_WEAPON_HAND": ("upbody", "lowbody", "_foot", "_hair", "_hand"),
+    "EP_DEFENCE_HAIR": ("upbody", "lowbody", "_foot", "_hand", "_weapon"),
+    "EP_DEFENCE_BODY": ("lowbody", "_foot", "_hair", "_hand", "_weapon"),
+    "EP_DEFENCE_LEG": ("upbody", "_foot", "_hair", "_hand", "_weapon"),
+    "EP_DEFENCE_HAND": ("upbody", "lowbody", "_foot", "_hair", "_weapon"),
+    "EP_DEFENCE_FOOT": ("upbody", "lowbody", "_hair", "_hand", "_weapon"),
+}
+
+RENTAL_OR_JUNK_2015_RE = re.compile(
+    r"\(\s*\d+\s*day|\bday\s*cube|\(old\)|pc\s*bang|\btest\b|^\[cobo\]|^\[ariel\]|"
+    r"\btrial\b|\brental\b|\bexpired\b|\bcube\b|\bpackage\b|\bchest\b|\bpouch\b|\bscroll\b",
+    re.I,
+)
+PKG_RENTAL_OR_JUNK_2015_RE = re.compile(
+    r"\(\s*\d+\s*day|\(old\)|pc\s*bang|\btest\b|^\[cobo\]|^\[ariel\]|\btrial\b|\brental\b|\bexpired\b",
+    re.I,
+)
+IB_2015_SERIES_RE = re.compile(
+    r"Salvatore|Archangel|Archdevil|Royal Blood|Royal Maid|Royal Servant|Royal Battle|"
+    r"El Search Party Officer|Velder Imperial|Evil Tracer|Nasod Battle|Nasod Lightsaber|"
+    r"Dragon Knight|Yaksha|Glacial|Henir|Hameling|Shadow Incubus|Holy Unicorn|Imperial Guard|"
+    r"Gold Falcon|Velder Academy|Thanatos|Grace Fairy|Dark Shadow|Hamel Navy|Hamel Arctic|"
+    r"Monster Hunter|El Officer|Seraphim|Celestial Master|Miracle Alchemist|Millennium Fox|"
+    r"Archpriest|Elpheus|Solace|Denif|Ventus|Gaia|Ebalon|Rosso|Ignition|Caligo|Perkisas",
+    re.I,
+)
+
+SLOT_BASE_PRICE_2015: dict[int, int] = {
+    11: 1100,
+    12: 750,
+    13: 750,
+    14: 800,
+    15: 480,
+    16: 480,
+    17: 1600,
+    21: 750,
+    22: 650,
+    23: 900,
+    24: 800,
+    25: 650,
+}
+
+
+def _parse_package_item_data_lua(lua_path: pathlib.Path) -> dict[int, list[int]]:
+    pkgs: dict[int, list[int]] = {}
+    if not lua_path.exists():
+        return pkgs
+    txt = lua_path.read_text(encoding="utf-8-sig", errors="replace")
+    for m in re.finditer(r"AddPackageItemData\s*\(\s*(\d+)\s*,\s*(\d+)", txt):
+        pkgs.setdefault(int(m.group(1)), []).append(int(m.group(2)))
+    return pkgs
+
+
 def extract_cashshop_catalog_and_icons(
     kom: KomIndex,
     elsword_root: pathlib.Path,
     rust_root: pathlib.Path,
     out_dir: pathlib.Path,
+    elsword_root_2015: pathlib.Path | None = None,
 ) -> dict[str, Any]:
     cashshop_items_dir = rust_root / "src" / "ui" / "cashshop_items"
     prices_tsv = rust_root / "src" / "core" / "cashshop" / "cash_item_prices.tsv"
@@ -771,6 +880,262 @@ def extract_cashshop_catalog_and_icons(
             "score": 260 if grade == "IG_UNIQUE" else 220,
         })
 
+    # --- 4. Recover 2015 Item Mall Costumes, Ice Burners, Accessories & Costume Packages for ALL 8 Heroes ---
+    if elsword_root_2015 is not None and (elsword_root_2015 / "ClientScript" / "Major" / "Item.lua").exists():
+        item_lua_2015 = elsword_root_2015 / "ClientScript" / "Major" / "Item.lua"
+        pkg_lua_2015 = elsword_root_2015 / "ClientScript" / "Major" / "PackageItemData.lua"
+        item_meta_2015 = _parse_item_lua_full(item_lua_2015)
+        for iid_2015, meta_2015 in item_meta_2015.items():
+            if iid_2015 not in item_meta:
+                item_meta[iid_2015] = meta_2015
+
+        # Load exact KSM bone tables for all 8 heroes so every attached weapon/accessory passes 100% bone checks
+        hero_bone_sets: dict[str, set[str]] = {}
+        for hid, ksm_fn in HERO_KSM_FILES.items():
+            ksm_raw = kom.read_bytes(ksm_fn)
+            if ksm_raw:
+                hero_bone_sets[hid] = {b.name.lower() for b in parse_ksm(ksm_raw).bones if b.name}
+
+        used_pnos: set[int] = {c["product_no"] for c in chosen_cands}
+        used_pids: set[int] = {c["product_id"] for c in chosen_cands}
+        existing_mesh_keys: set[tuple[str, str, str, str]] = set()
+        for c in chosen_cands:
+            if c["category_no"] == 51:
+                continue
+            cm = item_meta.get(c["product_id"]) or synthetic_gear_sources.get(str(c["product_id"])) or {}
+            m0 = (cm.get("model_name") or "").lower()
+            xet = (cm.get("xet_name") or "").lower()
+            if xet and kom.get_entry(xet) is None:
+                xet = ""
+            if m0:
+                existing_mesh_keys.add((c["hero_id"], c.get("equip_pos", ""), m0, xet))
+
+        def _is_valid_2015_wearable(meta: dict[str, Any]) -> tuple[bool, int, str]:
+            ut = meta.get("unit_type", "UT_NONE")
+            if ut not in UNIT_TYPE_TO_HERO:
+                return (False, 0, "")
+            hid = UNIT_TYPE_TO_HERO[ut]
+            eq = meta.get("equip_pos", "")
+            cat_no = EQ_TO_2015_CAT.get(eq, 0)
+            if not cat_no:
+                return (False, 0, "")
+            if not meta.get("is_fashion") and not eq.startswith("EP_AC_"):
+                return (False, 0, "")
+            m0 = meta.get("model_name", "")
+            ic = meta.get("shop_image", "")
+            if not m0 or not ic or kom.get_entry(m0) is None or kom.get_entry(ic) is None:
+                return (False, 0, "")
+            utype = meta.get("use_type", "")
+            if cat_no in (12, 13, 14, 15, 16, 17) and utype != "UT_SKIN":
+                return (False, 0, "")
+            lm = m0.lower()
+            inferred = next(
+                (h for h, toks in HERO_PREFIX_TOKENS.items() if any(lm.startswith(t) for t in toks)),
+                None,
+            )
+            # Recover hero-specific skinned costumes tagged UT_NONE in KOG Item.lua (e.g. Elesis Promotion sets)
+            if inferred and hid == "all" and utype == "UT_SKIN":
+                hid = inferred
+            if inferred and hid != "all" and inferred != hid:
+                return (False, 0, "")
+            if hid == "all" and cat_no in (12, 13, 14, 15, 16, 17):
+                return (False, 0, "")
+            if hid == "eve" and eq == "EP_WEAPON_HAND":
+                m1 = meta.get("model_name1", "")
+                if not m1 or kom.get_entry(m1) is None:
+                    alt_m1 = re.sub(r"_a(\.[xy])$", r"_b\1", m0, flags=re.I)
+                    if alt_m1.lower() == m0.lower() or kom.get_entry(alt_m1) is None:
+                        return (False, 0, "")
+            if eq in SLOT_MESH_CONFLICT_TOKENS and any(tok in lm for tok in SLOT_MESH_CONFLICT_TOKENS[eq]):
+                return (False, 0, "")
+            if utype != "UT_SKIN":
+                ab = meta.get("attach_bone", "") or HERO_DEFAULT_WEAPON_BONE.get(hid, "Dummy1_Rhand")
+                if ab == "0":
+                    ab = HERO_DEFAULT_WEAPON_BONE.get(hid, "Dummy1_Rhand")
+                targets = ALL_HERO_IDS if hid == "all" else (hid,)
+                if any(ab.lower() not in hero_bone_sets.get(th, set()) for th in targets):
+                    return (False, 0, "")
+            return (True, cat_no, hid)
+
+        # Deduplicate 2015 single wearables strictly by (hero_id, equip_pos, model_name, xet_name)
+        EXCLUDED_2015_BROKEN_IDS: set[int] = {180066, 90002180, 90002181}
+        best_2015_by_mk: dict[tuple[str, str, str, str], tuple[int, int, int, str, dict[str, Any]]] = {}
+        for iid, meta in item_meta_2015.items():
+            if iid in used_pids or iid in EXCLUDED_2015_BROKEN_IDS:
+                continue
+            ok, cat_no, hid = _is_valid_2015_wearable(meta)
+            if not ok:
+                continue
+            nm = _clean_text(meta.get("name", ""))
+            if not _is_readable_english(nm) or RENTAL_OR_JUNK_2015_RE.search(nm):
+                continue
+            m0 = meta["model_name"]
+            xet = meta.get("xet_name", "")
+            if xet and kom.get_entry(xet) is None:
+                xet = ""
+            mk = (hid, meta["equip_pos"], m0.lower(), xet.lower())
+            if mk in existing_mesh_keys:
+                continue
+            gr = meta.get("grade", "IG_NORMAL")
+            is_ib = bool(IB_2015_SERIES_RE.search(nm))
+            score = (
+                (80 if is_ib else 0)
+                + (40 if gr == "IG_UNIQUE" else 25 if gr == "IG_ELITE" else 10)
+                + (15 if meta.get("has_attached_fx") or meta.get("can_hyper") else 0)
+                + (10 if "(" not in nm else 0)
+            )
+            prev = best_2015_by_mk.get(mk)
+            if prev is None or score > prev[0] or (score == prev[0] and iid < prev[1]):
+                best_2015_by_mk[mk] = (score, iid, cat_no, hid, meta)
+
+        next_2015_pno = 1_500_000_000
+
+        def _alloc_2015_pno(preferred_id: int) -> int:
+            nonlocal next_2015_pno
+            if preferred_id not in used_pnos:
+                used_pnos.add(preferred_id)
+                return preferred_id
+            while next_2015_pno in used_pnos:
+                next_2015_pno += 1
+            pno = next_2015_pno
+            used_pnos.add(pno)
+            next_2015_pno += 1
+            return pno
+
+        added_2015_singles = 0
+        for mk, (_score, iid, cat_no, hid, meta) in sorted(best_2015_by_mk.items(), key=lambda kv: (kv[1][2], kv[1][3], kv[1][1])):
+            nm = _clean_text(meta["name"])
+            gr = meta.get("grade", "IG_NORMAL")
+            is_ib = bool(IB_2015_SERIES_RE.search(nm))
+            base_price = SLOT_BASE_PRICE_2015.get(cat_no, 750)
+            if is_ib or gr == "IG_UNIQUE":
+                price = int(round(base_price * 1.45 / 10.0) * 10)
+            elif gr == "IG_ELITE":
+                price = int(round(base_price * 1.15 / 10.0) * 10)
+            else:
+                price = base_price
+            pno = _alloc_2015_pno(iid)
+            used_pids.add(iid)
+            chosen_cands.append({
+                "product_no": pno,
+                "product_id": iid,
+                "is_sale": True,
+                "is_event": False,
+                "is_show": True,
+                "cash_inven_skip": False,
+                "category_no": cat_no,
+                "sale_price": price,
+                "real_price": price,
+                "period": 0,
+                "quantity": 1,
+                "enable_gift": True,
+                "limit_level": 1,
+                "name": nm,
+                "desc": _clean_text(meta.get("desc", "")) or f"Authentic 2015 Elsword costume recovered from client archives.",
+                "shop_image": meta["shop_image"],
+                "unit_type": next((ut_k for ut_k, hv in UNIT_TYPE_TO_HERO.items() if hv == hid), meta.get("unit_type", "UT_NONE")),
+                "hero_id": hid,
+                "equip_pos": meta["equip_pos"],
+                "grade": "IG_UNIQUE" if is_ib else gr,
+                "is_hot": is_ib and cat_no in (11, 14, 23),
+                "is_new": True,
+                "has_3d_mesh": True,
+                "has_special_fx": bool(meta.get("has_attached_fx") or meta.get("can_hyper")),
+                "package_items": [],
+                "score": 310 if is_ib else 250,
+            })
+            added_2015_singles += 1
+
+        # Recover 2015 4+ piece Costume Packages from PackageItemData.lua
+        pkgs_2015 = _parse_package_item_data_lua(pkg_lua_2015)
+        existing_pkg_keys: set[tuple[str, str]] = {
+            (c["hero_id"], c["name"].lower()) for c in chosen_cands if c["category_no"] == 51
+        }
+        added_2015_pkgs = 0
+        for pkg_id, comp_ids in sorted(pkgs_2015.items()):
+            if pkg_id in used_pids:
+                continue
+            pmeta = item_meta_2015.get(pkg_id)
+            if not pmeta:
+                continue
+            pnm = _clean_text(pmeta.get("name", ""))
+            pic = pmeta.get("shop_image", "")
+            if not _is_readable_english(pnm) or PKG_RENTAL_OR_JUNK_2015_RE.search(pnm):
+                continue
+            if not pic or kom.get_entry(pic) is None:
+                continue
+            valid_comps: list[dict[str, Any]] = []
+            comp_heroes: set[str] = set()
+            has_fx = False
+            for cid in comp_ids:
+                cm = item_meta.get(cid)
+                if not cm:
+                    continue
+                ok_c, _c_cat, c_hid = _is_valid_2015_wearable(cm)
+                if not ok_c:
+                    continue
+                cnm = _clean_text(cm.get("name", ""))
+                if not _is_readable_english(cnm):
+                    continue
+                if c_hid != "all":
+                    comp_heroes.add(c_hid)
+                if cm.get("has_attached_fx") or cm.get("can_hyper"):
+                    has_fx = True
+                valid_comps.append({
+                    "item_id": cid,
+                    "name": cnm,
+                    "equipPos": cm["equip_pos"],
+                    "unitType": cm.get("unit_type", "UT_NONE"),
+                    "heroId": c_hid,
+                    "shop_image": cm["shop_image"],
+                    "has3dMesh": True,
+                })
+            if len(valid_comps) < 4 or len(comp_heroes) != 1:
+                continue
+            pkg_hero = next(iter(comp_heroes))
+            if (pkg_hero, pnm.lower()) in existing_pkg_keys:
+                continue
+            existing_pkg_keys.add((pkg_hero, pnm.lower()))
+            pkg_ut = next((ut_k for ut_k, hv in UNIT_TYPE_TO_HERO.items() if hv == pkg_hero), "UT_NONE")
+            pno = _alloc_2015_pno(pkg_id)
+            used_pids.add(pkg_id)
+            is_ib_pkg = bool(IB_2015_SERIES_RE.search(pnm))
+            chosen_cands.append({
+                "product_no": pno,
+                "product_id": pkg_id,
+                "is_sale": True,
+                "is_event": False,
+                "is_show": True,
+                "cash_inven_skip": False,
+                "category_no": 51,
+                "sale_price": 2990 if is_ib_pkg else 2390,
+                "real_price": 3590 if is_ib_pkg else 2990,
+                "period": 0,
+                "quantity": 1,
+                "enable_gift": True,
+                "limit_level": 1,
+                "name": pnm,
+                "desc": _clean_text(pmeta.get("desc", "")) or f"Complete {len(valid_comps)}-piece costume package recovered from 2015 Elsword archives.",
+                "shop_image": pic,
+                "unit_type": pkg_ut,
+                "hero_id": pkg_hero,
+                "equip_pos": "",
+                "grade": "IG_UNIQUE" if is_ib_pkg else "IG_ELITE",
+                "is_hot": is_ib_pkg,
+                "is_new": True,
+                "has_3d_mesh": True,
+                "has_special_fx": has_fx,
+                "package_items": [],
+                "prebuilt_pkg_components": valid_comps,
+                "score": 350 if is_ib_pkg else 300,
+            })
+            added_2015_pkgs += 1
+
+        print(
+            f"Recovered {added_2015_singles} new 2015 single wearables/IBs + "
+            f"{added_2015_pkgs} new 2015 costume packages across all 8 heroes."
+        )
+
     # Collect EVERY unique icon filename needed (products + package components) and decode in parallel!
     icons_dir = out_dir / "cashshop"
     icons_dir.mkdir(parents=True, exist_ok=True)
@@ -1068,8 +1433,19 @@ def extract_cashshop_catalog_and_icons(
 
 if __name__ == "__main__":
     kom_dir = pathlib.Path(r"c:\Users\media\Downloads\JoySwordCloud\client\data")
+    kom_dir_2015 = pathlib.Path(r"C:\Users\media\OneDrive\Desktop\2015\Elsword-V5.0318.6_3\client\data")
     elsword_root = pathlib.Path(r"c:\Users\media\Downloads\JoySwordCloud\Elsword")
+    elsword_root_2015 = pathlib.Path(
+        r"C:\Users\media\OneDrive\Desktop\2015\Elsword-V5.0318.6_3\JP_TW_EU_CN_US\Trunk\KncWX2Server"
+    )
     rust_root = pathlib.Path(r"c:\Users\media\Downloads\JoySwordCloud\elsword-rust")
     out_dir = pathlib.Path(__file__).resolve().parents[2] / "staging" / "assets"
-    idx = KomIndex(kom_dir)
-    extract_cashshop_catalog_and_icons(idx, elsword_root, rust_root, out_dir)
+    kom_dirs = [kom_dir] + ([kom_dir_2015] if kom_dir_2015.exists() else [])
+    idx = KomIndex(kom_dirs)
+    extract_cashshop_catalog_and_icons(
+        idx,
+        elsword_root,
+        rust_root,
+        out_dir,
+        elsword_root_2015=elsword_root_2015 if elsword_root_2015.exists() else None,
+    )
