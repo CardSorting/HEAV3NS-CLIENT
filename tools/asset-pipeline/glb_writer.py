@@ -269,21 +269,22 @@ class _GlbBuilder:
                 strip_alpha = False
                 if ext[3][1] == 0 and has_rgb:
                     strip_alpha = True
-                elif not preserve_fx_alpha and is_tga_32_abits0 and has_rgb and ext[3][0] < 255:
-                    if opaque_abits0:
+                elif not preserve_fx_alpha and has_rgb and ext[3][0] < 255 and (is_tga_32_abits0 or opaque_abits0):
+                    if is_tga_32_abits0 and opaque_abits0:
                         strip_alpha = True
                     else:
                         hist = img.getchannel("A").histogram()
                         tot = max(1, img.size[0] * img.size[1])
                         p_semi = sum(hist[1:255]) / tot
                         p_low = sum(hist[:32]) / tot
-                        if p_low > 0.01:
+                        low_thresh = 0.01 if is_tga_32_abits0 else 0.50
+                        if p_low > low_thresh:
                             px_flat = list(img.get_flattened_data())
                             low_rgbs = [(r, g, b) for r, g, b, a in px_flat if a < 32]
                             nonblk = sum(1 for r, g, b in low_rgbs if (r > 24 or g > 24 or b > 24))
                             uniq_low = len(set(low_rgbs[:: max(1, len(low_rgbs) // 256)]))
                             if (p_semi < 0.01 and nonblk > len(low_rgbs) * 0.5) or (
-                                nonblk > len(low_rgbs) * 0.85 and uniq_low >= 50
+                                is_tga_32_abits0 and nonblk > len(low_rgbs) * 0.85 and uniq_low >= 50
                             ):
                                 strip_alpha = True
                 if strip_alpha:

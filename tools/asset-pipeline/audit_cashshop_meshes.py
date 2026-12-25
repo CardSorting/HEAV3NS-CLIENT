@@ -211,6 +211,12 @@ def run_audit(assets: pathlib.Path) -> int:
         target_heroes = ALL_HEROES if hid == "all" else (hid,)
         if ent["mode"] == "attached" and ent.get("path"):
             bn = (ent.get("attachBone") or "").lower()
+            if ep in ("EP_AC_BODY", "EP_AC_FACE1", "EP_AC_FACE2", "EP_AC_FACE3", "EP_AC_LEG", "EP_AC_ARM") and bn in (
+                "dummy1_rhand",
+                "dummy2_lhand",
+                "dummy3_weapon",
+            ):
+                rec("non_weapon_acc_on_weapon_dummy", (k, hid, ep, ent.get("attachBone"), ent.get("sourceMesh")))
             for th in target_heroes:
                 if th in hero_bones and bn and bn not in hero_bones[th][1]:
                     rec("missing_attach_bone", (th, ent["attachBone"], k, ent["sourceMesh"]))

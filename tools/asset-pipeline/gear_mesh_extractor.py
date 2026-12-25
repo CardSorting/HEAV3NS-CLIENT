@@ -36,6 +36,7 @@ from glb_writer import (
     export_modular_animated_gear_glb,
     has_real_scene_motion,
     has_static_anim_pose_offset,
+    transform_point_row,
 )
 from kom import KomIndex
 from ksm import KsmFile, parse_ksm
@@ -853,14 +854,22 @@ def extract_gear_meshes(
         ksm_by_hero[hero_id] = parse_ksm(ksm_raw)
 
     needed_ids: set[int] = set()
+    expected_equip_pos: dict[int, str] = {}
     for prod in cs_manifest["products"]:
-        needed_ids.add(int(prod["productId"]))
+        pid = int(prod["productId"])
+        needed_ids.add(pid)
+        if prod.get("equipPos"):
+            expected_equip_pos[pid] = prod["equipPos"]
         for comp in prod.get("packageItems", []):
-            needed_ids.add(int(comp["item_id"]))
+            cid = int(comp["item_id"])
+            needed_ids.add(cid)
+            if comp.get("equipPos") and cid not in expected_equip_pos:
+                expected_equip_pos[cid] = comp["equipPos"]
 
     # Authoritative load order: 2015 ClientScript/Major/Item.lua FIRST (contains finalized
     # Bip01_Spine1 bones, UT_ATTACH_ANIM flags, per-hero offsets/scales/rotates, and FX),
-    # then fill any legacy IDs absent from 2015 using JoySwordCloud 2013 Item.lua!
+    # then fill any legacy IDs absent from 2015 OR whose numeric ID was reassigned to a
+    # different equipPos in 2015 (e.g. PC-bang ID collisions like 87050) using 2013 Item.lua!
     item_lua_2013 = elsword_root / "ClientScript" / "Major" / "Item.lua"
     model_meta: dict[int, dict[str, Any]] = {}
     particle_specs: dict[str, dict[str, Any]] = {}
@@ -872,11 +881,25 @@ def extract_gear_meshes(
             print(f"Resolved {len(model_meta)} authoritative gear model definitions from 2015 Item.lua")
         particle_specs = _parse_particle_sequences(elsword_root_2015)
 
-    missing_ids = needed_ids - set(model_meta.keys())
-    if missing_ids and item_lua_2013.exists():
-        model_meta_2013 = _parse_item_models(item_lua_2013, missing_ids)
-        model_meta.update(model_meta_2013)
-        print(f"Resolved {len(model_meta_2013)} legacy gear model definitions from 2013 Item.lua")
+    slot_mismatch_ids = {
+        iid
+        for iid, meta in model_meta.items()
+        if iid in expected_equip_pos
+        and meta.get("equip_pos")
+        and meta["equip_pos"] != expected_equip_pos[iid]
+    }
+    fallback_ids = (needed_ids - set(model_meta.keys())) | slot_mismatch_ids
+    if fallback_ids and item_lua_2013.exists():
+        model_meta_2013 = _parse_item_models(item_lua_2013, fallback_ids)
+        for iid, m13 in model_meta_2013.items():
+            if iid not in model_meta or (
+                iid in slot_mismatch_ids and m13.get("equip_pos") == expected_equip_pos.get(iid)
+            ):
+                model_meta[iid] = m13
+        print(
+            f"Resolved {len(model_meta_2013)} legacy/slot-aligned gear model definitions from 2013 Item.lua "
+            f"({len(slot_mismatch_ids)} slot-collision overrides)"
+        )
     for pk, pv in _parse_particle_sequences(elsword_root).items():
         if pk not in particle_specs:
             particle_specs[pk] = pv
@@ -980,6 +1003,16 @@ def extract_gear_meshes(
         xms = xscene.all_meshes()
         if not xms:
             return ("", [])
+        # Reject world-scale sky-beam FX meshes (> 25m span, e.g. Acce_HighlightMagical 57m beam)
+        all_pts = [transform_point_row(p, xm.world_matrix) for xm in xms for p in xm.positions]
+        if all_pts:
+            span = max(
+                max(p[0] for p in all_pts) - min(p[0] for p in all_pts),
+                max(p[1] for p in all_pts) - min(p[1] for p in all_pts),
+                max(p[2] for p in all_pts) - min(p[2] for p in all_pts),
+            )
+            if span > 2500.0:
+                return ("", [])
         tex_loader = _make_xet_tex_loader(kom, xet_map)
         fx_clips: list[str] = []
         has_skin = any(xm.skin_weights and any(m.texture for m in xm.materials) for xm in xms)
