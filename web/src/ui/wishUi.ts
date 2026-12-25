@@ -29,11 +29,24 @@ import {
 } from "../gacha/wishRenderer.ts";
 import { WishRitualStage } from "../gacha/wishRitualCanvas.ts";
 import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
+import { generateIdempotencyKey } from "../net/onlineServiceClient.ts";
+import type { WishSettlementResult } from "../net/onlineSyncBridge.ts";
 
 export interface WishControllerCallbacks {
   ensureCatalogSources: () => Promise<BannerCatalogSources | null>;
   getActiveHeroId: () => string;
-  onGrantPrize: (prize: GachaPrizeSpec, equipImmediately: boolean) => void;
+  onGrantPrize: (
+    prize: GachaPrizeSpec,
+    equipImmediately: boolean,
+    options?: { alreadyGranted?: boolean }
+  ) => void;
+  onSettleWish?: (req: {
+    bannerId: GachaBannerId;
+    count: 1 | 10;
+    heroId: string;
+    idempotencyKey: string;
+  }) => Promise<WishSettlementResult>;
+  onProfileDirty?: (flushNow?: boolean) => void;
   onTryOnPrize3d: (prize: GachaPrizeSpec) => void;
   onOpenPhotoMode: () => void;
   onOpenTreasury?: (tab: "store" | "convert" | "odds") => void;
@@ -94,6 +107,7 @@ export class WishController {
   private pageCloseTimer: ReturnType<typeof setTimeout> | null = null;
   private toastMsg = "";
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private wishInFlight = false;
 
   constructor(rootEl: HTMLElement, economy: EconomyLedger, cb: WishControllerCallbacks) {
     this.rootEl = rootEl;
@@ -143,7 +157,8 @@ export class WishController {
 
     this.ritual = new WishRitualStage(this.ritualEl, this.audio, {
       onEquipPrize: (prize) => {
-        this.cb.onGrantPrize(prize, true);
+        this.cb.onGrantPrize(prize, true, { alreadyGranted: true });
+        this.cb.onProfileDirty?.(true);
         this.close();
       },
       onOpenPhotoMode: () => {
@@ -151,7 +166,7 @@ export class WishController {
         this.cb.onOpenPhotoMode();
       },
       onWishAgain: (count) => {
-        this.executeWish(count);
+        void this.executeWish(count);
       },
       onOpenExchange: () => {
         this.openDrawerWithSmartRouting("exchange");
@@ -159,6 +174,7 @@ export class WishController {
       onShatterAllCrystals: () => {
         const res = this.engine.shatterAllCrystals();
         if (res.ok) {
+          this.cb.onProfileDirty?.(true);
           const bonus = res.vouchersForged > 0 ? ` · 🎉 FORGED +${res.vouchersForged} 🎫!` : "";
           this.showToast(
             `⚒ Shattered ${res.countBroken} Relics → +${res.astralsGained} ✦ · +${res.shardsGained} ✧${bonus}`
@@ -170,6 +186,7 @@ export class WishController {
       onClaimAbundanceMilestone: (threshold) => {
         const res = this.engine.claimAbundanceMilestone(threshold);
         if (res.ok && res.milestone) {
+          this.cb.onProfileDirty?.(true);
           this.showToast(`🎁 Abundance Bonus Claimed: ${res.milestone.label}!`);
           return true;
         }
@@ -531,30 +548,82 @@ export class WishController {
     if (this.openState && !this.ritual.isActive()) this.render();
   }
 
-  private executeWish(count: 1 | 10): void {
-    const pool = this.getPool(this.activeBannerId, this.resonanceHeroId);
+  private async executeWish(count: 1 | 10): Promise<void> {
+    if (this.wishInFlight) {
+      this.showToast("Settling your Celestial Wish...");
+      return;
+    }
+    const bannerId = this.activeBannerId;
+    const heroId = this.resonanceHeroId;
+    const pool = this.getPool(bannerId, heroId);
     if (!pool) {
       this.showToast("Starlight catalog is still aligning — try again in a moment.");
       return;
     }
-    const outcome = this.engine.executeWish(this.activeBannerId, count, this.resonanceHeroId, pool);
-    if (!outcome.ok) {
-      if (/insufficient|astrals/i.test(outcome.error ?? "")) {
+
+    const precheck = this.engine.prevalidateWish(bannerId, count);
+    if (!precheck.ok) {
+      if (/insufficient|astrals/i.test(precheck.error ?? "")) {
         this.openDrawerWithSmartRouting("exchange");
       }
-      this.showToast(outcome.error ?? "Unable to cast wish.");
+      this.showToast(precheck.error ?? "Unable to cast wish.");
       return;
     }
 
-    // Atomic Commit-Before-Animation: grant every won 3D outfit / weapon / mount / pet immediately!
-    for (const r of outcome.results) {
-      this.cb.onGrantPrize(r.prize, false);
-    }
+    this.wishInFlight = true;
+    let settled: WishSettlementResult = { ok: true, settledOnline: false };
+    try {
+      if (this.cb.onSettleWish) {
+        settled = await this.cb.onSettleWish({
+          bannerId,
+          count,
+          heroId,
+          idempotencyKey: generateIdempotencyKey("wish"),
+        });
+        if (!settled.ok) {
+          if (settled.wallet) {
+            this.economy.reconcileAuthoritativeWallet(settled.wallet);
+          }
+          if (/insufficient|astrals/i.test(settled.error ?? "")) {
+            this.openDrawerWithSmartRouting("exchange");
+          }
+          this.showToast(settled.error ?? "Wish could not be completed by server.");
+          return;
+        }
+      }
 
-    // Pause background hall media while full-screen Celestial Ritual takes over (0 dual decode cost & 0 chat spoiler!)
-    this.atmosphere.stop();
-    this.videoEl.pause();
-    this.ritual.start(outcome);
+      const outcome = this.engine.executeWish(bannerId, count, heroId, pool, {
+        serverSettled: settled.settledOnline,
+        authoritativeWallet: settled.wallet,
+        spentTickets: settled.spent_tickets,
+        spentAstrals: settled.spent_astrals,
+        receiptId: settled.tx_id,
+      });
+      if (!outcome.ok) {
+        if (/insufficient|astrals/i.test(outcome.error ?? "")) {
+          this.openDrawerWithSmartRouting("exchange");
+        }
+        this.showToast(outcome.error ?? "Unable to cast wish.");
+        return;
+      }
+
+      // Atomic Commit-Before-Animation: grant every won 3D outfit / weapon / mount / pet immediately
+      // and flush authoritative inventory + companions + gacha state straight to the cloud profile!
+      for (const r of outcome.results) {
+        this.cb.onGrantPrize(r.prize, false);
+      }
+      this.cb.onProfileDirty?.(true);
+
+      // Pause background hall media while full-screen Celestial Ritual takes over (0 dual decode cost & 0 chat spoiler!)
+      this.atmosphere.stop();
+      this.videoEl.pause();
+      this.ritual.start(outcome);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Wish failed due to a network error.";
+      this.showToast(msg);
+    } finally {
+      this.wishInFlight = false;
+    }
   }
 
   public render(): void {
@@ -597,7 +666,7 @@ export class WishController {
           this.render();
         },
         onWish: (count) => {
-          this.executeWish(count);
+          void this.executeWish(count);
         },
         onTryOnPrize: (prize) => {
           this.cb.onClickSfx?.();
@@ -632,11 +701,13 @@ export class WishController {
         },
         onClaimDiary: () => {
           const res = this.economy.claimDailyDiary();
+          if (res.ok) this.cb.onProfileDirty?.(true);
           this.showToast(res.ok ? `✦ Claimed ${res.reward?.label}!` : res.error ?? "Already claimed.");
         },
         onClaimDailyFreeVoucher: () => {
           const res = this.economy.claimDailyFreeVoucher();
           if (res.ok) {
+            this.cb.onProfileDirty?.(true);
             this.audio.playReveal(4);
             this.showToast("🎁 Daily Abundance Gift: +1 🎫 Starlight Voucher claimed!");
           } else {
@@ -646,6 +717,7 @@ export class WishController {
         onClaimAbundanceMilestone: (threshold) => {
           const res = this.engine.claimAbundanceMilestone(threshold);
           if (res.ok && res.milestone) {
+            this.cb.onProfileDirty?.(true);
             this.audio.playReveal(5);
             this.showToast(`🎁 Claimed: ${res.milestone.label}!`);
           } else {
@@ -661,13 +733,17 @@ export class WishController {
             }
           }
           if (claimed > 0) {
+            this.cb.onProfileDirty?.(true);
             this.audio.playReveal(5);
             this.showToast(`🎁 Claimed ${claimed} Milestone Chests!`);
           }
         },
         onClaimCommission: (id) => {
           const res = this.economy.claimCommission(id);
-          if (res.ok) this.showToast(`✦ +${res.astrals} Astrals!`);
+          if (res.ok) {
+            this.cb.onProfileDirty?.(true);
+            this.showToast(`✦ +${res.astrals} Astrals!`);
+          }
         },
         onGoToCommission: (id) => {
           this.cb.onClickSfx?.();
@@ -676,7 +752,10 @@ export class WishController {
         },
         onClaimDailyBonus: () => {
           const res = this.economy.claimDailyAllClearBonus();
-          if (res.ok) this.showToast(`🎁 +${res.astrals} Astrals!`);
+          if (res.ok) {
+            this.cb.onProfileDirty?.(true);
+            this.showToast(`🎁 +${res.astrals} Astrals!`);
+          }
         },
         onClaimAllDaily: () => {
           const comms = this.economy.getDailyCommissions();
@@ -692,17 +771,20 @@ export class WishController {
             if (b.ok) totalAstrals += b.astrals;
           }
           if (totalAstrals > 0) {
+            this.cb.onProfileDirty?.(true);
             this.audio.playReveal(4);
             this.showToast(`⚡ Claimed All: +${totalAstrals} ✦!`);
           }
         },
         onRedeemExchange: (offerId) => {
           const res = this.economy.redeemExchangeOffer(offerId, 1);
+          if (res.ok) this.cb.onProfileDirty?.(true);
           this.showToast(res.ok ? "✦ Exchanged cleanly!" : res.error ?? "Exchange unavailable.");
         },
         onShatterCrystal: (itemId, qty) => {
           const res = this.engine.shatterCrystal(itemId, qty);
           if (res.ok) {
+            this.cb.onProfileDirty?.(true);
             this.audio.playCrystalShatter();
             const bonus = res.vouchersForged > 0 ? ` · 🎉 FORGED +${res.vouchersForged} 🎫!` : "";
             this.showToast(
@@ -715,6 +797,7 @@ export class WishController {
         onShatterByGrade: (grade) => {
           const res = this.engine.shatterByGrade(grade);
           if (res.ok) {
+            this.cb.onProfileDirty?.(true);
             this.audio.playCrystalShatter();
             const bonus = res.vouchersForged > 0 ? ` · 🎉 FORGED +${res.vouchersForged} 🎫!` : "";
             this.showToast(
@@ -727,6 +810,7 @@ export class WishController {
         onShatterAllCrystals: () => {
           const res = this.engine.shatterAllCrystals();
           if (res.ok) {
+            this.cb.onProfileDirty?.(true);
             this.audio.playCrystalShatter();
             const bonus = res.vouchersForged > 0 ? ` · 🎉 FORGED +${res.vouchersForged} 🎫!` : "";
             this.showToast(
@@ -739,6 +823,7 @@ export class WishController {
         onToggleCrystalLock: (itemId) => {
           this.cb.onClickSfx?.();
           const nowLocked = this.engine.toggleCrystalLock(itemId);
+          this.cb.onProfileDirty?.(false);
           this.showToast(nowLocked ? "🔒 Relic locked (protected from Break All)." : "🔓 Relic unlocked.");
         },
         onActivateBlessing: () => {
@@ -747,18 +832,23 @@ export class WishController {
             return;
           }
           const res = this.economy.activateBlessingPass(30);
+          this.cb.onProfileDirty?.(true);
           this.showToast(
             `🌙 Blessing of the Astral Sky active! +${res.instantAstrals + res.dailyAstrals} ✦ granted.`
           );
         },
         onClaimDailyBlessing: () => {
           const res = this.economy.claimDailyBlessing();
-          if (res.ok) this.showToast(`🌙 Claimed daily Blessing (+${res.astrals} ✦)!`);
+          if (res.ok) {
+            this.cb.onProfileDirty?.(true);
+            this.showToast(`🌙 Claimed daily Blessing (+${res.astrals} ✦)!`);
+          }
         },
         onRedeemSpark: (prize) => {
           const res = this.engine.redeemSpark(this.activeBannerId, prize);
           if (res.ok) {
             this.cb.onGrantPrize(prize, true);
+            this.cb.onProfileDirty?.(true);
             this.showToast(`🌟 Sparked ${prize.name}! Pity counter preserved.`);
             this.drawer = "none";
           } else {
@@ -769,6 +859,7 @@ export class WishController {
           const res = this.engine.redeemStandardSelector(prize);
           if (res.ok) {
             this.cb.onGrantPrize(prize, true);
+            this.cb.onProfileDirty?.(true);
             this.showToast(`👑 Claimed ${prize.name} from the 300-Pull Grand Selector!`);
             this.drawer = "none";
           } else {

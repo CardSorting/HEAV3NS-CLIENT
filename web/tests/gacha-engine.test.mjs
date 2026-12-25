@@ -748,3 +748,57 @@ test("Pure Narrative RP EconomyLedger, AudioSynth & Client Wiring Contracts", ()
   assert.equal(resolveSmartDiaryTab({ checkinReady: false, tasksClaimable: false, milestonesClaimable: true }), "milestones");
   assert.equal(resolveSmartDiaryTab({ checkinReady: false, tasksClaimable: false, milestonesClaimable: false }), "checkin");
 });
+
+test("GachaEngine & EconomyLedger server-settled paid-delivery guarantee, zero-drop cloud snapshot round-trip & WishController wiring", () => {
+  const sources = loadLiveCatalogSources();
+  const pool = buildAttunedBannerPool("ib_starlight_choir", "elsword", sources);
+
+  // 1. Server-settled paid-delivery guarantee: even if local wallet drifted to 0 after server
+  //    debited POST /v1/economy/wish, serverSettled=true NEVER drops paid pulls!
+  const eco = new EconomyLedger(false);
+  eco.setAstrals(0);
+  eco.reconcileAuthoritativeWallet({ astrals: 0, limitedVouchers: 0, standardTickets: 0 });
+  const engine = new GachaEngine(eco, { persist: false });
+  assert.equal(engine.prevalidateWish("ib_starlight_choir", 10).ok, false);
+
+  const settledPull = engine.executeWish("ib_starlight_choir", 10, "elsword", pool, {
+    serverSettled: true,
+    authoritativeWallet: { astrals: 1440, limitedVouchers: 0, standardTickets: 10 },
+    spentTickets: 5,
+    spentAstrals: 800,
+    receiptId: "wish_srv_tx_01",
+  });
+  assert.equal(settledPull.ok, true, "Server-settled wish must NEVER fail local deduction");
+  assert.equal(settledPull.receiptId, "wish_srv_tx_01");
+  assert.equal(settledPull.results.length, 10);
+  assert.equal(eco.getWallet().astrals, 1440 + settledPull.celebrationAstralsAwarded);
+
+  // 2. Full cloud snapshot round-trip for EconomyLedger + GachaEngine
+  eco.claimDailyDiary();
+  eco.claimDailyFreeVoucher();
+  const ecoSnap = eco.exportCloudSnapshot();
+  const gachaSnap = engine.exportCloudSnapshot();
+
+  const eco2 = new EconomyLedger(false);
+  const engine2 = new GachaEngine(eco2, { persist: false });
+  assert.equal(eco2.hydrateFromCloudSnapshot(ecoSnap), true);
+  assert.equal(engine2.hydrateFromCloudSnapshot(gachaSnap), true);
+  assert.equal(eco2.getWallet().astrals, eco.getWallet().astrals);
+  assert.equal(eco2.getWallet().limitedVouchers, eco.getWallet().limitedVouchers);
+  assert.equal(eco2.getWallet().lumenShards, eco.getWallet().lumenShards);
+  assert.equal(eco2.getDiaryStatus().claimedToday, true);
+  assert.equal(eco2.canClaimDailyFreeVoucher(), false);
+  assert.equal(engine2.getLanePity("ice_burner").totalPulls, 10);
+  assert.equal(engine2.getBannerCrests("ib_starlight_choir"), 10);
+
+  // 3. Static wiring proofs: WishController settles online via settleGachaWishOrder, guards double-taps,
+  //    flushes profile after grants/claims, and equips without duplicating already-granted Bag items!
+  const wishUiTs = fs.readFileSync(path.join(WEB_ROOT, "src/ui/wishUi.ts"), "utf8");
+  const mainTs = fs.readFileSync(path.join(WEB_ROOT, "src/main.ts"), "utf8");
+  assert.ok(wishUiTs.includes("private wishInFlight = false"), "WishController must guard double-tap wishes");
+  assert.ok(wishUiTs.includes("this.cb.onSettleWish("), "WishController must settle wishes server-first");
+  assert.ok(wishUiTs.includes("alreadyGranted: true"), "Equip Now must reuse already-granted Bag item without duplicating");
+  assert.ok(mainTs.includes("onlineSyncRef.settleGachaWishOrder("), "main.ts must wire WishController to settleGachaWishOrder");
+  assert.ok(mainTs.includes("inventory.equipDeliveredItemsOrAdd("), "main.ts must prevent duplicate Bag items on Equip Now");
+  assert.ok(mainTs.includes("wishCtrl.engine.exportCloudSnapshot()"), "main.ts must persist GachaEngine cloud snapshot");
+});

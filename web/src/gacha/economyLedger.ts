@@ -237,6 +237,170 @@ export class EconomyLedger {
     this.emit();
   }
 
+  /** Reconciles server-authoritative wallet balances returned by `POST /v1/economy/wish`, `convert-kc`, or `promo`. */
+  public reconcileAuthoritativeWallet(serverWallet: {
+    astrals?: number;
+    limitedVouchers?: number;
+    standardTickets?: number;
+    radiantStardust?: number;
+    lumenShards?: number;
+  }): void {
+    let changed = false;
+    if (typeof serverWallet.astrals === "number" && Number.isFinite(serverWallet.astrals)) {
+      const next = Math.max(0, Math.floor(serverWallet.astrals));
+      if (this.wallet.astrals !== next) {
+        this.wallet.astrals = next;
+        changed = true;
+      }
+    }
+    if (typeof serverWallet.limitedVouchers === "number" && Number.isFinite(serverWallet.limitedVouchers)) {
+      const next = Math.max(0, Math.floor(serverWallet.limitedVouchers));
+      if (this.wallet.limitedVouchers !== next) {
+        this.wallet.limitedVouchers = next;
+        changed = true;
+      }
+    }
+    if (typeof serverWallet.standardTickets === "number" && Number.isFinite(serverWallet.standardTickets)) {
+      const next = Math.max(0, Math.floor(serverWallet.standardTickets));
+      if (this.wallet.standardTickets !== next) {
+        this.wallet.standardTickets = next;
+        changed = true;
+      }
+    }
+    if (typeof serverWallet.radiantStardust === "number" && Number.isFinite(serverWallet.radiantStardust)) {
+      const next = Math.max(0, Math.floor(serverWallet.radiantStardust));
+      if (this.wallet.radiantStardust !== next) {
+        this.wallet.radiantStardust = next;
+        changed = true;
+      }
+    }
+    if (typeof serverWallet.lumenShards === "number" && Number.isFinite(serverWallet.lumenShards)) {
+      const next = Math.max(0, Math.floor(serverWallet.lumenShards));
+      if (this.wallet.lumenShards !== next) {
+        this.wallet.lumenShards = next;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.emit();
+    }
+  }
+
+  /** Exports a compact cloud snapshot for `profile.economy_json`. */
+  public exportCloudSnapshot(): Record<string, unknown> {
+    this.ensureTodayCommissions();
+    this.ensureCurrentMonth();
+    return {
+      version: 2,
+      wallet: this.getWallet(),
+      diaryDayIndex: this.diaryDayIndex,
+      diaryLastClaimKey: this.diaryLastClaimKey,
+      dailyFreeVoucherClaimKey: this.dailyFreeVoucherClaimKey,
+      commissionsDateKey: this.commissionsDateKey,
+      completedCommissions: Array.from(this.completedCommissions),
+      claimedCommissions: Array.from(this.claimedCommissions),
+      dailyBonusClaimed: this.dailyBonusClaimed,
+      discoveredRealms: Array.from(this.discoveredRealms).slice(0, 64),
+      completedStoryTemplates: Array.from(this.completedStoryTemplates).slice(0, 64),
+      monthlyPurchaseMonthKey: this.monthlyPurchaseMonthKey,
+      monthlyPurchaseCounts: { ...this.monthlyPurchaseCounts },
+    };
+  }
+
+  /** Hydrates full wallet & RP economy progression from authoritative cloud `profile.economy_json`. */
+  public hydrateFromCloudSnapshot(raw: Record<string, unknown> | null | undefined): boolean {
+    if (!raw || typeof raw !== "object") return false;
+    let changed = false;
+
+    const w = raw.wallet && typeof raw.wallet === "object"
+      ? (raw.wallet as Record<string, unknown>)
+      : null;
+    if (w) {
+      if (typeof w.astrals === "number" && Number.isFinite(w.astrals)) {
+        this.wallet.astrals = Math.max(0, Math.floor(w.astrals));
+        changed = true;
+      }
+      if (typeof w.limitedVouchers === "number" && Number.isFinite(w.limitedVouchers)) {
+        this.wallet.limitedVouchers = Math.max(0, Math.floor(w.limitedVouchers));
+        changed = true;
+      }
+      if (typeof w.standardTickets === "number" && Number.isFinite(w.standardTickets)) {
+        this.wallet.standardTickets = Math.max(0, Math.floor(w.standardTickets));
+        changed = true;
+      }
+      if (typeof w.radiantStardust === "number" && Number.isFinite(w.radiantStardust)) {
+        this.wallet.radiantStardust = Math.max(0, Math.floor(w.radiantStardust));
+        changed = true;
+      }
+      if (typeof w.lumenShards === "number" && Number.isFinite(w.lumenShards)) {
+        this.wallet.lumenShards = Math.max(0, Math.floor(w.lumenShards));
+        changed = true;
+      }
+      if (typeof w.blessingDaysRemaining === "number" && Number.isFinite(w.blessingDaysRemaining)) {
+        this.wallet.blessingDaysRemaining = Math.max(0, Math.floor(w.blessingDaysRemaining));
+        changed = true;
+      }
+      if (typeof w.blessingClaimedTodayKey === "string" || w.blessingClaimedTodayKey === null) {
+        this.wallet.blessingClaimedTodayKey = w.blessingClaimedTodayKey as string | null;
+        changed = true;
+      }
+    }
+
+    if (raw.version === 2) {
+      if (typeof raw.diaryDayIndex === "number" && Number.isFinite(raw.diaryDayIndex)) {
+        this.diaryDayIndex = Math.max(0, Math.floor(raw.diaryDayIndex));
+      }
+      if (typeof raw.diaryLastClaimKey === "string" || raw.diaryLastClaimKey === null) {
+        this.diaryLastClaimKey = raw.diaryLastClaimKey as string | null;
+      }
+      if (typeof raw.dailyFreeVoucherClaimKey === "string" || raw.dailyFreeVoucherClaimKey === null) {
+        this.dailyFreeVoucherClaimKey = raw.dailyFreeVoucherClaimKey as string | null;
+      }
+      if (typeof raw.commissionsDateKey === "string") {
+        this.commissionsDateKey = raw.commissionsDateKey;
+      }
+      if (Array.isArray(raw.completedCommissions)) {
+        this.completedCommissions.clear();
+        for (const id of raw.completedCommissions) {
+          if (typeof id === "string") this.completedCommissions.add(id as DailyCommissionId);
+        }
+      }
+      if (Array.isArray(raw.claimedCommissions)) {
+        this.claimedCommissions.clear();
+        for (const id of raw.claimedCommissions) {
+          if (typeof id === "string") this.claimedCommissions.add(id as DailyCommissionId);
+        }
+      }
+      if (typeof raw.dailyBonusClaimed === "boolean") {
+        this.dailyBonusClaimed = raw.dailyBonusClaimed;
+      }
+      if (Array.isArray(raw.discoveredRealms)) {
+        this.discoveredRealms.clear();
+        for (const r of raw.discoveredRealms) {
+          if (typeof r === "string" && r) this.discoveredRealms.add(r);
+        }
+      }
+      if (Array.isArray(raw.completedStoryTemplates)) {
+        this.completedStoryTemplates.clear();
+        for (const s of raw.completedStoryTemplates) {
+          if (typeof s === "string" && s) this.completedStoryTemplates.add(s);
+        }
+      }
+      if (typeof raw.monthlyPurchaseMonthKey === "string") {
+        this.monthlyPurchaseMonthKey = raw.monthlyPurchaseMonthKey;
+      }
+      if (raw.monthlyPurchaseCounts && typeof raw.monthlyPurchaseCounts === "object") {
+        this.monthlyPurchaseCounts = { ...(raw.monthlyPurchaseCounts as Record<string, number>) };
+      }
+      changed = true;
+    }
+
+    if (changed) {
+      this.emit();
+    }
+    return changed;
+  }
+
   public canAffordPull(
     currencyKind: "limited" | "standard",
     ticketCost: number,

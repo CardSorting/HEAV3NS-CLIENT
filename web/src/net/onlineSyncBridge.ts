@@ -86,6 +86,34 @@ export interface SyncBridgeDiagnostics {
   sseActive: boolean;
 }
 
+export interface WishSettlementResult {
+  ok: boolean;
+  settledOnline: boolean;
+  queuedOffline?: boolean;
+  tx_id?: string;
+  receipt_hash?: string;
+  deduplicated?: boolean;
+  spent_tickets?: number;
+  spent_astrals?: number;
+  wallet?: {
+    astrals?: number;
+    limitedVouchers?: number;
+    standardTickets?: number;
+    radiantStardust?: number;
+    lumenShards?: number;
+  };
+  pity?: {
+    fiveStarPity?: number;
+    fourStarPity?: number;
+    totalPulls?: number;
+  };
+  revision?: number;
+  drops?: Array<{ pull_index: number; rarity: number; reward_id: string }>;
+  classification?: string;
+  retryable?: boolean;
+  error?: string;
+}
+
 const OUTBOX_STORAGE_KEY = "heav3ns_sync_outbox_v1";
 const MAX_OUTBOX_ITEMS = 64;
 const BROADCAST_CHANNEL_NAME = "heav3ns_online_sync_v1";
@@ -388,6 +416,71 @@ export class OnlineSyncBridge {
     };
   }
 
+  /**
+   * Executes a server-authoritative Gacha Wish (`POST /v1/economy/wish`) with `Idempotency-Key`:
+   * - Flushes any pending dirty profile patch first so recently claimed free diary/voucher/shatter
+   *   rewards are committed on the server before wish balance verification.
+   * - Returns authoritative `wallet`, `tx_id`, `pity`, and `revision` on accept.
+   * - Hard server reject (insufficient currency / cap / containment) returns `ok: false` so the
+   *   client never grants phantom pulls or silently swallows errors.
+   * - Queues in durable FIFO outbox ONLY on retryable transient transport drops.
+   */
+  public async settleGachaWishOrder(
+    bannerId: string,
+    count: 1 | 10 = 1,
+    idempotencyKey = generateIdempotencyKey("wish")
+  ): Promise<WishSettlementResult> {
+    if (!this.client.isAuthenticated()) {
+      return { ok: true, settledOnline: false, queuedOffline: false };
+    }
+    if (this.syncTimer || this.pendingPatch || this.profileFlushInFlight) {
+      await this.flushProfileSync();
+    }
+    const res = await this.client.castGachaWish(bannerId, count, idempotencyKey);
+    if (res.ok) {
+      if (res.revision) {
+        this.broadcastCrossTab({ type: "profile_rev", revision: res.revision });
+      }
+      return {
+        ok: true,
+        settledOnline: true,
+        tx_id: res.tx_id,
+        receipt_hash: res.receipt_hash,
+        deduplicated: res.deduplicated,
+        spent_tickets: res.spent_tickets,
+        spent_astrals: res.spent_astrals,
+        wallet: res.wallet,
+        pity: res.pity,
+        revision: res.revision,
+        drops: res.drops,
+      };
+    }
+    if (res.retryable) {
+      this.pushOutbox({
+        id: idempotencyKey,
+        kind: "gacha_wish",
+        idempotencyKey,
+        bannerId,
+        count,
+        createdAtMs: Date.now(),
+      });
+      return {
+        ok: true,
+        settledOnline: false,
+        queuedOffline: true,
+        retryable: true,
+        error: res.error,
+      };
+    }
+    return {
+      ok: false,
+      settledOnline: false,
+      classification: res.classification,
+      retryable: false,
+      error: res.error ?? "Wish could not be completed by server.",
+    };
+  }
+
   public async settleOrQueueGachaWish(
     bannerId: string,
     count: 1 | 10 = 1,
@@ -404,24 +497,8 @@ export class OnlineSyncBridge {
       });
       return false;
     }
-    const res = await this.client.castGachaWish(bannerId, count, idempotencyKey);
-    if (res.ok) {
-      if (res.revision) {
-        this.broadcastCrossTab({ type: "profile_rev", revision: res.revision });
-      }
-      return true;
-    }
-    if (res.retryable) {
-      this.pushOutbox({
-        id: idempotencyKey,
-        kind: "gacha_wish",
-        idempotencyKey,
-        bannerId,
-        count,
-        createdAtMs: Date.now(),
-      });
-    }
-    return false;
+    const res = await this.settleGachaWishOrder(bannerId, count, idempotencyKey);
+    return res.ok && res.settledOnline;
   }
 
   /**

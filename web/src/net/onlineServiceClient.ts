@@ -123,6 +123,20 @@ export interface OnlineSettlementResult {
   claimed_count?: number;
   locker_entries?: Array<Record<string, unknown>>;
   owned_product_nos?: number[];
+  spent_tickets?: number;
+  spent_astrals?: number;
+  wallet?: {
+    astrals?: number;
+    limitedVouchers?: number;
+    standardTickets?: number;
+    radiantStardust?: number;
+    lumenShards?: number;
+  };
+  pity?: {
+    fiveStarPity?: number;
+    fourStarPity?: number;
+    totalPulls?: number;
+  };
   revision?: number;
   drops?: Array<{ pull_index: number; rarity: number; reward_id: string }>;
   classification?: string;
@@ -883,10 +897,26 @@ export class OnlineServiceClient {
         return { ok: false, error: parsed.message };
       }
       if (this.profile && typeof raw.kching_balance === "number") {
+        const prevEco =
+          this.profile.economy_json && typeof this.profile.economy_json === "object"
+            ? this.profile.economy_json
+            : {};
+        const prevWallet =
+          prevEco.wallet && typeof prevEco.wallet === "object"
+            ? (prevEco.wallet as Record<string, unknown>)
+            : {};
         this.profile = {
           ...this.profile,
           kching_balance: raw.kching_balance,
           revision: typeof raw.revision === "number" ? raw.revision : this.profile.revision,
+          ...(typeof raw.astrals === "number"
+            ? {
+                economy_json: {
+                  ...prevEco,
+                  wallet: { ...prevWallet, astrals: raw.astrals },
+                },
+              }
+            : {}),
         };
       }
       return raw as unknown as ConvertKcResult;
@@ -915,10 +945,26 @@ export class OnlineServiceClient {
         return { ok: false, error: parsed.message };
       }
       if (this.profile && typeof raw.kching_balance === "number") {
+        const prevEco =
+          this.profile.economy_json && typeof this.profile.economy_json === "object"
+            ? this.profile.economy_json
+            : {};
+        const prevWallet =
+          prevEco.wallet && typeof prevEco.wallet === "object"
+            ? (prevEco.wallet as Record<string, unknown>)
+            : {};
         this.profile = {
           ...this.profile,
           kching_balance: raw.kching_balance,
           revision: typeof raw.revision === "number" ? raw.revision : this.profile.revision,
+          ...(typeof raw.astrals === "number"
+            ? {
+                economy_json: {
+                  ...prevEco,
+                  wallet: { ...prevWallet, astrals: raw.astrals },
+                },
+              }
+            : {}),
         };
       }
       return raw as unknown as RedeemPromoCodeResult;
@@ -1051,16 +1097,42 @@ export class OnlineServiceClient {
           owned_product_nos: Array.isArray(raw.owned_product_nos)
             ? (raw.owned_product_nos as number[])
             : undefined,
+          spent_tickets: typeof raw.spent_tickets === "number" ? raw.spent_tickets : undefined,
+          spent_astrals: typeof raw.spent_astrals === "number" ? raw.spent_astrals : undefined,
+          wallet:
+            raw.wallet && typeof raw.wallet === "object"
+              ? (raw.wallet as OnlineSettlementResult["wallet"])
+              : undefined,
+          pity:
+            raw.pity && typeof raw.pity === "object"
+              ? (raw.pity as OnlineSettlementResult["pity"])
+              : undefined,
           revision: typeof raw.revision === "number" ? raw.revision : undefined,
           drops: Array.isArray(raw.drops)
             ? (raw.drops as OnlineSettlementResult["drops"])
             : undefined,
         };
         if (this.profile) {
+          const prevEco =
+            this.profile.economy_json && typeof this.profile.economy_json === "object"
+              ? this.profile.economy_json
+              : {};
+          const prevWallet =
+            prevEco.wallet && typeof prevEco.wallet === "object"
+              ? (prevEco.wallet as Record<string, unknown>)
+              : {};
           this.profile = {
             ...this.profile,
             kching_balance: result.kching_balance ?? this.profile.kching_balance,
             revision: result.revision ?? this.profile.revision,
+            ...(result.wallet
+              ? {
+                  economy_json: {
+                    ...prevEco,
+                    wallet: { ...prevWallet, ...result.wallet },
+                  },
+                }
+              : {}),
           };
         }
         return result;

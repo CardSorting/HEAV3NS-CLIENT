@@ -803,3 +803,120 @@ test("OnlineSyncBridge settles atomic multi-item Cash Shop orders, blocks phanto
   assert.equal(profilePuts.length, 2, "Must execute follow-up PUT with latest post-purchase inventory");
   assert.equal(profilePuts[1].inventory_json.seq, 2);
 });
+
+test("OnlineSyncBridge.settleGachaWishOrder flushes pending rewards first, reconciles wallet, and blocks phantom pulls on reject", async () => {
+  const callOrder = [];
+  let rev = 1;
+  let astrals = 1600;
+  let limitedVouchers = 2;
+
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const body = init.body ? JSON.parse(String(init.body)) : {};
+    if (u.endsWith("/v1/auth/login")) {
+      return Response.json({
+        ok: true,
+        token: "tok_wish_test",
+        account: { account_id: "acc_w", user_uid: 10300, username: "wcruz3", status: "active", platform_role: "player" },
+        profile: {
+          account_id: "acc_w",
+          user_uid: 10300,
+          username: "wcruz3",
+          selected_unit_uid: null,
+          selected_client_uid: null,
+          kching_balance: 50_000,
+          characters: [],
+          inventory_json: {},
+          cashshop_json: {},
+          economy_json: { wallet: { astrals, limitedVouchers, standardTickets: 10 } },
+          companions_json: {},
+          skills_json: {},
+          poses_json: {},
+          worlds_favorites: ["ruben_village"],
+          revision: rev,
+          updated_at: "2026-12-25T11:00:00Z",
+        },
+      });
+    }
+    if (u.endsWith("/v1/profile/state")) {
+      callOrder.push("profile_put");
+      if (typeof body.economy_json?.wallet?.limitedVouchers === "number") {
+        limitedVouchers = body.economy_json.wallet.limitedVouchers;
+      }
+      rev += 1;
+      return Response.json({
+        ok: true,
+        profile: {
+          account_id: "acc_w",
+          user_uid: 10300,
+          username: "wcruz3",
+          selected_unit_uid: null,
+          selected_client_uid: null,
+          kching_balance: 50_000,
+          characters: [],
+          inventory_json: {},
+          cashshop_json: {},
+          economy_json: { wallet: { astrals, limitedVouchers, standardTickets: 10 } },
+          companions_json: {},
+          skills_json: {},
+          poses_json: {},
+          worlds_favorites: ["ruben_village"],
+          revision: rev,
+          updated_at: "2026-12-25T11:00:01Z",
+        },
+      });
+    }
+    if (u.endsWith("/v1/economy/wish")) {
+      callOrder.push(`wish:${body.banner_id}:${body.count}`);
+      if (body.banner_id === "reject_broke") {
+        return Response.json(
+          { ok: false, retryable: false, error: { code: "validation_error", message: "Insufficient wish currency." } },
+          { status: 400 }
+        );
+      }
+      const used = Math.min(limitedVouchers, body.count);
+      limitedVouchers -= used;
+      const spentAstrals = (body.count - used) * 160;
+      astrals -= spentAstrals;
+      rev += 1;
+      return Response.json({
+        ok: true,
+        tx_id: `wish_tx_${rev}`,
+        receipt_hash: "e".repeat(64),
+        spent_tickets: used,
+        spent_astrals: spentAstrals,
+        wallet: { astrals, limitedVouchers, standardTickets: 10, radiantStardust: 2, lumenShards: 0 },
+        pity: { fiveStarPity: body.count, fourStarPity: 0, totalPulls: body.count },
+        drops: [{ pull_index: 1, rarity: 4, reward_id: "ib_r4_1" }],
+        revision: rev,
+      });
+    }
+    return Response.json({ ok: true });
+  };
+
+  let localLimited = 3; // Simulates claiming +1 Daily Free Voucher right before wishing!
+  const client = new OnlineServiceClient("http://127.0.0.1:8080", mockFetch, "");
+  const bridge = new OnlineSyncBridge(client, {
+    collectPatch: () => ({
+      economy_json: { wallet: { astrals, limitedVouchers: localLimited, standardTickets: 10 } },
+    }),
+  }, 5000);
+  await bridge.loginAccount("wcruz3", "StrongPass!2026");
+
+  // Schedule dirty profile (claimed free voucher) then immediately settle a 10-pull wish
+  bridge.scheduleProfileSync();
+  const res = await bridge.settleGachaWishOrder("ib_starlight_choir", 10, "idem-wish-order-1");
+  assert.equal(res.ok, true);
+  assert.equal(res.settledOnline, true);
+  assert.deepEqual(callOrder, ["profile_put", "wish:ib_starlight_choir:10"], "Pending reward patch must flush BEFORE POST /v1/economy/wish");
+  assert.equal(res.spent_tickets, 3, "Server must see the newly flushed 3rd limited voucher");
+  assert.equal(res.spent_astrals, 7 * 160);
+  assert.equal(res.wallet?.astrals, 1600 - 7 * 160);
+  assert.equal(client.profile?.economy_json?.wallet?.astrals, 1600 - 7 * 160);
+
+  // Hard server rejection MUST return ok=false and NOT enqueue in offline outbox
+  const rej = await bridge.settleGachaWishOrder("reject_broke", 10, "idem-wish-order-rej");
+  assert.equal(rej.ok, false);
+  assert.equal(rej.settledOnline, false);
+  assert.equal(bridge.getOutboxLength(), 0);
+});

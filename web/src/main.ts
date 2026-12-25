@@ -30,6 +30,7 @@ import {
 } from "./scene/atmosphereEngine";
 import { PhotoModeController } from "./ui/photoModeUi";
 import { NowPlayingToast } from "./ui/nowPlayingToast";
+import { isAccessorySlot } from "./inventory/types";
 import { EconomyLedger } from "./gacha/economyLedger";
 import type { CrystalFillerManifest, DungeonEquipManifest } from "./gacha/types";
 import { buildGearEntriesFromDungeonManifest } from "./scene/equipmentVisuals";
@@ -335,6 +336,11 @@ async function bootstrap(): Promise<void> {
       }
       sparringRef?.syncPlayerEquipped(equipped);
       uiSfxRef?.play("equip");
+      if (!hydratingCloudProfile) {
+        onlineSyncRef?.scheduleProfileSync();
+      }
+    },
+    onInventoryChanged() {
       if (!hydratingCloudProfile) {
         onlineSyncRef?.scheduleProfileSync();
       }
@@ -1722,7 +1728,21 @@ async function bootstrap(): Promise<void> {
       };
     },
     getActiveHeroId: () => activeCharacterProfile?.id ?? "elsword",
-    onGrantPrize(prize, equipImmediately) {
+    onSettleWish: async ({ bannerId, count, idempotencyKey }) => {
+      if (!onlineSyncRef) {
+        return { ok: true, settledOnline: false };
+      }
+      return onlineSyncRef.settleGachaWishOrder(bannerId, count, idempotencyKey);
+    },
+    onProfileDirty: (flushNow) => {
+      if (hydratingCloudProfile) return;
+      if (flushNow) {
+        void onlineSyncRef?.flushProfileSync();
+      } else {
+        onlineSyncRef?.scheduleProfileSync();
+      }
+    },
+    onGrantPrize(prize, equipImmediately, options) {
       if (prize.kind === "crystal_filler") {
         return;
       }
@@ -1734,23 +1754,14 @@ async function bootstrap(): Promise<void> {
         }
         return;
       }
-      if (prize.kind === "dungeon_equipment" && prize.dungeonEquipItemId && prize.equipSlot) {
-        const delivered = [
-          {
-            id: `wish_deq_${prize.dungeonEquipItemId}`,
-            productId: prize.dungeonEquipItemId,
-            tab: "equip" as const,
-            name: prize.name,
-            icon: prize.icon,
-            qty: 1,
-            desc: prize.loreEpigraph ?? "Classic dungeon & town armorer equipment.",
-            equipSlot: prize.equipSlot,
-            isCashAvatar: false,
-            heroId: prize.heroId,
-          },
-        ];
+      const deliverAndMaybeEquip = (
+        delivered: import("./cashshop/types").CashShopDeliveredBagItem[]
+      ) => {
+        if (delivered.length === 0) return;
         if (equipImmediately) {
-          const eqRes = inventory.addAndEquipDeliveredItems(delivered, { uncoverObscuringCostume: true });
+          const eqRes = options?.alreadyGranted
+            ? inventory.equipDeliveredItemsOrAdd(delivered, { uncoverObscuringCostume: true })
+            : inventory.addAndEquipDeliveredItems(delivered, { uncoverObscuringCostume: true });
           if (eqRes.equippedCount > 0) {
             const uncov =
               eqRes.uncoveredCostumeNames.length > 0
@@ -1766,25 +1777,50 @@ async function bootstrap(): Promise<void> {
         } else {
           inventory.addDeliveredItems(delivered);
         }
+      };
+
+      if (prize.kind === "dungeon_equipment" && prize.dungeonEquipItemId && prize.equipSlot) {
+        deliverAndMaybeEquip([
+          {
+            id: `wish_deq_${prize.dungeonEquipItemId}`,
+            productId: prize.dungeonEquipItemId,
+            tab: "equip" as const,
+            name: prize.name,
+            icon: prize.icon,
+            qty: 1,
+            desc: prize.loreEpigraph ?? "Classic dungeon & town armorer equipment.",
+            equipSlot: prize.equipSlot,
+            isCashAvatar: false,
+            heroId: prize.heroId,
+          },
+        ]);
         return;
       }
+
       if (prize.productNo) {
-        const delivered = cashShop.buildDeliveredItemsForProduct(prize.productNo);
-        if (delivered.length > 0) {
-          if (equipImmediately) {
-            const eqRes = inventory.addAndEquipDeliveredItems(delivered, { uncoverObscuringCostume: true });
-            if (eqRes.equippedCount > 0) {
-              hud.appendChat(`[WISH] Equipped ${prize.name}!`, "system");
-            } else {
-              hud.appendChat(
-                `[WISH] Stored ${prize.name} in Bag (${eqRes.skippedReasons[0] ?? "switch hero in Lobby to equip"}).`,
-                "system"
-              );
-            }
-          } else {
-            inventory.addDeliveredItems(delivered);
-          }
+        let delivered = cashShop.buildDeliveredItemsForProduct(prize.productNo);
+        // Zero-Drop Fallback: if CashShopState filtered out or had not yet indexed a valid
+        // catalog productNo, synthesize the canonical Bag item directly from the Wish prize!
+        if (delivered.length === 0 && prize.equipSlot) {
+          const parsedPid = Number(prize.gearKey ?? prize.productNo);
+          const isAcc = isAccessorySlot(prize.equipSlot);
+          delivered = [
+            {
+              id: isAcc ? `cs_acc_${parsedPid || prize.productNo}` : `cs_costume_${parsedPid || prize.productNo}`,
+              productId: Number.isFinite(parsedPid) && parsedPid > 0 ? parsedPid : prize.productNo,
+              tab: "equip" as const,
+              name: prize.name,
+              icon: prize.icon,
+              qty: 1,
+              desc: `[Astral Wish · ${prize.slotTag ?? "Couture"}] ${prize.loreEpigraph ?? prize.subtitle}`,
+              equipSlot: prize.equipSlot,
+              isCashAvatar: !isAcc,
+              categoryLabel: prize.slotTag,
+              heroId: prize.heroId,
+            },
+          ];
         }
+        deliverAndMaybeEquip(delivered);
       }
     },
     onTryOnPrize3d(prize) {
@@ -2111,7 +2147,8 @@ async function bootstrap(): Promise<void> {
         inventory_json: inventory.state.exportCloudSnapshot() as unknown as Record<string, unknown>,
         ...(csPrefs ? { cashshop_json: csPrefs } : {}),
         economy_json: {
-          wallet: economyLedger.getWallet(),
+          ...economyLedger.exportCloudSnapshot(),
+          gacha: wishCtrl.engine.exportCloudSnapshot(),
         },
         companions_json: companionState.exportCloudSnapshot(),
         worlds_favorites: [activeOnlineWorldSlug],
@@ -2123,10 +2160,21 @@ async function bootstrap(): Promise<void> {
         cashShop.hydrateCloudProfile(profile.kching_balance, profile.cashshop_json);
         inventory.hydrateFromCloud(profile.inventory_json);
         companionState.hydrateFromCloudSnapshot(profile.companions_json);
-        const cloudWallet = (profile.economy_json as { wallet?: { astrals?: number } } | undefined)?.wallet;
-        if (typeof cloudWallet?.astrals === "number") {
-          economyLedger.setAstrals(cloudWallet.astrals);
+        const ecoJson =
+          profile.economy_json && typeof profile.economy_json === "object"
+            ? (profile.economy_json as Record<string, unknown>)
+            : null;
+        if (ecoJson) {
+          economyLedger.hydrateFromCloudSnapshot(ecoJson);
+          const gachaSnap =
+            ecoJson.gacha && typeof ecoJson.gacha === "object"
+              ? (ecoJson.gacha as Record<string, unknown>)
+              : null;
+          if (gachaSnap) {
+            wishCtrl.engine.hydrateFromCloudSnapshot(gachaSnap);
+          }
         }
+        wishCtrlRef?.render();
       } finally {
         hydratingCloudProfile = false;
       }
@@ -2257,12 +2305,17 @@ async function bootstrap(): Promise<void> {
     billingBridge,
     {
       onBalanceUpdated: ({ kchingBalance, astrals }) => {
-        if (typeof kchingBalance === "number") {
-          cashShop.setWalletBalance(kchingBalance);
-        }
-        if (typeof astrals === "number") {
-          economyLedger.setAstrals(astrals);
-          wishCtrlRef?.render();
+        hydratingCloudProfile = true;
+        try {
+          if (typeof kchingBalance === "number") {
+            cashShop.setWalletBalance(kchingBalance);
+          }
+          if (typeof astrals === "number") {
+            economyLedger.setAstrals(astrals);
+            wishCtrlRef?.render();
+          }
+        } finally {
+          hydratingCloudProfile = false;
         }
         void triggerNativeHaptic("medium");
       },
@@ -2300,12 +2353,27 @@ async function bootstrap(): Promise<void> {
       if (onlineService.isAuthenticated()) {
         void onlineService.getIapCatalog().then((cat) => {
           if (cat) {
-            cashShop.setWalletBalance(cat.wallet.kching_balance);
-            economyLedger.setAstrals(cat.wallet.astrals);
+            hydratingCloudProfile = true;
+            try {
+              cashShop.setWalletBalance(cat.wallet.kching_balance);
+              economyLedger.setAstrals(cat.wallet.astrals);
+            } finally {
+              hydratingCloudProfile = false;
+            }
           }
         });
       }
     },
+  });
+  economyLedger.onChange(() => {
+    if (!hydratingCloudProfile) {
+      onlineSync.scheduleProfileSync();
+    }
+  });
+  wishCtrl.engine.onChange(() => {
+    if (!hydratingCloudProfile) {
+      onlineSync.scheduleProfileSync();
+    }
   });
   companionState.onChange(() => {
     if (!hydratingCloudProfile) {
@@ -2333,8 +2401,13 @@ async function bootstrap(): Promise<void> {
       onRestorePurchases: async () => {
         const res = await billingBridge.restorePurchases();
         if (res.ok) {
-          if (typeof res.kching_balance === "number") cashShop.setWalletBalance(res.kching_balance);
-          if (typeof res.astrals === "number") economyLedger.setAstrals(res.astrals);
+          hydratingCloudProfile = true;
+          try {
+            if (typeof res.kching_balance === "number") cashShop.setWalletBalance(res.kching_balance);
+            if (typeof res.astrals === "number") economyLedger.setAstrals(res.astrals);
+          } finally {
+            hydratingCloudProfile = false;
+          }
           return {
             ok: true,
             message:
@@ -3295,6 +3368,16 @@ async function bootstrap(): Promise<void> {
   );
   companionRef = companionCtrl;
   let prevCompanionMounted = companionState.isMounted();
+  economyLedger.onChange(() => {
+    if (!hydratingCloudProfile) {
+      onlineSync.scheduleProfileSync();
+    }
+  });
+  wishCtrl.engine.onChange(() => {
+    if (!hydratingCloudProfile) {
+      onlineSync.scheduleProfileSync();
+    }
+  });
   companionState.onChange(() => {
     const nowMounted = companionState.isMounted();
     if (!prevCompanionMounted && nowMounted) {

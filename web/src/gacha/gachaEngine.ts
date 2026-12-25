@@ -589,22 +589,64 @@ export class GachaEngine {
     return items[idx];
   }
 
+  /** Pre-validates banner lifetime cap and wallet affordability without mutating state. */
+  public prevalidateWish(
+    bannerId: GachaBannerId,
+    count: 1 | 10
+  ): { ok: boolean; error?: string } {
+    const spec = getBannerSpec(bannerId);
+    const pityBefore = this.getLanePity(spec.lane);
+    if (spec.rules.maxLifetimePulls > 0) {
+      const remaining = spec.rules.maxLifetimePulls - pityBefore.totalPulls;
+      if (remaining < count) {
+        return {
+          ok: false,
+          error:
+            remaining <= 0
+              ? "Departure of the Skies has already concluded!"
+              : `Only ${remaining} Welcome Wishes remain on Departure of the Skies.`,
+        };
+      }
+    }
+    const { ticketCost, singleCostAstrals, currencyKind } = this.getPullCost(bannerId, count);
+    const check = this.economy.canAffordPull(currencyKind, ticketCost, singleCostAstrals);
+    if (!check.ok) {
+      return {
+        ok: false,
+        error: `Need ${check.shortfallAstrals.toLocaleString()} more Astrals.`,
+      };
+    }
+    return { ok: true };
+  }
+
   /**
    * Executes an atomic 1× or 10× wish commit (deduct -> roll -> grant -> history -> persist).
-   * Returns complete structured results for Act I-IV ritual playback.
+   * When `options.serverSettled` is true, currency was already authoritatively debited by
+   * `POST /v1/economy/wish`, so local reconciliation NEVER drops paid pulls due to local drift.
    */
   public executeWish(
     bannerId: GachaBannerId,
     count: 1 | 10,
     heroId: string,
-    pool: GachaBannerPool
+    pool: GachaBannerPool,
+    options?: {
+      serverSettled?: boolean;
+      authoritativeWallet?: {
+        astrals?: number;
+        limitedVouchers?: number;
+        standardTickets?: number;
+      };
+      spentTickets?: number;
+      spentAstrals?: number;
+      receiptId?: string;
+    }
   ): GachaRollOutcome {
     const spec = getBannerSpec(bannerId);
     const lane = spec.lane;
     const pityBefore = this.getLanePity(lane);
 
-    // Enforce Welcome Departure 50-pull lifetime cap
-    if (spec.rules.maxLifetimePulls > 0) {
+    // Enforce Welcome Departure 50-pull lifetime cap (skipped if server already settled)
+    if (!options?.serverSettled && spec.rules.maxLifetimePulls > 0) {
       const remaining = spec.rules.maxLifetimePulls - pityBefore.totalPulls;
       if (remaining < count) {
         return {
@@ -633,31 +675,53 @@ export class GachaEngine {
     }
 
     const { ticketCost, singleCostAstrals, currencyKind } = this.getPullCost(bannerId, count);
-    const deduction = this.economy.deductForPull(currencyKind, ticketCost, singleCostAstrals);
-    if (!deduction.ok) {
-      return {
-        ok: false,
-        error: deduction.error,
-        bannerId,
-        heroId,
-        count,
-        receiptId: "",
-        results: [],
-        highestRarity: 3,
-        hasMiracleFakeout: false,
-        ticketsSpent: 0,
-        astralsSpent: 0,
-        crestsEarned: 0,
-        totalStardustAwarded: 0,
-        totalLumenShardsAwarded: 0,
-        celebrationAstralsAwarded: 0,
-        pityAfter: pityBefore,
-        crestsAfter: this.getBannerCrests(bannerId),
-      };
+    let ticketsSpent = 0;
+    let astralsSpent = 0;
+
+    if (options?.serverSettled) {
+      if (options.authoritativeWallet) {
+        this.economy.reconcileAuthoritativeWallet({
+          astrals: options.authoritativeWallet.astrals,
+          limitedVouchers: options.authoritativeWallet.limitedVouchers,
+          standardTickets: options.authoritativeWallet.standardTickets,
+        });
+        ticketsSpent = options.spentTickets ?? 0;
+        astralsSpent = options.spentAstrals ?? 0;
+      } else {
+        const deduction = this.economy.deductForPull(currencyKind, ticketCost, singleCostAstrals);
+        ticketsSpent = deduction.ok ? deduction.ticketsSpent : (options.spentTickets ?? 0);
+        astralsSpent = deduction.ok ? deduction.astralsSpent : (options.spentAstrals ?? 0);
+      }
+    } else {
+      const deduction = this.economy.deductForPull(currencyKind, ticketCost, singleCostAstrals);
+      if (!deduction.ok) {
+        return {
+          ok: false,
+          error: deduction.error,
+          bannerId,
+          heroId,
+          count,
+          receiptId: "",
+          results: [],
+          highestRarity: 3,
+          hasMiracleFakeout: false,
+          ticketsSpent: 0,
+          astralsSpent: 0,
+          crestsEarned: 0,
+          totalStardustAwarded: 0,
+          totalLumenShardsAwarded: 0,
+          celebrationAstralsAwarded: 0,
+          pityAfter: pityBefore,
+          crestsAfter: this.getBannerCrests(bannerId),
+        };
+      }
+      ticketsSpent = deduction.ticketsSpent;
+      astralsSpent = deduction.astralsSpent;
     }
 
     this.rollSeq += 1;
-    const receiptId = this.provider.createReceiptId(bannerId, count, this.rollSeq);
+    const receiptId =
+      options?.receiptId?.trim() || this.provider.createReceiptId(bannerId, count, this.rollSeq);
     const now = Date.now();
 
     let curPity = pityBefore;
@@ -807,8 +871,8 @@ export class GachaEngine {
       results,
       highestRarity,
       hasMiracleFakeout,
-      ticketsSpent: deduction.ticketsSpent,
-      astralsSpent: deduction.astralsSpent,
+      ticketsSpent,
+      astralsSpent,
       crestsEarned,
       totalStardustAwarded: totalStardust,
       totalLumenShardsAwarded: totalShards,
@@ -867,6 +931,127 @@ export class GachaEngine {
 
   public getAllBanners() {
     return GACHA_BANNERS;
+  }
+
+  /**
+   * Exports a compact, bounded cloud snapshot for `profile.economy_json.gacha`
+   * (stays well under the 64 KiB edge mutation cap).
+   */
+  public exportCloudSnapshot(): Record<string, unknown> {
+    const compactHistory: Record<string, GachaHistoryEntry[]> = {};
+    for (const lane of Object.keys(this.historyByLane) as BannerLaneId[]) {
+      const list = this.historyByLane[lane] ?? [];
+      if (list.length > 0) {
+        compactHistory[lane] = list.slice(0, 30);
+      }
+    }
+    return {
+      version: 2,
+      pityByLane: this.pityByLane,
+      crestsByBanner: this.crestsByBanner,
+      ownedPrizeIds: Array.from(this.ownedPrizeIds).slice(0, 600),
+      historyByLane: compactHistory,
+      standardSelectorClaimed: this.standardSelectorClaimed,
+      unlockedVignettes: Array.from(this.unlockedVignettes).slice(0, 120),
+      claimedAbundanceMilestones: Array.from(this.claimedAbundanceMilestones),
+      firstFiveStarRebateLanes: Array.from(this.firstFiveStarRebateLanes),
+      crystalPouch: Object.fromEntries(
+        Object.entries(this.crystalPouch).slice(0, 120).map(([k, v]) => [k, { ...v }])
+      ),
+      lockedCrystalIds: Array.from(this.lockedCrystalIds),
+      shatterPityProgress: this.shatterPityProgress,
+      totalCrystalsShattered: this.totalCrystalsShattered,
+      totalAstralsForged: this.totalAstralsForged,
+      totalVouchersForged: this.totalVouchersForged,
+      rollSeq: this.rollSeq,
+    };
+  }
+
+  /** Hydrates GachaEngine state from cloud `profile.economy_json.gacha`. */
+  public hydrateFromCloudSnapshot(raw: Record<string, unknown> | null | undefined): boolean {
+    if (!raw || typeof raw !== "object" || raw.version !== 2) return false;
+    const parsed = raw as Partial<PersistedGachaState>;
+    if (parsed.pityByLane && typeof parsed.pityByLane === "object") {
+      for (const lane of Object.keys(this.pityByLane) as BannerLaneId[]) {
+        if (parsed.pityByLane[lane]) {
+          this.pityByLane[lane] = { ...createEmptyPity(), ...parsed.pityByLane[lane] };
+        }
+      }
+    }
+    if (parsed.crestsByBanner && typeof parsed.crestsByBanner === "object") {
+      this.crestsByBanner = { ...parsed.crestsByBanner };
+    }
+    this.ownedPrizeIds.clear();
+    for (const id of parsed.ownedPrizeIds ?? []) {
+      if (typeof id === "string" && id) this.ownedPrizeIds.add(id);
+    }
+    this.unlockedVignettes.clear();
+    for (const v of parsed.unlockedVignettes ?? []) {
+      if (typeof v === "string" && v) this.unlockedVignettes.add(v);
+    }
+    this.claimedAbundanceMilestones.clear();
+    for (const m of parsed.claimedAbundanceMilestones ?? []) {
+      if (typeof m === "number" && Number.isFinite(m)) this.claimedAbundanceMilestones.add(m);
+    }
+    this.firstFiveStarRebateLanes.clear();
+    for (const l of parsed.firstFiveStarRebateLanes ?? []) {
+      if (typeof l === "string" && l) this.firstFiveStarRebateLanes.add(l as BannerLaneId);
+    }
+    if (parsed.crystalPouch && typeof parsed.crystalPouch === "object") {
+      this.crystalPouch = {};
+      for (const v of Object.values(parsed.crystalPouch)) {
+        if (!v || typeof v !== "object") continue;
+        const id = Number(v.itemId);
+        const rawCnt = Number(v.count);
+        if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(rawCnt) || rawCnt < 1) continue;
+        const count = Math.min(MAX_CRYSTAL_STACK, Math.floor(rawCnt));
+        const grade: CrystalFillerGrade = isValidCrystalGrade(v.grade) ? v.grade : "fragment";
+        const canonical = CRYSTAL_GRADE_YIELDS[grade];
+        const name = typeof v.name === "string" && v.name.trim() ? v.name.trim() : canonical.label;
+        const icon = typeof v.icon === "string" && v.icon.trim() ? v.icon.trim() : `/staging/assets/crystal_fillers/cf_${id}.webp`;
+        this.crystalPouch[id] = {
+          itemId: id,
+          name,
+          icon,
+          grade,
+          gradeLabel: canonical.label,
+          shatterAstrals: canonical.astrals,
+          shatterShards: canonical.shards,
+          count,
+        };
+      }
+    }
+    this.lockedCrystalIds.clear();
+    if (Array.isArray(parsed.lockedCrystalIds)) {
+      for (const lid of parsed.lockedCrystalIds) {
+        if (Number.isSafeInteger(lid) && lid > 0) this.lockedCrystalIds.add(lid);
+      }
+    }
+    if (typeof parsed.shatterPityProgress === "number" && Number.isFinite(parsed.shatterPityProgress)) {
+      this.shatterPityProgress = Math.max(0, Math.floor(parsed.shatterPityProgress)) % SHATTER_PITY_THRESHOLD;
+    }
+    if (typeof parsed.totalCrystalsShattered === "number" && Number.isFinite(parsed.totalCrystalsShattered)) {
+      this.totalCrystalsShattered = Math.max(0, Math.floor(parsed.totalCrystalsShattered));
+    }
+    if (typeof parsed.totalAstralsForged === "number" && Number.isFinite(parsed.totalAstralsForged)) {
+      this.totalAstralsForged = Math.max(0, Math.floor(parsed.totalAstralsForged));
+    }
+    if (typeof parsed.totalVouchersForged === "number" && Number.isFinite(parsed.totalVouchersForged)) {
+      this.totalVouchersForged = Math.max(0, Math.floor(parsed.totalVouchersForged));
+    }
+    if (parsed.historyByLane && typeof parsed.historyByLane === "object") {
+      for (const lane of Object.keys(this.historyByLane) as BannerLaneId[]) {
+        if (Array.isArray(parsed.historyByLane[lane])) {
+          this.historyByLane[lane] = parsed.historyByLane[lane].slice(0, MAX_HISTORY_PER_LANE);
+        }
+      }
+    }
+    this.standardSelectorClaimed = Boolean(parsed.standardSelectorClaimed);
+    if (typeof parsed.rollSeq === "number" && Number.isFinite(parsed.rollSeq)) {
+      this.rollSeq = Math.max(0, Math.floor(parsed.rollSeq));
+    }
+    this.emit();
+    return true;
   }
 
   private save(): void {

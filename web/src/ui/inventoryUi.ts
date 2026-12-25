@@ -24,6 +24,7 @@ import {
 export interface InventoryCallbacks {
   onStatsChanged: (stats: ComputedCharacterStats) => void;
   onEquipmentChanged?: (equipped: Partial<Record<EquipSlotId, InventoryItem>>) => void;
+  onInventoryChanged?: () => void;
   onCostumePreviewModeChange?: (active: boolean) => void;
   onSpinPreview?: (deltaRad: number) => void;
   onPreviewZoom?: (zoom: "full" | "closeup") => void;
@@ -148,8 +149,97 @@ export class InventoryController {
           : `Added ${added.length} items to Bag!`,
         "ok"
       );
+      this.cb.onInventoryChanged?.();
     }
     this.render();
+  }
+
+  /**
+   * Equips items that were already delivered to Bag (e.g. from Astral Wishes reveal) WITHOUT
+   * inserting a duplicate copy; falls back to adding + equipping if the item is not yet in Bag.
+   */
+  public equipDeliveredItemsOrAdd(
+    delivered: CashShopDeliveredBagItem[],
+    options?: { uncoverObscuringCostume?: boolean }
+  ): {
+    addedCount: number;
+    equippedCount: number;
+    bagOnlyCount: number;
+    skippedReasons: string[];
+    uncoveredCostumeNames: string[];
+  } {
+    const equippedNow = this.state.getAllEquipped();
+    const equippedIds = new Set(
+      Object.values(equippedNow)
+        .filter((it): it is InventoryItem => Boolean(it))
+        .map((it) => it.id)
+    );
+    const toAdd: CashShopDeliveredBagItem[] = [];
+    const existingBagIds: string[] = [];
+    let alreadyEquippedCount = 0;
+
+    for (const d of delivered) {
+      if (equippedIds.has(d.id)) {
+        alreadyEquippedCount += 1;
+      } else if (this.state.getBagItem(d.id)) {
+        existingBagIds.push(d.id);
+      } else {
+        toAdd.push(d);
+      }
+    }
+
+    const added = toAdd.length > 0 ? this.state.addDeliveredItems(toAdd) : [];
+    const idsToEquip = [...existingBagIds, ...added.map((a) => a.id)];
+    let equippedCount = alreadyEquippedCount;
+    const skippedReasons: string[] = [];
+    const uncoveredCostumeNames: string[] = [];
+    let lastEquippedName = "";
+
+    for (const id of idsToEquip) {
+      const bagItem = this.state.getBagItem(id);
+      if (!bagItem?.equipSlot) continue;
+      const res = this.state.equipItem(id, options);
+      if (res.ok) {
+        equippedCount += 1;
+        lastEquippedName = bagItem.name;
+        if (res.uncoveredCostumeNames?.length) {
+          uncoveredCostumeNames.push(...res.uncoveredCostumeNames);
+        }
+      } else if (res.reason) {
+        skippedReasons.push(res.reason);
+      }
+    }
+
+    const bagOnlyCount = Math.max(0, delivered.length - equippedCount);
+    if (equippedCount > alreadyEquippedCount) {
+      this.cb.onStatsChanged(this.state.computeStats());
+      this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
+      this.cb.onInventoryChanged?.();
+      const uncovHint =
+        uncoveredCostumeNames.length > 0 ? ` (moved ${uncoveredCostumeNames[0]} to Bag)` : "";
+      this.setToast(
+        equippedCount === 1
+          ? `Equipped ${lastEquippedName || delivered[0]?.name || "item"}!${uncovHint}`
+          : `Equipped ${equippedCount} piece(s)!${uncovHint}`,
+        "ok"
+      );
+    } else if (added.length > 0) {
+      this.cb.onInventoryChanged?.();
+      this.setToast(
+        added.length === 1
+          ? `Added ${added[0].name} to Item Bag!`
+          : `Added ${added.length} item(s) to Item Bag!`,
+        "ok"
+      );
+    }
+    this.render();
+    return {
+      addedCount: added.length,
+      equippedCount,
+      bagOnlyCount,
+      skippedReasons,
+      uncoveredCostumeNames,
+    };
   }
 
   /** Delivers Cash Shop or Wish items to Bag and immediately equips every compatible wearable item onto the active hero. */
@@ -183,6 +273,7 @@ export class InventoryController {
     if (equippedCount > 0) {
       this.cb.onStatsChanged(this.state.computeStats());
       this.cb.onEquipmentChanged?.(this.state.getAllEquipped());
+      this.cb.onInventoryChanged?.();
       const uncovHint =
         uncoveredCostumeNames.length > 0 ? ` (moved ${uncoveredCostumeNames[0]} to Bag)` : "";
       this.setToast(
@@ -192,6 +283,7 @@ export class InventoryController {
         "ok"
       );
     } else if (added.length > 0) {
+      this.cb.onInventoryChanged?.();
       this.setToast(
         added.length === 1
           ? `Added ${added[0].name} to Item Bag!`
