@@ -555,3 +555,61 @@ test("CashShopState atomic purchase plans, server-settled delivery guarantee, an
   assert.equal(fresh.getUnclaimedLockerCount(), 1);
   assert.equal(fresh.getLockerEntries()[0].serverEntryId, "csl_unclaimed_1");
 });
+
+test("Item Mall footer CSS & renderer enforce zero Companion Showcase collision, floating non-overlapping toast, and centered outfit capsule", () => {
+  const hudCss = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../src/ui/elswordHud.css"),
+    "utf8"
+  );
+  const rendererSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../src/cashshop/cashShopRenderer.ts"),
+    "utf8"
+  );
+  const uiCtrlSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../src/ui/cashShopUi.ts"),
+    "utf8"
+  );
+
+  // 1. Companion Showcase `.cs-*` block must NEVER bleed unscoped `.cs-toast` / `.cs-close-btn` / `.cs-brand-title` into Cash Shop
+  const compStart = hudCss.indexOf(".comp-window.open {");
+  const compEnd = hudCss.indexOf("/* ── 3D Mount Click-to-Pose", compStart);
+  assert.ok(compStart !== -1 && compEnd > compStart, "Companion Showcase CSS section bounds must exist");
+  const compSection = hudCss.slice(compStart, compEnd);
+  const compLines = compSection.split(/\r?\n/);
+  const leakedSelectors = compLines.filter((line) => /\.cs-/.test(line) && !/\.comp-window/.test(line));
+  assert.deepEqual(
+    leakedSelectors,
+    [],
+    `Companion Showcase CSS must scope every .cs-* selector under .comp-window (found leaks: ${leakedSelectors.join(" | ")})`
+  );
+
+  // 2. Cash Shop floating toast layer MUST anchor strictly above `.cs-drawer-footer` (zero overlap over `.cs-action-dock`)
+  const toastLayerMatch = hudCss.match(/\.cs-toast-layer\s*\{[^}]*\}/);
+  assert.ok(toastLayerMatch, ".cs-toast-layer CSS rule must exist");
+  assert.ok(
+    /bottom:\s*calc\(100%\s*\+\s*\d+px\)/.test(toastLayerMatch[0]),
+    ".cs-toast-layer must float strictly above .cs-drawer-footer using bottom: calc(100% + ...)"
+  );
+  assert.ok(
+    /pointer-events:\s*none/.test(toastLayerMatch[0]),
+    ".cs-toast-layer must not block clicks outside the toast pill"
+  );
+
+  // 3. Left runway fitting tray must be centered (`fit-content` + `align-self: center`) instead of a stretched full-width bar
+  const trayMatch = hudCss.match(/\.cs-fitting-tray\s*\{[^}]*\}/);
+  assert.ok(trayMatch, ".cs-fitting-tray CSS rule must exist");
+  assert.ok(
+    trayMatch[0].includes("align-self: center") && trayMatch[0].includes("width: fit-content"),
+    ".cs-fitting-tray must be a centered fit-content floating capsule"
+  );
+
+  // 4. Renderer wraps sticky dock + floating toast inside `.cs-drawer-footer` with dismiss action & unified cart/locker docks
+  assert.ok(rendererSrc.includes('class="cs-drawer-footer"'), "Renderer must wrap footer + toast in .cs-drawer-footer");
+  assert.ok(rendererSrc.includes('data-action="dismiss-toast"'), "Toast must include explicit dismiss button");
+  assert.ok(rendererSrc.includes('is-cart-dock') && rendererSrc.includes('is-locker-dock'), "Cart & Locker views must render sticky footer docks");
+  assert.ok(rendererSrc.includes('cs-fitting-thumbs'), "Runway fitting capsule must preview worn piece thumbnails");
+
+  // 5. Controller auto-dismisses toasts with bounded timers and clears on close/reset
+  assert.ok(uiCtrlSrc.includes("private toastTimer"), "CashShopController must manage toast auto-dismiss timer");
+  assert.ok(uiCtrlSrc.includes("onDismissToast"), "CashShopController must wire manual toast dismissal");
+});
