@@ -427,6 +427,7 @@ test("KOG X2Eqip.cpp D3DX9 LH -> Three.js RH attachment transform parity (exact 
   mgr.manifest = { schema_version: 5, gear_count: 1, items: { "9001": mockEntry } };
   mgr.fetchGlb = async (p) => new TextEncoder().encode(p).buffer;
   mgr.parseGlbOffScene = async (buf) => {
+    if (!buf) return null;
     const label = new TextDecoder().decode(buf);
     const g = new THREE.Group();
     if (label === "gear/primary.glb") {
