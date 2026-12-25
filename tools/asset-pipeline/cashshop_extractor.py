@@ -446,6 +446,294 @@ RENTAL_OR_JUNK_2015_RE = re.compile(
     r"\bscroll\b|\bmascote\s+da\b|\bschutzrune\b|\bdes\s+eldrit\b|\bdauerhaft\b",
     re.I,
 )
+RENTAL_OR_JUNK_CJK_RE = re.compile(
+    r"PC방|피시방|기간제|\d+\s*일|큐브|패키지|테스트|코보|아리엘|상자|봉인|랜덤|보급|체험|"
+    r"\[PC\]|期間|\d+\s*日|キューブ|パッケージ|体験|レンタル|ガチャ|宝箱|イベント用",
+    re.I,
+)
+HERO_DISPLAY_LABEL: dict[str, str] = {
+    "elsword": "Elsword",
+    "aisha": "Aisha",
+    "rena": "Rena",
+    "raven": "Raven",
+    "eve": "Eve",
+    "chung": "Chung",
+    "ara": "Ara",
+    "elesis": "Elesis",
+}
+HERO_DEFAULT_WEAPON_WORD: dict[str, str] = {
+    "elsword": "Sword",
+    "aisha": "Staff",
+    "rena": "Bow",
+    "raven": "Blade",
+    "eve": "Drone",
+    "chung": "Cannon",
+    "ara": "Spear",
+    "elesis": "Claymore",
+}
+CJK_HERO_TAG_TO_ID: dict[str, str] = {
+    "엘소드": "elsword",
+    "엘스": "elsword",
+    "エルス": "elsword",
+    "아이샤": "aisha",
+    "アイシャ": "aisha",
+    "레나": "rena",
+    "レナ": "rena",
+    "레이븐": "raven",
+    "レイヴン": "raven",
+    "이브": "eve",
+    "イヴ": "eve",
+    "청": "chung",
+    "ラシェ": "chung",
+    "아라": "ara",
+    "アラ": "ara",
+    "엘리시스": "elesis",
+    "エリシス": "elesis",
+}
+_HERO_PAREN_EN_RE = re.compile(r"\((Elsword|Aisha|Rena|Raven|Eve|Chung|Ara|Elesis)\)", re.I)
+_CJK_HERO_PAREN_RE = re.compile(r"[（(]\s*([^）)]+)\s*[）)]\s*$")
+
+
+def _translate_kog_ib_name(raw_name: str, hero_id: str, equip_pos: str) -> str | None:
+    """Deterministically translate Korean/Japanese-only 2015 KOG Ice Burner names to official NA English."""
+    nm = _clean_text(raw_name)
+    if not nm or RENTAL_OR_JUNK_CJK_RE.search(nm):
+        return None
+    # Reject cross-hero tagged items (e.g. Chung weapon tagged UT_ELSWORD in PC-bang blocks)
+    m_ht = _CJK_HERO_PAREN_RE.search(nm)
+    if m_ht:
+        tag_hero = CJK_HERO_TAG_TO_ID.get(m_ht.group(1).strip())
+        if tag_hero and hero_id != "all" and tag_hero != hero_id:
+            return None
+        core = nm[: m_ht.start()].strip()
+    else:
+        core = nm
+
+    # Normalize full-width Latin letters/hyphens (e.g. Mｋ-2 -> Mk-2, － -> -)
+    core = (
+        core.replace("\uff4b", "k")
+        .replace("\uff2b", "K")
+        .replace("\uff0d", "-")
+        .replace("\u2212", "-")
+        .replace("\u30fc", "\u30fc")
+    )
+
+    hero_suffix = f" ({HERO_DISPLAY_LABEL[hero_id]})" if hero_id in HERO_DISPLAY_LABEL else ""
+    wep_default = HERO_DEFAULT_WEAPON_WORD.get(hero_id, "Weapon")
+
+    def _std_part(rest: str) -> str | None:
+        r = rest.strip(" -–—·:()（）")
+        # Special named parts first (longest-first)
+        special_map = (
+            ("蒼き羽根飾り", "Feather of Ventus"),
+            ("蒼き嵐翼", "Wings of Ventus"),
+            ("ムーンクレイモア", "Moon Claymore"),
+            ("ムーンスタッフ", "Moon Staff"),
+            ("ムーンブレード", "Moon Blade"),
+            ("ムーンキャノン", "Moon Cannon"),
+            ("ムーンスピア", "Moon Spear"),
+            ("ムーンソード", "Moon Sword"),
+            ("ムーンボウ", "Moon Bow"),
+            ("ムーンギア", "Moon Drone"),
+            ("ムーンクラウン", "Moon Crown"),
+            ("ムーンティアラ", "Moon Tiara"),
+            ("月の残影", "Trace of the Moon"),
+            ("수룡의 날개", "Wings of the Water Dragon"),
+            ("수룡의 뿔", "Horns"),
+            ("스파인 보우", "Spine Bow"),
+            ("로열 플레이트", "Royal Plate"),
+            ("헤드기어", "Headgear"),
+            ("암 버클", "Arm Buckle"),
+            ("이어커프", "Earcuff"),
+            ("이어링", "Earrings"),
+            ("나락령", "Spirit Mask"),
+            ("책가방", "Backpack"),
+            ("리코더", "Recorder"),
+            ("크라운", "Crown"),
+            ("티아라", "Tiara"),
+            ("고글", "Goggles"),
+            ("ゴーグル", "Goggles"),
+            ("ウィング", "Wings"),
+            ("클레이모어", "Claymore"),
+            ("クレイモア", "Claymore"),
+            ("블레이드", "Blade"),
+            ("ブレード", "Blade"),
+            ("스태프", "Staff"),
+            ("スタッフ", "Staff"),
+            ("ワンド", "Staff"),
+            ("스피어", "Spear"),
+            ("スピア", "Spear"),
+            ("캐논", "Cannon"),
+            ("キャノン", "Cannon"),
+            ("보우", "Bow"),
+            ("ボウ", "Bow"),
+            ("소드", "Sword"),
+            ("ソード", "Sword"),
+            ("사이드", "Scythe"),
+            ("대검", "Sword"),
+            ("장검", "Blade"),
+            ("장창", "Spear"),
+            ("철포", "Cannon"),
+            ("활", "Bow"),
+            ("기어", "Drone"),
+            ("ギア", "Drone"),
+            ("무기", wep_default),
+            ("アーマー", "Top Piece"),
+            ("ボトムス", "Bottom Piece"),
+            ("グラブ", "Gloves"),
+            ("シューズ", "Shoes"),
+            ("上衣", "Top Piece"),
+            ("下衣", "Bottom Piece"),
+            ("手袋", "Gloves"),
+            ("靴", "Shoes"),
+            ("ヘア", "Hair"),
+            ("상의", "Top Piece"),
+            ("하의", "Bottom Piece"),
+            ("장갑", "Gloves"),
+            ("신발", "Shoes"),
+            ("헤어", "Hair"),
+            ("두건", "Hood Hair"),
+            ("모자", "Hat Hair"),
+            ("날개", "Wings"),
+            ("가면", "Mask"),
+            ("투구", "Helm"),
+            ("망토", "Cape"),
+            ("마크", "Mark"),
+            ("라이트", "Light Wings"),
+            ("글라스", "Glasses"),
+            ("그리브", "Greaves"),
+            ("건틀릿", "Gauntlets"),
+            ("새버톤", "Sabatons"),
+            ("윙츠", "Wingz"),
+            ("윙", "Wings"),
+            ("혼", "Horn"),
+        )
+        for token, en in special_map:
+            if token in r:
+                return en
+        # Fallback by equip_pos for well-known body slots
+        pos_fallback = {
+            "EP_WEAPON_HAND": wep_default,
+            "EP_DEFENCE_BODY": "Top Piece",
+            "EP_DEFENCE_LEG": "Bottom Piece",
+            "EP_DEFENCE_HAND": "Gloves",
+            "EP_DEFENCE_FOOT": "Shoes",
+            "EP_DEFENCE_HAIR": "Hair",
+        }
+        return pos_fallback.get(equip_pos)
+
+    # 1. Ignition Caligo (Event23)
+    if core.startswith("이그니션 칼리고"):
+        rest = core[len("이그니션 칼리고") :]
+        part = _std_part(rest)
+        if part:
+            return f"Ignition Caligo {part}{hero_suffix}"
+
+    # 2. Evil Tracer 2 & Evil Tracer 1 Wings (Event24 / Event10)
+    if core.startswith("이블 트레이서"):
+        rest = core[len("이블 트레이서") :].lstrip(" -–—")
+        boss_map = (
+            ("타란바슈", "Evil Tracer 2 - Tarambashu"),
+            ("코랄 서펀트", "Evil Tracer 2 - Coral Serpent"),
+            ("켈라이노", "Evil Tracer 2 - Kelaino"),
+            ("아발란쉬", "Evil Tracer 2 - Avalanche"),
+            ("진 카리스", "Evil Tracer 2 - True Karis"),
+            ("타락한 헬퍼트", "Evil Tracer 2 - Fallen Helputt"),
+            ("마그만타", "Evil Tracer 2 - Magmanta"),
+            ("란", "Evil Tracer 2 - Ran"),
+            ("베르드", "Evil Tracer - Berthe"),
+            ("애머시스트", "Evil Tracer - Amethyst"),
+            ("클로에", "Evil Tracer - Chloe"),
+            ("스프리건", "Evil Tracer - Spriggan"),
+            ("레드 퍼핏", "Evil Tracer - Red Puppet"),
+            ("디몬 플랜트", "Evil Tracer - Plant Overlord"),
+        )
+        for b_kr, b_en in boss_map:
+            if rest.startswith(b_kr):
+                part = _std_part(rest[len(b_kr) :])
+                if part:
+                    return f"{b_en} {part}{hero_suffix}"
+
+    # 3. Nasod Battle Suit MK2 & MK-B (Event21 / Event21A — JP Katakana & KR)
+    for prefix, series_en in (
+        ("ナソードバトルスーツMk-2", "Nasod Battle Suit MK2"),
+        ("ナソードバトルスーツMK-2", "Nasod Battle Suit MK2"),
+        ("ナソードバトルスーツMk-B", "Nasod Battle Suit MK-B"),
+        ("ナソードバトルスーツMK-B", "Nasod Battle Suit MK-B"),
+        ("나소드 배틀 슈트 MK2", "Nasod Battle Suit MK2"),
+        ("나소드 배틀 슈트 MK-2", "Nasod Battle Suit MK2"),
+        ("나소드 배틀 슈트 MK-B", "Nasod Battle Suit MK-B"),
+    ):
+        if core.startswith(prefix):
+            part = _std_part(core[len(prefix) :])
+            if part:
+                return f"{series_en} {part}{hero_suffix}"
+
+    # 4. Salvatore Ventus (Event22 — JP Katakana)
+    if core.startswith("サルヴァトーレベントス"):
+        part = _std_part(core[len("サルヴァトーレベントス") :])
+        if part:
+            return f"Salvatore Ventus {part}{hero_suffix}"
+
+    # 5. Salvatore Ebalon (Event18 — JP Katakana)
+    if core.startswith("サルヴァトーレイベルン"):
+        part = _std_part(core[len("サルヴァトーレイベルン") :])
+        if part:
+            return f"Salvatore Ebalon {part}{hero_suffix}"
+
+    # 6. Salvatore Denif (Event11 — KR)
+    if core.startswith("살바토르 데니프"):
+        rest = core[len("살바토르 데니프") :]
+        part = _std_part(rest)
+        if part:
+            if hero_id == "elsword" and part == "Claymore":
+                part = "Sword"
+            return f"Salvatore Denif {part}{hero_suffix}"
+
+    # 7. Thanatos - Death Instinct (Event27 — KR)
+    if core.startswith("타나토스"):
+        rest = re.sub(r"^타나토스\s*(?:-\s*죽음의\s*본능)?", "", core)
+        part = _std_part(rest)
+        if part:
+            return f"Thanatos - Death Instinct {part}{hero_suffix}"
+
+    # 8. Miracle Alchemist (Event28 — KR)
+    if core.startswith("미라클 알케미스트"):
+        part = _std_part(core[len("미라클 알케미스트") :])
+        if part:
+            return f"Miracle Alchemist {part}{hero_suffix}"
+
+    # 9. Korean IB Wingz, Earrings, Earcuffs, Arm Buckles & Missing IB Pieces
+    kr_ib_prefixes = (
+        ("드래곤 나이트-다크사이드", "Dragon Knight - Dark Side"),
+        ("드래곤 나이트-아바돈", "Dragon Knight - Abaddon"),
+        ("로열 메이드-실버", "Royal Maid - Silver"),
+        ("로열 메이드-골드", "Royal Maid - Gold"),
+        ("로열 서번트-실버", "Royal Servant - Silver"),
+        ("로열 서번트-골드", "Royal Servant - Gold"),
+        ("로열 블러드", "Royal Blood"),
+        ("살바토르 이벨른", "Salvatore Ebalon"),
+        ("살바토르 솔레스", "Salvatore Solace"),
+        ("벨더 임페리얼 가드", "Velder Imperial Guard"),
+        ("벨더 임페리얼", "Velder Imperial"),
+        ("벨더 아카데미", "Velder Academy"),
+        ("쉐도우 인큐버스", "Shadow Incubus"),
+        ("그레이스 페어리", "Grace Fairy"),
+        ("홀리 유니콘", "Holy Unicorn"),
+        ("금강 천야차", "Heavenly Diamond Yaksha"),
+        ("금강천야차", "Heavenly Diamond Yaksha"),
+        ("금강야차", "Diamond Yaksha"),
+        ("아크엔젤", "Archangel"),
+        ("아크데빌", "Archdevil"),
+        ("역습의 칼날", "Blade of Counterattack"),
+    )
+    for k_pref, en_pref in kr_ib_prefixes:
+        if core.startswith(k_pref):
+            part = _std_part(core[len(k_pref) :])
+            if part:
+                return f"{en_pref} {part}{hero_suffix}"
+
+    return None
 PKG_RENTAL_OR_JUNK_2015_RE = re.compile(
     r"\(\s*\d+\s*day|\b\d+\s*(?:days?|hari|tage|jours|dias)\b|\(old\)|pc\s*bang|\btest\b|"
     r"^\[cobo\]|^\[ariel\]|\btrial\b|\brental\b|\bexpired\b|\bdauerhaft\b",
@@ -553,6 +841,9 @@ def extract_cashshop_catalog_and_icons(
                 continue
 
     item_meta = _parse_item_lua_full(item_lua)
+    item_meta_2015: dict[int, dict[str, Any]] = {}
+    if elsword_root_2015 is not None and (elsword_root_2015 / "ClientScript" / "Major" / "Item.lua").exists():
+        item_meta_2015 = _parse_item_lua_full(elsword_root_2015 / "ClientScript" / "Major" / "Item.lua")
 
     # Deduplicate by (category_no, product_id) for wearables — ALWAYS prefer Permanent (period == 0)
     # over 15d/30d rental duplicates so the Cash Shop is crisp and every costume is permanent!
@@ -564,6 +855,7 @@ def extract_cashshop_catalog_and_icons(
         if cat_no not in CATEGORY_META or not p["is_show"]:
             continue
         meta = item_meta.get(p["product_id"], {})
+        meta15 = item_meta_2015.get(p["product_id"])
         unit_type = meta.get("unit_type", "UT_NONE")
         if unit_type not in UNIT_TYPE_TO_HERO:
             continue
@@ -572,6 +864,35 @@ def extract_cashshop_catalog_and_icons(
         display_name = _clean_text(p["name"])
         if not _is_readable_english(display_name):
             display_name = _clean_text(meta.get("name", ""))
+
+        # Authoritative 2015-first alignment: when 2015 Item.lua shares the same (unit_type, equip_pos)
+        # and either re-assigned this ID to a newer official EventNN IB (e.g. 88615..88678 Ventus,
+        # 88717..88722 Elesis Ignition Caligo, 82068..82081 Ara/Elesis Evil Tracer 2) or fixed a
+        # JoySwordCloud cat_*.tsv cross-hero typo (e.g. Ara Royal Maid/Yaksha tagged Aisha/Chung),
+        # align both display_name AND shop_image/model_name with 2015 Item.lua so icon, name, and 3D mesh match 100%!
+        if (
+            meta15
+            and meta.get("equip_pos")
+            and meta15.get("equip_pos") == meta.get("equip_pos")
+            and meta15.get("unit_type") == unit_type
+            and meta15.get("model_name")
+            and kom.get_entry(meta15["model_name"]) is not None
+        ):
+            m13_lo = (meta.get("model_name") or "").lower()
+            m15_lo = (meta15.get("model_name") or "").lower()
+            m_htag = _HERO_PAREN_EN_RE.search(display_name)
+            hero_tag_mismatch = bool(m_htag and hero_id != "all" and m_htag.group(1).lower() != hero_id)
+            ev13 = re.search(r"event_[a-z_]*(\d+)_", m13_lo)
+            ev15 = re.search(r"event_[a-z_]*(\d+)_", m15_lo)
+            event_reassigned = bool(ev13 and ev15 and ev13.group(1) != ev15.group(1))
+            if event_reassigned or hero_tag_mismatch:
+                nm15 = _clean_text(meta15.get("name", ""))
+                loc15 = nm15 if _is_readable_english(nm15) else _translate_kog_ib_name(nm15, hero_id, meta["equip_pos"])
+                if loc15 and _is_readable_english(loc15):
+                    display_name = loc15
+                    if meta15.get("shop_image") and kom.get_entry(meta15["shop_image"]) is not None:
+                        meta = meta15
+
         if not _is_readable_english(display_name):
             continue
 
@@ -905,10 +1226,8 @@ def extract_cashshop_catalog_and_icons(
         })
 
     # --- 4. Recover 2015 Item Mall Costumes, Ice Burners, Accessories & Costume Packages for ALL 8 Heroes ---
-    if elsword_root_2015 is not None and (elsword_root_2015 / "ClientScript" / "Major" / "Item.lua").exists():
-        item_lua_2015 = elsword_root_2015 / "ClientScript" / "Major" / "Item.lua"
+    if elsword_root_2015 is not None and item_meta_2015:
         pkg_lua_2015 = elsword_root_2015 / "ClientScript" / "Major" / "PackageItemData.lua"
-        item_meta_2015 = _parse_item_lua_full(item_lua_2015)
         for iid_2015, meta_2015 in item_meta_2015.items():
             if iid_2015 not in item_meta:
                 item_meta[iid_2015] = meta_2015
@@ -926,7 +1245,14 @@ def extract_cashshop_catalog_and_icons(
         for c in chosen_cands:
             if c["category_no"] == 51:
                 continue
-            cm = item_meta.get(c["product_id"]) or synthetic_gear_sources.get(str(c["product_id"])) or {}
+            pid_c = c["product_id"]
+            cm13 = item_meta.get(pid_c) or {}
+            cm15 = item_meta_2015.get(pid_c) or {}
+            # Match gear_mesh_extractor 2015-first precedence when slots match
+            if cm15 and cm15.get("model_name") and (not cm13.get("equip_pos") or cm15.get("equip_pos") == cm13.get("equip_pos")):
+                cm = cm15
+            else:
+                cm = cm13 or synthetic_gear_sources.get(str(pid_c)) or {}
             m0 = (cm.get("model_name") or "").lower()
             xet = (cm.get("xet_name") or "").lower()
             if xet and kom.get_entry(xet) is None:
@@ -984,16 +1310,25 @@ def extract_cashshop_catalog_and_icons(
 
         # Deduplicate 2015 single wearables strictly by (hero_id, equip_pos, model_name, xet_name)
         EXCLUDED_2015_BROKEN_IDS: set[int] = {180066, 90002180, 90002181}
-        best_2015_by_mk: dict[tuple[str, str, str, str], tuple[int, int, int, str, dict[str, Any]]] = {}
+        best_2015_by_mk: dict[tuple[str, str, str, str], tuple[int, int, int, str, dict[str, Any], str]] = {}
         for iid, meta in item_meta_2015.items():
             if iid in used_pids or iid in EXCLUDED_2015_BROKEN_IDS:
                 continue
             ok, cat_no, hid = _is_valid_2015_wearable(meta)
             if not ok:
                 continue
-            nm = _clean_text(meta.get("name", ""))
-            if not _is_readable_english(nm) or RENTAL_OR_JUNK_2015_RE.search(nm):
-                continue
+            raw_nm = _clean_text(meta.get("name", ""))
+            is_translated_ib = False
+            if _is_readable_english(raw_nm):
+                if RENTAL_OR_JUNK_2015_RE.search(raw_nm):
+                    continue
+                nm = raw_nm
+            else:
+                loc_nm = _translate_kog_ib_name(raw_nm, hid, meta["equip_pos"])
+                if not loc_nm or not _is_readable_english(loc_nm):
+                    continue
+                nm = loc_nm
+                is_translated_ib = True
             m0 = meta["model_name"]
             xet = meta.get("xet_name", "")
             if xet and kom.get_entry(xet) is None:
@@ -1005,13 +1340,14 @@ def extract_cashshop_catalog_and_icons(
             is_ib = bool(IB_2015_SERIES_RE.search(nm))
             score = (
                 (80 if is_ib else 0)
+                + (20 if not is_translated_ib else 0)
                 + (40 if gr == "IG_UNIQUE" else 25 if gr == "IG_ELITE" else 10)
                 + (15 if meta.get("has_attached_fx") or meta.get("can_hyper") else 0)
                 + (10 if "(" not in nm else 0)
             )
             prev = best_2015_by_mk.get(mk)
             if prev is None or score > prev[0] or (score == prev[0] and iid < prev[1]):
-                best_2015_by_mk[mk] = (score, iid, cat_no, hid, meta)
+                best_2015_by_mk[mk] = (score, iid, cat_no, hid, meta, nm)
 
         next_2015_pno = 1_500_000_000
 
@@ -1028,8 +1364,7 @@ def extract_cashshop_catalog_and_icons(
             return pno
 
         added_2015_singles = 0
-        for mk, (_score, iid, cat_no, hid, meta) in sorted(best_2015_by_mk.items(), key=lambda kv: (kv[1][2], kv[1][3], kv[1][1])):
-            nm = _clean_text(meta["name"])
+        for mk, (_score, iid, cat_no, hid, meta, nm) in sorted(best_2015_by_mk.items(), key=lambda kv: (kv[1][2], kv[1][3], kv[1][1])):
             gr = meta.get("grade", "IG_NORMAL")
             is_ib = bool(IB_2015_SERIES_RE.search(nm))
             base_price = SLOT_BASE_PRICE_2015.get(cat_no, 750)
@@ -1041,6 +1376,12 @@ def extract_cashshop_catalog_and_icons(
                 price = base_price
             pno = _alloc_2015_pno(iid)
             used_pids.add(iid)
+            raw_desc = _clean_text(meta.get("desc", ""))
+            clean_desc = raw_desc if _is_readable_english(raw_desc) else (
+                f"Authentic 2015 Ice Burner relic ({nm}) recovered from KOG Elsword client archives."
+                if is_ib
+                else "Authentic 2015 Elsword costume recovered from client archives."
+            )
             chosen_cands.append({
                 "product_no": pno,
                 "product_id": iid,
@@ -1056,7 +1397,7 @@ def extract_cashshop_catalog_and_icons(
                 "enable_gift": True,
                 "limit_level": 1,
                 "name": nm,
-                "desc": _clean_text(meta.get("desc", "")) or f"Authentic 2015 Elsword costume recovered from client archives.",
+                "desc": clean_desc,
                 "shop_image": meta["shop_image"],
                 "unit_type": next((ut_k for ut_k, hv in UNIT_TYPE_TO_HERO.items() if hv == hid), meta.get("unit_type", "UT_NONE")),
                 "hero_id": hid,

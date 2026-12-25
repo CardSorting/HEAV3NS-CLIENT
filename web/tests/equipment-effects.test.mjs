@@ -509,3 +509,66 @@ test("2015 finalized Item.lua regression pins: Ice Burner back accessories on Bi
     assert.ok(arm81468.frameOffsets && Object.keys(arm81468.frameOffsets).length >= 4, "Item 81468 must preserve 2015 m_FrameOffsetList");
   }
 });
+
+test("Korean/Japanese 2015 Ice Burner recovery: 8/8 hero parity, 0 CJK/hero leaks, binary MK-B XETs, Bip01_Spine1 wings, and Celestial Wishes IB classification", async () => {
+  const { isIceBurnerProduct } = await import("../src/gacha/factories/tierClassifierFactory.ts");
+  const cs = JSON.parse(fs.readFileSync(path.resolve(path.dirname(GEAR_MANIFEST_PATH), "cashshop_manifest.json"), "utf8"));
+  const gm = JSON.parse(fs.readFileSync(GEAR_MANIFEST_PATH, "utf8"));
+
+  // 1. ZERO raw Hangul/Katakana/Kanji leaked into any English Cash Shop product name
+  const cjkRe = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
+  const cjkLeaks = cs.products.filter((p) => cjkRe.test(p.name || ""));
+  assert.equal(cjkLeaks.length, 0, `Found CJK-leaked names: ${cjkLeaks.slice(0, 5).map((p) => p.name).join(", ")}`);
+
+  // 2. ZERO cross-hero parenthetical tag mismatches (guards against 2013/2015 ID reuse collisions like 88717/82068/88663)
+  const heroParenRe = /\((Elsword|Aisha|Rena|Raven|Eve|Chung|Ara|Elesis)\)/i;
+  const heroMismatches = cs.products.filter((p) => {
+    if (p.packageItems?.length) return false;
+    const m = heroParenRe.exec(p.name || "");
+    return Boolean(m && m[1].toLowerCase() !== p.heroId);
+  });
+  assert.equal(heroMismatches.length, 0, `Found hero-tag mismatches: ${heroMismatches.slice(0, 5).map((p) => `${p.productId}:${p.heroId}:${p.name}`).join(", ")}`);
+
+  // 3. All 9 localized KR/JP Ice Burner series achieve 8/8 hero parity + 100% gear_manifest backing + IB classifier match
+  const ALL_8 = ["aisha", "ara", "chung", "elesis", "elsword", "eve", "raven", "rena"];
+  const REQUIRED_SERIES = [
+    ["Ignition Caligo", 64],
+    ["Evil Tracer 2", 64],
+    ["Nasod Battle Suit MK2", 64],
+    ["Nasod Battle Suit MK-B", 64],
+    ["Salvatore Ventus", 64],
+    ["Salvatore Ebalon", 72],
+    ["Salvatore Denif", 64],
+    ["Thanatos - Death Instinct", 72],
+    ["Miracle Alchemist", 72],
+  ];
+  for (const [series, minCount] of REQUIRED_SERIES) {
+    const items = cs.products.filter((p) => !p.packageItems?.length && p.name.includes(series));
+    assert.ok(items.length >= minCount, `${series} expected >= ${minCount} items, got ${items.length}`);
+    const heroes = [...new Set(items.map((p) => p.heroId))].sort();
+    assert.deepEqual(heroes, ALL_8, `${series} must cover all 8 heroes`);
+    for (const p of items) {
+      const key = String(p.productId ?? p.productNo);
+      assert.ok(gm.items[key], `${series} item ${key} (${p.name}) must exist in gear_manifest`);
+      assert.equal(isIceBurnerProduct(p), true, `${series} item (${p.name}) must classify as Ice Burner in Celestial Wishes`);
+    }
+  }
+
+  // 4. Flagship recovered IB wings/marks MUST attach to Bip01_Spine1
+  for (const wingId of ["88692", "88724", "82027", "82083", "88341", "88510", "88622", "81862", "82353", "85802", "81000"]) {
+    const ent = gm.items[wingId];
+    assert.ok(ent, `Recovered IB back accessory ${wingId} must exist in gear_manifest`);
+    assert.equal(ent.attachBone, "Bip01_Spine1", `Recovered IB back accessory ${wingId} must attach to Bip01_Spine1`);
+  }
+
+  // 5. Nasod Battle Suit MK-B binary XET crimson swaps + animated glowing FX + Eve dual-drone parity
+  const mkbEls = gm.items["88503"];
+  assert.equal(mkbEls?.xet, "Mesh_Elsword_Event_Weapon21A.xet");
+  assert.equal(mkbEls?.hasAnimation, true);
+  assert.ok((mkbEls?.attachedMeshes?.length ?? 0) >= 1, "MK-B Sword must preserve animated glowing ATTACHED_MESH FX");
+
+  const mkbEve = gm.items["88535"];
+  assert.equal(mkbEve?.xet, "Mesh_Eve_Event_Weapon21A.xet");
+  assert.equal(mkbEve?.secondaryAttachBone, "Dummy2_Lhand");
+  assert.ok(mkbEve?.secondaryPath, "MK-B Eve Drone must compile secondary left-hand drone GLB");
+});
