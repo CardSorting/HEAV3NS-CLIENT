@@ -192,6 +192,43 @@ function serveLocalArtifactsPlugin() {
   };
 }
 
+const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
+const MIN_WASM_BYTES = 16 * 1024;
+
+function readValidatedWasmBinary(): { bytes: Buffer; sha256: string } {
+  if (!fs.existsSync(WASM_PATH)) {
+    throw new Error(
+      `[embed-wasm-core] Missing compiled WASM binary at ${WASM_PATH}. ` +
+        `Build it first with: PATH="$HOME/.cargo/bin:$PATH" cargo build --manifest-path core/Cargo.toml --target wasm32-unknown-unknown --release`
+    );
+  }
+  const bytes = fs.readFileSync(WASM_PATH);
+  if (bytes.byteLength < MIN_WASM_BYTES || !bytes.subarray(0, 4).equals(WASM_MAGIC)) {
+    throw new Error(
+      `[embed-wasm-core] Invalid WASM binary at ${WASM_PATH} (size=${bytes.byteLength}, magic=${bytes.subarray(0, 4).toString("hex")}).`
+    );
+  }
+  const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+  return { bytes, sha256 };
+}
+
+function embedWasmCorePlugin() {
+  return {
+    name: "heav3ns-embed-wasm-core",
+    apply: "build" as const,
+    closeBundle() {
+      const { bytes, sha256 } = readValidatedWasmBinary();
+      const distWasmDir = path.resolve(__dirname, "dist/wasm");
+      fs.mkdirSync(distWasmDir, { recursive: true });
+      const outPath = path.join(distWasmDir, "elsword_client_core.wasm");
+      fs.writeFileSync(outPath, bytes);
+      console.log(
+        `[embed-wasm-core] Embedded elsword_client_core.wasm (${(bytes.byteLength / 1024).toFixed(1)} KiB, sha256=${sha256.slice(0, 12)}) -> web/dist/wasm/`
+      );
+    },
+  };
+}
+
 function cacheBusterVersionPlugin(buildId: string, env: Record<string, string>) {
   const cdnBase = resolveLeanAssetCdnBase(env);
   return {
@@ -227,10 +264,20 @@ function cacheBusterVersionPlugin(buildId: string, env: Record<string, string>) 
     closeBundle() {
       const distDir = path.resolve(__dirname, "dist");
       if (!fs.existsSync(distDir)) return;
+      let wasmSha256: string | null = null;
+      let wasmBytes: number | null = null;
+      const distWasmPath = path.join(distDir, "wasm/elsword_client_core.wasm");
+      if (fs.existsSync(distWasmPath)) {
+        const buf = fs.readFileSync(distWasmPath);
+        wasmBytes = buf.byteLength;
+        wasmSha256 = crypto.createHash("sha256").update(buf).digest("hex");
+      }
       const versionPayload = {
         buildId,
         builtAt: new Date().toISOString(),
         assetCdnBase: cdnBase,
+        wasmBytes,
+        wasmSha256,
       };
       fs.writeFileSync(
         path.join(distDir, "version.json"),
@@ -249,6 +296,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       serveLocalArtifactsPlugin(),
+      embedWasmCorePlugin(),
       leanR2AssetOffloadPlugin(env),
       cacheBusterVersionPlugin(BUILD_ID, env),
     ],

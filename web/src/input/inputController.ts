@@ -66,10 +66,13 @@ export class InputController {
   public onToggleQuickMount: (() => void) | null = null;
   public onToggleWindow: ((winId: string) => void) | null = null;
   public onCloseWindows: (() => void) | null = null;
+  private readonly onKeyDownBound: (e: KeyboardEvent) => void;
+  private readonly onKeyUpBound: (e: KeyboardEvent) => void;
+  private readonly onBlurBound: () => void;
+  private readonly onVisibilityChangeBound: () => void;
 
   constructor() {
-    if (typeof window === "undefined") return;
-    window.addEventListener("keydown", (e) => {
+    this.onKeyDownBound = (e: KeyboardEvent) => {
       const active = document.activeElement;
       if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
         if (e.code === "Escape") {
@@ -218,9 +221,9 @@ export class InputController {
         e.preventDefault();
       }
       this.down.add(e.code);
-    });
+    };
 
-    window.addEventListener("keyup", (e) => {
+    this.onKeyUpBound = (e: KeyboardEvent) => {
       this.down.delete(e.code);
       if (e.code === "ArrowLeft" && this.doubleTapDashDir === -1) {
         this.doubleTapDashDir = 0;
@@ -228,13 +231,45 @@ export class InputController {
       if (e.code === "ArrowRight" && this.doubleTapDashDir === 1) {
         this.doubleTapDashDir = 0;
       }
-    });
+    };
 
-    window.addEventListener("blur", () => {
-      this.down.clear();
-      this.doubleTapDashDir = 0;
-      this.clearVirtualInputs();
-    });
+    this.onBlurBound = () => {
+      this.resetTransientInputs();
+    };
+
+    this.onVisibilityChangeBound = () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        this.resetTransientInputs();
+      }
+    };
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("keydown", this.onKeyDownBound);
+      window.addEventListener("keyup", this.onKeyUpBound);
+      window.addEventListener("blur", this.onBlurBound);
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.onVisibilityChangeBound);
+    }
+  }
+
+  /** Clears held movement/dash state cleanly on focus loss or tab switch (prevents stuck keys). */
+  public resetTransientInputs(): void {
+    this.down.clear();
+    this.doubleTapDashDir = 0;
+    this.clearVirtualInputs();
+  }
+
+  public dispose(): void {
+    this.resetTransientInputs();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("keydown", this.onKeyDownBound);
+      window.removeEventListener("keyup", this.onKeyUpBound);
+      window.removeEventListener("blur", this.onBlurBound);
+    }
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibilityChangeBound);
+    }
   }
 
   /** Blocks/unblocks all skill casts, attacks, and movement (e.g. while Skill Page is open). */

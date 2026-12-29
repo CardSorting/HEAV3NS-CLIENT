@@ -142,13 +142,22 @@ export class LobbyController {
   public async load(baseUrl = "/staging/assets"): Promise<LobbyManifest> {
     this.teardownListeners();
     this.baseUrl = baseUrl;
-    let manifest: LobbyManifest;
-    try {
-      const resp = await fetch(`${baseUrl}/lobby_manifest.json`);
-      manifest = resp.ok ? ((await resp.json()) as LobbyManifest) : createFallbackLobbyManifest();
-    } catch {
-      manifest = createFallbackLobbyManifest();
+    let manifest: LobbyManifest | null = null;
+    for (let attempt = 0; attempt < 2 && !manifest; attempt++) {
+      try {
+        const resp = await fetch(`${baseUrl}/lobby_manifest.json`);
+        if (resp.ok) {
+          manifest = (await resp.json()) as LobbyManifest;
+          break;
+        }
+      } catch {
+        // Retry once on transient network/cold-edge failure
+      }
+      if (attempt === 0) {
+        await new Promise<void>((r) => setTimeout(r, 240));
+      }
     }
+    manifest = manifest ?? createFallbackLobbyManifest();
     this.state = new LobbyState(manifest, true);
 
     // Mount persistent backdrop (transparent 1x1 placeholder -> zero spurious '/' image fetch),

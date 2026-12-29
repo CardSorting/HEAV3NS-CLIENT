@@ -76,10 +76,13 @@ export interface WorldSyncStats {
   gapsRecovered: number;
   syncRequestsSent: number;
   watchdogReconnects: number;
+  connectTimeouts: number;
+  reconnectAttempts: number;
   rttMs: number | null;
   jitterMs: number;
   serverClockOffsetMs: number;
   connected: boolean;
+  state: "disconnected" | "connecting" | "connected";
 }
 
 export interface WorldInstanceCallbacks {
@@ -137,9 +140,13 @@ export interface WorldInstanceCallbacks {
 const MOVE_MIN_INTERVAL_MS = 66; // ~15 Hz
 const MOVE_KEEPALIVE_MS = 4_000;
 const PING_INTERVAL_MS = 15_000;
+const CONNECT_HANDSHAKE_TIMEOUT_MS = 12_000;
 const MAX_MISSED_PONGS = 2;
 const SYNC_REQUEST_COOLDOWN_MS = 3_000;
-const MAX_RECONNECT_ATTEMPTS = 8;
+const FAST_RECONNECT_ATTEMPTS = 8;
+const SLOW_RECONNECT_INTERVAL_MS = 30_000;
+const WS_CONNECTING = 0;
+const WS_OPEN = 1;
 
 export async function fetchWorldInstances(
   baseUrl = resolveConfiguredApiBaseUrl(),
@@ -174,9 +181,12 @@ export class WorldInstanceClient {
   private manualClose = false;
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private readonly onWindowOnlineBound: () => void;
+  private readonly onVisibilityChangeBound: () => void;
   private onlineListenerAttached = false;
+  private visibilityListenerAttached = false;
 
   public selfPeerId = "";
   public realmId = "elrios-main";
@@ -195,12 +205,14 @@ export class WorldInstanceClient {
   private gapsRecovered = 0;
   private syncRequestsSent = 0;
   private watchdogReconnects = 0;
+  private connectTimeouts = 0;
   private isReconnectOpen = false;
   private awaitingPong = false;
   private missedPongs = 0;
   private lastSyncRequestMs = 0;
 
   private lastHello: WorldHelloOptions | null = null;
+  private helloProvider: (() => WorldHelloOptions) | null = null;
   private lastSentMoveMs = 0;
   private lastSentPos: [number, number, number] = [NaN, NaN, NaN];
   private lastSentRight = true;
@@ -218,15 +230,78 @@ export class WorldInstanceClient {
     this.wsFactory = wsFactory;
     this.onWindowOnlineBound = () => {
       if (!this.manualClose && !this.connected && this.lastHello) {
-        if (this.reconnectTimer !== null) {
-          clearTimeout(this.reconnectTimer);
-          this.reconnectTimer = null;
-        }
+        this.clearReconnectTimer();
         this.reconnectAttempt = 0;
         this.isReconnectOpen = true;
+        if (this.ws && this.ws.readyState !== WS_OPEN) {
+          this.closeSocketOnly();
+        }
         this.openSocket();
       }
     };
+    this.onVisibilityChangeBound = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        this.handleVisibilityResume();
+      }
+    };
+  }
+
+  /**
+   * Called when the browser tab or native shell returns to the foreground.
+   * Immediately pings + requests an authoritative snapshot if connected, or cancels
+   * slow-retry backoff and reconnects immediately with `resume_from_seq`.
+   */
+  public handleVisibilityResume(): void {
+    if (this.manualClose || !this.lastHello) return;
+    if (this.ws && this.ws.readyState === WS_OPEN) {
+      if (!this.awaitingPong) {
+        this.awaitingPong = true;
+      }
+      this.sendJson({ type: "ping", ts: Date.now() });
+      this.requestSyncSnapshot();
+    } else if (!this.isConnecting()) {
+      this.clearReconnectTimer();
+      this.reconnectAttempt = 0;
+      this.isReconnectOpen = true;
+      this.openSocket();
+    }
+  }
+
+  public isConnecting(): boolean {
+    return Boolean(this.ws && this.ws.readyState === WS_CONNECTING);
+  }
+
+  public getReconnectAttempt(): number {
+    return this.reconnectAttempt;
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private clearConnectTimer(): void {
+    if (this.connectTimer !== null) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
+  }
+
+  private closeSocketOnly(): void {
+    this.clearConnectTimer();
+    this.stopPingLoop();
+    const stale = this.ws;
+    this.ws = null;
+    this.connected = false;
+    if (stale) {
+      try {
+        stale.close(1000, "superseded");
+      } catch {
+        // ignore
+      }
+    }
   }
 
   private resolveWsUrl(worldSlug: string): string {
@@ -244,15 +319,33 @@ export class WorldInstanceClient {
   }
 
   private attachOnlineListener(): void {
-    if (this.onlineListenerAttached || typeof window === "undefined") return;
-    window.addEventListener("online", this.onWindowOnlineBound);
-    this.onlineListenerAttached = true;
+    if (!this.onlineListenerAttached && typeof window !== "undefined") {
+      window.addEventListener("online", this.onWindowOnlineBound);
+      this.onlineListenerAttached = true;
+    }
+    if (!this.visibilityListenerAttached && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.onVisibilityChangeBound);
+      this.visibilityListenerAttached = true;
+    }
   }
 
   private detachOnlineListener(): void {
-    if (!this.onlineListenerAttached || typeof window === "undefined") return;
-    window.removeEventListener("online", this.onWindowOnlineBound);
-    this.onlineListenerAttached = false;
+    if (this.onlineListenerAttached && typeof window !== "undefined") {
+      window.removeEventListener("online", this.onWindowOnlineBound);
+      this.onlineListenerAttached = false;
+    }
+    if (this.visibilityListenerAttached && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibilityChangeBound);
+      this.visibilityListenerAttached = false;
+    }
+  }
+
+  /**
+   * Registers a live hello snapshot supplier so every reconnect or foreground resume
+   * sends the player's latest bearer token, hero, companions, guild, and live position.
+   */
+  public setHelloProvider(provider: (() => WorldHelloOptions) | null): void {
+    this.helloProvider = provider;
   }
 
   public getRemotePlayers(): RemoteWorldAvatar[] {
@@ -260,6 +353,11 @@ export class WorldInstanceClient {
   }
 
   public getSyncStats(): WorldSyncStats {
+    const state: WorldSyncStats["state"] = this.connected
+      ? "connected"
+      : this.isConnecting()
+        ? "connecting"
+        : "disconnected";
     return {
       realmId: this.realmId,
       worldSlug: this.worldSlug,
@@ -271,10 +369,13 @@ export class WorldInstanceClient {
       gapsRecovered: this.gapsRecovered,
       syncRequestsSent: this.syncRequestsSent,
       watchdogReconnects: this.watchdogReconnects,
+      connectTimeouts: this.connectTimeouts,
+      reconnectAttempts: this.reconnectAttempt,
       rttMs: this.rttMs,
       jitterMs: this.jitterMs,
       serverClockOffsetMs: this.serverClockOffsetMs,
       connected: this.connected,
+      state,
     };
   }
 
@@ -304,13 +405,42 @@ export class WorldInstanceClient {
       return;
     }
     this.ws = sock;
+    this.clearConnectTimer();
+    this.connectTimer = setTimeout(() => {
+      this.connectTimer = null;
+      if (this.ws === sock && sock.readyState === WS_CONNECTING && !this.manualClose) {
+        // Abort half-open TCP/TLS CONNECTING stalls (e.g. mobile LTE/5G handoff) instead of waiting 75-120s
+        this.connectTimeouts += 1;
+        this.closeSocketOnly();
+        this.isReconnectOpen = true;
+        this.scheduleReconnect();
+      }
+    }, CONNECT_HANDSHAKE_TIMEOUT_MS);
+    const maybeUnrefConnect = this.connectTimer as unknown as { unref?: () => void };
+    if (typeof maybeUnrefConnect.unref === "function") maybeUnrefConnect.unref();
 
     sock.addEventListener("open", () => {
       if (this.ws !== sock) return;
+      this.clearConnectTimer();
       this.reconnectAttempt = 0;
       this.connected = true;
       this.awaitingPong = false;
       this.missedPongs = 0;
+      // Reset dirty movement baseline so the first tick after (re)connect immediately broadcasts live pose
+      this.lastSentPos = [NaN, NaN, NaN];
+      this.lastSentMoveMs = 0;
+      if (this.helloProvider) {
+        try {
+          const fresh = this.helloProvider();
+          this.lastHello = {
+            ...this.lastHello,
+            ...fresh,
+            realm_id: this.realmId,
+          };
+        } catch {
+          // Keep last known hello if provider throws transiently
+        }
+      }
       if (this.lastHello) {
         const resumeSeq =
           this.isReconnectOpen && this.lastRoomSeq > 0
@@ -342,6 +472,7 @@ export class WorldInstanceClient {
 
     sock.addEventListener("close", (ev: CloseEvent) => {
       if (this.ws !== sock) return;
+      this.clearConnectTimer();
       this.ws = null;
       this.connected = false;
       this.stopPingLoop();
@@ -435,6 +566,8 @@ export class WorldInstanceClient {
           this.lastRoomSeq = roomSeq;
         }
         this.onlineCount = Number(msg.online_count ?? 1);
+        this.lastSentPos = [NaN, NaN, NaN];
+        this.lastSentMoveMs = 0;
         this.peers.clear();
         const rawList = Array.isArray(msg.players) ? (msg.players as RemoteWorldAvatar[]) : [];
         const remotes: RemoteWorldAvatar[] = [];
@@ -591,7 +724,8 @@ export class WorldInstanceClient {
       this.lastHello.realm_id = this.realmId;
     }
     this.lastSentPos = [NaN, NaN, NaN];
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    this.clearReconnectTimer();
+    if (this.ws && this.ws.readyState === WS_OPEN) {
       this.sendJson({
         type: "zone_transfer",
         target_world_slug: clean,
@@ -600,6 +734,11 @@ export class WorldInstanceClient {
         channel_id: channelId,
       });
     } else if (!this.manualClose && this.lastHello) {
+      // Close any stale CONNECTING/CLOSING socket before opening a new one so sockets never leak or race.
+      if (this.ws) {
+        this.closeSocketOnly();
+      }
+      this.isReconnectOpen = false;
       this.openSocket();
     }
   }
@@ -618,7 +757,7 @@ export class WorldInstanceClient {
     animState: string,
     poseId: string | null = null
   ): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return false;
     const now = Date.now();
     const dx = pos[0] - this.lastSentPos[0];
     const dy = pos[1] - this.lastSentPos[1];
@@ -676,7 +815,7 @@ export class WorldInstanceClient {
 
   /** Exposed for deterministic tests of the client-side half-open TCP pong watchdog. */
   public checkHeartbeatWatchdogTick(): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return false;
     if (this.awaitingPong) {
       this.missedPongs += 1;
       if (this.missedPongs >= MAX_MISSED_PONGS) {
@@ -703,7 +842,7 @@ export class WorldInstanceClient {
   }
 
   private sendJson(payload: Record<string, unknown>): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return false;
     try {
       this.ws.send(JSON.stringify(payload));
       return true;
@@ -731,12 +870,17 @@ export class WorldInstanceClient {
   }
 
   private scheduleReconnect(): void {
-    if (this.manualClose || !this.lastHello || this.reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
+    if (this.manualClose || !this.lastHello || this.reconnectTimer !== null) {
       return;
     }
     this.reconnectAttempt += 1;
-    const baseMs = Math.min(15_000, 1_000 * Math.pow(2, this.reconnectAttempt - 1));
-    const delayMs = baseMs + Math.floor(Math.random() * 400);
+    // Fast exponential backoff for attempts 1..8 (1s..15s), then gentle capped 30s slow-retry
+    // so long container restarts or flaky Wi-Fi never permanently orphan a live town session.
+    const delayMs =
+      this.reconnectAttempt <= FAST_RECONNECT_ATTEMPTS
+        ? Math.min(15_000, 1_000 * Math.pow(2, this.reconnectAttempt - 1)) +
+          Math.floor(Math.random() * 400)
+        : SLOW_RECONNECT_INTERVAL_MS + Math.floor(Math.random() * 2_500);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.manualClose && this.lastHello) {
@@ -750,20 +894,8 @@ export class WorldInstanceClient {
   public disconnect(): void {
     this.manualClose = true;
     this.detachOnlineListener();
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    this.stopPingLoop();
-    if (this.ws) {
-      try {
-        this.ws.close(1000, "client_disconnect");
-      } catch {
-        // ignore
-      }
-      this.ws = null;
-    }
-    this.connected = false;
+    this.clearReconnectTimer();
+    this.closeSocketOnly();
     this.peers.clear();
   }
 }

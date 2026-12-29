@@ -153,3 +153,118 @@ export function resolveRenderQualityProfile(
     enableWorldBatching: true,
   };
 }
+
+export interface AdaptiveResolutionSnapshot {
+  enabled: boolean;
+  dprScale: number;
+  scaleIndex: number;
+  scaleStepsDown: number;
+  scaleStepsUp: number;
+}
+
+/**
+ * Hysteresis-stabilized dynamic resolution governor (`AdaptiveFrameGovernor`).
+ *
+ * Monitors rolling 120-frame p95 frame time and smoothly steps `WebGLRenderer` pixel ratio
+ * down under sustained crowd/particle GPU load (>24.5ms p95 for 2 consecutive windows) and
+ * recovers cleanly once headroom returns (<17.5ms p95 for 4 consecutive windows), preserving
+ * a 0.75 physical DPR floor and zero ping-pong oscillation.
+ */
+export class AdaptiveFrameGovernor {
+  public static readonly SCALE_LADDER = [1.0, 0.88, 0.76, 0.66] as const;
+  public static readonly MIN_PHYSICAL_DPR = 0.75;
+  public static readonly HIGH_P95_MS = 24.5;
+  public static readonly LOW_P95_MS = 17.5;
+  public static readonly CONSECUTIVE_HIGH_TO_STEP_DOWN = 2;
+  public static readonly CONSECUTIVE_LOW_TO_STEP_UP = 4;
+  public static readonly MIN_SAMPLES = 60;
+
+  private scaleIndex = 0;
+  private highStreak = 0;
+  private lowStreak = 0;
+  private scaleStepsDown = 0;
+  private scaleStepsUp = 0;
+
+  public getScale(): number {
+    return AdaptiveFrameGovernor.SCALE_LADDER[this.scaleIndex];
+  }
+
+  public computeEffectiveDpr(baseDpr: number, index = this.scaleIndex): number {
+    const clampedBase = Math.max(0.5, Number.isFinite(baseDpr) ? baseDpr : 1);
+    const scale = AdaptiveFrameGovernor.SCALE_LADDER[index] ?? 1.0;
+    const target = Math.min(
+      clampedBase,
+      Math.max(AdaptiveFrameGovernor.MIN_PHYSICAL_DPR, clampedBase * scale)
+    );
+    return Number(target.toFixed(3));
+  }
+
+  public reset(): void {
+    this.scaleIndex = 0;
+    this.highStreak = 0;
+    this.lowStreak = 0;
+  }
+
+  public evaluate(
+    p95Ms: number,
+    sampleCount: number,
+    baseDpr: number
+  ): { changed: boolean; effectiveDpr: number; dprScale: number } {
+    const prevDpr = this.computeEffectiveDpr(baseDpr, this.scaleIndex);
+    if (!Number.isFinite(p95Ms) || p95Ms <= 0 || sampleCount < AdaptiveFrameGovernor.MIN_SAMPLES) {
+      return { changed: false, effectiveDpr: prevDpr, dprScale: this.getScale() };
+    }
+
+    if (p95Ms > AdaptiveFrameGovernor.HIGH_P95_MS) {
+      this.lowStreak = 0;
+      this.highStreak += 1;
+      if (
+        this.highStreak >= AdaptiveFrameGovernor.CONSECUTIVE_HIGH_TO_STEP_DOWN &&
+        this.scaleIndex < AdaptiveFrameGovernor.SCALE_LADDER.length - 1
+      ) {
+        const nextDpr = this.computeEffectiveDpr(baseDpr, this.scaleIndex + 1);
+        this.highStreak = 0;
+        if (nextDpr < prevDpr - 1e-4) {
+          this.scaleIndex += 1;
+          this.scaleStepsDown += 1;
+          return { changed: true, effectiveDpr: nextDpr, dprScale: this.getScale() };
+        }
+      }
+      return { changed: false, effectiveDpr: prevDpr, dprScale: this.getScale() };
+    }
+
+    if (p95Ms < AdaptiveFrameGovernor.LOW_P95_MS) {
+      this.highStreak = 0;
+      this.lowStreak += 1;
+      if (
+        this.lowStreak >= AdaptiveFrameGovernor.CONSECUTIVE_LOW_TO_STEP_UP &&
+        this.scaleIndex > 0
+      ) {
+        this.scaleIndex -= 1;
+        this.lowStreak = 0;
+        this.scaleStepsUp += 1;
+        return {
+          changed: true,
+          effectiveDpr: this.computeEffectiveDpr(baseDpr, this.scaleIndex),
+          dprScale: this.getScale(),
+        };
+      }
+      return { changed: false, effectiveDpr: prevDpr, dprScale: this.getScale() };
+    }
+
+    // Deadband between LOW_P95_MS and HIGH_P95_MS: hold steady with zero oscillation
+    this.highStreak = 0;
+    this.lowStreak = 0;
+    return { changed: false, effectiveDpr: prevDpr, dprScale: this.getScale() };
+  }
+
+  public getSnapshot(enabled = true): AdaptiveResolutionSnapshot {
+    return {
+      enabled,
+      dprScale: this.getScale(),
+      scaleIndex: this.scaleIndex,
+      scaleStepsDown: this.scaleStepsDown,
+      scaleStepsUp: this.scaleStepsUp,
+    };
+  }
+}

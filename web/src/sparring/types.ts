@@ -89,6 +89,10 @@ export interface SparringParticipant {
   isPlayer?: boolean;
   isBot?: boolean;
   botEpicId?: string;
+  /** True when occupied by a remote `HEAV3NS-PLAYER` AI persona harness in an RP room slot. */
+  isAiHarness?: boolean;
+  /** Assigned LLM model identifier for AI harness cast members. */
+  modelId?: string;
 }
 
 export interface SparringRoomChatEntry {
@@ -135,6 +139,8 @@ export interface SparringRoom {
   /** Exact 4-slot (2v2 max) lock state (`true` = Host closed slot with `X`, `false` = Open `O`). Indices 0..1 Red, 2..3 Blue. */
   slotLocked: boolean[];
   closedSlots: number;
+  /** True when synchronized from live `HEAV3NS-SERVER` `/v1/sparring/rooms`. */
+  isOnlineServerRoom?: boolean;
   chat: SparringRoomChatEntry[];
 }
 

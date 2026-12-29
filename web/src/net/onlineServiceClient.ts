@@ -165,6 +165,27 @@ export interface OnlineGuildRecord {
   }>;
 }
 
+export interface OnlineSparringSlotRecord {
+  slot_index: number;
+  team: string;
+  open: boolean;
+  occupant_account_id: string | null;
+  occupant_nickname: string | null;
+  occupant_hero_id: string | null;
+  ready: boolean;
+  is_host: boolean;
+  is_ai_harness?: boolean;
+  model_id?: string | null;
+}
+
+export interface OnlineSparringChronicleEntry {
+  id: string;
+  sender: string;
+  kind: string;
+  text: string;
+  created_at: string;
+}
+
 export interface OnlineSparringRoomRecord {
   room_id: string;
   room_code: string;
@@ -178,6 +199,8 @@ export interface OnlineSparringRoomRecord {
   host_account_id: string;
   host_nickname: string;
   max_players: number;
+  slots?: OnlineSparringSlotRecord[];
+  chronicles?: OnlineSparringChronicleEntry[];
 }
 
 export interface OnlinePresencePeer {
@@ -389,22 +412,40 @@ function parseServerError(
   const code =
     typeof rawErr === "object" && rawErr !== null && "code" in rawErr
       ? String((rawErr as { code?: unknown }).code ?? "")
-      : undefined;
+      : status === 502 || status === 503 || status === 504
+        ? "service_unavailable"
+        : undefined;
   const message =
     typeof rawErr === "string"
       ? rawErr
       : typeof rawErr === "object" && rawErr !== null && "message" in rawErr
         ? String((rawErr as { message?: unknown }).message ?? `HTTP ${status}`)
-        : `HTTP ${status}`;
+        : status === 502 || status === 503 || status === 504
+          ? "The server is waking up or temporarily unavailable. Please try again in a moment."
+          : `HTTP ${status}`;
   const classification =
-    typeof body.classification === "string" ? body.classification : undefined;
+    typeof body.classification === "string"
+      ? body.classification
+      : status === 502 || status === 503 || status === 504
+        ? "capacity"
+        : undefined;
   const retryAfterHdr = Number(headers.get("retry-after") ?? "");
   const retryAfterSecs = Number.isFinite(retryAfterHdr) && retryAfterHdr > 0 ? retryAfterHdr : undefined;
   const retryable =
     body.retryable === true ||
+    status === 502 ||
+    status === 504 ||
     (status === 503 && classification !== "containment") ||
     (status === 409 && code === "settlement_in_flight");
   return { message, code, classification, retryable, retryAfterSecs };
+}
+
+function isTransientGatewayStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
+async function sleepMs(ms: number): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
 export class OnlineServiceClient {
@@ -479,30 +520,61 @@ export class OnlineServiceClient {
     return false;
   }
 
-  public async probeBootstrap(): Promise<OnlineBootstrapInfo | null> {
+  private async fetchWithTimeout(
+    url: string,
+    init: RequestInit,
+    timeoutMs = 15_000
+  ): Promise<Response> {
+    if (init.signal || typeof AbortController === "undefined" || timeoutMs <= 0) {
+      return this.fetchImpl(url, init);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const resp = await this.fetchImpl(`${this.baseUrl}/v1/bootstrap`, {
-        method: "GET",
-      });
-      if (!resp.ok) {
+      return await this.fetchImpl(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  public async probeBootstrap(): Promise<OnlineBootstrapInfo | null> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const resp = await this.fetchWithTimeout(
+          `${this.baseUrl}/v1/bootstrap`,
+          { method: "GET" },
+          12_000
+        );
+        if (!resp.ok) {
+          if (attempt === 0 && isTransientGatewayStatus(resp.status)) {
+            await sleepMs(350);
+            continue;
+          }
+          this.serverReachable = false;
+          return null;
+        }
+        const data = (await resp.json()) as OnlineBootstrapInfo;
+        if (data?.ok) {
+          this.serverReachable = true;
+          this.bootstrapInfo = data;
+          if (typeof data.asset_base_url === "string" && /^https?:\/\//i.test(data.asset_base_url)) {
+            setRuntimeAssetCdnBase(data.asset_base_url);
+          }
+          return data;
+        }
+        this.serverReachable = false;
+        return null;
+      } catch {
+        if (attempt === 0) {
+          await sleepMs(350);
+          continue;
+        }
         this.serverReachable = false;
         return null;
       }
-      const data = (await resp.json()) as OnlineBootstrapInfo;
-      if (data?.ok) {
-        this.serverReachable = true;
-        this.bootstrapInfo = data;
-        if (typeof data.asset_base_url === "string" && /^https?:\/\//i.test(data.asset_base_url)) {
-          setRuntimeAssetCdnBase(data.asset_base_url);
-        }
-        return data;
-      }
-      this.serverReachable = false;
-      return null;
-    } catch {
-      this.serverReachable = false;
-      return null;
     }
+    this.serverReachable = false;
+    return null;
   }
 
   public async restoreSession(): Promise<OnlineAuthResult> {
@@ -510,41 +582,56 @@ export class OnlineServiceClient {
       return { ok: false, error: "No stored session token." };
     }
     const startedEpoch = this.authEpoch;
-    try {
-      const resp = await this.fetchImpl(`${this.baseUrl}/v1/auth/me`, {
-        method: "GET",
-        headers: this.headers(true),
-      });
-      if (startedEpoch !== this.authEpoch) {
-        return { ok: false, error: "Session epoch superseded." };
-      }
-      if (!resp.ok) {
-        this.checkAuthStatus(resp.status, `session_restore_http_${resp.status}`);
-        return { ok: false, error: `HTTP ${resp.status}` };
-      }
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        principal?: OnlineAccountSummary;
-        profile?: OnlineProfileBundle;
-      };
-      if (startedEpoch !== this.authEpoch) {
-        return { ok: false, error: "Session epoch superseded." };
-      }
-      if (data.ok && data.principal) {
-        this.serverReachable = true;
-        this.account = data.principal;
-        this.profile = data.profile ?? null;
-        return {
-          ok: true,
-          token: this.token,
-          account: data.principal,
-          profile: data.profile,
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const resp = await this.fetchWithTimeout(
+          `${this.baseUrl}/v1/auth/me`,
+          {
+            method: "GET",
+            headers: this.headers(true),
+          },
+          12_000
+        );
+        if (startedEpoch !== this.authEpoch) {
+          return { ok: false, error: "Session epoch superseded." };
+        }
+        if (!resp.ok) {
+          if (attempt === 0 && isTransientGatewayStatus(resp.status)) {
+            await sleepMs(400);
+            continue;
+          }
+          this.checkAuthStatus(resp.status, `session_restore_http_${resp.status}`);
+          return { ok: false, status: resp.status, error: `HTTP ${resp.status}` };
+        }
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          principal?: OnlineAccountSummary;
+          profile?: OnlineProfileBundle;
         };
+        if (startedEpoch !== this.authEpoch) {
+          return { ok: false, error: "Session epoch superseded." };
+        }
+        if (data.ok && data.principal) {
+          this.serverReachable = true;
+          this.account = data.principal;
+          this.profile = data.profile ?? null;
+          return {
+            ok: true,
+            token: this.token,
+            account: data.principal,
+            profile: data.profile,
+          };
+        }
+        return { ok: false, error: "Invalid session response." };
+      } catch {
+        if (attempt === 0 && startedEpoch === this.authEpoch) {
+          await sleepMs(400);
+          continue;
+        }
+        return { ok: false, offline: true, error: "Server unreachable." };
       }
-      return { ok: false, error: "Invalid session response." };
-    } catch {
-      return { ok: false, offline: true, error: "Server unreachable." };
     }
+    return { ok: false, offline: true, error: "Server unreachable." };
   }
 
   private async submitCredentials(
@@ -556,53 +643,79 @@ export class OnlineServiceClient {
       return this.inFlightLogin;
     }
     const startedEpoch = this.authEpoch;
+    const isSafeColdBootRetry = endpoint === "/v1/auth/login";
     const task = (async (): Promise<OnlineAuthResult> => {
       const payload = JSON.stringify({ username: username.trim(), password });
-      try {
-        const resp = await this.fetchImpl(`${this.baseUrl}${endpoint}`, {
-          method: "POST",
-          headers: this.headers(false),
-          body: payload,
-        });
-        const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
-        const requestId = resp.headers.get("x-request-id") ?? undefined;
-        if (startedEpoch !== this.authEpoch) {
-          return { ok: false, error: "Auth state changed during request." };
-        }
-        if (!resp.ok || raw.ok !== true || typeof raw.token !== "string") {
-          const parsed = parseServerError(resp.status, resp.headers, raw);
+      const maxAttempts = isSafeColdBootRetry ? 2 : 1;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        try {
+          const resp = await this.fetchWithTimeout(
+            `${this.baseUrl}${endpoint}`,
+            {
+              method: "POST",
+              headers: this.headers(false),
+              body: payload,
+            },
+            15_000
+          );
+          const raw = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+          const requestId = resp.headers.get("x-request-id") ?? undefined;
+          if (startedEpoch !== this.authEpoch) {
+            return { ok: false, error: "Auth state changed during request." };
+          }
+          if (!resp.ok || raw.ok !== true || typeof raw.token !== "string") {
+            const parsed = parseServerError(resp.status, resp.headers, raw);
+            if (
+              attempt + 1 < maxAttempts &&
+              isTransientGatewayStatus(resp.status) &&
+              parsed.classification !== "containment"
+            ) {
+              await sleepMs(450);
+              continue;
+            }
+            return {
+              ok: false,
+              status: resp.status,
+              code: parsed.code,
+              classification: parsed.classification,
+              retryAfterSecs: parsed.retryAfterSecs,
+              requestId,
+              error: parsed.message,
+            };
+          }
+          const account = (raw.account as OnlineAccountSummary | undefined) ?? undefined;
+          const profile = (raw.profile as OnlineProfileBundle | undefined) ?? undefined;
+          this.serverReachable = true;
+          this.setToken(raw.token);
+          this.account = account ?? null;
+          this.profile = profile ?? null;
+          return {
+            ok: true,
+            status: resp.status,
+            requestId,
+            token: raw.token,
+            account,
+            profile,
+          };
+        } catch {
+          if (attempt + 1 < maxAttempts && startedEpoch === this.authEpoch) {
+            await sleepMs(450);
+            continue;
+          }
+          this.serverReachable = false;
           return {
             ok: false,
-            status: resp.status,
-            code: parsed.code,
-            classification: parsed.classification,
-            retryAfterSecs: parsed.retryAfterSecs,
-            requestId,
-            error: parsed.message,
+            offline: true,
+            error: "Online server unreachable; staying in offline mode.",
           };
         }
-        const account = (raw.account as OnlineAccountSummary | undefined) ?? undefined;
-        const profile = (raw.profile as OnlineProfileBundle | undefined) ?? undefined;
-        this.serverReachable = true;
-        this.setToken(raw.token);
-        this.account = account ?? null;
-        this.profile = profile ?? null;
-        return {
-          ok: true,
-          status: resp.status,
-          requestId,
-          token: raw.token,
-          account,
-          profile,
-        };
-      } catch {
-        this.serverReachable = false;
-        return {
-          ok: false,
-          offline: true,
-          error: "Online server unreachable; staying in offline mode.",
-        };
       }
+      this.serverReachable = false;
+      return {
+        ok: false,
+        offline: true,
+        error: "Online server unreachable; staying in offline mode.",
+      };
     })();
     this.inFlightLogin = task;
     try {
@@ -1366,6 +1479,19 @@ export class OnlineServiceClient {
     }
   }
 
+  public async getSparringRoom(roomId: string): Promise<OnlineSparringRoomRecord | null> {
+    try {
+      const resp = await this.fetchImpl(
+        `${this.baseUrl}/v1/sparring/rooms/${encodeURIComponent(roomId)}`
+      );
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { ok?: boolean; room?: OnlineSparringRoomRecord };
+      return data.ok ? data.room ?? null : null;
+    } catch {
+      return null;
+    }
+  }
+
   public async createSparringRoom(input: {
     host_nickname: string;
     host_hero_id: string;
@@ -1376,6 +1502,9 @@ export class OnlineServiceClient {
     mood?: string;
     stage_slug?: string;
     max_players?: number;
+    rp_room_only?: boolean;
+    is_ai_harness?: boolean;
+    model_id?: string;
   }): Promise<OnlineSparringRoomRecord | null> {
     if (!this.token) return null;
     try {
@@ -1389,6 +1518,51 @@ export class OnlineServiceClient {
       return data.ok ? data.room ?? null : null;
     } catch {
       return null;
+    }
+  }
+
+  public async joinSparringRoom(
+    roomId: string,
+    input: {
+      nickname: string;
+      hero_id: string;
+      preferred_slot?: number;
+      rp_room_only?: boolean;
+      is_ai_harness?: boolean;
+      model_id?: string;
+    }
+  ): Promise<OnlineSparringRoomRecord | null> {
+    if (!this.token) return null;
+    try {
+      const resp = await this.fetchImpl(
+        `${this.baseUrl}/v1/sparring/rooms/${encodeURIComponent(roomId)}/join`,
+        {
+          method: "POST",
+          headers: this.headers(true),
+          body: JSON.stringify(input),
+        }
+      );
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { ok?: boolean; room?: OnlineSparringRoomRecord };
+      return data.ok ? data.room ?? null : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async leaveSparringRoom(roomId: string): Promise<boolean> {
+    if (!this.token) return false;
+    try {
+      const resp = await this.fetchImpl(
+        `${this.baseUrl}/v1/sparring/rooms/${encodeURIComponent(roomId)}/leave`,
+        {
+          method: "POST",
+          headers: this.headers(true),
+        }
+      );
+      return resp.ok;
+    } catch {
+      return false;
     }
   }
 

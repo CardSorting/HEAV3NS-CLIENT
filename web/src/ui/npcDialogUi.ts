@@ -52,15 +52,27 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+interface CachedNpcPlate {
+  el: HTMLButtonElement;
+  lastX: number;
+  lastY: number;
+  lastInRange: boolean;
+  lastVisible: boolean;
+  stamp: number;
+}
+
 export class NpcDialogController {
   private readonly platesRoot: HTMLElement;
   private readonly promptBtn: HTMLButtonElement;
   private readonly dialogRoot: HTMLElement;
   private readonly cb: NpcDialogCallbacks;
 
-  private readonly plateEls = new Map<string, HTMLButtonElement>();
+  private readonly plateEntries = new Map<string, CachedNpcPlate>();
+  private frameStamp = 0;
   private activeNpc: TownNpcPlacement | null = null;
   private nearbyNpc: TownNpcPlacement | null = null;
+  private lastPromptHouseId: string | null = null;
+  private lastPromptHidden = true;
 
   constructor(
     platesRoot: HTMLElement,
@@ -111,8 +123,10 @@ export class NpcDialogController {
   public openDialog(npc: TownNpcPlacement): void {
     this.activeNpc = npc;
     this.cb.onTalk(npc);
-    this.promptBtn.hidden = true;
-    const icon = ROLE_ICON[npc.role] ?? "💬";
+    if (!this.lastPromptHidden) {
+      this.promptBtn.hidden = true;
+      this.lastPromptHidden = true;
+    }
     const badge = getNpcRoleBadge(npc.role);
     const portraitUrl = getNpcPortraitUrl(npc.name);
     const resolvedPortraitUrl = portraitUrl ? resolveCdnAssetUrl(portraitUrl) : null;
@@ -169,26 +183,36 @@ export class NpcDialogController {
   ): void {
     this.nearbyNpc = suppressUi ? null : nearestInRange;
 
-    if (suppressUi || this.activeNpc || !nearestInRange) {
-      this.promptBtn.hidden = true;
+    const shouldHidePrompt = suppressUi || this.activeNpc !== null || !nearestInRange;
+    if (shouldHidePrompt) {
+      if (!this.lastPromptHidden) {
+        this.promptBtn.hidden = true;
+        this.lastPromptHidden = true;
+      }
     } else {
-      this.promptBtn.hidden = false;
-      const badge = getNpcRoleBadge(nearestInRange.role);
-      this.promptBtn.innerHTML = `<span class="npc-pr-key">F</span>
-        <img class="npc-pr-emblem" src="${badge.svgUri}" alt="" aria-hidden="true" />
-        <span class="npc-pr-copy">
-          <b>${escapeHtml(nearestInRange.name)}</b>
-          <small>${escapeHtml(sanitizeBrandText(nearestInRange.title))}</small>
-        </span>`;
+      if (this.lastPromptHouseId !== nearestInRange.house_id) {
+        this.lastPromptHouseId = nearestInRange.house_id;
+        const badge = getNpcRoleBadge(nearestInRange.role);
+        this.promptBtn.innerHTML = `<span class="npc-pr-key">F</span>
+          <img class="npc-pr-emblem" src="${badge.svgUri}" alt="" aria-hidden="true" />
+          <span class="npc-pr-copy">
+            <b>${escapeHtml(nearestInRange.name)}</b>
+            <small>${escapeHtml(sanitizeBrandText(nearestInRange.title))}</small>
+          </span>`;
+      }
+      if (this.lastPromptHidden) {
+        this.promptBtn.hidden = false;
+        this.lastPromptHidden = false;
+      }
     }
 
-    const activeIds = new Set<string>();
+    const stamp = ++this.frameStamp;
     if (!suppressUi) {
-      for (const pl of plates) {
-        activeIds.add(pl.houseId);
-        let el = this.plateEls.get(pl.houseId);
-        if (!el) {
-          el = document.createElement("button");
+      for (let i = 0; i < plates.length; i++) {
+        const pl = plates[i];
+        let entry = this.plateEntries.get(pl.houseId);
+        if (!entry) {
+          const el = document.createElement("button");
           el.type = "button";
           el.className = "npc-overhead-plate";
           const icon = ROLE_ICON[pl.role] ?? "💬";
@@ -199,18 +223,39 @@ export class NpcDialogController {
             if (found) this.openDialog(found);
           });
           this.platesRoot.appendChild(el);
-          this.plateEls.set(hid, el);
+          entry = {
+            el,
+            lastX: -9999,
+            lastY: -9999,
+            lastInRange: false,
+            lastVisible: false,
+            stamp,
+          };
+          this.plateEntries.set(hid, entry);
         }
-        el.classList.toggle("is-near", pl.inRange);
-        el.style.transform = `translate3d(${pl.screenX.toFixed(1)}px, ${pl.screenY.toFixed(1)}px, 0) translate(-50%, -100%)`;
-        el.style.display = "flex";
+        entry.stamp = stamp;
+        if (entry.lastInRange !== pl.inRange) {
+          entry.el.classList.toggle("is-near", pl.inRange);
+          entry.lastInRange = pl.inRange;
+        }
+        const rx = Math.round(pl.screenX * 2) * 0.5;
+        const ry = Math.round(pl.screenY * 2) * 0.5;
+        if (!entry.lastVisible || Math.abs(rx - entry.lastX) >= 0.5 || Math.abs(ry - entry.lastY) >= 0.5) {
+          entry.el.style.transform = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
+          entry.lastX = rx;
+          entry.lastY = ry;
+        }
+        if (!entry.lastVisible) {
+          entry.el.style.display = "flex";
+          entry.lastVisible = true;
+        }
       }
     }
 
-    for (const [id, el] of this.plateEls.entries()) {
-      if (!activeIds.has(id)) {
-        el.remove();
-        this.plateEls.delete(id);
+    for (const [id, entry] of this.plateEntries.entries()) {
+      if (entry.stamp !== stamp) {
+        entry.el.remove();
+        this.plateEntries.delete(id);
       }
     }
   }

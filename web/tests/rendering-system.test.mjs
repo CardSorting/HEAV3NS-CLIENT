@@ -20,7 +20,11 @@ import {
   isWaterOrWaterfallMesh,
 } from "../src/scene/rendering/environmentBuilder.ts";
 import { buildLightBasis, snapShadowTargetToTexelGrid } from "../src/scene/rendering/lightingRig.ts";
-import { resolveRenderQualityProfile } from "../src/scene/rendering/qualityProfile.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { AdaptiveFrameGovernor, resolveRenderQualityProfile } from "../src/scene/rendering/qualityProfile.ts";
+import { RenderTelemetryTracker } from "../src/scene/rendering/renderTelemetry.ts";
 import { SlashTraceRibbon } from "../src/scene/slashTrace.ts";
 
 const BASE_CAPS = {
@@ -200,4 +204,131 @@ test("SlashTraceRibbon recycles pre-allocated samples across sustained combat ti
     ribbon.update(0.05, false, false, false);
   }
   assert.equal(mesh.visible, false);
+});
+
+test("AdaptiveFrameGovernor stabilizes DPR with hysteresis, clamps >= 0.75 physical DPR, and recovers cleanly", () => {
+  const gov = new AdaptiveFrameGovernor();
+  assert.equal(gov.getScale(), 1.0);
+
+  // Under minimum sample threshold -> no change
+  assert.equal(gov.evaluate(30.0, 20, 2.0).changed, false);
+
+  // Single high-p95 spike -> holds steady (requires 2 consecutive windows)
+  assert.equal(gov.evaluate(28.0, 120, 2.0).changed, false);
+  assert.equal(gov.getScale(), 1.0);
+
+  // 2nd consecutive high-p95 window -> steps down to 0.88x (1.76 DPR)
+  const d1 = gov.evaluate(27.5, 120, 2.0);
+  assert.equal(d1.changed, true);
+  assert.equal(d1.dprScale, 0.88);
+  assert.equal(d1.effectiveDpr, 1.76);
+
+  // Deadband (17.5..24.5ms) -> zero oscillation
+  assert.equal(gov.evaluate(20.0, 120, 2.0).changed, false);
+  assert.equal(gov.getScale(), 0.88);
+
+  // Requires 4 consecutive low-p95 windows (<17.5ms) to step back up
+  assert.equal(gov.evaluate(15.0, 120, 2.0).changed, false);
+  assert.equal(gov.evaluate(15.0, 120, 2.0).changed, false);
+  assert.equal(gov.evaluate(15.0, 120, 2.0).changed, false);
+  const u1 = gov.evaluate(15.0, 120, 2.0);
+  assert.equal(u1.changed, true);
+  assert.equal(u1.dprScale, 1.0);
+  assert.equal(u1.effectiveDpr, 2.0);
+
+  // Physical DPR floor (0.75) holds even on 1.0 base DPR at deepest step
+  const lowGov = new AdaptiveFrameGovernor();
+  for (let i = 0; i < 8; i++) {
+    lowGov.evaluate(32.0, 120, 1.0);
+  }
+  assert.ok(lowGov.computeEffectiveDpr(1.0) >= 0.75, "effective DPR must never drop below 0.75");
+  const snap = gov.getSnapshot(true);
+  assert.equal(snap.scaleStepsDown, 1);
+  assert.equal(snap.scaleStepsUp, 1);
+
+  gov.reset();
+  assert.equal(gov.getScale(), 1.0);
+});
+
+test("ElswordRenderer wires WebGL context recovery, zero-lag post-camera overlay projection, and telemetry snapshot fields", () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const rendererSrc = fs.readFileSync(path.resolve(__dirname, "../src/scene/renderer.ts"), "utf8");
+
+  assert.ok(rendererSrc.includes('"webglcontextlost"'), "renderer must handle webglcontextlost");
+  assert.ok(rendererSrc.includes('"webglcontextrestored"'), "renderer must handle webglcontextrestored");
+  assert.ok(rendererSrc.includes("ev.preventDefault()"), "webglcontextlost must preventDefault so WebGL2 can restore");
+
+  // Remote player overlays must project AFTER camera.lookAt + camera.updateMatrixWorld
+  const lookAtIdx = rendererSrc.indexOf("this.camera.lookAt(");
+  const matUpdateIdx = rendererSrc.indexOf("this.camera.updateMatrixWorld()", lookAtIdx);
+  const overlaysIdx = rendererSrc.indexOf("this.remotePlayers.updateOverlays(", matUpdateIdx);
+  assert.ok(
+    lookAtIdx > 0 && matUpdateIdx > lookAtIdx && overlaysIdx > matUpdateIdx,
+    "remotePlayers.updateOverlays must run strictly after camera.lookAt and camera.updateMatrixWorld"
+  );
+
+  // Hit-testing helpers must use cached canvas rect instead of forcing synchronous getBoundingClientRect reflows
+  for (const fnName of [
+    "hitTestTownNpcAtClientPoint",
+    "hitTestMountAtClientPoint",
+    "hitTestPetAtClientPoint",
+  ]) {
+    const fnIdx = rendererSrc.indexOf(`${fnName}(`);
+    assert.ok(fnIdx > 0, `missing ${fnName}`);
+    const body = rendererSrc.slice(fnIdx, fnIdx + 260);
+    assert.equal(
+      body.includes("getBoundingClientRect()"),
+      false,
+      `${fnName} must use getCachedCanvasRect() instead of forcing getBoundingClientRect()`
+    );
+  }
+
+  // Telemetry snapshot exposes adaptiveResolution & contextLost fields
+  const tracker = new RenderTelemetryTracker();
+  tracker.recordFrameDeltaMs(16.67);
+  const mockRenderer = {
+    getPixelRatio: () => 1.5,
+    domElement: { width: 1280, height: 720 },
+    info: {
+      render: { calls: 42, triangles: 12000, lines: 0, points: 0 },
+      memory: { geometries: 12, textures: 8, programs: [] },
+    },
+  };
+  const snap = tracker.getSnapshot(mockRenderer, BASE_CAPS, resolveRenderQualityProfile(BASE_CAPS), 0.0073, 0, {
+    adaptiveResolution: { enabled: true, dprScale: 0.88, scaleIndex: 1, scaleStepsDown: 1, scaleStepsUp: 0 },
+    contextLost: false,
+    contextLostCount: 1,
+  });
+  assert.equal(snap.adaptiveResolution.dprScale, 0.88);
+  assert.equal(snap.adaptiveResolution.scaleStepsDown, 1);
+  assert.equal(snap.contextLost, false);
+  assert.equal(snap.contextLostCount, 1);
+
+  // Tab-resume outlier frame deltas (>250ms) must be ignored so p95 telemetry & DPR governor stay clean
+  tracker.recordFrameDeltaMs(850);
+  const afterSpike = tracker.getSnapshot(mockRenderer, BASE_CAPS, resolveRenderQualityProfile(BASE_CAPS), 0.0073, 0);
+  assert.equal(afterSpike.frameTiming.samples, 1);
+  assert.ok(afterSpike.frameTiming.maxMs < 50, "outlier >250ms resume frame must not poison maxMs/p95Ms");
+
+  // Renderer must preserve shared cached textures (WorldBannerReplacer) in disposeWorldTree & expose dispose()
+  assert.ok(
+    rendererSrc.includes("sharedCachedTexture"),
+    "disposeWorldTree must preserve sharedCachedTexture so lore billboards never turn black after zone re-entry"
+  );
+  assert.ok(rendererSrc.includes("public dispose(): void"), "ElswordRenderer must provide clean GPU dispose()");
+});
+
+test("InputController clears held movement keys cleanly on focus/visibility loss and disposes listeners", async () => {
+  const { InputController } = await import("../src/input/inputController.ts");
+  const ic = new InputController();
+  ic.setVirtualMove(1, true, 100);
+  const s1 = ic.sample(0.016);
+  assert.equal(s1.move_x, 1);
+  assert.equal(s1.sprint, true);
+
+  ic.resetTransientInputs();
+  const s2 = ic.sample(0.016);
+  assert.equal(s2.move_x, 0);
+  assert.equal(s2.sprint, false);
+  ic.dispose();
 });

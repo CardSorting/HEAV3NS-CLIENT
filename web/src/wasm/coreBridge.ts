@@ -210,6 +210,58 @@ interface WasmExports {
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
+export interface WasmLoadOptions {
+  fallbackUrls?: string[];
+  maxAttemptsPerUrl?: number;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+function isValidWasmMagic(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x61 &&
+    bytes[2] === 0x73 &&
+    bytes[3] === 0x6d
+  );
+}
+
+async function fetchWasmBytesWithTimeout(
+  url: string,
+  timeoutMs: number,
+  fetchImpl: typeof fetch
+): Promise<{ status: number; buffer?: ArrayBuffer; error?: string }> {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer =
+    controller && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+  try {
+    const resp = await fetchImpl(url, {
+      cache: "default",
+      signal: controller?.signal,
+    });
+    if (!resp.ok) {
+      return { status: resp.status, error: `HTTP ${resp.status}` };
+    }
+    const buf = await resp.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    if (!isValidWasmMagic(bytes)) {
+      return {
+        status: resp.status,
+        error: `Invalid WASM header (got ${bytes.byteLength} bytes, content-type=${resp.headers.get("content-type") ?? "unknown"})`,
+      };
+    }
+    return { status: resp.status, buffer: buf };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { status: 0, error: msg };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 export class WasmCoreBridge {
   private readonly ex: WasmExports;
   public readonly byteLength: number;
@@ -219,14 +271,49 @@ export class WasmCoreBridge {
     this.byteLength = byteLength;
   }
 
-  static async load(url = "/wasm/elsword_client_core.wasm"): Promise<WasmCoreBridge> {
-    const resp = await fetch(url);
-    if (!resp.ok) {
-      throw new Error(`Failed to fetch WASM core (${resp.status}): ${url}`);
+  static async load(
+    url = "/wasm/elsword_client_core.wasm",
+    options?: WasmLoadOptions
+  ): Promise<WasmCoreBridge> {
+    const fetchImpl = options?.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    const maxAttempts = Math.max(1, Math.min(4, options?.maxAttemptsPerUrl ?? 3));
+    const timeoutMs = Math.max(2000, options?.timeoutMs ?? 15_000);
+
+    const candidates: string[] = [url];
+    const bareUrl = url.split("?")[0];
+    if (bareUrl && bareUrl !== url) {
+      candidates.push(bareUrl);
     }
-    const bytes = await resp.arrayBuffer();
-    const { instance } = await WebAssembly.instantiate(bytes, {});
-    return new WasmCoreBridge(instance.exports as unknown as WasmExports, bytes.byteLength);
+    for (const fb of options?.fallbackUrls ?? []) {
+      const clean = fb.trim();
+      if (clean && !candidates.includes(clean)) {
+        candidates.push(clean);
+      }
+    }
+
+    const failures: string[] = [];
+    for (const candidate of candidates) {
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const res = await fetchWasmBytesWithTimeout(candidate, timeoutMs, fetchImpl);
+        if (res.buffer) {
+          const { instance } = await WebAssembly.instantiate(res.buffer, {});
+          return new WasmCoreBridge(
+            instance.exports as unknown as WasmExports,
+            res.buffer.byteLength
+          );
+        }
+        failures.push(`${candidate} [${res.error ?? `status ${res.status}`}]`);
+        // Fail fast to next mirror on deterministic 404/403/410; retry transient 5xx/network/timeout
+        const isTransient = res.status === 0 || res.status === 408 || res.status === 429 || res.status >= 500;
+        if (!isTransient || attempt >= maxAttempts) {
+          break;
+        }
+        const backoffMs = 200 * attempt + Math.floor(Math.random() * 140);
+        await new Promise((r) => setTimeout(r, backoffMs));
+      }
+    }
+
+    throw new Error(`Failed to load WASM core (${failures.join("; ")})`);
   }
 
   private writeBytes(bytes: Uint8Array): number {

@@ -33,6 +33,7 @@ import {
 } from "./showcaseFraming";
 import { GraphicNovelLightingRig } from "./rendering/lightingRig";
 import {
+  AdaptiveFrameGovernor,
   probeWebGLCapabilities,
   resolveRenderQualityProfile,
   type RenderQualityProfile,
@@ -74,7 +75,10 @@ function disposeWorldTree(root: THREE.Object3D): void {
       const std = mat as THREE.MeshStandardMaterial;
       if (std.map && !seenTex.has(std.map)) {
         seenTex.add(std.map);
-        std.map.dispose();
+        // Never dispose shared cached textures owned by WorldBannerReplacer across zone transitions
+        if (!std.map.userData?.sharedCachedTexture) {
+          std.map.dispose();
+        }
       }
       mat.dispose();
     }
@@ -98,9 +102,17 @@ export class ElswordRenderer {
   public readonly atmosphere = new AtmosphereEngine(true);
   public readonly shaderGlobals: ElswordShaderGlobals;
   public readonly telemetry = new RenderTelemetryTracker();
+  public readonly adaptiveGovernor = new AdaptiveFrameGovernor();
   public readonly deviceCaps: WebGLDeviceCaps;
   public qualityProfile: RenderQualityProfile;
   private forcedQualityTier?: RenderQualityTier;
+  private adaptiveFramesSinceEval = 0;
+  private contextLost = false;
+  private contextLostCount = 0;
+  private readonly onResizeBound: () => void;
+  private readonly onContextLostBound: (ev: Event) => void;
+  private readonly onContextRestoredBound: () => void;
+  private readonly onVisibilityChangeBound: () => void;
   private readonly loader = new GLTFLoader();
   private readonly worldScale: number;
   private readonly maxAnisotropy: number;
@@ -176,6 +188,8 @@ export class ElswordRenderer {
   } | null = null;
 
   public onActionStarted: ((clipName: string) => void) | null = null;
+  public onContextLost: (() => void) | null = null;
+  public onContextRestored: (() => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, worldScale = 0.01, stagingAssetBase = "/staging/assets") {
     this.worldScale = worldScale;
@@ -226,13 +240,15 @@ export class ElswordRenderer {
       this.scene,
       this.shaderGlobals,
       this.maxAnisotropy,
-      this.worldScale
+      this.worldScale,
+      stagingAssetBase
     );
     this.remotePlayers = new RemotePlayerManager(
       this.scene,
       this.shaderGlobals,
       this.maxAnisotropy,
-      this.worldScale
+      this.worldScale,
+      stagingAssetBase
     );
     this.companions = new CompanionManager(
       this.scene,
@@ -255,7 +271,86 @@ export class ElswordRenderer {
     );
     this.equipmentVisuals = new EquipmentVisualManager(this.shaderGlobals, this.maxAnisotropy);
 
-    window.addEventListener("resize", () => this.handleViewportResize());
+    this.onContextLostBound = (ev: Event) => {
+      ev.preventDefault();
+      this.contextLost = true;
+      this.contextLostCount += 1;
+      this.onContextLost?.();
+    };
+    this.onContextRestoredBound = () => {
+      this.contextLost = false;
+      this.adaptiveGovernor.reset();
+      this.adaptiveFramesSinceEval = 0;
+      this.applyQualityProfile(resolveRenderQualityProfile(this.deviceCaps, this.forcedQualityTier));
+      this.renderer.shadowMap.needsUpdate = true;
+      this.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.material) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          if (mat) mat.needsUpdate = true;
+        }
+      });
+      this.snapCameraToNextFrame();
+      this.onContextRestored?.();
+    };
+    this.onResizeBound = () => this.handleViewportResize();
+    this.onVisibilityChangeBound = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        this.adaptiveFramesSinceEval = 0;
+      }
+    };
+
+    canvas.addEventListener("webglcontextlost", this.onContextLostBound, false);
+    canvas.addEventListener("webglcontextrestored", this.onContextRestoredBound, false);
+    window.addEventListener("resize", this.onResizeBound);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.onVisibilityChangeBound);
+    }
+  }
+
+  public isContextLost(): boolean {
+    return this.contextLost;
+  }
+
+  /** Releases all GPU buffers, textures, DOM overlays, and window/canvas listeners cleanly. */
+  public dispose(): void {
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener("webglcontextlost", this.onContextLostBound);
+    canvas.removeEventListener("webglcontextrestored", this.onContextRestoredBound);
+    window.removeEventListener("resize", this.onResizeBound);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibilityChangeBound);
+    }
+    this.remotePlayers.dispose();
+    this.townNpcs.dispose();
+    this.worldPortals.clear();
+    this.worldBanners.dispose();
+    if (this.worldRoot) {
+      this.scene.remove(this.worldRoot);
+      disposeWorldTree(this.worldRoot);
+      this.worldRoot = null;
+    }
+    if (this.playerRoot) {
+      this.springRig.detach();
+      this.lifeRig.dispose();
+      disposeShadedObjectTree(this.playerRoot);
+      this.playerRoot = null;
+    }
+    if (this.contactShadow) {
+      this.scene.remove(this.contactShadow);
+      this.contactShadow.geometry.dispose();
+      const mat = this.contactShadow.material as THREE.MeshBasicMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+      this.contactShadow = null;
+    }
+    if (this.lineMapGroup) {
+      this.scene.remove(this.lineMapGroup);
+      disposeWorldTree(this.lineMapGroup);
+      this.lineMapGroup = null;
+    }
+    this.renderer.dispose();
   }
 
   private cachedCanvasRect: { left: number; top: number; width: number; height: number } | null = null;
@@ -273,11 +368,45 @@ export class ElswordRenderer {
     return this.cachedCanvasRect;
   }
 
+  /** Returns cached viewport dimensions (0 forced layout queries on the 60 FPS frame loop). */
+  public getViewportSize(): { width: number; height: number } {
+    const r = this.getCachedCanvasRect();
+    return { width: r.width, height: r.height };
+  }
+
+  private async fetchArrayBufferWithRetry(url: string, label: string): Promise<ArrayBuffer> {
+    let lastStatus = 0;
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const resp = await fetch(url);
+        if (resp.ok) {
+          return await resp.arrayBuffer();
+        }
+        lastStatus = resp.status;
+        if (resp.status !== 408 && resp.status !== 429 && resp.status < 500) {
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+      }
+      if (attempt === 0) {
+        await new Promise<void>((r) => setTimeout(r, 240));
+      }
+    }
+    if (lastStatus > 0) {
+      throw new Error(`Failed to fetch ${label}: ${url} (${lastStatus})`);
+    }
+    throw lastErr instanceof Error ? lastErr : new Error(`Failed to fetch ${label}: ${url}`);
+  }
+
   private handleViewportResize(): void {
     this.cachedCanvasRect = null;
     this.deviceCaps.viewportWidth = window.innerWidth;
     this.deviceCaps.viewportHeight = window.innerHeight;
     this.deviceCaps.devicePixelRatio = window.devicePixelRatio || 1;
+    this.adaptiveGovernor.reset();
+    this.adaptiveFramesSinceEval = 0;
     this.applyQualityProfile(resolveRenderQualityProfile(this.deviceCaps, this.forcedQualityTier));
   }
 
@@ -319,17 +448,25 @@ export class ElswordRenderer {
   /** Allows manual or automated QA switching across desktop/tablet/mobile quality tiers at runtime. */
   setQualityTier(tier?: RenderQualityTier): RenderQualityProfile {
     this.forcedQualityTier = tier;
+    this.adaptiveGovernor.reset();
+    this.adaptiveFramesSinceEval = 0;
     this.applyQualityProfile(resolveRenderQualityProfile(this.deviceCaps, tier));
     return this.qualityProfile;
   }
 
   getTelemetry(): RenderTelemetrySnapshot {
+    const adaptiveEnabled = !this.forcedQualityTier && !this.boutiqueActive && !this.contextLost;
     return this.telemetry.getSnapshot(
       this.renderer,
       this.deviceCaps,
       this.qualityProfile,
       this.lightingRig.shadowTexelSize,
-      this.skillFx.getActiveFxCount()
+      this.skillFx.getActiveFxCount(),
+      {
+        adaptiveResolution: this.adaptiveGovernor.getSnapshot(adaptiveEnabled),
+        contextLost: this.contextLost,
+        contextLostCount: this.contextLostCount,
+      }
     );
   }
 
@@ -532,12 +669,21 @@ export class ElswordRenderer {
     );
   }
 
+  /** Idempotent self-healing town NPC loader safe to invoke on initial world entry & re-entry. */
+  public async ensureWorldTownNpcs(worldSlug: string): Promise<number> {
+    return this.townNpcs.ensureWorldNpcsLoaded(
+      worldSlug,
+      this.groundConformer,
+      () => this.activeWorldKey === worldSlug && !this.activeWorldIsArena
+    );
+  }
+
   public hitTestTownNpcAtClientPoint(clientX: number, clientY: number) {
     return this.townNpcs.hitTestNpcAtClientPoint(
       clientX,
       clientY,
       this.camera,
-      this.renderer.domElement.getBoundingClientRect()
+      this.getCachedCanvasRect() as DOMRect
     );
   }
 
@@ -679,11 +825,7 @@ export class ElswordRenderer {
     }
     const fromCache = Boolean(buf);
     if (!buf) {
-      const resp = await fetch(glbUrl);
-      if (!resp.ok) {
-        throw new Error(`Failed to fetch stage GLB '${worldKey}': ${glbUrl} (${resp.status})`);
-      }
-      buf = await resp.arrayBuffer();
+      buf = await this.fetchArrayBufferWithRetry(glbUrl, `stage GLB '${worldKey}'`);
       this.putWorldGlbCache(worldKey, buf);
     }
     if (seq !== this.worldLoadSeq) {
@@ -730,13 +872,10 @@ export class ElswordRenderer {
     const job = (async () => {
       let buf = this.characterGlbCache.get(profile.id);
       if (!buf) {
-        const resp = await fetch(profile.meshes.fieldGlbUrl);
-        if (!resp.ok) {
-          throw new Error(
-            `Failed to fetch field GLB for '${profile.id}': ${profile.meshes.fieldGlbUrl} (${resp.status})`
-          );
-        }
-        buf = await resp.arrayBuffer();
+        buf = await this.fetchArrayBufferWithRetry(
+          profile.meshes.fieldGlbUrl,
+          `field GLB for '${profile.id}'`
+        );
         this.characterGlbCache.set(profile.id, buf);
       }
       if (seq !== this.characterLoadSeq) return this.clipNames;
@@ -762,6 +901,7 @@ export class ElswordRenderer {
     if (!this.characterGlbCache.has(characterId)) {
       this.characterGlbCache.set(characterId, buffer.slice(0));
     }
+    this.remotePlayers.primeHeroGlbBuffer(characterId, buffer);
     const gltf = await this.loader.parseAsync(buffer, "");
     if (seq !== this.characterLoadSeq) return this.clipNames;
 
@@ -1119,7 +1259,7 @@ export class ElswordRenderer {
 
   /** Direct 3D Raycaster + forgiving bounding-sphere hit test on the live 3D Riding Mount. */
   public hitTestMountAtClientPoint(clientX: number, clientY: number): boolean {
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.getCachedCanvasRect() as DOMRect;
     return this.companions.hitTestMountAtClientPoint(clientX, clientY, this.camera, rect);
   }
 
@@ -1131,7 +1271,7 @@ export class ElswordRenderer {
 
   /** Direct 3D Raycaster + forgiving bounding-sphere hit test on the live 3D Pet Companion. */
   public hitTestPetAtClientPoint(clientX: number, clientY: number): boolean {
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.getCachedCanvasRect() as DOMRect;
     return this.companions.hitTestPetAtClientPoint(clientX, clientY, this.camera, rect);
   }
 
@@ -1516,7 +1656,7 @@ export class ElswordRenderer {
     );
     this.worldPortals.update(dt);
     this.townNpcs.update(dt);
-    this.remotePlayers.update(dt, this.groundConformer, this.camera, this.renderer.domElement);
+    this.remotePlayers.updateTransforms(dt, this.groundConformer);
 
     if (this.boutiqueActive) {
       // Exact Off-Center Frustum Boutique Framing: guarantees head-to-foot containment inside the unobstructed Runway!
@@ -1606,13 +1746,42 @@ export class ElswordRenderer {
 
     this.camera.position.set(this.camPos.x + shakeX, this.camPos.y + shakeY, this.camPos.z);
     this.camera.lookAt(this.camLook.x + shakeX * 0.4, this.camLook.y + shakeY * 0.4, this.camLook.z);
+    // Finalize camera matrices BEFORE projecting remote player overlays (0-frame lag & 0 layout reflow!)
+    this.camera.updateMatrixWorld();
+    this.remotePlayers.updateOverlays(this.camera, this.renderer.domElement, this.getCachedCanvasRect());
     this.atmosphere.update(dt, this.camera.position);
-    this.renderer.render(this.scene, this.camera);
-    this.telemetry.recordFrameDeltaMs(dt * 1000);
+
+    if (!this.contextLost) {
+      this.renderer.render(this.scene, this.camera);
+      this.telemetry.recordFrameDeltaMs(dt * 1000);
+      if (!this.forcedQualityTier && !this.boutiqueActive) {
+        this.adaptiveFramesSinceEval += 1;
+        if (this.adaptiveFramesSinceEval >= 120) {
+          this.adaptiveFramesSinceEval = 0;
+          const decision = this.adaptiveGovernor.evaluate(
+            this.telemetry.getP95FrameMs(),
+            this.telemetry.getSampleCount(),
+            this.qualityProfile.effectiveDpr
+          );
+          if (decision.changed) {
+            this.renderer.setPixelRatio(decision.effectiveDpr);
+          }
+        }
+      }
+    }
   }
 
   /** Synchronously renders the current WebGL2 frame (used by Photo Mode to guarantee non-blank PNG capture without `preserveDrawingBuffer` overhead). */
   public renderNow(): void {
+    if (this.contextLost) return;
+    const prevDpr = this.renderer.getPixelRatio();
+    const targetDpr = this.qualityProfile.effectiveDpr;
+    if (Math.abs(prevDpr - targetDpr) > 1e-3) {
+      this.renderer.setPixelRatio(targetDpr);
+    }
     this.renderer.render(this.scene, this.camera);
+    if (Math.abs(prevDpr - targetDpr) > 1e-3) {
+      this.renderer.setPixelRatio(prevDpr);
+    }
   }
 }

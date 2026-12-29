@@ -48,7 +48,13 @@ import { MobileTouchControls } from "./input/touchControls";
 import { OnlineServiceClient } from "./net/onlineServiceClient";
 import { OnlineSyncBridge } from "./net/onlineSyncBridge";
 import { installCdnAssetFetchInterceptor, resolveCdnAssetUrl, resolveStagingAssetBaseUrl } from "./net/cdnAssetUrl";
-import { appendCacheBuster, installLiveVersionGuard } from "./net/cacheBuster";
+import {
+  appendCacheBuster,
+  buildReloadUrlForVersion,
+  checkForNewerClientVersion,
+  installLiveVersionGuard,
+  purgeStaleBrowserCaches,
+} from "./net/cacheBuster";
 import {
   PlatformBillingBridge,
   bindNativeAppLifecycle,
@@ -112,6 +118,7 @@ import { CompanionController } from "./ui/companionUi";
 import { PetEmotePopoverUi } from "./ui/petEmotePopoverUi";
 import { MountPosePopoverUi } from "./ui/mountPosePopoverUi";
 import { SparringRoomController } from "./ui/sparringUi";
+import { resolveStoryRoomWorldSlug } from "./sparring/sparringRoomState";
 import { NpcDialogController } from "./ui/npcDialogUi";
 import type { PvpStageLineMap } from "./pvp/types";
 import type { WorldLineMapData, WorldStageEntry } from "./worlds/types";
@@ -190,6 +197,7 @@ async function bootstrap(): Promise<void> {
   let photoModeRef: PhotoModeController | null = null;
   let wishCtrlRef: WishController | null = null;
   let topUpModalRef: TopUpModalController | null = null;
+  let billingBridgeRef: PlatformBillingBridge | null = null;
   let worldClientRef: WorldInstanceClient | null = null;
   let buildWorldHelloRef: (() => import("./net/worldInstanceClient").WorldHelloOptions) | null = null;
   let activeOnlineWorldSlug = "ruben_village";
@@ -199,6 +207,7 @@ async function bootstrap(): Promise<void> {
   let cmdPaletteRef: CommandPaletteController | null = null;
   let coreRef: WasmCoreBridge | null = null;
   let initInitialWorldPortals: ((slug: string, lm: LineMapData) => Promise<void>) | null = null;
+  let initialWorldPortalsSlug = "";
   let activeCombatMeta: CombatMetaData | null = null;
   let activeCharacterProfile: CharacterRuntimeProfile | null = null;
   let activeSecondClassId: string | undefined;
@@ -210,6 +219,12 @@ async function bootstrap(): Promise<void> {
   const touchControls = new MobileTouchControls(input);
   const viewportEl = $<HTMLCanvasElement>("viewport");
   const renderer = new ElswordRenderer(viewportEl, 0.01, stagingAssetBase);
+  renderer.onContextLost = () => {
+    hudRef?.appendChat("[RENDER] Graphics context paused by OS/GPU — restoring automatically...", "system");
+  };
+  renderer.onContextRestored = () => {
+    hudRef?.appendChat("[RENDER] WebGL2 graphics context restored cleanly.", "system");
+  };
   renderer.atmosphere.attachGradeElement(document.getElementById("el-atmo-grade"));
   const poseController = new IdlePoseController();
   const companionState = new CompanionState();
@@ -769,7 +784,13 @@ async function bootstrap(): Promise<void> {
   const lobby = new LobbyController($<HTMLDivElement>("el-lobby-root"), {
     onModeChanged(mode) {
       inLobby = mode !== "world";
-      renderer.townNpcs.setVisible(!inLobby && !document.body.classList.contains("boutique-open"));
+      const hideSocialEntities =
+        inLobby ||
+        document.body.classList.contains("boutique-open") ||
+        document.body.classList.contains("pvp-active") ||
+        isDungeonLocked();
+      renderer.townNpcs.setVisible(!hideSocialEntities);
+      renderer.remotePlayers.setVisible(!hideSocialEntities);
       if (inLobby) {
         npcDialogRef?.closeDialog(false);
         hud.closeWindows(true);
@@ -860,7 +881,24 @@ async function bootstrap(): Promise<void> {
         activeStageLineMap = worldData.linemap.segments;
         activeStageSpawn = [...worldData.linemap.spawn];
         pose = coreRef.loadLineMap(activeStageWorldId, activeStageLineMap, activeStageSpawn);
-        void initInitialWorldPortals?.("ruben_village", worldData.linemap);
+      }
+
+      const enterZone = renderer.getActiveWorldKey() || "ruben_village";
+      activeOnlineWorldSlug = enterZone;
+      const inPvpArena = pvpArenaRef?.getSnapshot()?.phase === "in_arena";
+      if (!inPvpArena && !isDungeonLocked() && !sparringStageActive) {
+        // Always hydrate initial town NPCs & warp portals before lifting the welcome curtain,
+        // even when idle-prefetched `world_ruben` already initialized `pose` during Lobby!
+        const npcAndPortalTask =
+          enterZone === "ruben_village" &&
+          initInitialWorldPortals &&
+          initialWorldPortalsSlug !== "ruben_village"
+            ? initInitialWorldPortals("ruben_village", worldData.linemap)
+            : renderer.ensureWorldTownNpcs(enterZone);
+        await Promise.race([
+          npcAndPortalTask.catch(() => 0),
+          new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+        ]);
       }
 
       // Preload active hero's 3D skill FX & shared base FX when combat is enabled so first cast never drops FX
@@ -873,7 +911,6 @@ async function bootstrap(): Promise<void> {
       }
 
       skillAudio.setActiveCharacterProfile(profile);
-      const enterZone = renderer.getActiveWorldKey() || "ruben_village";
       worldBgm.playForZone(enterZone);
       setAmbienceZone(enterZone);
       setStageHeaderLabels(getWorldDisplayName(enterZone), getWorldDisplayName(enterZone), enterZone);
@@ -905,8 +942,10 @@ async function bootstrap(): Promise<void> {
       // Connect to the live shared town ONLY once the player actually enters the world with a real hero & spawn pos
       // (prevents ghost peers spawning at [0,0,0] while still on the Title Screen or Character Select Lobby!).
       if (worldClientRef && onlineServiceRef?.isAuthenticated()) {
-        if (!worldClientRef.connected && buildWorldHelloRef) {
+        if (!worldClientRef.connected && !worldClientRef.isConnecting() && buildWorldHelloRef) {
           worldClientRef.connect(enterZone, buildWorldHelloRef());
+        } else if (worldClientRef.isConnecting() && worldClientRef.worldSlug !== enterZone) {
+          worldClientRef.transferWorld(enterZone, pose?.pos);
         } else if (worldClientRef.connected) {
           renderer.remotePlayers.syncSnapshot(worldClientRef.getRemotePlayers());
           worldClientRef.sendAppearance({
@@ -1023,9 +1062,193 @@ async function bootstrap(): Promise<void> {
   titleMenu.open();
   worldBgm.subscribe(() => titleMenu.syncMuteButton());
 
+  // Frame-0 Online Auth & Bootstrap: instantiate OnlineServiceClient + TitleAuthModal IMMEDIATELY
+  // in parallel with WASM & 3D Lobby loading so players can view live online status, auto-restore
+  // sessions, and sign in without waiting on (or being blocked by) 3D asset hydration!
+  const onlineService = new OnlineServiceClient();
+  onlineServiceRef = onlineService;
+  const syncOnlineStatusUi = (state: "online" | "connecting" | "offline") => {
+    if (netBadge) {
+      netBadge.textContent = state === "online" ? "ONLINE" : state === "connecting" ? "SYNC" : "OFFLINE";
+      netBadge.className =
+        state === "online"
+          ? "el-status-pill ok"
+          : state === "connecting"
+            ? "el-status-pill warn"
+            : "el-status-pill";
+    }
+    touchControls.syncNetworkState(state);
+    lobby.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "disconnected");
+    titleMenu.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "local");
+  };
+  syncOnlineStatusUi("connecting");
+
+  const runEarlyAuthProbe = async (): Promise<boolean> => {
+    const boot = await onlineService.probeBootstrap();
+    if (!boot) {
+      titleAuthModal.setSessionState(null, null, false);
+      syncOnlineStatusUi("offline");
+      titleMenu.setAuthState("required", null);
+      return false;
+    }
+    syncOnlineStatusUi("online");
+    if (onlineService.getToken()) {
+      const restored = await onlineService.restoreSession();
+      if (restored.ok && onlineService.account) {
+        titleAuthModal.setSessionState(
+          onlineService.account,
+          onlineService.profile?.revision ?? null,
+          true
+        );
+        titleMenu.setAuthState("authenticated", onlineService.account.username);
+        return true;
+      }
+    }
+    titleAuthModal.setSessionState(null, null, true);
+    titleMenu.setAuthState("required", null);
+    return false;
+  };
+
+  const titleAuthModal = new TitleAuthModalController(
+    document.getElementById("el-title-auth-modal"),
+    {
+      onSignIn: (username, password) =>
+        onlineSyncRef
+          ? onlineSyncRef.loginAccount(username, password)
+          : onlineService.login(username, password),
+      onSignUp: (username, password) =>
+        onlineSyncRef
+          ? onlineSyncRef.registerAccount(username, password)
+          : onlineService.register(username, password),
+      onSignOut: async (revokeAll) => {
+        worldClientRef?.disconnect();
+        renderer.remotePlayers.clearAll();
+        hud.clearChat();
+        if (onlineSyncRef) {
+          await onlineSyncRef.logoutAndBroadcast(revokeAll);
+        } else if (revokeAll) {
+          await onlineService.revokeAllSessions();
+        } else {
+          await onlineService.logout();
+        }
+        titleMenu.setAuthState("required", null);
+      },
+      onRestorePurchases: async () => {
+        if (!billingBridgeRef) {
+          return { ok: false, message: "Store bridge is still initializing. Please try again in a moment." };
+        }
+        const res = await billingBridgeRef.restorePurchases();
+        if (res.ok) {
+          hydratingCloudProfile = true;
+          try {
+            if (typeof res.kching_balance === "number") cashShopRef?.setWalletBalance(res.kching_balance);
+            if (typeof res.astrals === "number") economyLedger.setAstrals(res.astrals);
+          } finally {
+            hydratingCloudProfile = false;
+          }
+          return {
+            ok: true,
+            message:
+              (res.restored_count ?? 0) > 0
+                ? `Restored ${res.restored_count} purchase(s) cleanly.`
+                : "All store purchases and entitlements are up to date.",
+          };
+        }
+        return { ok: false, message: res.error ?? "Unable to restore purchases right now." };
+      },
+      onDeleteAccount: async (confirmUsername) => {
+        const res = await onlineService.deleteAccount(confirmUsername, "user_requested_in_app");
+        if (res.ok) {
+          worldClientRef?.disconnect();
+          onlineSyncRef?.stopLiveStreams();
+          renderer.remotePlayers.clearAll();
+          hud.clearChat();
+          titleMenu.setAuthState("required", null);
+        }
+        return res;
+      },
+      onRetryConnection: async () => {
+        const restored = onlineSyncRef
+          ? await onlineSyncRef.initializeAutoConnect()
+          : await runEarlyAuthProbe();
+        if (restored && onlineService.account) {
+          titleAuthModal.setSessionState(
+            onlineService.account,
+            onlineService.profile?.revision ?? null,
+            true
+          );
+          syncOnlineStatusUi("online");
+          titleMenu.setAuthState("authenticated", onlineService.account.username);
+          if (
+            !onTitleScreen &&
+            !inLobby &&
+            worldClientRef &&
+            !worldClientRef.connected &&
+            !worldClientRef.isConnecting() &&
+            buildWorldHelloRef
+          ) {
+            worldClientRef.connect(activeOnlineWorldSlug, buildWorldHelloRef());
+          }
+          return true;
+        }
+        syncOnlineStatusUi(onlineService.serverReachable ? "online" : "offline");
+        titleMenu.setAuthState("required", null);
+        return onlineService.serverReachable;
+      },
+      onAuthenticatedProceed: (account, enterImmediately) => {
+        // Fresh login/relog always begins with a clean chat feed (server persists logs for admin audit only)
+        hud.clearChat();
+        titleAuthModal.setSessionState(account, onlineService.profile?.revision ?? null, true);
+        syncOnlineStatusUi("online");
+        titleMenu.setAuthState("authenticated", account.username);
+        if (
+          !onTitleScreen &&
+          !inLobby &&
+          worldClientRef &&
+          !worldClientRef.connected &&
+          !worldClientRef.isConnecting() &&
+          buildWorldHelloRef
+        ) {
+          worldClientRef.connect(activeOnlineWorldSlug, buildWorldHelloRef());
+        }
+        if (enterImmediately && titleMenu.isVisible()) {
+          void titleMenu.triggerStart();
+        }
+      },
+      onClickSfx: () => uiSfx.play("click"),
+    },
+    document.getElementById("el-account-settings-modal")
+  );
+  titleAuthModalRef = titleAuthModal;
+  const earlyAuthProbePromise = runEarlyAuthProbe().catch(() => false);
+
+  // Automatic Title Screen connectivity self-healing: if the player opened the game during a
+  // brief Wi-Fi/cellular drop, automatically re-probe online status when connectivity or tab
+  // visibility returns instead of staying stuck in OFFLINE mode.
+  if (typeof window !== "undefined") {
+    let titleReprobeInFlight = false;
+    const maybeRecoverTitleConnectivity = () => {
+      if (titleReprobeInFlight || !onTitleScreen || onlineService.serverReachable) return;
+      titleReprobeInFlight = true;
+      void runEarlyAuthProbe()
+        .catch(() => false)
+        .finally(() => {
+          titleReprobeInFlight = false;
+        });
+    };
+    window.addEventListener("online", maybeRecoverTitleConnectivity);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) maybeRecoverTitleConnectivity();
+      });
+    }
+  }
+
   lobby.setPoseController(poseController);
 
-  const wasmPromise = WasmCoreBridge.load(appendCacheBuster("/wasm/elsword_client_core.wasm"));
+  const wasmPromise = WasmCoreBridge.load(appendCacheBuster("/wasm/elsword_client_core.wasm"), {
+    fallbackUrls: ["/v1/assets/public/wasm/elsword_client_core.wasm"],
+  });
   const manifestsPromise = Promise.all([
     loadVerifiedManifest(stagingAssetBase),
     combatFrameData
@@ -1045,7 +1268,13 @@ async function bootstrap(): Promise<void> {
   coreRef = core;
 
   // Hydrate CharacterFactory with all 8 extracted KOM heroes
+  let activeManifest = manifest;
   characterFactory.loadManifest(lobbyManifest, stagingAssetBase);
+  for (const prof of characterFactory.createAll()) {
+    if (prof.meshes.fieldGlbUrl) {
+      renderer.remotePlayers.registerHeroGlbUrl(prof.id, prof.meshes.fieldGlbUrl);
+    }
+  }
 
   // Resolve initial selected roster hero via CharacterFactory (zero blind Elsword preload!)
   const initialSelected = lobby.state?.getSelectedCharacter();
@@ -1057,7 +1286,6 @@ async function bootstrap(): Promise<void> {
 
   titleMenu.setRosterCount(lobby.state?.roster.length ?? 0);
   await lobby.waitForInitialStageReady();
-  titleMenu.setReady(true);
 
   inventory.setActiveHero(initialProfile.id);
   poseController.setActiveHeroAndClass(initialProfile.id, initialSelected?.secondClassId);
@@ -2043,7 +2271,14 @@ async function bootstrap(): Promise<void> {
   lazyAssets.register(
     "world_ruben",
     async () => {
-      if (!manifest.artifacts.ruben_village.path || !manifest.artifacts.ruben_village_linemap.path) {
+      // Self-heal if initial boot manifest hit a transient failure before Ruben Village was requested
+      if (!activeManifest.artifacts.ruben_village.path || !activeManifest.artifacts.ruben_village_linemap.path) {
+        const refreshed = await loadVerifiedManifest(stagingAssetBase);
+        if (refreshed.artifacts.ruben_village.path && refreshed.artifacts.ruben_village_linemap.path) {
+          activeManifest = refreshed;
+        }
+      }
+      if (!activeManifest.artifacts.ruben_village.path || !activeManifest.artifacts.ruben_village_linemap.path) {
         const lm = createFallbackRubenLineMap();
         renderer.buildLineMapOverlay(lm.segments);
         rubenWorldMeshes = 0;
@@ -2057,8 +2292,8 @@ async function bootstrap(): Promise<void> {
         return { worldMeshes: 0, linemap: lm };
       }
       const [worldBuf, linemapBuf] = await Promise.all([
-        fetchVerifiedArtifact(manifest.artifacts.ruben_village, stagingAssetBase),
-        fetchVerifiedArtifact(manifest.artifacts.ruben_village_linemap, stagingAssetBase),
+        fetchVerifiedArtifact(activeManifest.artifacts.ruben_village, stagingAssetBase),
+        fetchVerifiedArtifact(activeManifest.artifacts.ruben_village_linemap, stagingAssetBase),
       ]);
       const lm = JSON.parse(new TextDecoder().decode(linemapBuf)) as LineMapData;
       const worldMeshes = await renderer.loadWorldGlb(worldBuf);
@@ -2107,12 +2342,19 @@ async function bootstrap(): Promise<void> {
     "Cash Shop & Fashion Index"
   );
 
+  lazyAssets.register(
+    "town_npcs_manifest",
+    async () => renderer.townNpcs.ensureManifest(),
+    "3D Town NPCs & Greetings Manifest"
+  );
+
   // Schedule lightweight world prerequisites in browser idle slices while user is in Lobby
   // (Heavy Cash Shop 5.5MB, Gear Manifest 1.67MB & PvP stay strictly on-demand; FX/Skills skipped while disabled!)
   if (INITIAL_RELEASE_POLICY.combatActionsEnabled) {
     lazyAssets.scheduleIdlePrefetch("fx_catalog", 10);
     lazyAssets.scheduleIdlePrefetch("skill_tree", 20);
   }
+  lazyAssets.scheduleIdlePrefetch("town_npcs_manifest", 25);
   lazyAssets.scheduleIdlePrefetch("world_ruben", 30);
 
   const bootMs = Math.round(performance.now() - bootStart);
@@ -2120,23 +2362,6 @@ async function bootstrap(): Promise<void> {
   bootBadge.textContent = "READY";
   bootBadge.className = "el-status-pill ok";
   hud.appendChat(`[BOOT] HEAV3NS ready in ${bootMs} ms`, "system");
-
-  const onlineService = new OnlineServiceClient();
-  const syncOnlineStatusUi = (state: "online" | "connecting" | "offline") => {
-    if (netBadge) {
-      netBadge.textContent = state === "online" ? "ONLINE" : state === "connecting" ? "SYNC" : "OFFLINE";
-      netBadge.className =
-        state === "online"
-          ? "el-status-pill ok"
-          : state === "connecting"
-            ? "el-status-pill warn"
-            : "el-status-pill";
-    }
-    touchControls.syncNetworkState(state);
-    lobby.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "disconnected");
-    titleMenu.setServerStatus(state === "online" ? "online" : state === "connecting" ? "connecting" : "local");
-  };
-  syncOnlineStatusUi("connecting");
 
   const onlineSync = new OnlineSyncBridge(onlineService, {
     collectPatch: () => {
@@ -2286,12 +2511,23 @@ async function bootstrap(): Promise<void> {
     onStreamGap: (gap) => {
       hud.appendChat(`[SYNC] Resynchronized town stream (${gap.reason}).`, "system");
     },
+    onConnectionChange: (isConnected) => {
+      if (isConnected) {
+        const hideSocialEntities =
+          inLobby ||
+          document.body.classList.contains("boutique-open") ||
+          document.body.classList.contains("pvp-active") ||
+          isDungeonLocked();
+        renderer.remotePlayers.setVisible(!hideSocialEntities);
+      }
+    },
     onSessionTerminated: (reason) => {
       renderer.remotePlayers.clearAll();
       onlineService.handleExternalRevocation(reason);
       onlineSync.stopLiveStreams();
     },
   });
+  worldClient.setHelloProvider(() => buildWorldHello());
 
   onlineServiceRef = onlineService;
   onlineSyncRef = onlineSync;
@@ -2299,6 +2535,7 @@ async function bootstrap(): Promise<void> {
 
   // Dual-Store Native IAP Billing Bridge (StoreKit 2 + Google Play Billing v7) & Treasury Modal
   const billingBridge = new PlatformBillingBridge(onlineService);
+  billingBridgeRef = billingBridge;
   const topUpModal = new TopUpModalController(
     document.getElementById("el-topup-modal"),
     onlineService,
@@ -2386,88 +2623,7 @@ async function bootstrap(): Promise<void> {
       });
     }
   });
-  const titleAuthModal = new TitleAuthModalController(
-    document.getElementById("el-title-auth-modal"),
-    {
-      onSignIn: (username, password) => onlineSync.loginAccount(username, password),
-      onSignUp: (username, password) => onlineSync.registerAccount(username, password),
-      onSignOut: async (revokeAll) => {
-        worldClient.disconnect();
-        renderer.remotePlayers.clearAll();
-        hud.clearChat();
-        await onlineSync.logoutAndBroadcast(revokeAll);
-        titleMenu.setAuthState("required", null);
-      },
-      onRestorePurchases: async () => {
-        const res = await billingBridge.restorePurchases();
-        if (res.ok) {
-          hydratingCloudProfile = true;
-          try {
-            if (typeof res.kching_balance === "number") cashShop.setWalletBalance(res.kching_balance);
-            if (typeof res.astrals === "number") economyLedger.setAstrals(res.astrals);
-          } finally {
-            hydratingCloudProfile = false;
-          }
-          return {
-            ok: true,
-            message:
-              (res.restored_count ?? 0) > 0
-                ? `Restored ${res.restored_count} purchase(s) cleanly.`
-                : "All store purchases and entitlements are up to date.",
-          };
-        }
-        return { ok: false, message: res.error ?? "Unable to restore purchases right now." };
-      },
-      onDeleteAccount: async (confirmUsername) => {
-        const res = await onlineService.deleteAccount(confirmUsername, "user_requested_in_app");
-        if (res.ok) {
-          worldClient.disconnect();
-          onlineSync.stopLiveStreams();
-          renderer.remotePlayers.clearAll();
-          hud.clearChat();
-          titleMenu.setAuthState("required", null);
-        }
-        return res;
-      },
-      onRetryConnection: async () => {
-        const restored = await onlineSync.initializeAutoConnect();
-        if (restored && onlineService.account) {
-          titleAuthModal.setSessionState(
-            onlineService.account,
-            onlineService.profile?.revision ?? null,
-            true
-          );
-          syncOnlineStatusUi("online");
-          titleMenu.setAuthState("authenticated", onlineService.account.username);
-          if (!onTitleScreen && !inLobby && !worldClient.connected) {
-            worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
-          }
-          return true;
-        }
-        syncOnlineStatusUi(onlineService.serverReachable ? "online" : "offline");
-        titleMenu.setAuthState("required", null);
-        return onlineService.serverReachable;
-      },
-      onAuthenticatedProceed: (account, enterImmediately) => {
-        // Fresh login/relog always begins with a clean chat feed (server persists logs for admin audit only)
-        hud.clearChat();
-        titleAuthModal.setSessionState(account, onlineService.profile?.revision ?? null, true);
-        syncOnlineStatusUi("online");
-        titleMenu.setAuthState("authenticated", account.username);
-        if (!onTitleScreen && !inLobby && !worldClient.connected) {
-          worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
-        }
-        if (enterImmediately && titleMenu.isVisible()) {
-          void titleMenu.triggerStart();
-        }
-      },
-      onClickSfx: () => uiSfx.play("click"),
-    },
-    document.getElementById("el-account-settings-modal")
-  );
-  titleAuthModalRef = titleAuthModal;
-
-  void onlineSync.initializeAutoConnect().then((restored) => {
+  void earlyAuthProbePromise.then(() => onlineSync.initializeAutoConnect()).then((restored) => {
     if (restored && onlineService.account) {
       titleAuthModal.setSessionState(
         onlineService.account,
@@ -2476,7 +2632,7 @@ async function bootstrap(): Promise<void> {
       );
       syncOnlineStatusUi("online");
       titleMenu.setAuthState("authenticated", onlineService.account.username);
-      if (!onTitleScreen && !inLobby && !worldClient.connected) {
+      if (!onTitleScreen && !inLobby && !worldClient.connected && !worldClient.isConnecting()) {
         worldClient.connect(activeOnlineWorldSlug, buildWorldHello());
       }
     } else if (onlineService.serverReachable) {
@@ -2586,7 +2742,7 @@ async function bootstrap(): Promise<void> {
         const lm = worldData.linemap;
         await renderer.switchWorldStage(
           "ruben_village",
-          `${stagingAssetBase}/${manifest.artifacts.ruben_village.path}`,
+          `${stagingAssetBase}/${activeManifest.artifacts.ruben_village.path}`,
           lm.segments,
           {
             atmosphere: {
@@ -2608,8 +2764,18 @@ async function bootstrap(): Promise<void> {
         setStageHeaderLabels("Sylphwood Haven", "Sylphwood", "ruben_village");
         hud.setMinimapWorld(488, 5644, `${stagingAssetBase}/ui/minimap_ruben.png`, "Sylphwood Haven");
         worldMapRef?.setActiveSlug("ruben_village");
+        activeOnlineWorldSlug = "ruben_village";
+        initialWorldPortalsSlug = "";
         worldBgm.playForZone("ruben_village");
         setAmbienceZone("ruben_village");
+        if (worldClient.connected || worldClient.isConnecting()) {
+          worldClient.transferWorld("ruben_village", activeStageSpawn);
+        } else if (onlineService.isAuthenticated()) {
+          worldClient.connect("ruben_village", {
+            ...buildWorldHello(),
+            pos: [...activeStageSpawn],
+          });
+        }
         void initInitialWorldPortals?.("ruben_village", lm);
       },
       onOpenLobby() {
@@ -3108,11 +3274,18 @@ async function bootstrap(): Promise<void> {
   };
 
   initInitialWorldPortals = async (slug: string, lm: LineMapData) => {
-    await lazyAssets.ensure("worlds_manifest");
-    if (renderer.getActiveWorldKey() === slug) {
-      syncActiveWorldPortals(slug, lm);
-      void renderer.loadWorldTownNpcs(slug);
-    }
+    // Launch 3D Town NPC loading immediately without blocking on worlds_manifest
+    const npcPromise = renderer.ensureWorldTownNpcs(slug);
+    void lazyAssets
+      .ensure("worlds_manifest")
+      .then(() => {
+        if (renderer.getActiveWorldKey() === slug) {
+          syncActiveWorldPortals(slug, lm);
+          initialWorldPortalsSlug = slug;
+        }
+      })
+      .catch(() => {});
+    await npcPromise;
   };
 
   const travelToWorldEntry = async (
@@ -3194,8 +3367,13 @@ async function bootstrap(): Promise<void> {
           );
           worldMapRef?.setActiveSlug(world.slug);
           activeOnlineWorldSlug = world.slug;
-          if (onlineService.serverReachable) {
+          if (worldClient.connected || worldClient.isConnecting()) {
             worldClient.transferWorld(world.slug, activeStageSpawn);
+          } else if (onlineService.isAuthenticated()) {
+            worldClient.connect(world.slug, {
+              ...buildWorldHello(),
+              pos: [...activeStageSpawn],
+            });
           }
           worldBgm.playForZone(world.slug);
           setAmbienceZone(world.slug);
@@ -3217,7 +3395,11 @@ async function bootstrap(): Promise<void> {
           }
           syncSparringStageMode(false);
           syncActiveWorldPortals(world.slug, lm);
-          void renderer.loadWorldTownNpcs(world.slug);
+          initialWorldPortalsSlug = world.slug;
+          await Promise.race([
+            renderer.ensureWorldTownNpcs(world.slug).catch(() => 0),
+            new Promise<void>((resolve) => setTimeout(resolve, 1800)),
+          ]);
           hud.appendChat(
             `[WORLD] ${opts?.entrySide ? "Warped" : "Arrived"} at ${displayWorldName} (${getWorldDisplayIdentity(world.slug)?.regionKicker ?? world.region})${fromCache ? " · instant" : ""}`,
             "system"
@@ -3589,6 +3771,18 @@ async function bootstrap(): Promise<void> {
               sparHudTitleEl.textContent = `🎭 ${room.title} · ${stage.name}`;
             }
             syncSparringStageMode(true);
+            // Connect/transfer into the Story Room's dedicated live 3D multiplayer instance so
+            // friends inside the same room see each other's 3D characters, emotes, and chat bubbles!
+            const roomWorldSlug = resolveStoryRoomWorldSlug(room);
+            activeOnlineWorldSlug = roomWorldSlug;
+            if (worldClient.connected || worldClient.isConnecting()) {
+              worldClient.transferWorld(roomWorldSlug, activeStageSpawn);
+            } else if (onlineService.isAuthenticated()) {
+              worldClient.connect(roomWorldSlug, {
+                ...buildWorldHello(),
+                pos: [...activeStageSpawn],
+              });
+            }
             worldBgm.playForZone(`sparring_${stage.slug}`);
             setAmbienceZone(`sparring_${stage.slug}`);
             uiSfx.play("warp");
@@ -3640,6 +3834,27 @@ async function bootstrap(): Promise<void> {
     onStoryNarration(line) {
       hud.appendChat(line, "normal");
     },
+    async onRefreshOnlineRooms() {
+      return onlineService.listSparringRooms();
+    },
+    getSelfAccountId() {
+      return onlineService.account?.account_id ?? null;
+    },
+    async onGetOnlineRoom(roomId) {
+      return onlineService.getSparringRoom(roomId);
+    },
+    async onCreateOnlineRoom(input) {
+      return onlineService.createSparringRoom(input);
+    },
+    async onJoinOnlineRoom(roomId, input) {
+      return onlineService.joinSparringRoom(roomId, input);
+    },
+    async onLeaveOnlineRoom(roomId) {
+      return onlineService.leaveSparringRoom(roomId);
+    },
+    async onAppendOnlineChronicle(roomId, input) {
+      return onlineService.appendSparringChronicle(roomId, input);
+    },
     onLog(msg) {
       hud.appendChat(msg, "system");
     },
@@ -3683,7 +3898,11 @@ async function bootstrap(): Promise<void> {
     hud.toggleWindow("win-sparring");
   });
   document.getElementById("btn-spar-hud-leave")?.addEventListener("click", () => {
+    const leavingRoom = sparringCtrl.state.getActiveRoom();
     sparringCtrl.state.leaveActiveRoom();
+    if (leavingRoom?.isOnlineServerRoom) {
+      void onlineService.leaveSparringRoom(leavingRoom.id);
+    }
     syncSparringStageMode(false);
     sparringEpicPose = null;
     renderer.epicNpc.despawn();
@@ -4077,6 +4296,8 @@ async function bootstrap(): Promise<void> {
     get townNpcCount() {
       return renderer.townNpcs.getActiveCount();
     },
+    getTownNpcDiagnostics: () => renderer.townNpcs.getDiagnostics(),
+    getRemotePlayerDiagnostics: () => renderer.remotePlayers.getDiagnostics(),
     travelToWorld: (slug: string) => worldMap.travelToSlug(slug),
     getWorldsManifest: () => worldMap.getManifest(),
     guild: guildCtrl,
@@ -4139,12 +4360,20 @@ async function bootstrap(): Promise<void> {
     classSkillFactory,
   };
 
+  // Mark Title Screen ready ONLY after every controller, worldClient, authModal, and portal initializer is wired!
+  titleMenu.setReady(true);
+
   let lastT = performance.now();
   let frames = 0;
   let fps = 0;
   let fpsWindow = lastT;
 
   function frame(now: number): void {
+    if (typeof document !== "undefined" && document.hidden) {
+      lastT = now;
+      requestAnimationFrame(frame);
+      return;
+    }
     const dt = Math.min((now - lastT) / 1000, 0.05);
     lastT = now;
 
@@ -4283,29 +4512,6 @@ async function bootstrap(): Promise<void> {
           const isRunning = Math.abs(pose.vel[0]) > 240;
           uiSfx.playFootstep(getFootstepSurfaceForZone(renderer.getActiveWorldKey() || "ruben_village"), isRunning);
         }
-
-        // Project 3D Town / Rest Area / Guild Hall NPC overhead nameplates & [F] talk prompt
-        const suppressNpcUi =
-          inLobby ||
-          Boolean(activeEpicBrain) ||
-          zoneTransitionInFlight ||
-          modalBlocked ||
-          Boolean(activePromptPortal) ||
-          sparringCtrl.state.inActiveStage ||
-          document.body.classList.contains("boutique-open") ||
-          document.body.classList.contains("pvp-active");
-        const npcSample = renderer.townNpcs.sampleProximityAndPlates(
-          pose.pos,
-          renderer.camera,
-          window.innerWidth,
-          window.innerHeight
-        );
-        npcDialog.syncFrame(
-          npcSample.nearestInRange,
-          npcSample.plates,
-          (hid) => renderer.townNpcs.getActiveNpcs().find((n) => n.house_id === hid),
-          suppressNpcUi
-        );
       }
     }
 
@@ -4710,6 +4916,33 @@ async function bootstrap(): Promise<void> {
     }
 
     renderer.update(pose, dt, inHitstop);
+
+    // Project 3D Town / Rest Area / Guild Hall NPC overhead nameplates AFTER renderer.update()
+    // so camera matrices are current (zero 1-frame lag, O(1) house_id lookup)
+    const suppressNpcUi =
+      inLobby ||
+      Boolean(activeEpicBrain) ||
+      Boolean(activeDungeonRuntime) ||
+      zoneTransitionInFlight ||
+      modalBlocked ||
+      Boolean(activePromptPortal) ||
+      sparringCtrl.state.inActiveStage ||
+      document.body.classList.contains("boutique-open") ||
+      document.body.classList.contains("pvp-active");
+    const vpSize = renderer.getViewportSize();
+    const npcSample = renderer.townNpcs.sampleProximityAndPlates(
+      pose.pos,
+      renderer.camera,
+      vpSize.width,
+      vpSize.height
+    );
+    npcDialog.syncFrame(
+      npcSample.nearestInRange,
+      npcSample.plates,
+      (hid) => renderer.townNpcs.getPlacementByHouseId(hid) ?? undefined,
+      suppressNpcUi
+    );
+
     if (posePicker.isVisible()) {
       const studioOpen = document.body.classList.contains("boutique-open");
       if (!studioOpen && (Math.abs(pose.vel[0]) > 15 || !pose.on_ground || !pose.anim_loop)) {
@@ -4766,9 +4999,25 @@ async function bootstrap(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
-bootstrap().catch((err) => {
+bootstrap().catch(async (err) => {
   bootBadge.textContent = "ERROR";
   bootBadge.className = "el-status-pill";
-  titleMenuRef?.setBootError("Unable to enter HEAV3NS right now. Please try again.");
   console.error(err);
+  // Stale-build self-healing: if a newer client build shipped while this tab held stale HTML/JS,
+  // purge caches and reload once automatically instead of stranding the player on an error screen.
+  try {
+    const ver = await checkForNewerClientVersion();
+    if (ver.stale && ver.latestBuildId && typeof window !== "undefined") {
+      const guardKey = "heav3ns_boot_err_reloaded_build";
+      if (window.sessionStorage?.getItem(guardKey) !== ver.latestBuildId) {
+        window.sessionStorage?.setItem(guardKey, ver.latestBuildId);
+        await purgeStaleBrowserCaches();
+        window.location.replace(buildReloadUrlForVersion(window.location.href, ver.latestBuildId));
+        return;
+      }
+    }
+  } catch {
+    // Fall through to visible retry banner
+  }
+  titleMenuRef?.setBootError("Unable to enter HEAV3NS right now. Please try again.");
 });

@@ -1135,8 +1135,7 @@ export class CashShopController {
     const delivered = item.handler.buildClaimDeliveries(item.spec, 1, this.state.baseUrl);
     for (const d of delivered) {
       if (d.icon) {
-        const clean = d.icon.replace(/^\/+/, "").replace(/^staging\/assets\//, "");
-        d.icon = this.state.resolveIconUrl(clean);
+        d.icon = this.state.resolveIconUrl(d.icon);
       }
     }
     return delivered;

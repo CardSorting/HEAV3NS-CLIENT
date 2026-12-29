@@ -114,6 +114,7 @@ export class WorldBannerReplacer {
     tex.anisotropy = maxAnisotropy;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.userData.sharedCachedTexture = true;
     this.texCache.set(resolved, tex);
     return tex;
   }

@@ -99,9 +99,36 @@ export function createFallbackRubenLineMap(): LineMapData {
   };
 }
 
+const TRANSIENT_RETRY_DELAYS_MS = [240, 560] as const;
+
+function isRetryableHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+async function fetchWithTransientRetry(url: string): Promise<Response> {
+  let lastResp: Response | null = null;
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= TRANSIENT_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      const resp = await fetch(url);
+      if (resp.ok || !isRetryableHttpStatus(resp.status)) {
+        return resp;
+      }
+      lastResp = resp;
+    } catch (err) {
+      lastErr = err;
+    }
+    if (attempt < TRANSIENT_RETRY_DELAYS_MS.length) {
+      await new Promise<void>((r) => setTimeout(r, TRANSIENT_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+  if (lastResp) return lastResp;
+  throw lastErr instanceof Error ? lastErr : new Error(`Failed to fetch ${url}`);
+}
+
 export async function loadVerifiedManifest(baseUrl = "/staging/assets"): Promise<AssetManifest> {
   try {
-    const resp = await fetch(`${baseUrl}/manifest.json`);
+    const resp = await fetchWithTransientRetry(`${baseUrl}/manifest.json`);
     if (!resp.ok) {
       return createFallbackAssetManifest();
     }
@@ -115,7 +142,7 @@ export async function fetchVerifiedArtifact(
   meta: AssetArtifactMeta,
   baseUrl = "/staging/assets"
 ): Promise<ArrayBuffer> {
-  const resp = await fetch(`${baseUrl}/${meta.path}`);
+  const resp = await fetchWithTransientRetry(`${baseUrl}/${meta.path}`);
   if (!resp.ok) {
     throw new Error(`Failed to fetch artifact ${meta.path} (${resp.status})`);
   }

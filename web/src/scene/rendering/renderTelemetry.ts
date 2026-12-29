@@ -6,7 +6,11 @@
  * and non-silent WebGL shader compilation errors.
  */
 import * as THREE from "three";
-import type { RenderQualityProfile, WebGLDeviceCaps } from "./qualityProfile";
+import type {
+  AdaptiveResolutionSnapshot,
+  RenderQualityProfile,
+  WebGLDeviceCaps,
+} from "./qualityProfile";
 
 export interface WorldBuildStats {
   rawMeshCount: number;
@@ -55,6 +59,14 @@ export interface RenderTelemetrySnapshot {
   world: WorldBuildStats | null;
   activeFxCount: number;
   maxActiveFx: number;
+  adaptiveResolution: {
+    enabled: boolean;
+    dprScale: number;
+    scaleStepsDown: number;
+    scaleStepsUp: number;
+  };
+  contextLost: boolean;
+  contextLostCount: number;
   shaderErrorCount: number;
   shaderErrors: ShaderErrorRecord[];
 }
@@ -94,7 +106,8 @@ export class RenderTelemetryTracker {
   }
 
   recordFrameDeltaMs(ms: number): void {
-    if (!Number.isFinite(ms) || ms <= 0) return;
+    // Ignore invalid values and tab-resume outlier spikes (>250ms) so backgrounding never poisons p95/DPR governor
+    if (!Number.isFinite(ms) || ms <= 0 || ms > 250) return;
     this.frameTimes[this.writeIdx] = ms;
     this.writeIdx = (this.writeIdx + 1) % FRAME_WINDOW;
     if (this.sampleCount < FRAME_WINDOW) {
@@ -106,12 +119,32 @@ export class RenderTelemetryTracker {
     return this.shaderErrors.length;
   }
 
+  getSampleCount(): number {
+    return this.sampleCount;
+  }
+
+  getP95FrameMs(): number {
+    const n = this.sampleCount;
+    if (n === 0) return 16.67;
+    for (let i = 0; i < n; i++) {
+      this.sortedScratch[i] = this.frameTimes[i];
+    }
+    const slice = this.sortedScratch.subarray(0, n);
+    slice.sort();
+    return slice[Math.min(n - 1, Math.floor(n * 0.95))];
+  }
+
   getSnapshot(
     renderer: THREE.WebGLRenderer,
     caps: WebGLDeviceCaps,
     profile: RenderQualityProfile,
     shadowTexelSizeMeters: number,
-    activeFxCount: number
+    activeFxCount: number,
+    extras?: {
+      adaptiveResolution?: AdaptiveResolutionSnapshot;
+      contextLost?: boolean;
+      contextLostCount?: number;
+    }
   ): RenderTelemetrySnapshot {
     const n = this.sampleCount;
     let sum = 0;
@@ -126,6 +159,7 @@ export class RenderTelemetryTracker {
     slice.sort();
     const avgMs = n > 0 ? sum / n : 16.67;
     const p95Ms = n > 0 ? slice[Math.min(n - 1, Math.floor(n * 0.95))] : 16.67;
+    const ar = extras?.adaptiveResolution;
 
     return {
       qualityTier: profile.tier,
@@ -164,6 +198,14 @@ export class RenderTelemetryTracker {
       world: this.worldStats,
       activeFxCount,
       maxActiveFx: profile.maxActiveFx,
+      adaptiveResolution: {
+        enabled: ar?.enabled ?? true,
+        dprScale: ar?.dprScale ?? 1.0,
+        scaleStepsDown: ar?.scaleStepsDown ?? 0,
+        scaleStepsUp: ar?.scaleStepsUp ?? 0,
+      },
+      contextLost: extras?.contextLost ?? false,
+      contextLostCount: extras?.contextLostCount ?? 0,
       shaderErrorCount: this.shaderErrors.length,
       shaderErrors: [...this.shaderErrors],
     };

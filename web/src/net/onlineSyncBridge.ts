@@ -600,7 +600,18 @@ export class OnlineSyncBridge {
   }
 
   public async initializeAutoConnect(): Promise<boolean> {
-    const boot = await this.client.probeBootstrap();
+    if (this.client.isAuthenticated() && this.client.account) {
+      if (this.client.profile) {
+        this.cb.onHydrateProfile?.(this.client.profile);
+      }
+      this.startLiveStreams();
+      void this.drainOutbox();
+      this.cb.onStatusLog?.(
+        `[ONLINE] Adopted active session for '${this.client.account.username}' (rev ${this.client.profile?.revision ?? 0}).`
+      );
+      return true;
+    }
+    const boot = this.client.bootstrapInfo ?? (await this.client.probeBootstrap());
     if (!boot) {
       this.cb.onStatusLog?.("[ONLINE] Server offline — running in local fallback mode.");
       return false;

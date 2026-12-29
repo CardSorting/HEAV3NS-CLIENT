@@ -21830,6 +21830,7 @@ body.photo-mode-active #mob-top-actions,
 body.photo-mode-active #mob-action-dock,
 body.photo-mode-active #el-mobile-controls,
 body.photo-mode-active #el-npc-plates,
+body.photo-mode-active #el-remote-players-overlay,
 body.photo-mode-active #el-npc-prompt,
 body.photo-mode-active #el-status-plate { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.25s ease; }
 
@@ -21943,6 +21944,7 @@ body.photo-mode-active #mob-top-actions,
 body.photo-mode-active #mob-action-dock,
 body.photo-mode-active #el-mobile-controls,
 body.photo-mode-active #el-npc-plates,
+body.photo-mode-active #el-remote-players-overlay,
 body.photo-mode-active #el-npc-prompt,
 body.photo-mode-active #el-status-plate { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.25s ease; }
 

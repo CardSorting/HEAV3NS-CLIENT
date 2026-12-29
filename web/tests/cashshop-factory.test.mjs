@@ -613,3 +613,44 @@ test("Item Mall footer CSS & renderer enforce zero Companion Showcase collision,
   assert.ok(uiCtrlSrc.includes("private toastTimer"), "CashShopController must manage toast auto-dismiss timer");
   assert.ok(uiCtrlSrc.includes("onDismissToast"), "CashShopController must wire manual toast dismissal");
 });
+
+test("CashShopState.resolveIconUrl is idempotent on already-prefixed CDN URLs (prevents double /v1/assets/ 404s)", async () => {
+  const { CashShopState } = await import("../src/cashshop/cashShopState.ts");
+  const { createDefaultCashShopFactory } = await import("../src/cashshop/cashShopFactory.ts");
+  const baseUrl = "https://play.onjoysword.top/v1/assets";
+  const st = new CashShopState(
+    {
+      version: 1,
+      default_kching_balance: 10000,
+      categories: [],
+      products: [],
+    },
+    createDefaultCashShopFactory(),
+    baseUrl
+  );
+  st.applyRemasterManifest({
+    version: 1,
+    icons: {
+      "cashshop/hq_shop_el_event_upbody23.png": "cashshop_recreated/cashshop/hq_shop_el_event_upbody23.webp",
+    },
+  });
+
+  // Relative icon path resolves to remastered WebP
+  assert.equal(
+    st.resolveIconUrl("cashshop/hq_shop_el_event_upbody23.png"),
+    "https://play.onjoysword.top/v1/assets/cashshop_recreated/cashshop/hq_shop_el_event_upbody23.webp"
+  );
+  // Already-prefixed CDN URL MUST NOT double-prefix!
+  assert.equal(
+    st.resolveIconUrl("https://play.onjoysword.top/v1/assets/cashshop/hq_shop_el_event_upbody23.png"),
+    "https://play.onjoysword.top/v1/assets/cashshop_recreated/cashshop/hq_shop_el_event_upbody23.webp"
+  );
+  assert.equal(
+    st.resolveIconUrl("https://play.onjoysword.top/v1/assets/cashshop/hq_shop_common_cash_ac_face2_259130.png"),
+    "https://play.onjoysword.top/v1/assets/cashshop/hq_shop_common_cash_ac_face2_259130.png"
+  );
+  assert.equal(
+    st.resolveIconUrl("/staging/assets/cashshop/hq_shop_ara_event_foot09a.png"),
+    "https://play.onjoysword.top/v1/assets/cashshop/hq_shop_ara_event_foot09a.png"
+  );
+});

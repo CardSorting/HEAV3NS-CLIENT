@@ -188,6 +188,27 @@ if (fs.existsSync(distDir)) {
   } else {
     distReport = `${mb} MB across ${files} files (< 180 MB budget / 200 MB store cap)`;
   }
+
+  // 7. Fail-closed critical boot artifact verification (prevents WASM-less or broken web/dist deploys)
+  for (const requiredRel of ["index.html", "version.json", "wasm/elsword_client_core.wasm"]) {
+    const full = path.join(distDir, requiredRel);
+    if (!fs.existsSync(full)) {
+      fail(`web/dist missing critical boot artifact: ${requiredRel}`);
+    }
+  }
+  const wasmPath = path.join(distDir, "wasm/elsword_client_core.wasm");
+  const wasmBytes = fs.readFileSync(wasmPath);
+  const hasWasmMagic =
+    wasmBytes.byteLength >= 16 * 1024 &&
+    wasmBytes[0] === 0x00 &&
+    wasmBytes[1] === 0x61 &&
+    wasmBytes[2] === 0x73 &&
+    wasmBytes[3] === 0x6d;
+  if (!hasWasmMagic) {
+    fail(
+      `web/dist/wasm/elsword_client_core.wasm is invalid (size=${wasmBytes.byteLength}, magic=${wasmBytes.subarray(0, 4).toString("hex")})`
+    );
+  }
 }
 
 if (process.argv.includes("--sync")) {

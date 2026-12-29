@@ -303,13 +303,31 @@ export class CashShopState {
   }
 
   public resolveIconUrl(relIconPath: string): string {
-    const clean = (relIconPath || "").trim().replace(/^\/+/, "");
+    const raw = (relIconPath || "").trim();
+    if (!raw) return "";
+    if (raw.startsWith("data:") || raw.startsWith("blob:")) return raw;
+
+    // Normalize already-prefixed CDN or `/staging/assets/` icon URLs so remaster lookup
+    // stays idempotent and NEVER produces double-prefixed `/v1/assets/https://.../v1/assets/...` 404s.
+    let clean = raw;
+    const baseClean = this.baseUrl.replace(/\/+$/, "");
+    if (baseClean && clean.startsWith(`${baseClean}/`)) {
+      clean = clean.slice(baseClean.length + 1);
+    } else if (/^https?:\/\//i.test(clean)) {
+      const assetsMarker = clean.indexOf("/v1/assets/");
+      if (assetsMarker !== -1) {
+        clean = clean.slice(assetsMarker + "/v1/assets/".length);
+      } else {
+        return clean;
+      }
+    }
+    clean = clean.replace(/^\/+/, "").replace(/^staging\/assets\//, "");
     if (!clean) return "";
     const remastered = this.remasterIconMap.get(clean);
     if (remastered) {
-      return `${this.baseUrl}/${remastered}`;
+      return `${baseClean}/${remastered.replace(/^\/+/, "")}`;
     }
-    return `${this.baseUrl}/${clean}`;
+    return `${baseClean}/${clean}`;
   }
 
   public resolvePackageBoxIconUrl(tier: CashShopRarityTier): string {

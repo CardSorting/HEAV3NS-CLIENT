@@ -37,6 +37,7 @@ import {
   ROLEPLAY_THEMES,
   SPARRING_BOT_PARTNERS,
   SparringRoomState,
+  type OnlineRpRoomSnapshotInput,
 } from "../sparring/sparringRoomState";
 import type {
   RoleplayMoodId,
@@ -52,6 +53,29 @@ export interface SparringUiCallbacks {
   onOpenOutfits?: () => void;
   onOpenShop?: () => void;
   onStoryNarration?: (line: string) => void;
+  onRefreshOnlineRooms?: () => Promise<readonly OnlineRpRoomSnapshotInput[]>;
+  getSelfAccountId?: () => string | null;
+  onGetOnlineRoom?: (roomId: string) => Promise<OnlineRpRoomSnapshotInput | null>;
+  onCreateOnlineRoom?: (input: {
+    host_nickname: string;
+    host_hero_id: string;
+    title: string;
+    scenario: string;
+    theme: string;
+    mood: string;
+    stage_slug: string;
+    max_players: number;
+    rp_room_only: true;
+  }) => Promise<OnlineRpRoomSnapshotInput | null>;
+  onJoinOnlineRoom?: (
+    roomId: string,
+    input: { nickname: string; hero_id: string; rp_room_only: true }
+  ) => Promise<OnlineRpRoomSnapshotInput | null>;
+  onLeaveOnlineRoom?: (roomId: string) => Promise<boolean>;
+  onAppendOnlineChronicle?: (
+    roomId: string,
+    input: { sender: string; kind: string; text: string }
+  ) => Promise<boolean>;
   onLog: (msg: string) => void;
   onClose: () => void;
 }
@@ -89,6 +113,10 @@ export class SparringRoomController {
   // Active overhead speech bubbles per Cast NPC slot (slotIndex -> { text, timer })
   private readonly npcBubbles = new Map<number, { text: string; timer: ReturnType<typeof setTimeout> }>();
   private pendingNpcReplyTimer: ReturnType<typeof setTimeout> | null = null;
+  private roomPresenceTimer: ReturnType<typeof setInterval> | null = null;
+  private presencePollInFlight = false;
+  private lastOnlineRoomsSig = "";
+  private readonly seenRemoteChronicleIds = new Set<string>();
 
   // Host Story Creator draft state
   private draftTheme: RoleplayThemeId = "fantasy";
@@ -116,10 +144,101 @@ export class SparringRoomController {
   public setWindowVisible(visible: boolean): void {
     this.windowVisible = visible;
     if (!visible) {
+      this.stopRoomPresenceSync();
       this.stage3d.stop();
       return;
     }
     this.syncStage3D();
+    this.startRoomPresenceSync();
+    void this.pollLiveRoomPresence();
+  }
+
+  private startRoomPresenceSync(): void {
+    if (this.roomPresenceTimer !== null) return;
+    this.roomPresenceTimer = setInterval(() => {
+      if (!this.windowVisible) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      void this.pollLiveRoomPresence();
+    }, 3_000);
+    const maybeUnref = this.roomPresenceTimer as unknown as { unref?: () => void };
+    if (typeof maybeUnref.unref === "function") maybeUnref.unref();
+  }
+
+  private stopRoomPresenceSync(): void {
+    if (this.roomPresenceTimer !== null) {
+      clearInterval(this.roomPresenceTimer);
+      this.roomPresenceTimer = null;
+    }
+  }
+
+  private async pollLiveRoomPresence(): Promise<void> {
+    if (this.presencePollInFlight) return;
+    this.presencePollInFlight = true;
+    try {
+      const active = this.state.getActiveRoom();
+      if (this.state.view === "room" && active?.isOnlineServerRoom && this.cb.onGetOnlineRoom) {
+        const fresh = await this.cb.onGetOnlineRoom(active.id);
+        if (fresh) {
+          const selfId = this.cb.getSelfAccountId?.() ?? null;
+          const res = this.state.syncSingleOnlineRoom(fresh, selfId);
+          const selfNick =
+            res.room.participants.find((p) => p.isPlayer)?.nickname.toLowerCase() ?? "";
+          if (res.participantsChanged) {
+            this.render();
+          }
+          for (const entry of res.newChronicles) {
+            if (this.seenRemoteChronicleIds.has(entry.id)) continue;
+            this.seenRemoteChronicleIds.add(entry.id);
+            if (this.seenRemoteChronicleIds.size > 256) {
+              const first = this.seenRemoteChronicleIds.values().next().value;
+              if (first) this.seenRemoteChronicleIds.delete(first);
+            }
+            if (entry.speaker.toLowerCase() === selfNick) continue;
+            const speakerSlot = res.room.participants.find(
+              (p) => p.nickname.toLowerCase() === entry.speaker.toLowerCase()
+            );
+            if (speakerSlot) {
+              this.stage3d.triggerSlotReaction(speakerSlot.slotIndex);
+              this.showCastCardBubble(speakerSlot.slotIndex, entry.text);
+            }
+            this.cb.onStoryNarration?.(`[${entry.speaker}]: ${entry.text}`);
+          }
+        }
+        return;
+      }
+      await this.refreshOnlineRpRooms();
+    } catch {
+      // Non-fatal transient poll error
+    } finally {
+      this.presencePollInFlight = false;
+    }
+  }
+
+  public async refreshOnlineRpRooms(): Promise<number> {
+    if (!this.cb.onRefreshOnlineRooms) return 0;
+    try {
+      const onlineRooms = await this.cb.onRefreshOnlineRooms();
+      const selfId = this.cb.getSelfAccountId?.() ?? null;
+      const sig = onlineRooms
+        .map(
+          (r) =>
+            `${r.room_id}:${r.title}:${(r.slots ?? [])
+              .filter((s) => Boolean(s.occupant_nickname))
+              .map((s) => `${s.slot_index}:${s.occupant_nickname}`)
+              .join(",")}`
+        )
+        .join(";");
+      const count = this.state.syncOnlineRpRooms(onlineRooms, selfId);
+      if (sig !== this.lastOnlineRoomsSig) {
+        this.lastOnlineRoomsSig = sig;
+        if (this.state.view === "browser") {
+          this.render();
+        }
+      }
+      return count;
+    } catch {
+      return 0;
+    }
   }
 
   public setPlayerProfile(
@@ -155,6 +274,9 @@ export class SparringRoomController {
     const room = this.state.getActiveRoom();
     if (!room || this.state.view !== "room") return;
     this.state.recordChronicleDialogue(sender, text);
+    if (room.isOnlineServerRoom && this.cb.onAppendOnlineChronicle) {
+      void this.cb.onAppendOnlineChronicle(room.id, { sender, kind: "dialogue", text });
+    }
     this.scheduleCastNpcReaction(text, "chat");
   }
 
@@ -506,11 +628,44 @@ export class SparringRoomController {
           this.createModalOpen = false;
           this.clearNpcBubbles();
           this.feedback = "";
-          this.cb.onLog(`[STORY] Hosted Room ${res.room?.roomCode}: '${res.room?.title}'`);
-          if (res.room?.scenario) {
-            this.cb.onStoryNarration?.(`[Storyteller]: *${res.room.scenario}*`);
+          const hostedLocal = res.room!;
+          this.cb.onLog(`[STORY] Hosted Room ${hostedLocal.roomCode}: '${hostedLocal.title}'`);
+          if (hostedLocal.scenario) {
+            this.cb.onStoryNarration?.(`[Storyteller]: *${hostedLocal.scenario}*`);
           }
           this.render();
+          if (this.cb.onCreateOnlineRoom) {
+            const me = hostedLocal.participants.find((p) => p.isPlayer);
+            void this.cb
+              .onCreateOnlineRoom({
+                host_nickname: me?.nickname ?? hostedLocal.hostName,
+                host_hero_id: me?.heroId ?? "elsword",
+                title: hostedLocal.title,
+                scenario: hostedLocal.scenario,
+                theme: hostedLocal.theme,
+                mood: hostedLocal.mood,
+                stage_slug: hostedLocal.stageSlug,
+                max_players: hostedLocal.maxPlayers,
+                rp_room_only: true,
+              })
+              .then((serverRec) => {
+                if (!serverRec) return;
+                const promoted = this.state.promoteLocalRoomToOnline(
+                  hostedLocal.id,
+                  serverRec,
+                  this.cb.getSelfAccountId?.() ?? null
+                );
+                for (const c of promoted.chronicle) {
+                  this.seenRemoteChronicleIds.add(c.id);
+                }
+                this.cb.onLog(
+                  `[STORY] Online Room ${promoted.roomCode} is now LIVE for friends!`
+                );
+                if (this.state.activeRoomId === promoted.id) {
+                  this.render();
+                }
+              });
+          }
         }
         return;
       }
@@ -523,6 +678,7 @@ export class SparringRoomController {
         if (room?.password && typeof window !== "undefined") {
           pass = window.prompt(`Enter private passcode for "${room.title}":`) ?? "";
         }
+        const wasOnlineRoom = Boolean(room?.isOnlineServerRoom);
         const res = this.state.joinRoom(rid, pass);
         if (!res.ok) {
           this.setFeedback(res.error ?? "Could not join room.", true);
@@ -536,13 +692,40 @@ export class SparringRoomController {
           if (res.room?.scenario) {
             this.cb.onStoryNarration?.(`[Storyteller]: *${res.room.scenario}*`);
           }
-          this.scheduleCastNpcReaction("hello welcome", "chat");
+          if (wasOnlineRoom && res.room && this.cb.onJoinOnlineRoom) {
+            for (const c of res.room.chronicle) {
+              this.seenRemoteChronicleIds.add(c.id);
+            }
+            const me = res.room.participants.find((p) => p.isPlayer);
+            void this.cb
+              .onJoinOnlineRoom(rid, {
+                nickname: me?.nickname ?? "Adventurer",
+                hero_id: me?.heroId ?? "elsword",
+                rp_room_only: true,
+              })
+              .then((serverRec) => {
+                if (!serverRec) return;
+                const synced = this.state.syncSingleOnlineRoom(
+                  serverRec,
+                  this.cb.getSelfAccountId?.() ?? null
+                );
+                for (const c of synced.room.chronicle) {
+                  this.seenRemoteChronicleIds.add(c.id);
+                }
+                if (this.state.activeRoomId === rid) {
+                  this.render();
+                }
+              });
+          } else {
+            this.scheduleCastNpcReaction("hello welcome", "chat");
+          }
           this.render();
         }
         return;
       }
 
       if (target.closest("[data-spar-leave]")) {
+        const prevRoom = this.state.getActiveRoom();
         const wasInStage = this.state.inActiveStage;
         this.clearNpcBubbles();
         this.mapPickerOpen = false;
@@ -551,6 +734,9 @@ export class SparringRoomController {
         this.actionsOpen = false;
         this.castMenuOpen = false;
         this.state.leaveActiveRoom();
+        if (prevRoom?.isOnlineServerRoom && this.cb.onLeaveOnlineRoom) {
+          void this.cb.onLeaveOnlineRoom(prevRoom.id);
+        }
         this.render();
         if (wasInStage) {
           void this.cb.onReturnToTown();
@@ -604,10 +790,19 @@ export class SparringRoomController {
       if (target.closest("[data-rp-roll-dice]")) {
         const res = this.state.rollFateDice(20);
         if (res.ok && res.outcome) {
-          const me = this.state.getActiveRoom()?.participants.find((p) => p.isPlayer);
+          const activeRoom = this.state.getActiveRoom();
+          const me = activeRoom?.participants.find((p) => p.isPlayer);
           const speaker = me?.nickname ?? "You";
           this.stage3d.playPlayerReadyPose();
-          this.cb.onStoryNarration?.(`[${speaker}]: 🎲 ${res.outcome.narration}`);
+          const line = `🎲 ${res.outcome.narration}`;
+          this.cb.onStoryNarration?.(`[${speaker}]: ${line}`);
+          if (activeRoom?.isOnlineServerRoom && this.cb.onAppendOnlineChronicle) {
+            void this.cb.onAppendOnlineChronicle(activeRoom.id, {
+              sender: speaker,
+              kind: "dice",
+              text: line,
+            });
+          }
           this.scheduleCastNpcReaction(res.outcome.label, "dice");
           this.actionsOpen = false;
           this.render();
@@ -620,12 +815,19 @@ export class SparringRoomController {
         const idx = Number(choiceBtn.dataset.rpChoiceIdx);
         const res = this.state.triggerStoryChoice(idx);
         if (res.ok && res.choiceText) {
-          const me = this.state.getActiveRoom()?.participants.find((p) => p.isPlayer);
+          const activeRoom = this.state.getActiveRoom();
+          const me = activeRoom?.participants.find((p) => p.isPlayer);
           const speaker = me?.nickname ?? "You";
           this.stage3d.playPlayerReadyPose();
-          this.cb.onStoryNarration?.(
-            `[${speaker}]: *Ch.${res.chapter} — ${res.choiceText}*`
-          );
+          const line = `*Ch.${res.chapter} — ${res.choiceText}*`;
+          this.cb.onStoryNarration?.(`[${speaker}]: ${line}`);
+          if (activeRoom?.isOnlineServerRoom && this.cb.onAppendOnlineChronicle) {
+            void this.cb.onAppendOnlineChronicle(activeRoom.id, {
+              sender: speaker,
+              kind: "choice",
+              text: line,
+            });
+          }
           this.scheduleCastNpcReaction(res.choiceText, "choice");
           this.actionsOpen = false;
           this.render();
@@ -636,11 +838,19 @@ export class SparringRoomController {
       const quickActBtn = target.closest<HTMLButtonElement>("[data-rp-quick-act]");
       if (quickActBtn?.dataset.rpQuickAct) {
         const txt = quickActBtn.dataset.rpQuickAct;
-        const me = this.state.getActiveRoom()?.participants.find((p) => p.isPlayer);
+        const activeRoom = this.state.getActiveRoom();
+        const me = activeRoom?.participants.find((p) => p.isPlayer);
         const speaker = me?.nickname ?? "You";
         this.state.recordChronicleDialogue(speaker, txt);
         this.stage3d.playPlayerReadyPose();
         this.cb.onStoryNarration?.(`[${speaker}]: ${txt}`);
+        if (activeRoom?.isOnlineServerRoom && this.cb.onAppendOnlineChronicle) {
+          void this.cb.onAppendOnlineChronicle(activeRoom.id, {
+            sender: speaker,
+            kind: "dialogue",
+            text: txt,
+          });
+        }
         this.scheduleCastNpcReaction(txt, "chat");
         this.actionsOpen = false;
         this.render();

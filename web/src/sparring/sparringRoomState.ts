@@ -235,6 +235,62 @@ export const SPARRING_BOT_PARTNERS: readonly {
 
 export const SPARRING_MAX_SLOTS = 4; // Mobile-first 2v2 cap: slots 0..1 Red, 2..3 Blue
 
+/**
+ * Deterministic `WorldInstanceHub`-compatible room slug so every friend inside the same
+ * Story Room enters the exact same live 3D multiplayer room instance on `WS /v1/world/ws/:slug`.
+ */
+export function resolveStoryRoomWorldSlug(
+  room: Pick<SparringRoom, "id" | "stageSlug" | "isOnlineServerRoom">
+): string {
+  if (room.isOnlineServerRoom && room.id) {
+    const cleanId = room.id
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, "")
+      .slice(0, 40);
+    if (cleanId) return `rp_room_${cleanId}`;
+  }
+  const cleanStage = (room.stageSlug || "training_room")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "")
+    .slice(0, 40);
+  return `sparring_${cleanStage || "training_room"}`;
+}
+
+export interface OnlineRpRoomSnapshotInput {
+  room_id: string;
+  room_code: string;
+  channel_id: string;
+  mode: string;
+  theme: string;
+  mood: string;
+  title: string;
+  scenario: string;
+  stage_slug: string;
+  host_nickname: string;
+  max_players: number;
+  slots?: readonly {
+    slot_index: number;
+    team: string;
+    open: boolean;
+    occupant_account_id: string | null;
+    occupant_nickname: string | null;
+    occupant_hero_id: string | null;
+    ready: boolean;
+    is_host: boolean;
+    is_ai_harness?: boolean;
+    model_id?: string | null;
+  }[];
+  chronicles?: readonly {
+    id: string;
+    sender: string;
+    kind: string;
+    text: string;
+    created_at: string;
+  }[];
+}
+
 export function buildSlotLockMask(maxPlayers: 2 | 4): boolean[] {
   const perTeam = maxPlayers === 2 ? 1 : 2;
   const mask = new Array<boolean>(SPARRING_MAX_SLOTS).fill(true);
@@ -1268,5 +1324,208 @@ export class SparringRoomState {
     });
     if (room.chat.length > 40) room.chat.splice(0, room.chat.length - 40);
     return { ok: true, room };
+  }
+
+  private mapOnlineRpRoomRecord(
+    rec: OnlineRpRoomSnapshotInput,
+    existing: SparringRoom | undefined,
+    selfAccountId?: string | null
+  ): SparringRoom {
+    const validThemes: readonly RoleplayThemeId[] = ["fantasy", "chill", "drama", "slice_of_life"];
+    const validMoods: readonly RoleplayMoodId[] = ["twilight", "midnight", "rainy", "hearthfire", "arcane"];
+    const theme: RoleplayThemeId = validThemes.includes(rec.theme as RoleplayThemeId)
+      ? (rec.theme as RoleplayThemeId)
+      : existing?.theme ?? "fantasy";
+    const mood: RoleplayMoodId = validMoods.includes(rec.mood as RoleplayMoodId)
+      ? (rec.mood as RoleplayMoodId)
+      : existing?.mood ?? "twilight";
+    const defaultTpl = STORY_TEMPLATES.find((t) => t.theme === theme) ?? STORY_TEMPLATES[0]!;
+    const maxPlayers: 2 | 4 = rec.max_players <= 2 ? 2 : 4;
+    const slotLocked = buildSlotLockMask(maxPlayers);
+
+    const participants = (rec.slots ?? [])
+      .filter((s) => s.slot_index >= 0 && s.slot_index < SPARRING_MAX_SLOTS && Boolean(s.occupant_nickname))
+      .map((s) => {
+        const isSelf = Boolean(selfAccountId && s.occupant_account_id === selfAccountId);
+        return {
+          id: isSelf ? "spar_player" : s.occupant_account_id ?? `online_slot_${s.slot_index}`,
+          nickname: s.occupant_nickname ?? `Cast #${s.slot_index + 1}`,
+          classTitle: isSelf
+            ? this.playerClassTitle
+            : s.is_ai_harness
+              ? `AI Persona · ${(s.model_id ?? "Muse-Glimmer").split("/").pop() ?? "LLM"}`
+              : "Roleplay Cast",
+          heroId: s.occupant_hero_id ?? (isSelf ? this.playerHeroId : "elsword"),
+          level: isSelf ? this.playerLevel : 65,
+          team: (s.slot_index < 2 ? "red" : "blue") as SparringTeam,
+          slotIndex: s.slot_index,
+          ready: s.ready,
+          isHost: s.is_host,
+          isPlayer: isSelf,
+          isBot: false,
+          isAiHarness: Boolean(s.is_ai_harness),
+          modelId: s.model_id ?? undefined,
+        };
+      });
+
+    const chronicle: RoleplayChronicleEntry[] = (rec.chronicles ?? []).map((c, i) => ({
+      id: c.id || `chr_${rec.room_id}_${i}`,
+      chapter: existing?.chapter ?? 1,
+      kind:
+        c.kind === "narration" || c.kind === "choice" || c.kind === "dice"
+          ? c.kind
+          : "dialogue",
+      speaker: c.sender,
+      text: c.text,
+      timestamp: Date.parse(c.created_at) || Date.now(),
+    }));
+
+    return {
+      id: rec.room_id,
+      roomNumber: existing ? existing.roomNumber : this.nextRoomNumber++,
+      channelId: ROLEPLAY_THEMES[theme].channelId,
+      title: rec.title,
+      hostName: rec.host_nickname,
+      mode: "free_training",
+      stageSlug: rec.stage_slug || existing?.stageSlug || "training_room",
+      maxPlayers,
+      killGoal: 0,
+      timeLimitSecs: 0,
+      password: existing?.password ?? null,
+      itemsEnabled: false,
+      normalizedStats: true,
+      allowIntrude: false,
+      observerEnabled: true,
+      inProgress: existing?.inProgress ?? false,
+      theme,
+      mood,
+      roomCode: rec.room_code,
+      chapter: existing?.chapter ?? 1,
+      scenario: rec.scenario || existing?.scenario || ROLEPLAY_THEMES[theme].defaultScenario,
+      choices: existing?.choices?.length ? [...existing.choices] : [...defaultTpl.choices],
+      storyBeats: existing?.storyBeats ? [...existing.storyBeats] : [],
+      chronicle:
+        chronicle.length > 0
+          ? chronicle
+          : existing?.chronicle?.length
+            ? [...existing.chronicle]
+            : [
+                {
+                  id: `ch_${rec.room_id}_open`,
+                  chapter: 1,
+                  kind: "narration",
+                  speaker: "Storyteller",
+                  text: rec.scenario || ROLEPLAY_THEMES[theme].defaultScenario,
+                  timestamp: Date.now(),
+                },
+              ],
+      participants,
+      slotLocked,
+      closedSlots: slotLocked.filter(Boolean).length,
+      isOnlineServerRoom: true,
+      chat: existing ? existing.chat : [],
+    };
+  }
+
+  /**
+   * Synchronizes live `HEAV3NS-SERVER` Roleplay Rooms (`mode === "roleplay_room"`) and their
+   * occupied 4-slot cast (`0..3`, including live friends and AI harness occupants) into the
+   * Story Rooms browser without clobbering local seeded rooms.
+   */
+  public syncOnlineRpRooms(
+    onlineRooms: readonly OnlineRpRoomSnapshotInput[],
+    selfAccountId?: string | null
+  ): number {
+    const incomingIds = new Set<string>();
+    let synced = 0;
+
+    for (const rec of onlineRooms) {
+      if (rec.mode !== "roleplay_room") continue;
+      incomingIds.add(rec.room_id);
+      const existingIdx = this.rooms.findIndex((r) => r.id === rec.room_id);
+      const mapped = this.mapOnlineRpRoomRecord(
+        rec,
+        existingIdx >= 0 ? this.rooms[existingIdx] : undefined,
+        selfAccountId
+      );
+      if (existingIdx >= 0) {
+        this.rooms[existingIdx] = mapped;
+      } else {
+        this.rooms.unshift(mapped);
+      }
+      synced += 1;
+    }
+
+    // Prune closed online server rooms that are no longer active on the server
+    this.rooms = this.rooms.filter(
+      (r) => !r.isOnlineServerRoom || incomingIds.has(r.id) || r.id === this.activeRoomId
+    );
+    return synced;
+  }
+
+  /**
+   * Diff-aware single-room presence sync for an active online Story Room:
+   * preserves local player slot identity, detects occupant join/leave/hero changes,
+   * and returns only newly appended chronicle entries for live overhead card speech bubbles.
+   */
+  public syncSingleOnlineRoom(
+    rec: OnlineRpRoomSnapshotInput,
+    selfAccountId?: string | null
+  ): {
+    room: SparringRoom;
+    participantsChanged: boolean;
+    newChronicles: RoleplayChronicleEntry[];
+  } {
+    const existingIdx = this.rooms.findIndex((r) => r.id === rec.room_id);
+    const prev = existingIdx >= 0 ? this.rooms[existingIdx] : undefined;
+    const prevSig = prev
+      ? prev.participants
+          .map((p) => `${p.slotIndex}:${p.id}:${p.heroId ?? ""}:${p.nickname}:${p.ready ? 1 : 0}`)
+          .sort()
+          .join("|")
+      : "";
+    const prevChronicleIds = new Set((prev?.chronicle ?? []).map((c) => c.id));
+
+    const mapped = this.mapOnlineRpRoomRecord(rec, prev, selfAccountId);
+    if (existingIdx >= 0) {
+      this.rooms[existingIdx] = mapped;
+    } else {
+      this.rooms.unshift(mapped);
+    }
+
+    const nextSig = mapped.participants
+      .map((p) => `${p.slotIndex}:${p.id}:${p.heroId ?? ""}:${p.nickname}:${p.ready ? 1 : 0}`)
+      .sort()
+      .join("|");
+    const newChronicles = mapped.chronicle.filter((c) => !prevChronicleIds.has(c.id));
+
+    return {
+      room: mapped,
+      participantsChanged: prevSig !== nextSig,
+      newChronicles,
+    };
+  }
+
+  /**
+   * Atomically upgrades a newly created local Story Room to its authoritative online server record
+   * (`room_id` + `room_code`) while keeping `activeRoomId` locked to the promoted room.
+   */
+  public promoteLocalRoomToOnline(
+    localRoomId: string,
+    serverRec: OnlineRpRoomSnapshotInput,
+    selfAccountId?: string | null
+  ): SparringRoom {
+    const localIdx = this.rooms.findIndex((r) => r.id === localRoomId);
+    const localRoom = localIdx >= 0 ? this.rooms[localIdx] : undefined;
+    const mapped = this.mapOnlineRpRoomRecord(serverRec, localRoom, selfAccountId);
+    if (localIdx >= 0) {
+      this.rooms[localIdx] = mapped;
+    } else {
+      this.rooms.unshift(mapped);
+    }
+    if (this.activeRoomId === localRoomId) {
+      this.activeRoomId = mapped.id;
+    }
+    return mapped;
   }
 }

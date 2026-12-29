@@ -461,3 +461,382 @@ test("SkillFxManager registers full FX catalog without eagerly downloading GLBs 
     globalThis.fetch = origFetch;
   }
 });
+
+test("Initial town NPC loading is never gated behind `if (!pose)` and decouples from worlds_manifest", () => {
+  const mainSrc = fs.readFileSync(path.join(WEB_DIR, "src", "main.ts"), "utf8");
+  const enterIdx = mainSrc.indexOf("async onEnterWorld(char)");
+  assert.ok(enterIdx > 0, "main.ts must define onEnterWorld");
+  const enterSlice = mainSrc.slice(enterIdx, enterIdx + 4200);
+
+  // Extract the `if (!pose && coreRef) { ... }` block and verify initInitialWorldPortals is NOT trapped inside it
+  const ifPoseMatch = enterSlice.match(/if\s*\(!pose\s*&&\s*coreRef\)\s*\{([\s\S]*?)\}/);
+  assert.ok(ifPoseMatch, "onEnterWorld should keep fallback pose initialization block");
+  assert.equal(
+    ifPoseMatch[1].includes("initInitialWorldPortals"),
+    false,
+    "initInitialWorldPortals MUST NOT be gated inside `if (!pose && coreRef)` (pose is already set by world_ruben)"
+  );
+  assert.ok(
+    enterSlice.includes("initInitialWorldPortals(\"ruben_village\", worldData.linemap)"),
+    "onEnterWorld must unconditionally hydrate initial Ruben Village NPCs and portals"
+  );
+  assert.ok(
+    enterSlice.includes("renderer.ensureWorldTownNpcs(enterZone)"),
+    "onEnterWorld must ensure town NPCs are hydrated for the entered zone"
+  );
+  assert.ok(
+    mainSrc.includes('lazyAssets.register(\n    "town_npcs_manifest"'),
+    "main.ts must register town_npcs_manifest on LazyAssetManager"
+  );
+  assert.ok(
+    mainSrc.includes('lazyAssets.scheduleIdlePrefetch("town_npcs_manifest", 25)'),
+    "main.ts must idle-prefetch town_npcs_manifest ahead of world_ruben"
+  );
+
+  // Verify initInitialWorldPortals launches ensureWorldTownNpcs BEFORE awaiting worlds_manifest
+  const initPortalsIdx = mainSrc.indexOf("initInitialWorldPortals = async");
+  assert.ok(initPortalsIdx > 0);
+  const initPortalsBody = mainSrc.slice(initPortalsIdx, initPortalsIdx + 500);
+  const npcCallPos = initPortalsBody.indexOf("renderer.ensureWorldTownNpcs(slug)");
+  const worldsManifestPos = initPortalsBody.indexOf('lazyAssets\n      .ensure("worlds_manifest")');
+  assert.ok(
+    npcCallPos > 0 && worldsManifestPos > npcCallPos,
+    "initInitialWorldPortals must launch ensureWorldTownNpcs before waiting on worlds_manifest"
+  );
+
+  // Strict boot-readiness ordering: titleMenu.setReady(true) MUST happen AFTER worldClient,
+  // titleAuthModal, and initInitialWorldPortals are wired so early title taps never hit null refs!
+  const readyTrueIdx = mainSrc.indexOf("titleMenu.setReady(true);");
+  const worldClientAssignIdx = mainSrc.indexOf("worldClientRef = worldClient;");
+  const authModalAssignIdx = mainSrc.indexOf("titleAuthModalRef = titleAuthModal;");
+  assert.ok(
+    readyTrueIdx > worldClientAssignIdx &&
+      readyTrueIdx > authModalAssignIdx &&
+      readyTrueIdx > initPortalsIdx,
+    "titleMenu.setReady(true) must execute strictly after worldClient, titleAuthModal, and initInitialWorldPortals are wired"
+  );
+});
+
+test("TownNpcManager retries transient manifest failures, deduplicates concurrent GLB fetches, and self-heals idempotently", async () => {
+  const { TownNpcManager } = await import("../src/scene/townNpcManager.ts");
+  const { createShaderGlobals } = await import("../src/scene/characterShaders.ts");
+  const { WorldGroundConformer } = await import("../src/scene/worldGroundConformer.ts");
+
+  // Build a minimal valid binary GLB (1 empty scene, zero external buffers)
+  const gltfJson = JSON.stringify({ asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: "NpcRoot" }] });
+  const jsonBytes = Buffer.from(gltfJson, "utf8");
+  const jsonPad = (4 - (jsonBytes.length % 4)) % 4;
+  const paddedJson = Buffer.concat([jsonBytes, Buffer.alloc(jsonPad, 0x20)]);
+  const totalLen = 12 + 8 + paddedJson.length;
+  const glbBuf = Buffer.alloc(totalLen);
+  glbBuf.write("glTF", 0, "ascii");
+  glbBuf.writeUInt32LE(2, 4);
+  glbBuf.writeUInt32LE(totalLen, 8);
+  glbBuf.writeUInt32LE(paddedJson.length, 12);
+  glbBuf.writeUInt32LE(0x4e4f534a, 16); // JSON chunk
+  paddedJson.copy(glbBuf, 20);
+
+  let manifestFetches = 0;
+  let glbFetches = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const s = String(url);
+    if (s.includes("town_npcs_manifest.json")) {
+      manifestFetches += 1;
+      if (manifestFetches === 1) {
+        return new Response("gateway timeout", { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          schema_version: 1,
+          model_count: 1,
+          placement_count: 2,
+          sfx_count: 0,
+          models: {
+            anne: {
+              glb_path: "npcs/anne.glb",
+              glb_bytes: glbBuf.byteLength,
+              mesh_count: 1,
+              image_count: 1,
+              clips: ["Wait01"],
+            },
+          },
+          worlds: {
+            ruben_village: [
+              {
+                house_id: "HI_ANNE_HOUSE",
+                npc_key: "anne",
+                name: "Anne",
+                title: "Accessory Shop",
+                role: "shop",
+                services: ["shop"],
+                greeting: "Welcome!",
+                pos: [1200, 0, 100],
+                rot_deg: [0, 0, 0],
+                scale: [1, 1, 1],
+                join_area: 450,
+                join_sfx: null,
+                bye_sfx: null,
+              },
+              {
+                house_id: "HI_ANNE_TWIN",
+                npc_key: "anne",
+                name: "Anne Twin",
+                title: "Accessory Shop",
+                role: "shop",
+                services: ["shop"],
+                greeting: "Welcome!",
+                pos: [1800, 0, 100],
+                rot_deg: [0, 0, 0],
+                scale: [1, 1, 1],
+                join_area: 450,
+                join_sfx: null,
+                bye_sfx: null,
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (s.includes("npcs/anne.glb")) {
+      glbFetches += 1;
+      return new Response(glbBuf, { status: 200, headers: { "Content-Type": "model/gltf-binary" } });
+    }
+    return new Response(null, { status: 404 });
+  };
+
+  try {
+    const mgr = new TownNpcManager(new THREE.Scene(), createShaderGlobals(), 4, 0.01, "/staging/assets");
+    const conformer = new WorldGroundConformer();
+
+    // Concurrent calls for the same world deduplicate into 1 load and recover from first 503 manifest response
+    const [c1, c2] = await Promise.all([
+      mgr.ensureWorldNpcsLoaded("ruben_village", conformer),
+      mgr.ensureWorldNpcsLoaded("ruben_village", conformer),
+    ]);
+    assert.equal(c1, 2);
+    assert.equal(c2, 2);
+    assert.equal(manifestFetches, 2, "must automatically retry transient 503 manifest failure once");
+    assert.equal(glbFetches, 1, "two placements sharing 'anne' model must deduplicate into 1 GLB fetch");
+    assert.equal(mgr.getActiveCount(), 2);
+    assert.equal(mgr.getPlacementByHouseId("HI_ANNE_HOUSE")?.name, "Anne");
+
+    // Repeated ensureWorldNpcsLoaded on already-loaded world is a zero-fetch idempotent no-op
+    const c3 = await mgr.ensureWorldNpcsLoaded("ruben_village", conformer);
+    assert.equal(c3, 2);
+    assert.equal(glbFetches, 1);
+
+    // Zero-allocation plate pooling: sampleProximityAndPlates reuses the same plate object across frames
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.2, 500);
+    cam.position.set(12, 2, 10);
+    cam.lookAt(12, 1, -1);
+    cam.updateMatrixWorld(true);
+    const s1 = mgr.sampleProximityAndPlates([1200, 0, 100], cam, 1280, 720);
+    assert.ok(s1.plates.length >= 1, "expected visible projected NPC plate");
+    const firstPlateRef = s1.plates[0];
+    const s2 = mgr.sampleProximityAndPlates([1205, 0, 100], cam, 1280, 720);
+    assert.equal(s2.plates[0], firstPlateRef, "plateScratch must reuse pooled ProjectedNpcPlate instances");
+
+    // Intentionally empty world (e.g. velder_ship_to_hamel) confirms once and stays O(1) idempotent
+    const empty1 = await mgr.ensureWorldNpcsLoaded("velder_ship_to_hamel", conformer);
+    const empty2 = await mgr.ensureWorldNpcsLoaded("velder_ship_to_hamel", conformer);
+    assert.equal(empty1, 0);
+    assert.equal(empty2, 0);
+    assert.equal(manifestFetches, 2);
+
+    const diag = mgr.getDiagnostics();
+    assert.equal(diag.activeWorldSlug, "velder_ship_to_hamel");
+    assert.equal(diag.expectedCount, 0);
+    assert.equal(diag.manifestLoaded, true);
+    mgr.dispose();
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("assetLoader retries transient 503 manifest/artifact fetches while failing closed on SHA-256 mismatch", async () => {
+  const { loadVerifiedManifest, fetchVerifiedArtifact } = await import("../src/scene/assetLoader.ts");
+  const origFetch = globalThis.fetch;
+  let manifestHits = 0;
+  let artifactHits = 0;
+  const payload = new TextEncoder().encode("heav3ns-verified-payload");
+  const digestHex = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", payload)))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  globalThis.fetch = async (url) => {
+    const s = String(url);
+    if (s.endsWith("/manifest.json")) {
+      manifestHits += 1;
+      if (manifestHits === 1) return new Response("edge restart", { status: 503 });
+      return Response.json({
+        schema_version: 1,
+        pipeline: "test",
+        world_scale: 0.01,
+        artifacts: {
+          elsword_swordman: { path: "elsword.glb", bytes: 1, sha256: "" },
+          ruben_village: { path: "ruben.glb", bytes: payload.byteLength, sha256: digestHex },
+          ruben_village_linemap: { path: "ruben.json", bytes: 1, sha256: "" },
+        },
+      });
+    }
+    if (s.endsWith("/ruben.glb")) {
+      artifactHits += 1;
+      if (artifactHits === 1) return new Response("temp 502", { status: 502 });
+      return new Response(payload, { status: 200 });
+    }
+    return new Response(null, { status: 404 });
+  };
+
+  try {
+    const m = await loadVerifiedManifest("/staging/assets");
+    assert.equal(manifestHits, 2, "loadVerifiedManifest must retry transient 503");
+    assert.equal(m.artifacts.ruben_village.path, "ruben.glb");
+
+    const buf = await fetchVerifiedArtifact(m.artifacts.ruben_village, "/staging/assets");
+    assert.equal(artifactHits, 2, "fetchVerifiedArtifact must retry transient 502");
+    assert.equal(buf.byteLength, payload.byteLength);
+
+    // SHA-256 mismatch must fail closed immediately without retrying
+    await assert.rejects(
+      fetchVerifiedArtifact({ path: "ruben.glb", bytes: payload.byteLength, sha256: "0".repeat(64) }, "/staging/assets"),
+      /SHA-256 mismatch/
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("NpcDialogController.syncFrame eliminates 60 FPS innerHTML and CSS transform thrash when stationary", async () => {
+  const { NpcDialogController } = await import("../src/ui/npcDialogUi.ts");
+
+  let promptHtmlWrites = 0;
+  let promptHiddenWrites = 0;
+  let plateTransformWrites = 0;
+  const createdButtons = [];
+
+  const makeMockBtn = () => {
+    let _html = "";
+    let _hidden = true;
+    let _transform = "";
+    const classes = new Set();
+    return {
+      type: "button",
+      className: "",
+      dataset: {},
+      style: {
+        get transform() {
+          return _transform;
+        },
+        set transform(v) {
+          plateTransformWrites += 1;
+          _transform = v;
+        },
+        display: "",
+      },
+      classList: {
+        toggle(cls, force) {
+          if (force) classes.add(cls);
+          else classes.delete(cls);
+        },
+        has: (cls) => classes.has(cls),
+      },
+      get innerHTML() {
+        return _html;
+      },
+      set innerHTML(v) {
+        promptHtmlWrites += 1;
+        _html = v;
+      },
+      get hidden() {
+        return _hidden;
+      },
+      set hidden(v) {
+        promptHiddenWrites += 1;
+        _hidden = v;
+      },
+      addEventListener() {},
+      remove() {},
+    };
+  };
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      const b = makeMockBtn();
+      createdButtons.push(b);
+      return b;
+    },
+  };
+
+  try {
+    const platesRoot = { appendChild() {}, replaceChildren() {} };
+    const promptBtn = makeMockBtn();
+    const dialogRoot = { addEventListener() {}, hidden: true, innerHTML: "" };
+    const ctrl = new NpcDialogController(platesRoot, promptBtn, dialogRoot, {
+      onOpenService() {},
+      onTalk() {},
+      onBye() {},
+    });
+
+    const anne = {
+      house_id: "HI_ANNE_HOUSE",
+      npc_key: "anne",
+      name: "Anne",
+      title: "Accessory Shop",
+      role: "shop",
+      services: ["shop"],
+      greeting: "Welcome!",
+      pos: [1200, 0, 100],
+      rot_deg: [0, 0, 0],
+      scale: [1, 1, 1],
+      join_area: 450,
+      join_sfx: null,
+      bye_sfx: null,
+    };
+    const plates = [
+      {
+        houseId: "HI_ANNE_HOUSE",
+        name: "Anne",
+        title: "Accessory Shop",
+        role: "shop",
+        screenX: 640.1,
+        screenY: 320.2,
+        distanceCm: 180,
+        visible: true,
+        inRange: true,
+      },
+    ];
+
+    // Frame 1: creates plate & sets prompt once
+    ctrl.syncFrame(anne, plates, () => anne, false);
+    const writesAfterF1 = {
+      html: promptHtmlWrites,
+      hidden: promptHiddenWrites,
+      transform: plateTransformWrites,
+    };
+    assert.equal(createdButtons.length, 1);
+    assert.equal(writesAfterF1.transform, 1);
+    assert.equal(createdButtons[0].style.transform, "translate3d(640px, 320px, 0) translate(-50%, -100%)");
+
+    // Frames 2..61 with sub-0.2px jitter: ZERO prompt innerHTML writes and ZERO CSS transform writes!
+    for (let i = 0; i < 60; i++) {
+      plates[0].screenX = 640.1 + (i % 2 === 0 ? 0.1 : -0.1);
+      plates[0].screenY = 320.2;
+      ctrl.syncFrame(anne, plates, () => anne, false);
+    }
+    assert.equal(promptHtmlWrites, writesAfterF1.html, "stationary frames must perform 0 prompt innerHTML rebuilds");
+    assert.equal(promptHiddenWrites, writesAfterF1.hidden, "stationary frames must perform 0 prompt hidden writes");
+    assert.equal(plateTransformWrites, writesAfterF1.transform, "sub-0.5px jitter must perform 0 CSS transform writes");
+
+    // Frame 62 with real >= 0.5px screen motion: updates transform exactly once
+    plates[0].screenX = 645.0;
+    ctrl.syncFrame(anne, plates, () => anne, false);
+    assert.equal(plateTransformWrites, writesAfterF1.transform + 1);
+    assert.equal(createdButtons[0].style.transform, "translate3d(645px, 320px, 0) translate(-50%, -100%)");
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+});

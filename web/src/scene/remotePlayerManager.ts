@@ -10,16 +10,16 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { hashSenderHue } from "../hud/chatBubbleEngine";
-import { resolveCdnAssetUrl } from "../net/cdnAssetUrl";
+import { hashSenderHue } from "../hud/chatBubbleEngine.ts";
+import { resolveCdnAssetUrl } from "../net/cdnAssetUrl.ts";
 import type { RemoteWorldAvatar } from "../net/worldInstanceClient";
 import {
   applyElswordCharacterShader,
   createContactShadowMesh,
   disposeShadedObjectTree,
   type ElswordShaderGlobals,
-} from "./characterShaders";
-import { compute25DCharacterYaw } from "./orientation";
+} from "./characterShaders.ts";
+import { compute25DCharacterYaw } from "./orientation.ts";
 import type { WorldGroundConformer } from "./worldGroundConformer";
 
 interface RemotePlayerEntity {
@@ -27,12 +27,16 @@ interface RemotePlayerEntity {
   avatar: RemoteWorldAvatar;
   wrapper: THREE.Group;
   modelRoot: THREE.Object3D | null;
-  shadow: THREE.Mesh;
+  shadow: THREE.Mesh | null;
+  loadingRing: THREE.Mesh | null;
   mixer: THREE.AnimationMixer | null;
   actions: Map<string, THREE.AnimationAction>;
   activeClip: string;
   loadedHeroId: string;
   loadingRig: boolean;
+  rigRetryCount: number;
+  nextRigRetryAtMs: number;
+  rigFailed: boolean;
   loadSeq: number;
   curPosCm: [number, number, number];
   prevPosCm: [number, number, number];
@@ -52,6 +56,15 @@ interface RemotePlayerEntity {
   lastPlateVisible: boolean;
 }
 
+export interface RemotePlayerDiagnostics {
+  visible: boolean;
+  peerCount: number;
+  mountedRigCount: number;
+  loadingRigCount: number;
+  failedRigCount: number;
+  cachedHeroGlbs: string[];
+}
+
 export const HERO_FIELD_GLB_PATHS: Record<string, string> = {
   elsword: "lobby/field_elsword.glb",
   aisha: "lobby/field_aisha.glb",
@@ -63,12 +76,40 @@ export const HERO_FIELD_GLB_PATHS: Record<string, string> = {
   elesis: "lobby/field_elesis.glb",
 };
 
+const HERO_FIELD_GLB_FALLBACKS: Readonly<Record<string, string>> = Object.freeze({
+  elsword: "elsword_swordman.glb",
+});
+
+const HERO_ALIAS_TO_CANONICAL: Readonly<Record<string, string>> = Object.freeze({
+  elsword: "elsword",
+  vael: "elsword",
+  aisha: "aisha",
+  lyra: "aisha",
+  rena: "rena",
+  sylva: "rena",
+  raven: "raven",
+  kael: "raven",
+  eve: "eve",
+  seraph: "eve",
+  chung: "chung",
+  orin: "chung",
+  ara: "ara",
+  hana: "ara",
+  elesis: "elesis",
+  astrid: "elesis",
+});
+
+export function normalizeRemoteHeroId(heroId: string): string {
+  const clean = (heroId || "elsword").trim().toLowerCase();
+  return HERO_ALIAS_TO_CANONICAL[clean] ?? (HERO_FIELD_GLB_PATHS[clean] ? clean : "elsword");
+}
+
 export function resolveRemoteHeroGlbUrl(
   heroId: string,
   assetBase = "/staging/assets",
   explicitCdnBase?: string
 ): string {
-  const key = (heroId || "elsword").trim().toLowerCase();
+  const key = normalizeRemoteHeroId(heroId);
   const relPath = HERO_FIELD_GLB_PATHS[key] ?? HERO_FIELD_GLB_PATHS.elsword;
   const cleanBase = assetBase.replace(/\/+$/, "");
   return resolveCdnAssetUrl(`${cleanBase}/${relPath}`, explicitCdnBase);
@@ -86,24 +127,30 @@ function computeRemoteYaw(velCm: readonly [number, number, number], isRight: boo
 const MAX_REMOTE_RENDERED = 48;
 const TELEPORT_SNAP_CM_SQ = 450 * 450;
 const INTERP_DELAY_MS = 55; // ~1.1x server 20 Hz batch interval (Valve/Overwatch snapshot interpolation)
+const RIG_RETRY_BACKOFF_MS = [1_500, 3_000, 6_000, 12_000, 20_000] as const;
 
 export class RemotePlayerManager {
   private readonly root = new THREE.Group();
   private readonly loader = new GLTFLoader();
   private readonly glbBufferCache = new Map<string, ArrayBuffer>();
   private readonly glbInFlight = new Map<string, Promise<ArrayBuffer | null>>();
+  private readonly manifestHeroGlbUrls = new Map<string, string>();
   private readonly entities = new Map<string, RemotePlayerEntity>();
   private readonly tmpProj = new THREE.Vector3();
   private readonly shaderGlobals: ElswordShaderGlobals;
   private readonly maxAnisotropy: number;
   private readonly worldScale: number;
   private readonly assetBase: string;
+  private sharedShadowGeometry: THREE.BufferGeometry | null = null;
+  private sharedShadowMaterial: THREE.MeshBasicMaterial | null = null;
+  private sharedRingGeometry: THREE.RingGeometry | null = null;
   private overlayContainer: HTMLDivElement | null = null;
   private cachedRect: DOMRect | null = null;
   private cachedRectElement: HTMLCanvasElement | null = null;
   private readonly onResizeBound: () => void;
   private onSelectPeer: ((avatar: RemoteWorldAvatar) => void) | null = null;
   private visible = true;
+  private ringAnimPhase = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -135,6 +182,19 @@ export class RemotePlayerManager {
 
   public dispose(): void {
     this.clearAll();
+    if (this.sharedShadowMaterial) {
+      this.sharedShadowMaterial.map?.dispose();
+      this.sharedShadowMaterial.dispose();
+      this.sharedShadowMaterial = null;
+    }
+    if (this.sharedShadowGeometry) {
+      this.sharedShadowGeometry.dispose();
+      this.sharedShadowGeometry = null;
+    }
+    if (this.sharedRingGeometry) {
+      this.sharedRingGeometry.dispose();
+      this.sharedRingGeometry = null;
+    }
     if (typeof window !== "undefined") {
       window.removeEventListener("resize", this.onResizeBound);
       window.removeEventListener("orientationchange", this.onResizeBound);
@@ -142,6 +202,89 @@ export class RemotePlayerManager {
     }
     this.overlayContainer?.remove();
     this.overlayContainer = null;
+  }
+
+  /**
+   * Registers an authoritative manifest field GLB URL (e.g. from `CharacterFactory`) so
+   * remote players stay 100% single-source-of-truth aligned with the local hero loader.
+   */
+  public registerHeroGlbUrl(heroId: string, url: string): void {
+    const key = normalizeRemoteHeroId(heroId);
+    const clean = (url || "").trim();
+    if (!clean) return;
+    this.manifestHeroGlbUrls.set(key, resolveCdnAssetUrl(clean));
+  }
+
+  /**
+   * Shares an already-fetched local hero GLB buffer so friends playing the same hero
+   * materialize instantaneously with zero duplicate network fetches.
+   */
+  public primeHeroGlbBuffer(heroId: string, buf: ArrayBuffer): void {
+    const key = normalizeRemoteHeroId(heroId);
+    if (!HERO_FIELD_GLB_PATHS[key] || !buf || buf.byteLength === 0) return;
+    if (!this.glbBufferCache.has(key)) {
+      this.glbBufferCache.set(key, buf.slice(0));
+    }
+  }
+
+  public getDiagnostics(): RemotePlayerDiagnostics {
+    let mountedRigCount = 0;
+    let loadingRigCount = 0;
+    let failedRigCount = 0;
+    for (const ent of this.entities.values()) {
+      if (ent.modelRoot) mountedRigCount += 1;
+      else if (ent.loadingRig || ent.nextRigRetryAtMs > 0) loadingRigCount += 1;
+      else if (ent.rigFailed) failedRigCount += 1;
+    }
+    return {
+      visible: this.visible,
+      peerCount: this.entities.size,
+      mountedRigCount,
+      loadingRigCount,
+      failedRigCount,
+      cachedHeroGlbs: Array.from(this.glbBufferCache.keys()).sort(),
+    };
+  }
+
+  private createSharedContactShadow(): THREE.Mesh | null {
+    if (typeof document === "undefined") return null;
+    if (!this.sharedShadowGeometry || !this.sharedShadowMaterial) {
+      const template = createContactShadowMesh();
+      this.sharedShadowGeometry = template.geometry;
+      this.sharedShadowMaterial = template.material as THREE.MeshBasicMaterial;
+    }
+    const mesh = new THREE.Mesh(this.sharedShadowGeometry, this.sharedShadowMaterial);
+    mesh.name = "Remote_ContactShadow";
+    mesh.renderOrder = 1;
+    return mesh;
+  }
+
+  private createPresenceRing(nickname: string): THREE.Mesh {
+    if (!this.sharedRingGeometry) {
+      this.sharedRingGeometry = new THREE.RingGeometry(0.32, 0.44, 24);
+      this.sharedRingGeometry.rotateX(-Math.PI / 2);
+    }
+    const hue = hashSenderHue(nickname);
+    const color = new THREE.Color().setHSL(hue / 360, 0.85, 0.66);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(this.sharedRingGeometry, mat);
+    ring.name = "Remote_LoadingPresenceRing";
+    ring.position.y = 0.04;
+    ring.renderOrder = 2;
+    return ring;
+  }
+
+  private removePresenceRing(ent: RemotePlayerEntity): void {
+    if (!ent.loadingRing) return;
+    ent.wrapper.remove(ent.loadingRing);
+    (ent.loadingRing.material as THREE.Material).dispose();
+    ent.loadingRing = null;
   }
 
   private ensureOverlayContainer(): void {
@@ -157,6 +300,14 @@ export class RemotePlayerManager {
   public setVisible(visible: boolean): void {
     this.visible = visible;
     this.root.visible = visible;
+    if (!visible) {
+      for (const ent of this.entities.values()) {
+        if (ent.plateEl && ent.lastPlateVisible) {
+          ent.plateEl.style.transform = "translate3d(-9999px, -9999px, 0)";
+        }
+        ent.lastPlateVisible = false;
+      }
+    }
     if (this.overlayContainer) {
       this.overlayContainer.style.display = visible ? "" : "none";
     }
@@ -191,17 +342,37 @@ export class RemotePlayerManager {
   }
 
   public upsertPlayer(avatar: RemoteWorldAvatar): void {
-    const normalizedHeroId = (avatar.hero_id || "elsword").trim().toLowerCase();
+    const normalizedHeroId = normalizeRemoteHeroId(avatar.hero_id);
     const existing = this.entities.get(avatar.peer_id);
     if (existing) {
+      const now = Date.now();
       const heroChanged = existing.loadedHeroId !== normalizedHeroId;
       existing.avatar = { ...avatar, hero_id: normalizedHeroId };
+      const dx = avatar.pos[0] - existing.curPosCm[0];
+      const dy = avatar.pos[1] - existing.curPosCm[1];
+      const dz = avatar.pos[2] - existing.curPosCm[2];
+      if (dx * dx + dy * dy + dz * dz > TELEPORT_SNAP_CM_SQ) {
+        existing.curPosCm = [...avatar.pos];
+        existing.prevPosCm = [...avatar.pos];
+        existing.prevSampleMs = now;
+      } else {
+        existing.prevPosCm = [...existing.targetPosCm];
+        existing.prevSampleMs = existing.targetSampleMs;
+      }
       existing.targetPosCm = [...avatar.pos];
+      existing.targetSampleMs = now;
       existing.velCm = [...avatar.vel];
       existing.targetYaw = computeRemoteYaw(avatar.vel, avatar.is_right);
-      existing.lastUpdateMs = Date.now();
+      existing.lastUpdateMs = now;
       this.refreshPlateLabel(existing);
-      if (heroChanged || (!existing.modelRoot && !existing.loadingRig)) {
+      if (heroChanged) {
+        existing.rigRetryCount = 0;
+        existing.nextRigRetryAtMs = 0;
+        existing.rigFailed = false;
+        void this.mountHeroRig(existing, normalizedHeroId);
+      } else if (!existing.modelRoot && !existing.loadingRig) {
+        existing.nextRigRetryAtMs = 0;
+        existing.rigFailed = false;
         void this.mountHeroRig(existing, normalizedHeroId);
       }
       return;
@@ -211,9 +382,14 @@ export class RemotePlayerManager {
 
     const wrapper = new THREE.Group();
     wrapper.name = `RemotePlayer_${avatar.peer_id}`;
-    const shadow = createContactShadowMesh();
-    shadow.position.y = 0.02;
-    wrapper.add(shadow);
+    const shadow = this.createSharedContactShadow();
+    if (shadow) {
+      // Micro-stagger Y per peer so contact shadows never z-fight when friends stand side-by-side at spawn
+      shadow.position.y = 0.02 + (hashSenderHue(avatar.peer_id) % 7) * 0.001;
+      wrapper.add(shadow);
+    }
+    const loadingRing = this.createPresenceRing(avatar.nickname);
+    wrapper.add(loadingRing);
     this.root.add(wrapper);
 
     const yaw = computeRemoteYaw(avatar.vel, avatar.is_right);
@@ -232,11 +408,15 @@ export class RemotePlayerManager {
       wrapper,
       modelRoot: null,
       shadow,
+      loadingRing,
       mixer: null,
       actions: new Map(),
       activeClip: "",
       loadedHeroId: "",
       loadingRig: false,
+      rigRetryCount: 0,
+      nextRigRetryAtMs: 0,
+      rigFailed: false,
       loadSeq: 0,
       curPosCm: [...avatar.pos],
       prevPosCm: [...avatar.pos],
@@ -361,11 +541,21 @@ export class RemotePlayerManager {
     const dot = document.createElement("span");
     dot.style.cssText = `width:7px;height:7px;border-radius:50%;flex-shrink:0;background:hsl(${hue},88%,66%);box-shadow:0 0 6px hsla(${hue},88%,66%,0.75);`;
 
+    if (avatar.guild_name && avatar.guild_name.trim()) {
+      const guildSpan = document.createElement("span");
+      const emblem = avatar.guild_emblem?.trim() ? `${avatar.guild_emblem.trim()} ` : "";
+      guildSpan.textContent = `[${emblem}${avatar.guild_name.trim()}]`;
+      guildSpan.style.cssText = "color:#fde68a;font-size:10px;opacity:0.92;";
+      tagEl.append(dot, guildSpan);
+    } else {
+      tagEl.append(dot);
+    }
+
     const nameSpan = document.createElement("span");
     nameSpan.textContent = avatar.nickname;
     nameSpan.style.color = `hsl(${hue}, 92%, 84%)`;
 
-    tagEl.append(dot, nameSpan);
+    tagEl.append(nameSpan);
   }
 
   private refreshPlateLabel(ent: RemotePlayerEntity): void {
@@ -374,24 +564,38 @@ export class RemotePlayerManager {
   }
 
   private async ensureHeroGlbBuffer(heroId: string): Promise<ArrayBuffer | null> {
-    const normalized = (heroId || "elsword").trim().toLowerCase();
-    const key = HERO_FIELD_GLB_PATHS[normalized] ? normalized : "elsword";
+    const key = normalizeRemoteHeroId(heroId);
     const cached = this.glbBufferCache.get(key);
     if (cached) return cached;
     const inflight = this.glbInFlight.get(key);
     if (inflight) return inflight;
 
     const promise = (async (): Promise<ArrayBuffer | null> => {
+      const candidates: string[] = [];
+      const manifestUrl = this.manifestHeroGlbUrls.get(key);
+      if (manifestUrl) candidates.push(manifestUrl);
+      const canonicalUrl = resolveRemoteHeroGlbUrl(key, this.assetBase);
+      if (!candidates.includes(canonicalUrl)) candidates.push(canonicalUrl);
+      const fallbackRel = HERO_FIELD_GLB_FALLBACKS[key];
+      if (fallbackRel) {
+        const fbUrl = resolveCdnAssetUrl(`${this.assetBase.replace(/\/+$/, "")}/${fallbackRel}`);
+        if (!candidates.includes(fbUrl)) candidates.push(fbUrl);
+      }
+
       try {
-        const url = resolveRemoteHeroGlbUrl(key, this.assetBase);
-        const resp = await fetch(url);
-        if (!resp.ok) {
-          console.warn(`[RemotePlayerManager] Failed to fetch hero GLB '${key}' (${resp.status}): ${url}`);
-          return null;
+        for (const url of candidates) {
+          const resp = await fetch(url);
+          if (resp.ok) {
+            const buf = await resp.arrayBuffer();
+            if (buf.byteLength > 0) {
+              this.glbBufferCache.set(key, buf);
+              return buf;
+            }
+          } else {
+            console.warn(`[RemotePlayerManager] Failed to fetch hero GLB '${key}' (${resp.status}): ${url}`);
+          }
         }
-        const buf = await resp.arrayBuffer();
-        this.glbBufferCache.set(key, buf);
-        return buf;
+        return null;
       } catch (err) {
         console.warn(`[RemotePlayerManager] Error fetching hero GLB '${key}':`, err);
         return null;
@@ -403,12 +607,30 @@ export class RemotePlayerManager {
     return promise;
   }
 
+  private scheduleRigRetry(ent: RemotePlayerEntity): void {
+    if (!this.entities.has(ent.peerId) || ent.modelRoot) return;
+    if (ent.rigRetryCount < RIG_RETRY_BACKOFF_MS.length) {
+      const delayMs = RIG_RETRY_BACKOFF_MS[ent.rigRetryCount];
+      ent.rigRetryCount += 1;
+      ent.nextRigRetryAtMs = Date.now() + delayMs;
+      ent.rigFailed = false;
+    } else {
+      ent.nextRigRetryAtMs = 0;
+      ent.rigFailed = true;
+    }
+  }
+
   private async mountHeroRig(ent: RemotePlayerEntity, heroId: string): Promise<void> {
     const seq = ++ent.loadSeq;
     ent.loadingRig = true;
+    ent.nextRigRetryAtMs = 0;
     try {
       const buf = await this.ensureHeroGlbBuffer(heroId);
-      if (!buf || !this.entities.has(ent.peerId) || ent.loadSeq !== seq) return;
+      if (!this.entities.has(ent.peerId) || ent.loadSeq !== seq) return;
+      if (!buf) {
+        this.scheduleRigRetry(ent);
+        return;
+      }
 
       // Parse an isolated copy per peer (identical to renderer.ts:760) so disposing a leaving
       // peer's BufferGeometry never corrupts another peer sharing the same hero!
@@ -428,6 +650,11 @@ export class RemotePlayerManager {
         ent.activeClip = "";
       }
 
+      // Hero field GLBs are already exported in meters (~1.7m tall); do NOT multiply by worldScale (0.01)!
+      // Mount onto wrapper & update world matrices BEFORE applying shader so mirrored determinants are exact.
+      ent.wrapper.add(gltf.scene);
+      ent.wrapper.updateMatrixWorld(true);
+
       const meshes: Array<THREE.Mesh | THREE.SkinnedMesh> = [];
       gltf.scene.traverse((obj) => {
         if ((obj as THREE.SkinnedMesh).isSkinnedMesh || (obj as THREE.Mesh).isMesh) {
@@ -441,10 +668,12 @@ export class RemotePlayerManager {
           enableOutline: true,
         });
       }
-      // Hero field GLBs are already exported in meters (~1.7m tall); do NOT multiply by worldScale (0.01)!
-      ent.wrapper.add(gltf.scene);
       ent.modelRoot = gltf.scene;
       ent.loadedHeroId = heroId;
+      ent.rigRetryCount = 0;
+      ent.nextRigRetryAtMs = 0;
+      ent.rigFailed = false;
+      this.removePresenceRing(ent);
 
       const clips = gltf.animations ?? [];
       if (clips.length > 0) {
@@ -458,6 +687,9 @@ export class RemotePlayerManager {
       }
     } catch (err) {
       console.warn(`[RemotePlayerManager] Failed to mount hero rig '${heroId}':`, err);
+      if (ent.loadSeq === seq) {
+        this.scheduleRigRetry(ent);
+      }
     } finally {
       if (ent.loadSeq === seq) {
         ent.loadingRig = false;
@@ -507,25 +739,31 @@ export class RemotePlayerManager {
     ent.activeClip = desired;
   }
 
-  public update(
-    dt: number,
-    groundConformer: WorldGroundConformer,
-    camera: THREE.PerspectiveCamera,
-    domElement: HTMLCanvasElement
-  ): void {
+  /**
+   * Advances 3D positions, ground conformation, animations, loading rings, and bounded GLB retries.
+   * Split from `updateOverlays()` so `ElswordRenderer` can project overlays AFTER `camera.lookAt()`.
+   */
+  public updateTransforms(dt: number, groundConformer: WorldGroundConformer): void {
     if (!this.visible || this.entities.size === 0) return;
     const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
     const blendAlpha = 1 - Math.exp(-22 * clampedDt);
     const yawAlpha = 1 - Math.exp(-18 * clampedDt);
     const now = Date.now();
     const renderTime = now - INTERP_DELAY_MS;
-    if (!this.cachedRect || this.cachedRectElement !== domElement) {
-      this.cachedRect = domElement.getBoundingClientRect();
-      this.cachedRectElement = domElement;
-    }
-    const rect = this.cachedRect;
+    this.ringAnimPhase += clampedDt * 3.2;
 
     for (const ent of this.entities.values()) {
+      // Bounded automatic retry on failed hero GLB fetch so transient errors never leave friends invisible
+      if (!ent.modelRoot && !ent.loadingRig && ent.nextRigRetryAtMs > 0 && now >= ent.nextRigRetryAtMs) {
+        ent.nextRigRetryAtMs = 0;
+        void this.mountHeroRig(ent, ent.avatar.hero_id);
+      }
+      if (ent.loadingRing) {
+        const pulse = 0.92 + 0.12 * Math.sin(this.ringAnimPhase);
+        ent.loadingRing.scale.set(pulse, 1, pulse);
+        ent.loadingRing.rotation.y += clampedDt * 1.4;
+      }
+
       // Industry-standard 2-point timestamped snapshot interpolation + damped 120ms dead-reckoning
       let desiredX: number;
       let desiredY: number;
@@ -560,8 +798,8 @@ export class RemotePlayerManager {
       const wz = -ent.curPosCm[2] * this.worldScale;
       const wy =
         groundConformer.sampleSurfaceY(wx, wz, rawWy, {
-          maxLiftAboveM: 0.4,
-          maxDropBelowM: 0.4,
+          maxLiftAboveM: 0.55,
+          maxDropBelowM: 0.55,
         }) ?? rawWy;
 
       ent.wrapper.position.set(wx, wy, wz);
@@ -583,43 +821,78 @@ export class RemotePlayerManager {
         ent.chatText = null;
         ent.bubbleEl.style.display = "none";
       }
+    }
+  }
 
-      // Project floating 3D nameplate + overhead chat bubble (dirty-checked translate3d)
-      if (ent.plateEl) {
-        this.tmpProj.set(wx, wy + 2.05, wz).project(camera);
-        const onScreen =
-          this.tmpProj.z > -1 &&
-          this.tmpProj.z < 1 &&
-          this.tmpProj.x >= -1.05 &&
-          this.tmpProj.x <= 1.05 &&
-          this.tmpProj.y >= -1.05 &&
-          this.tmpProj.y <= 1.05;
-        if (onScreen) {
-          const sx = Math.round(rect.left + (this.tmpProj.x * 0.5 + 0.5) * rect.width);
-          const sy = Math.round(rect.top + (-this.tmpProj.y * 0.5 + 0.5) * rect.height);
-          if (
-            !ent.lastPlateVisible ||
-            Math.abs(sx - ent.lastPlateX) >= 1 ||
-            Math.abs(sy - ent.lastPlateY) >= 1
-          ) {
-            ent.plateEl.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%)`;
-            ent.lastPlateX = sx;
-            ent.lastPlateY = sy;
-            ent.lastPlateVisible = true;
-          }
-        } else if (ent.lastPlateVisible) {
-          ent.plateEl.style.transform = "translate3d(-9999px, -9999px, 0)";
-          ent.lastPlateVisible = false;
+  /**
+   * Projects floating 3D nameplates & overhead chat bubbles AFTER camera matrices are finalized
+   * (zero 1-frame camera lag, zero forced layout reflows when `rectOverride` is provided).
+   */
+  public updateOverlays(
+    camera: THREE.PerspectiveCamera,
+    domElement: HTMLCanvasElement,
+    rectOverride?: { left: number; top: number; width: number; height: number }
+  ): void {
+    if (!this.visible || this.entities.size === 0) return;
+    let rect: { left: number; top: number; width: number; height: number };
+    if (rectOverride) {
+      rect = rectOverride;
+    } else {
+      if (!this.cachedRect || this.cachedRectElement !== domElement) {
+        this.cachedRect = domElement.getBoundingClientRect();
+        this.cachedRectElement = domElement;
+      }
+      rect = this.cachedRect;
+    }
+
+    for (const ent of this.entities.values()) {
+      if (!ent.plateEl) continue;
+      const pos = ent.wrapper.position;
+      this.tmpProj.set(pos.x, pos.y + 2.05, pos.z).project(camera);
+      const onScreen =
+        this.tmpProj.z > -1 &&
+        this.tmpProj.z < 1 &&
+        this.tmpProj.x >= -1.05 &&
+        this.tmpProj.x <= 1.05 &&
+        this.tmpProj.y >= -1.05 &&
+        this.tmpProj.y <= 1.05;
+      if (onScreen) {
+        const sx = Math.round(rect.left + (this.tmpProj.x * 0.5 + 0.5) * rect.width);
+        const sy = Math.round(rect.top + (-this.tmpProj.y * 0.5 + 0.5) * rect.height);
+        if (
+          !ent.lastPlateVisible ||
+          Math.abs(sx - ent.lastPlateX) >= 1 ||
+          Math.abs(sy - ent.lastPlateY) >= 1
+        ) {
+          ent.plateEl.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%)`;
+          ent.lastPlateX = sx;
+          ent.lastPlateY = sy;
+          ent.lastPlateVisible = true;
         }
+      } else if (ent.lastPlateVisible) {
+        ent.plateEl.style.transform = "translate3d(-9999px, -9999px, 0)";
+        ent.lastPlateVisible = false;
       }
     }
   }
 
+  public update(
+    dt: number,
+    groundConformer: WorldGroundConformer,
+    camera: THREE.PerspectiveCamera,
+    domElement: HTMLCanvasElement
+  ): void {
+    this.updateTransforms(dt, groundConformer);
+    this.updateOverlays(camera, domElement);
+  }
+
   private disposeEntity(ent: RemotePlayerEntity): void {
+    ent.loadSeq += 1;
     ent.mixer?.stopAllAction();
     if (ent.modelRoot) {
       disposeShadedObjectTree(ent.modelRoot);
     }
+    this.removePresenceRing(ent);
     this.root.remove(ent.wrapper);
     ent.plateEl?.remove();
   }

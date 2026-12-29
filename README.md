@@ -1,52 +1,47 @@
 <!-- [LAYER: UI] -->
-# HEAV3NS-CLIENT — Browser-Native Elsword Client
+# HEAV3NS Game Client
 
-An independently implemented, browser-native Elsword presentation client built under **Executive Commission EC-CLIENT-01** (`Phase 0` + `Phase 1` bounded authorization).
+This is the game you play in your web browser (and on phones) at **https://play.onjoysword.top**.
 
-- **Zero `x2.exe` runtime dependency.**
-- **Zero `BROCWIN` / Wine-Assembly / Win32 emulation machinery.**
-- **Reuses production `joyswordcloud` (`elsword-rust`) networking directly** via standard browser WebSockets (`/v1/tcp-tunnel/:port` and `/v1/udp-tunnel/:port`) and mirrored pure-Rust wire codecs compiled to WebAssembly (`elsword_client_core.wasm`).
-- **Compiled browser assets stay strictly outside Git** (staged locally in `staging/assets/` with SHA-256 content-addressed manifests).
+You don't need to download or install an `.exe` file. You just open the website, sign in, pick a character, and play.
 
-## Architecture
+## What's in each folder?
 
-| Directory | Responsibility |
-|---|---|
-| `core/` | Pure-Rust crate (`elsword-client-core`) mirroring `knc_security`, `udp_relay`, `companion_nav`, and `companion_physics` from `joyswordcloud @ 7402646` (compiled to native for tests and `wasm32-unknown-unknown` for browser). |
-| `tools/asset-pipeline/` | Deterministic Python offline asset compiler converting local KOM V.0.3 + DirectX `.x`/`.y` + `KSM` v0x0200 + **`KAC` v0x0100** + `LineMap` Lua into glTF 2.0 / GLB + JSON + SHA-256 `manifest.json` under gitignored `staging/assets/`. |
-| `web/` | TypeScript + Vite 6 + Three.js WebGL2 presentation client loading `elsword_client_core.wasm` and SHA-256 verified staged GLBs. |
-| `bin/` | Deterministic documentation validator ([`docs-check.mjs`](bin/docs-check.mjs)) and changelog/roadmap autoroller ([`docs-roll.mjs`](bin/docs-roll.mjs)). |
-| `docs/` | Full engineering documentation portal ([`docs/README.md`](docs/README.md)): architecture, knowledgebase (`KB-01`–`KB-04`), binary specs, ADRs, playbooks, post-mortems, and audits. |
+- **`web/`** — The game website itself (screens, 3D graphics, sound, menus, and buttons).
+- **`core/`** — The game's movement, combat, and network math (written in Rust and built so browsers can run it).
+- **`cloudflare/`** — The small website router that serves the game and connects it to the game server.
+- **`mobile/`** — Settings and store billing files for the iPhone and Android app versions.
+- **`tools/`** — Scripts used offline to turn raw game files into 3D models, icons, and sounds.
+- **`bin/`** — Helper scripts for building, checking, and publishing the game.
+- **`docs/`** — Extra notes and guides if you want the deep details ([see docs](docs/README.md)).
 
-## Build & Verification
+## Run it on your computer
 
-### 1. Rust Core (Native Parity Tests + WebAssembly Build)
-```powershell
+1. Build the game engine file:
+   ```bash
+   cargo build --manifest-path core/Cargo.toml --target wasm32-unknown-unknown --release
+   ```
+2. Install web packages and start the local site:
+   ```bash
+   npm --prefix web install
+   npm --prefix web run dev
+   ```
+3. Open **http://127.0.0.1:5178/** in your browser.
+   (Start `HEAV3NS-SERVER` first if you want login and multiplayer to work locally.)
+
+## Test it
+
+```bash
 cargo test --manifest-path core/Cargo.toml
-cargo build --manifest-path core/Cargo.toml --target wasm32-unknown-unknown --release
-```
-
-### 2. Offline Asset Pipeline (Local Staging — Excluded from Git)
-```powershell
-python tools/asset-pipeline/build_phase1_assets.py --kom-dir <path-to-client-data> --script-dir <path-to-ClientScript>
-python -m unittest discover -s tools/asset-pipeline -p "test_*.py" -v
-```
-
-### 3. Browser Client (Typecheck, WASM Tests, Build & Local Dev against `127.0.0.1:8080`)
-```powershell
-npm --prefix web install
 npm --prefix web run typecheck
 npm --prefix web test
 npm --prefix web run build
-npm --prefix web run dev
 ```
 
-Open `http://127.0.0.1:5178/` while local production `elsword-rust` is running on `127.0.0.1:8080`.
+## Publish a new version
 
-### 4. Deterministic Documentation Governance
-```powershell
-node bin/docs-roll.mjs --check
-node bin/docs-check.mjs .
+```bash
+node bin/deploy-client.mjs
 ```
 
-See [`docs/README.md`](docs/README.md), [`AGENTS.md`](AGENTS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), [`CHANGELOG.md`](CHANGELOG.md), and [`ROADMAP.md`](ROADMAP.md).
+This builds the game engine, builds the website, checks that nothing is missing, uploads it to **https://play.onjoysword.top**, and checks that the live site responds properly.
